@@ -27,7 +27,7 @@ const KNOWN_TYPES = new Set<string>([
 ]);
 
 /** Types that render their own content and have no place for children. */
-export const LEAF_TYPES = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d']);
+export const LEAF_TYPES: ReadonlySet<string> = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d']);
 
 const VOID_ELEMENTS = new Set(['img']);
 

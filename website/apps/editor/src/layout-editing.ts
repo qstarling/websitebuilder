@@ -7,8 +7,8 @@
 import type { Node, SiteDocument } from '@portfolio-blog/document';
 import { DEFAULT_BREAKPOINTS } from '@portfolio-blog/renderer';
 
-/** Types that hold no children, so flow does not apply to them (the renderer's list). */
-export const LEAF_TYPES: ReadonlySet<string> = new Set(['text', 'heading', 'image', 'button', 'vector', 'model3d']);
+/** Types that hold no children, so flow does not apply to them. Re-exported from the renderer so the two never drift. */
+export { LEAF_TYPES } from '@portfolio-blog/renderer';
 
 export interface Rect {
   x: number;
