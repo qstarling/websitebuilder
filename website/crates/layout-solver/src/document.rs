@@ -19,8 +19,10 @@ pub const MAX_DEPTH: usize = 200;
 const UNORDERED: f64 = 9_007_199_254_740_991.0;
 
 /// Node types that render their own content and cannot hold children. Must match
-/// `LEAF_TYPES` in `packages/renderer/src/nodes.ts` (a test below checks).
-pub const LEAF_TYPES: [&str; 6] = ["text", "heading", "image", "button", "vector", "model3d"];
+/// `LEAF_TYPES` in `packages/renderer/src/nodes.ts` (a test below checks). A `component` node
+/// is an instance whose content is the component it names, which the solver cannot see, so it is
+/// sized from the canvas like text.
+pub const LEAF_TYPES: [&str; 7] = ["text", "heading", "image", "button", "vector", "model3d", "component"];
 
 pub const DEFAULT_BREAKPOINTS: [(&str, f64); 5] = [
     ("base", 0.0),

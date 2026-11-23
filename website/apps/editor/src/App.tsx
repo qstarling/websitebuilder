@@ -46,6 +46,28 @@ import {
   type History,
 } from './editor-state';
 import {
+  COMPONENT_VIEW_PAGE,
+  componentName,
+  componentView,
+  deleteComponent,
+  detachInstance,
+  insertInstance,
+  instanceTarget,
+  instancesOf,
+  isComponent,
+  listComponents,
+  makeComponent,
+  wouldContainItself,
+} from './components';
+import {
+  depthBelow,
+  duplicateNode,
+  insertChild,
+  insertionPoint,
+  moveAmongSiblings,
+  siblingIndex,
+} from './tree-editing';
+import {
   INDEX_KEY,
   ProjectStore,
   describeAge,
@@ -61,7 +83,50 @@ const SAVE_DELAY_MS = 400;
 /** Shown beside a number field holding text that is not a number. */
 const NOT_A_NUMBER_MESSAGE = 'Not saved: enter a number.';
 const REVERTED_MESSAGE = 'That value was not valid, so the field is back to its last saved value.';
-const nodeTypes: NodeType[] = ['heading', 'text', 'section', 'container', 'component', 'image', 'interactive'];
+/** What the Add buttons create, in toolbar order. Components are added from the Components list. */
+const ADDABLE: { type: NodeType; label: string; properties: Record<string, unknown> }[] = [
+  { type: 'heading', label: 'heading', properties: { text: 'New heading', level: 2 } },
+  { type: 'text', label: 'text', properties: { text: 'Add some text...' } },
+  { type: 'section', label: 'section', properties: { label: 'New section' } },
+  { type: 'container', label: 'container', properties: { label: 'New container' } },
+  { type: 'image', label: 'image', properties: { src: '', alt: '' } },
+  { type: 'button', label: 'button', properties: { label: 'Button', href: '' } },
+  { type: 'interactive', label: 'link block', properties: { kind: 'link', label: 'Link block', href: '/' } },
+];
+
+/** Properties edited by their own control (or not at all), not as a text field in Content. */
+const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component']);
+
+/** Starting properties for each interactive kind, filled in when the kind is switched to. */
+const KIND_DEFAULTS: Record<string, Record<string, unknown>> = {
+  link: { href: '/' },
+  disclosure: { summary: 'Details' },
+};
+
+/** A short glyph for a node type in the Layers list and the Properties header. */
+function typeIcon(node: Node): string {
+  switch (node.type) {
+    case 'heading': return 'H';
+    case 'text': return 'T';
+    case 'image': return '▨';
+    case 'button': return '▭';
+    case 'component': return '◇';
+    case 'interactive': return node.properties?.kind === 'disclosure' ? '▸' : '↗';
+    default: return '□';
+  }
+}
+
+/** What an element is called in the Layers list. */
+function layerName(doc: SiteDocument, node: Node): string {
+  const target = instanceTarget(node);
+  if (target !== null) return componentName(doc.nodes[target]);
+  const props = node.properties ?? {};
+  for (const key of ['label', 'text', 'summary', 'alt'] as const) {
+    const value = props[key];
+    if (typeof value === 'string' && value.trim() !== '') return value;
+  }
+  return node.type;
+}
 
 /** A document with the editor's palette and one empty Home page. */
 function makeBlankDocument(): SiteDocument {
@@ -187,23 +252,37 @@ export default function App() {
   /** The field whose last edit was rejected, and what to tell the user about it. */
   const [fieldError, setFieldError] = createSignal<{ field: string; message: string } | null>(null);
 
+  /** The component open for editing; while set, the canvas shows it instead of the active page. */
+  const [editingComponent, setEditingComponent] = createSignal<string | null>(null);
+  /** The page id the canvas renders: the active page, or the made-up page holding the edited component. */
+  const viewRoot = () => (editingComponent() ? COMPONENT_VIEW_PAGE : activePageId());
+  const viewOf = (doc: SiteDocument) => {
+    const id = editingComponent();
+    return id ? componentView(doc, id) : doc;
+  };
+  const components = createMemo(() => listComponents(document()));
+
   const activePage = createMemo(() => document().pages[activePageId()]);
   const selectedNode = createMemo(() =>
     selectedNodeId() ? document().nodes[selectedNodeId()!] ?? null : null,
   );
-  const visibleNodes = createMemo(() => layerOrder(document(), activePageId()));
+  const visibleNodes = createMemo(() => {
+    const doc = viewOf(document());
+    return layerOrder(doc, viewRoot()).map((node) => ({ node, depth: depthBelow(doc, node.id, viewRoot()) }));
+  });
   // An error belongs to the field it was shown beside; moving elsewhere clears it.
-  createEffect(on([selectedNodeId, activePageId], () => setFieldError(null), { defer: true }));
+  createEffect(on([selectedNodeId, activePageId, editingComponent], () => setFieldError(null), { defer: true }));
 
   // While an element is dragged, the canvas shows this unsaved copy; it is committed on release.
   const [draft, setDraft] = createSignal<SiteDocument | null>(null);
   const shown = () => draft() ?? document();
+  const shownView = createMemo(() => viewOf(shown()));
 
   // The canvas shows exactly what the shared renderer produces. Breakpoints are measured against the
   // preview frame (a container), not the browser window, so the Tablet and Mobile buttons really
   // exercise the responsive layout.
   const rendered = createMemo(() =>
-    renderPage(shown(), activePageId(), { responsive: 'container', rootSelector: '.page-preview' }),
+    renderPage(shownView(), viewRoot(), { responsive: 'container', rootSelector: '.page-preview' }),
   );
 
   // The layout solver knows where every element is at the frame's width, from the document alone:
@@ -259,9 +338,10 @@ export default function App() {
 
   const layout = createMemo<PageLayout | null>(() => {
     const instance = solver();
-    if (!instance || pageWidth() <= 0 || !activePage()) return null;
+    const doc = shownView();
+    if (!instance || pageWidth() <= 0 || !doc.pages[viewRoot()]) return null;
     try {
-      return instance.solve(shown(), activePageId(), { width: pageWidth(), viewportWidth: frameWidth(), measured: measured() });
+      return instance.solve(doc, viewRoot(), { width: pageWidth(), viewportWidth: frameWidth(), measured: measured() });
     } catch (error) {
       console.error(error);
       return null;
@@ -280,6 +360,8 @@ export default function App() {
     requestAnimationFrame(() => {
       const main = pageElement();
       if (!main) return;
+      // Disclosures stay open on the canvas, so what is inside them can be seen and selected.
+      for (const details of main.querySelectorAll('details')) details.open = true;
       readWidths();
       const selectedElement = selected ? nodeElement(selected) : null;
       setSelectedBox(selectedElement ? boxOf(selectedElement) : null);
@@ -305,9 +387,23 @@ export default function App() {
   // element placed by its rect also starts dragging it.
   let drag: Drag | null = null;
 
+  /**
+   * The element a press on the canvas selects: the innermost node under it, except that inside a
+   * component instance it is the outermost instance, since what is inside belongs to the component.
+   */
+  function canvasTarget(target: Element): string | null {
+    let element = target.closest('[data-node-id]');
+    let chosen = element;
+    while (element) {
+      if (element.hasAttribute('data-component')) chosen = element;
+      element = element.parentElement?.closest('[data-node-id]') ?? null;
+    }
+    return chosen?.getAttribute('data-node-id') ?? null;
+  }
+
   function pointerDown(event: PointerEvent) {
     if (event.button !== 0 || !(event.target instanceof Element)) return;
-    const id = event.target.closest('[data-node-id]')?.getAttribute('data-node-id') ?? null;
+    const id = canvasTarget(event.target);
     setSelectedNodeId(id);
     const current = layout();
     const frame = id ? current?.frames.find((f) => f.id === id) : undefined;
@@ -432,6 +528,7 @@ export default function App() {
     setHistory(emptyHistory<SiteDocument>());
     setActivePageId(Object.keys(doc.pages)[0] ?? '');
     setSelectedNodeId(null);
+    setEditingComponent(null);
     setFieldError(null);
     setPublishReport(null);
     setRenaming(null);
@@ -582,6 +679,8 @@ export default function App() {
     if (!doc.pages[activePageId()]) setActivePageId(Object.keys(doc.pages)[0] ?? '');
     const selected = selectedNodeId();
     if (selected && !doc.nodes[selected]) setSelectedNodeId(null);
+    const editing = editingComponent();
+    if (editing && !isComponent(doc.nodes[editing])) setEditingComponent(null);
     setFieldError(null);
     setStatus('Saving…');
     saver.schedule();
@@ -604,11 +703,31 @@ export default function App() {
   }
 
   onMount(() => {
-    // Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z (or Ctrl+Y). Inside a text field the browser's own undo applies.
+    // Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z (or Ctrl+Y) undo and redo, Ctrl/Cmd+D duplicates, Delete
+    // removes the selected element, and Escape closes a dialog or steps out of the selection.
+    // Inside a text field the browser's own keys apply.
     const onKey = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key === 'Escape') {
+        if (importOpen()) closeImport();
+        else if (projectsOpen()) setProjectsOpen(false);
+        else if (publishReport()) setPublishReport(null);
+        else if (selectedNodeId()) setSelectedNodeId(null);
+        else if (editingComponent()) stopEditingComponent();
+        else return;
+        event.preventDefault();
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable]')) return;
+      // Shortcuts act on the canvas, not on whatever a dialog is showing.
+      if (importOpen() || projectsOpen() || publishReport()) return;
+      if ((event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (!selectedNodeId()) return;
+        event.preventDefault();
+        deleteSelectedNode();
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const key = event.key.toLowerCase();
       if (key === 'z') {
         event.preventDefault();
@@ -617,6 +736,9 @@ export default function App() {
       } else if (key === 'y') {
         event.preventDefault();
         redoEdit();
+      } else if (key === 'd' && selectedNodeId()) {
+        event.preventDefault();
+        duplicateSelected();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -674,7 +796,15 @@ export default function App() {
     });
   }
 
+  /** Shows a page on the canvas, leaving any component being edited. */
+  function showPage(id: string) {
+    setEditingComponent(null);
+    setActivePageId(id);
+    setSelectedNodeId(null);
+  }
+
   function addPage() {
+    setEditingComponent(null);
     const doc = document();
     const id = createUniqueId('page', (candidate) => idInUse(doc, candidate));
     const page: Page = { id, route: `/${id}`, title: 'Untitled page' };
@@ -695,21 +825,111 @@ export default function App() {
     setSelectedNodeId(null);
   }
 
-  function addNode(type: NodeType) {
-    const properties = type === 'heading'
-      ? { text: 'New heading' }
-      : type === 'text'
-        ? { text: 'Add some text...' }
-        : { label: `New ${type}` };
-    // The helper orders the node among its siblings under the active page.
-    const { document: next, node } = addNodeToParent(document(), activePageId(), type, properties);
-    if (commit(next)) setSelectedNodeId(node.id);
+  /** The parent new elements go into when nothing is selected: the page, or the component being edited. */
+  const insertionRoot = () => editingComponent() ?? activePageId();
+
+  /** Adds an element inside the selected container, after the selected element, or at the end of the page. */
+  function addNode(type: NodeType, properties: Record<string, unknown>) {
+    const at = insertionPoint(document(), selectedNodeId(), insertionRoot());
+    const { document: added, node } = addNodeToParent(document(), at.parentId, type, structuredClone(properties));
+    if (commit(insertChild(added, at.parentId, node, at.index))) setSelectedNodeId(node.id);
   }
 
-  function deleteSelectedNode() {
+  /** The selected element, unless it is the component being edited (which is removed from the Components list instead). */
+  const removableSelection = () => {
     const id = selectedNodeId();
+    return id && id !== editingComponent() ? id : null;
+  };
+
+  function deleteSelectedNode() {
+    const id = removableSelection();
     if (!id) return;
     if (commit(removeNodeWithDescendants(document(), id))) setSelectedNodeId(null);
+  }
+
+  function duplicateSelected() {
+    const id = removableSelection();
+    const copy = id ? duplicateNode(document(), id) : null;
+    if (copy && commit(copy.document)) setSelectedNodeId(copy.id);
+  }
+
+  function moveSelected(delta: number) {
+    const id = removableSelection();
+    const next = id ? moveAmongSiblings(document(), id, delta) : null;
+    if (next) commit(next);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Components
+  // ---------------------------------------------------------------------------
+
+  function editComponent(id: string) {
+    setEditingComponent(id);
+    setSelectedNodeId(null);
+  }
+
+  function stopEditingComponent() {
+    setEditingComponent(null);
+    setSelectedNodeId(null);
+  }
+
+  /** Turns the selected element into a component, leaving an instance where it was. */
+  function makeSelectedComponent() {
+    const node = selectedNode();
+    if (!node) return;
+    const taken = components().map((component) => componentName(component).toLowerCase());
+    let name = layerName(document(), node);
+    if (name === node.type) name = 'Component';
+    for (let n = 2; taken.includes(name.toLowerCase()); n++) name = `${name.replace(/ \d+$/, '')} ${n}`;
+    const made = makeComponent(document(), node.id, name);
+    if (made && commit(made.document)) setSelectedNodeId(made.instanceId);
+  }
+
+  /** Why an instance of `componentId` cannot be inserted where a new element would go, or null. */
+  function insertProblem(componentId: string): string | null {
+    const at = insertionPoint(document(), selectedNodeId(), insertionRoot());
+    return wouldContainItself(document(), componentId, at.parentId) ? 'A component cannot contain itself.' : null;
+  }
+
+  function insertComponent(componentId: string) {
+    if (insertProblem(componentId)) return;
+    const at = insertionPoint(document(), selectedNodeId(), insertionRoot());
+    const inserted = insertInstance(document(), componentId, at.parentId, at.index);
+    if (commit(inserted.document)) setSelectedNodeId(inserted.id);
+  }
+
+  function detachSelected() {
+    const id = selectedNodeId();
+    const detached = id ? detachInstance(document(), id) : null;
+    if (detached && commit(detached.document)) setSelectedNodeId(detached.id);
+  }
+
+  function renameComponent(id: string, name: string) {
+    const component = document().nodes[id];
+    if (!component) return;
+    editField(`component:${id}:name`, {
+      ...document(),
+      nodes: { ...document().nodes, [id]: { ...component, properties: { ...component.properties, label: name } } },
+    }, id);
+  }
+
+  function deleteEditedComponent() {
+    const id = editingComponent();
+    if (!id || instancesOf(document(), id).length > 0) return;
+    if (commit(deleteComponent(document(), id))) stopEditingComponent();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Interactive elements
+  // ---------------------------------------------------------------------------
+
+  /** Sets a property that is not typed as text (a kind, a checkbox), adding the new kind's defaults. */
+  function setNodeProperties(patch: Record<string, unknown>) {
+    const node = selectedNode();
+    if (!node) return;
+    const kindDefaults = typeof patch.kind === 'string' ? KIND_DEFAULTS[patch.kind] ?? {} : {};
+    const properties = { ...kindDefaults, ...node.properties, ...patch };
+    commit({ ...document(), nodes: { ...document().nodes, [node.id]: { ...node, properties } } }, { node: node.id });
   }
 
   function propertyField(nodeId: string, key: string): string {
@@ -872,8 +1092,8 @@ export default function App() {
             {(page) => (
               <button
                 class="page-item"
-                classList={{ active: activePageId() === page.id }}
-                onClick={() => { setActivePageId(page.id); setSelectedNodeId(null); }}
+                classList={{ active: !editingComponent() && activePageId() === page.id }}
+                onClick={() => showPage(page.id)}
               >
                 <span>{page.title}</span>
                 <small>{page.route}</small>
@@ -882,18 +1102,40 @@ export default function App() {
           </For>
         </nav>
         <div class="panel-heading layers-heading">
+          <span>Components</span>
+        </div>
+        <div class="component-list">
+          <For each={components()} fallback={<p class="empty-copy">Select an element and choose Make component to reuse it.</p>}>
+            {(component) => (
+              <div class="component-item" classList={{ active: editingComponent() === component.id }}>
+                <button class="component-name" title="Edit this component" onClick={() => editComponent(component.id)}>
+                  <span class="layer-icon">◇</span><span>{componentName(component)}</span>
+                </button>
+                <button
+                  class="icon-button"
+                  aria-label={`Insert ${componentName(component)}`}
+                  title={insertProblem(component.id) ?? 'Insert on the canvas'}
+                  disabled={insertProblem(component.id) !== null}
+                  onClick={() => insertComponent(component.id)}
+                >+</button>
+              </div>
+            )}
+          </For>
+        </div>
+        <div class="panel-heading layers-heading">
           <span>Layers</span>
         </div>
         <div class="layer-list">
           <For each={visibleNodes()}>
-            {(node) => (
+            {(entry) => (
               <button
                 class="layer-item"
-                classList={{ active: selectedNodeId() === node.id }}
-                onClick={() => setSelectedNodeId(node.id)}
+                classList={{ active: selectedNodeId() === entry.node.id }}
+                style={{ 'padding-left': `${entry.depth * 14}px` }}
+                onClick={() => setSelectedNodeId(entry.node.id)}
               >
-                <span class="layer-icon">{node.type === 'heading' ? 'H' : node.type === 'text' ? 'T' : '□'}</span>
-                <span>{String(node.properties?.label ?? node.properties?.text ?? node.type)}</span>
+                <span class="layer-icon">{typeIcon(entry.node)}</span>
+                <span>{layerName(document(), entry.node)}</span>
               </button>
             )}
           </For>
@@ -905,9 +1147,9 @@ export default function App() {
 
       <section class="workspace">
         <div class="canvas-toolbar">
-          <div class="add-menu">
-            <For each={nodeTypes.slice(0, 4)}>
-              {(type) => <button onClick={() => addNode(type)}>+ {type}</button>}
+          <div class="add-menu" title="Adds inside the selected container, or after the selected element">
+            <For each={ADDABLE}>
+              {(item) => <button onClick={() => addNode(item.type, item.properties)}>+ {item.label}</button>}
             </For>
           </div>
           <div class="viewport-controls" aria-label="Preview width">
@@ -916,6 +1158,14 @@ export default function App() {
             <button classList={{ active: previewWidth() === 'mobile' }} onClick={() => setPreviewWidth('mobile')}>Mobile</button>
           </div>
         </div>
+        <Show when={editingComponent()}>
+          {(id) => (
+            <div class="component-banner" role="status">
+              <span>Editing component <strong>{componentName(document().nodes[id()])}</strong>. Changes show everywhere it is used ({instancesOf(document(), id()).length}).</span>
+              <button class="button small" onClick={stopEditingComponent}>Done</button>
+            </div>
+          )}
+        </Show>
         <div class="canvas-stage">
           <article
             class="page-preview"
@@ -925,10 +1175,12 @@ export default function App() {
             onPointerMove={pointerMove}
             onPointerUp={pointerUp}
             onPointerCancel={pointerUp}
+            // Links and disclosures on the canvas are for editing: a click selects, it does not follow or fold.
+            onClick={(event) => { if (event.target instanceof Element && event.target.closest('a, summary')) event.preventDefault(); }}
           >
             <style>{rendered().css}</style>
             <style>{selectionCss()}</style>
-            <Show when={activePage()} fallback={<div class="empty-copy">Create a page to begin.</div>}>
+            <Show when={editingComponent() || activePage()} fallback={<div class="empty-copy">Create a page to begin.</div>}>
               {/* The renderer escapes everything it takes from the document, so its HTML is safe to insert. */}
               <div class="page-content" ref={(el) => { contentEl = el; }}>
                 <div class="page-html" innerHTML={rendered().html} />
@@ -960,6 +1212,7 @@ export default function App() {
       <aside class="right-panel">
         <div class="panel-heading"><span>Properties</span></div>
         <Show when={selectedNode()} fallback={
+          <Show when={editingComponent()} fallback={
           <>
             <div class="property-section">
               <label>Page title
@@ -988,15 +1241,105 @@ export default function App() {
                 <FieldError field="theme:primary" />
               </label>
             </div>
-            <button class="button danger" onClick={deleteActivePage}>Delete page</button>
+            <button
+              class="button danger"
+              disabled={pageCount() === 1}
+              title={pageCount() === 1 ? 'A site needs at least one page' : undefined}
+              onClick={deleteActivePage}
+            >Delete page</button>
           </>
+          }>
+            {(id) => {
+              const field = () => `component:${id()}:name`;
+              const uses = () => instancesOf(document(), id()).length;
+              return (
+                <>
+                  <div class="property-section">
+                    <h3>Component</h3>
+                    <label>Name
+                      <input
+                        name="component-name"
+                        value={componentName(document().nodes[id()])}
+                        aria-invalid={fieldError()?.field === field()}
+                        onInput={(event) => renameComponent(id(), event.currentTarget.value)}
+                      />
+                      <FieldError field={field()} />
+                    </label>
+                    <p class="layout-note">
+                      {uses() === 0 ? 'Not used anywhere yet.' : `Used ${uses()} ${uses() === 1 ? 'time' : 'times'}.`} Select an element below to edit it; every instance follows.
+                    </p>
+                    <button class="button small" onClick={stopEditingComponent}>Done editing</button>
+                  </div>
+                  <button
+                    class="button danger"
+                    disabled={uses() > 0}
+                    title={uses() > 0 ? 'Detach or delete its instances first' : undefined}
+                    onClick={deleteEditedComponent}
+                  >Delete component</button>
+                  <Show when={uses() > 0}><p class="layout-note danger-note">To delete it, detach or delete its instances first.</p></Show>
+                </>
+              );
+            }}
+          </Show>
         }>
           {(node) => (
             <>
               <div class="selected-summary">
-                <span class="selected-icon">{node().type === 'heading' ? 'H' : node().type === 'text' ? 'T' : '□'}</span>
-                <div><strong>{node().type}</strong><small>{node().id}</small></div>
+                <span class="selected-icon">{typeIcon(node())}</span>
+                <div>
+                  <strong>{node().type === 'component' ? 'Component instance' : node().type === 'interactive' ? (node().properties?.kind === 'disclosure' ? 'Disclosure' : 'Link block') : node().type}</strong>
+                  <small>{node().id}</small>
+                </div>
               </div>
+              <Show when={node().id !== editingComponent()}>
+                <div class="property-section element-actions">
+                  <button class="button small ghost" aria-label="Move up" title="Move up" disabled={siblingIndex(document(), node().id).index <= 0} onClick={() => moveSelected(-1)}>↑</button>
+                  <button class="button small ghost" aria-label="Move down" title="Move down" disabled={siblingIndex(document(), node().id).index >= siblingIndex(document(), node().id).count - 1} onClick={() => moveSelected(1)}>↓</button>
+                  <button class="button small ghost" title="Duplicate (Ctrl+D)" onClick={duplicateSelected}>Duplicate</button>
+                  <Show when={node().type !== 'component'}>
+                    <button class="button small ghost" title="Reuse this element: it becomes a component, and this one an instance of it" onClick={makeSelectedComponent}>Make component</button>
+                  </Show>
+                </div>
+              </Show>
+              <Show when={instanceTarget(node())}>
+                {(target) => (
+                  <div class="property-section">
+                    <h3>Instance</h3>
+                    <Show when={isComponent(document().nodes[target()])} fallback={<p class="layout-note">The component it shows was deleted, so it is empty.</p>}>
+                      <p class="layout-note">Shows <strong>{componentName(document().nodes[target()])}</strong>. Edit the component to change every instance, or detach this one to edit it on its own.</p>
+                      <button class="button small" onClick={() => editComponent(target())}>Edit component</button>{' '}
+                      <button class="button small ghost" onClick={detachSelected}>Detach</button>
+                    </Show>
+                  </div>
+                )}
+              </Show>
+              <Show when={node().type === 'interactive'}>
+                <div class="property-section">
+                  <h3>Behaviour</h3>
+                  <label>Kind
+                    <select name="kind" value={String(node().properties?.kind ?? '')} onChange={(event) => setNodeProperties({ kind: event.currentTarget.value })}>
+                      <option value="link">Link block: the whole element is one link</option>
+                      <option value="disclosure">Disclosure: a summary that opens to show the content</option>
+                    </select>
+                  </label>
+                  <Show when={node().properties?.kind === 'link'}>
+                    <label class="checkbox">
+                      <input type="checkbox" checked={node().properties?.newTab === true} onChange={(event) => setNodeProperties({ newTab: event.currentTarget.checked })} />
+                      Open in a new tab
+                    </label>
+                  </Show>
+                  <Show when={node().properties?.kind === 'disclosure'}>
+                    <label class="checkbox">
+                      <input type="checkbox" checked={node().properties?.open === true} onChange={(event) => setNodeProperties({ open: event.currentTarget.checked })} />
+                      Open when the page loads
+                    </label>
+                  </Show>
+                  <p class="layout-note">Add elements inside it by selecting it and using the Add buttons.</p>
+                </div>
+              </Show>
+              <Show when={node().id !== editingComponent()} fallback={
+                <div class="property-section"><p class="layout-note">A component has no position of its own: each instance is placed where it is used.</p></div>
+              }>
               <div class="property-section layout-section">
                 <h3>Layout <small>Editing {breakpoint().name} · {frameWidth()}px</small></h3>
                 <Show when={selectedFrame()} fallback={<p class="layout-note">Not laid out on this page.</p>}>
@@ -1081,11 +1424,12 @@ export default function App() {
                   }}
                 </Show>
               </div>
+              </Show>
               <div class="property-section">
                 <h3>Content</h3>
                 {/* Keyed by property name (a string compares by value), so typing re-renders the value
                     but keeps the same input, and focus, in place. */}
-                <For each={editablePropertyKeys(node().properties)} fallback={<p class="layout-note">No text properties to edit.</p>}>
+                <For each={editablePropertyKeys(node().properties).filter((key) => !HIDDEN_PROPERTIES.has(`${node().type}.${key}`))} fallback={<p class="layout-note">No text properties to edit.</p>}>
                   {(key) => {
                     const field = () => propertyField(node().id, key);
                     const saved = () => String(node().properties?.[key] ?? '');
@@ -1104,7 +1448,9 @@ export default function App() {
                   }}
                 </For>
               </div>
-              <button class="button danger" onClick={deleteSelectedNode}>Delete element</button>
+              <Show when={node().id !== editingComponent()}>
+                <button class="button danger" title="Delete (Del)" onClick={deleteSelectedNode}>Delete element</button>
+              </Show>
             </>
           )}
         </Show>

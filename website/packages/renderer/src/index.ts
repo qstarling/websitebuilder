@@ -14,6 +14,6 @@
 export { renderPage, renderHtmlDocument } from './render.js';
 export type { HtmlDocumentOptions } from './render.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
-export { LEAF_TYPES } from './nodes.js';
+export { INTERACTIVE_KINDS, LEAF_TYPES, isLinkBlock, type InteractiveKind } from './nodes.js';
 export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
 export type { RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';

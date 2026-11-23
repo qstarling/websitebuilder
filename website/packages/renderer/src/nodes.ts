@@ -13,6 +13,8 @@ export interface NodeContext {
   warn(warning: RenderWarning): void;
   /** Normalised base path (`''` or `/blog`), put in front of root-relative URLs. */
   basePath: string;
+  /** Set inside a link block, where another link would be invalid HTML (a link inside a link). */
+  insideLink?: boolean;
 }
 
 /** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
@@ -26,8 +28,20 @@ const KNOWN_TYPES = new Set<string>([
   'image', 'button', 'vector', 'model3d', 'component', 'interactive',
 ]);
 
-/** Types that render their own content and have no place for children. */
-export const LEAF_TYPES: ReadonlySet<string> = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d']);
+/**
+ * Types that render their own content and have no place for children. A `component` node is an
+ * instance: its content is the component it names, so children of its own are not rendered.
+ */
+export const LEAF_TYPES: ReadonlySet<string> = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d', 'component']);
+
+/** The kinds an `interactive` node can be. Both work without JavaScript. */
+export const INTERACTIVE_KINDS = ['link', 'disclosure'] as const;
+export type InteractiveKind = (typeof INTERACTIVE_KINDS)[number];
+
+/** Whether `node` is a link block: an `interactive` node whose children all go to one address. */
+export function isLinkBlock(node: Node): boolean {
+  return node.type === 'interactive' && isRecord(node.properties) && node.properties.kind === 'link';
+}
 
 const VOID_ELEMENTS = new Set(['img']);
 
@@ -173,10 +187,39 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext): stri
       return tag('section', common, inner);
 
     case 'component':
+      // `inner` is the component's own rendering, done by the caller (see render.ts).
       return tag('div', { ...common, 'data-component': str(props.component) }, inner);
 
-    case 'interactive':
-      return tag('div', { ...common, 'data-interactive': str(props.kind) ?? '' }, inner);
+    case 'interactive': {
+      const kind = str(props.kind) ?? '';
+      if (kind === 'link') {
+        const hrefProp = props.href;
+        const href = hrefProp === undefined || hrefProp === '' ? null : siteUrl(hrefProp, ctx);
+        if (hrefProp !== undefined && hrefProp !== '' && href === null) {
+          ctx.warn({ code: 'invalid-url', message: 'Link block uses a disallowed scheme and was dropped.', nodeId: node.id });
+        }
+        if (href === null || ctx.insideLink) {
+          if (ctx.insideLink) ctx.warn({ code: 'nested-link', message: 'A link block inside another link cannot be a link itself; it was rendered as a plain container.', nodeId: node.id });
+          return tag('div', { ...common, 'data-interactive': kind }, inner);
+        }
+        const newTab = props.newTab === true || props.target === '_blank';
+        return tag('a', {
+          ...common,
+          'data-interactive': kind,
+          href,
+          'aria-label': str(props.label) || undefined,
+          target: newTab ? '_blank' : undefined,
+          rel: newTab ? 'noopener noreferrer' : undefined,
+        }, inner);
+      }
+      if (kind === 'disclosure') {
+        const summary = str(props.summary) ?? '';
+        return tag('details', { ...common, 'data-interactive': kind, open: props.open === true ? '' : undefined },
+          tag('summary', { class: 'pb-summary' }, escapeHtml(summary === '' ? 'Details' : summary)) + inner);
+      }
+      ctx.warn({ code: 'invalid-node', message: `Interactive kind "${kind}" is not supported (use ${INTERACTIVE_KINDS.join(' or ')}); rendered as a plain container.`, nodeId: node.id });
+      return tag('div', { ...common, 'data-interactive': kind }, inner);
+    }
 
     case 'text':
       return tag('p', common, multiline(str(props.text) ?? ''));
@@ -202,7 +245,13 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext): stri
       if (hrefProp !== undefined && hrefProp !== '' && href === null) {
         ctx.warn({ code: 'invalid-url', message: 'Button link uses a disallowed scheme and was dropped.', nodeId: node.id });
       }
-      return href === null ? tag('button', { ...common, type: 'button' }, label) : tag('a', { ...common, href }, label);
+      if (href !== null && ctx.insideLink) {
+        ctx.warn({ code: 'nested-link', message: 'A button inside a link block cannot have a link of its own; its link was dropped.', nodeId: node.id });
+        return tag('span', common, label);
+      }
+      // Inside a link block a <button> would be interactive content inside <a>, which is invalid too.
+      if (href === null) return ctx.insideLink ? tag('span', common, label) : tag('button', { ...common, type: 'button' }, label);
+      return tag('a', { ...common, href }, label);
     }
 
     case 'vector': {

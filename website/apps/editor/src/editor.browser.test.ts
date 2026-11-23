@@ -215,6 +215,65 @@ describe('editor', () => {
     expect(await page.locator('.project-row').count()).toBe(2);
   });
 
+  it('makes a component, reuses it, and edits every instance at once', async () => {
+    await page.locator('.layer-item', { hasText: 'Project card' }).click();
+    await page.getByRole('button', { name: 'Make component' }).click();
+    const instances = page.locator('.page-preview [data-component]');
+    await expect.poll(() => instances.count()).toBe(1);
+    expect(await page.locator('.component-item').textContent()).toContain('Project card');
+
+    // Insert a second instance (after the first, which is selected).
+    await page.getByRole('button', { name: 'Insert Project card' }).click();
+    await expect.poll(() => instances.count()).toBe(2);
+    // A click inside an instance selects the instance, not the component's content.
+    await page.locator('.page-preview [data-component] h3').first().click();
+    expect(await page.locator('.selected-summary strong').textContent()).toBe('Component instance');
+
+    // Edit the component: the change shows in both instances.
+    await page.getByRole('button', { name: 'Edit component' }).click();
+    await page.getByRole('status').filter({ hasText: 'Editing component' }).waitFor();
+    await page.locator('.layer-item', { hasText: 'Brand System' }).click();
+    await contentInput('text').fill('Identity');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect.poll(() => page.locator('.page-preview [data-component] h3').allTextContents()).toEqual(['Identity', 'Identity']);
+
+    // Detach one: it becomes ordinary elements that no longer follow the component.
+    await page.locator('.page-preview [data-component]').first().click();
+    await page.getByRole('button', { name: 'Detach' }).click();
+    await expect.poll(() => instances.count()).toBe(1);
+    expect(await page.locator('.page-preview h3').allTextContents()).toEqual(['Identity', 'Identity']);
+  });
+
+  it('adds a link block and puts new elements inside it', async () => {
+    await page.getByRole('button', { name: '+ link block' }).click();
+    await page.getByRole('button', { name: '+ text' }).click();
+    const link = page.locator('.page-preview a[data-interactive="link"]');
+    await expect.poll(() => link.count()).toBe(1);
+    expect(await link.locator('p').count()).toBe(1);
+    expect(await link.getAttribute('href')).toBe('/');
+
+    // Clicking the link on the canvas selects it instead of following it.
+    await link.click({ position: { x: 2, y: 2 } });
+    expect(page.url()).not.toContain('#');
+    await page.locator('.layer-item', { hasText: 'Link block' }).click();
+    await page.locator('select[name="kind"]').selectOption('disclosure');
+    await expect.poll(() => page.locator('.page-preview details[data-interactive="disclosure"] summary').textContent()).toBe('Details');
+  });
+
+  it('duplicates, reorders and deletes with buttons and keys', async () => {
+    const headings = () => page.locator('.layer-item').allTextContents();
+    await page.locator('.layer-item', { hasText: 'Avery Stone' }).click();
+    await page.keyboard.press('Control+d');
+    await expect.poll(async () => (await headings()).filter((name) => name.includes('Avery Stone')).length).toBe(2);
+    await page.getByRole('button', { name: 'Move up' }).click();
+    await page.keyboard.press('Delete');
+    await expect.poll(async () => (await headings()).filter((name) => name.includes('Avery Stone')).length).toBe(1);
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await headings()).filter((name) => name.includes('Avery Stone')).length).toBe(2);
+    await page.keyboard.press('Escape');
+    expect(await page.locator('.selected-summary').count()).toBe(0);
+  });
+
   it('shows no navigation the published page does not have (M7)', async () => {
     expect(await page.locator('.page-preview nav').count()).toBe(0);
     expect(await page.locator('.page-preview').getByText('Contact').count()).toBe(0);
