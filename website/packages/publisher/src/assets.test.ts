@@ -119,6 +119,36 @@ describe('loadAssets', () => {
     expect(loaded.files).toHaveLength(published.length - 2);
   });
 
+  it('checks the full SHA-256 when the document has it', async () => {
+    const bytes = new TextEncoder().encode('hero-320-avif');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const named = { ...published[0]!, file: `hero-320w.${sha256.slice(0, 12)}.avif` };
+    // A copy made to match the 12 digits in the name, but not the rest.
+    const lookalike = new TextEncoder().encode('forged');
+    const forged = { ...named, sha256: sha256.slice(0, 12) + createHash('sha256').update(lookalike).digest('hex').slice(12) };
+    expect(await assetMatches({ ...named, sha256 }, bytes)).toBe(true);
+    expect(await assetMatches(forged, bytes)).toBe(false);
+    // A full hash that contradicts the name, or is malformed, vouches for nothing.
+    expect(await assetMatches({ ...named, sha256: 'f'.repeat(64) }, bytes)).toBe(false);
+    expect(await assetMatches({ ...named, sha256: sha256.toUpperCase() }, bytes)).toBe(false);
+    // Without one, as in documents from before the pipeline wrote it, the name's digits decide.
+    expect(await assetMatches(named, bytes)).toBe(true);
+  });
+
+  it('carries each variant\'s SHA-256 into the files to bundle, and reports a mismatch against it', async () => {
+    const withHashes: AssetRef = {
+      ...hero.ref,
+      variants: hero.ref.variants!.map((v) => ({ ...v, sha256: createHash('sha256').update(hero.bytes.get(v.file)!).digest('hex') })),
+    };
+    const assets = publishSite(docWith([withHashes], ['img-hero']), { bundleAssets: true }).assets;
+    expect(assets.every((a) => a.sha256?.startsWith(a.file.split('.')[1]!))).toBe(true);
+    const loaded = await loadAssets(assets, async (a) => (a === assets[0] ? new TextEncoder().encode('tampered') : hero.bytes.get(a.file)!));
+    expect(loaded.failures).toEqual([{ asset: assets[0], reason: 'its content does not match its SHA-256' }]);
+    expect(loaded.files).toHaveLength(assets.length - 1);
+    // Documents without the field still publish, checked by name.
+    expect(published.every((a) => a.sha256 === undefined)).toBe(true);
+  });
+
   it('rejects a file name without a hash', async () => {
     const bad = { ...published[0]!, file: 'hero.jpg' } as PublishedAsset;
     expect(await assetMatches(bad, new Uint8Array())).toBe(false);

@@ -494,6 +494,10 @@ export interface AssetVariant {
    * Size of the file.
    */
   bytes?: number;
+  /**
+   * The file's full SHA-256, as 64 lowercase hex digits; its first 12 are the hash in `file`. Publishing checks a bundled file against it. Documents from before the pipeline wrote it lack it, and only the 12 digits in the name are checked.
+   */
+  sha256?: string;
 }
 /**
  * Blog posts and projects, stored in the document itself. Each item is published as its own page at its `route`, and each collection can also get a listing page.

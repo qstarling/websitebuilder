@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -115,6 +117,9 @@ func TestProcessOpaquePhoto(t *testing.T) {
 		seen[v.File] = true
 		if v.Bytes != len(f.Data) || v.MimeType != f.MimeType {
 			t.Errorf("variant %q does not describe its file", v.File)
+		}
+		if sum := sha256.Sum256(f.Data); v.SHA256 != hex.EncodeToString(sum[:]) || NameHash(v.File) != v.SHA256[:12] {
+			t.Errorf("variant %q has hash %q", v.File, v.SHA256)
 		}
 		format, err := imaging.Sniff(f.Data)
 		if err != nil || format.MimeType() != v.MimeType {
@@ -275,12 +280,25 @@ func TestRef(t *testing.T) {
 	var generic map[string]any
 	_ = json.Unmarshal(raw, &generic)
 	variant := generic["variants"].([]any)[0].(map[string]any)
-	for _, key := range []string{"url", "file", "mimeType", "width", "height", "bytes"} {
+	for _, key := range []string{"url", "file", "mimeType", "width", "height", "bytes", "sha256"} {
 		if _, ok := variant[key]; !ok {
 			t.Errorf("variant JSON has no %q: %v", key, variant)
 		}
 	}
 	if generic["metadata"].(map[string]any)["originalName"] != "pic.jpg" {
 		t.Errorf("metadata %v", generic["metadata"])
+	}
+}
+
+func TestNameHash(t *testing.T) {
+	for name, want := range map[string]string{
+		"hero-640w.3f9a1c2b7d4e.avif":    "3f9a1c2b7d4e",
+		"a-b-c-1w.0123456789ab.png":      "0123456789ab",
+		"hero-640w.3f9a1c2b7d4.avif":     "",
+		"../hero-640w.3f9a1c2b7d4e.avif": "",
+	} {
+		if got := NameHash(name); got != want {
+			t.Errorf("NameHash(%q) = %q, want %q", name, got, want)
+		}
 	}
 }

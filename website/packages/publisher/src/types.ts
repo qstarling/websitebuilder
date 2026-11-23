@@ -42,6 +42,8 @@ export interface PublishedAsset {
   file: string;
   /** Where the asset pipeline serves it. */
   url: string;
+  /** Its full SHA-256, when the document has it. Without it, only the 12 hex digits in `file` are checked. */
+  sha256?: string;
   mimeType: string;
   /** The asset it belongs to. */
   assetId: string;
