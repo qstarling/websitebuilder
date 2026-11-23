@@ -20,7 +20,7 @@
     "generate:check": "tsx tools/generate.ts --check",
     "build": "tsx tools/generate.ts && tsc",
     "test": "vitest run",
-    "lint": "tsx tools/generate.ts --check"
+    "lint": "eslint src tools"
   },
   "dependencies": {
     "ajv": "^8.17.1",

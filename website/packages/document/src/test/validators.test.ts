@@ -1,13 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { 
-  validateSchema, 
-  validateTokens, 
-  validatePage, 
-  validateNode, 
-  validateTimeline, 
-  validateScene, 
-  validateAsset 
-} from '../schema-validators';
+import { validateSchema } from '../schema-validators';
 import { createEmptyDocument } from '../index';
 
 describe('Document Validation Tests', () => {

@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal } from 'solid-js';
 import {
+  addNodeToParent,
   createEmptyDocument,
   createAndValidateDocument,
   parseDocument,
@@ -169,20 +170,15 @@ export default function App() {
   }
 
   function addNode(type: NodeType) {
-    const id = uid(type);
-    const node: Node = {
-      id,
-      type,
-      parentId: activePageId(),
-      order: Object.keys(document().nodes).length,
-      properties: type === 'heading'
-        ? { text: 'New heading' }
-        : type === 'text'
-          ? { text: 'Add some text...' }
-          : { label: `New ${type}` },
-    };
-    commit({ ...document(), nodes: { ...document().nodes, [id]: node } });
-    setSelectedNodeId(id);
+    const properties = type === 'heading'
+      ? { text: 'New heading' }
+      : type === 'text'
+        ? { text: 'Add some text...' }
+        : { label: `New ${type}` };
+    // The helper orders the node among its siblings under the active page.
+    const { document: next, node } = addNodeToParent(document(), activePageId(), type, properties);
+    commit(next);
+    setSelectedNodeId(node.id);
   }
 
   function deleteSelectedNode() {

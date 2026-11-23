@@ -11,7 +11,11 @@
 
 import { SCHEMA_VERSION } from '@portfolio-blog/schema-ts';
 import type { Node, NodeType, SiteDocument, ThemeTokens } from '@portfolio-blog/schema-ts';
+import { MIGRATIONS, runMigrations, type MigrationRegistry } from './migrations';
 import { validateSchema } from './schema-validators';
+
+export { MIGRATIONS, runMigrations } from './migrations';
+export type { Migration, MigrationRegistry, RawDocument } from './migrations';
 
 export type {
   AnimationType,
@@ -169,10 +173,12 @@ export function addNodeToParent(
   doc: SiteDocument,
   parentId: string,
   type: NodeType,
+  properties: Record<string, unknown> = {},
 ): { document: SiteDocument; node: Node } {
   const id = `${type}-${Math.random().toString(36).slice(2, 8)}`;
+  // Order is the position among the parent's siblings, not the document-wide node count.
   const order = getChildren(doc, parentId).length;
-  const node = createNode(id, type, parentId, order);
+  const node = createNode(id, type, parentId, order, properties);
   return {
     document: { ...doc, nodes: { ...doc.nodes, [id]: node } },
     node,
@@ -321,22 +327,18 @@ export function createWithTokens(tokens: TokenOverrides): SiteDocument {
 // =============================================================================
 
 /**
- * Migrates a document to the current schema version.
+ * Migrates a document to the current schema version, then validates it.
  *
- * This package currently supports only version 3. Older migrations should be
- * added here as the format evolves rather than silently accepting unknown data.
+ * Older versions are upgraded through the chain in `migrations.ts`; documents
+ * with no complete chain, or from a newer version, are rejected (`null`) rather
+ * than silently accepted. `registry` exists so the mechanism can be tested.
  */
-export function migrateDocument(data: unknown): SiteDocument | null {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    return null;
-  }
-
-  const candidate = data as { schemaVersion?: unknown };
-  if (candidate.schemaVersion !== SCHEMA_VERSION) {
-    return null;
-  }
-
-  return createAndValidateDocument(data);
+export function migrateDocument(
+  data: unknown,
+  registry: MigrationRegistry = MIGRATIONS,
+): SiteDocument | null {
+  const migrated = runMigrations(data, SCHEMA_VERSION, registry);
+  return migrated ? createAndValidateDocument(migrated) : null;
 }
 
 /**
