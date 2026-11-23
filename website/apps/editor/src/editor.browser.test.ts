@@ -8,6 +8,7 @@ import { createEmptyDocument } from '@portfolio-blog/document';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { nestedComponents } from './test-documents';
 
 let server: ViteDevServer | undefined;
 let browser: Browser | undefined;
@@ -70,6 +71,8 @@ afterEach(async () => {
 
 /** The Content panel's input for property `key` of the selected element. */
 const contentInput = (key: string) => page.locator(`.property-section input[name="${key}"]`);
+/** The page canvas: the sandboxed frame the rendered page is shown in. */
+const canvas = () => page.frameLocator('iframe[title="Page canvas"]');
 const focusedValue = () => page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.value ?? null);
 
 describe('editor', () => {
@@ -83,7 +86,7 @@ describe('editor', () => {
     await expect.poll(() => input.inputValue()).toBe('Avery StoneXYZ');
     expect(await input.evaluate((element) => element === document.activeElement)).toBe(true);
     expect(await focusedValue()).toBe('Avery StoneXYZ');
-    await expect.poll(() => page.locator('.page-preview [data-node-id="name"]').textContent()).toBe('Avery StoneXYZ');
+    await expect.poll(() => canvas().locator('[data-node-id="name"]').textContent()).toBe('Avery StoneXYZ');
   });
 
   it('marks a rejected edit, then puts the saved value back (M2)', async () => {
@@ -97,7 +100,7 @@ describe('editor', () => {
     await level.blur();
     await expect.poll(() => level.inputValue()).toBe('1');
     expect(await page.getByRole('alert').textContent()).toMatch(/last saved value/i);
-    expect(await page.locator('.page-preview h1[data-node-id="name"]').count()).toBe(1);
+    expect(await canvas().locator('h1[data-node-id="name"]').count()).toBe(1);
   });
 
   it('lists only text and number properties (M3)', async () => {
@@ -108,7 +111,7 @@ describe('editor', () => {
 
   it('changes a style for wider screens only, and Undo puts it back', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
-    const heading = page.locator('.page-preview [data-node-id="name"]');
+    const heading = canvas().locator('[data-node-id="name"]');
     const fontSize = () => heading.evaluate((el) => getComputedStyle(el).fontSize);
     const size = page.locator('.style-section input[name="style-font-size-custom"]');
     expect(await size.inputValue()).toBe('72');
@@ -126,7 +129,7 @@ describe('editor', () => {
 
   it('keeps a wider override when the size for every screen is changed on Mobile', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
-    const heading = page.locator('.page-preview [data-node-id="name"]');
+    const heading = canvas().locator('[data-node-id="name"]');
     const fontSize = () => heading.evaluate((el) => getComputedStyle(el).fontSize);
     const size = page.locator('.style-section input[name="style-font-size-custom"]');
     await page.getByRole('button', { name: 'Desktop' }).click();
@@ -142,7 +145,7 @@ describe('editor', () => {
 
   it('applies a theme color token, and refuses a value the renderer would drop', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
-    const heading = page.locator('.page-preview [data-node-id="name"]');
+    const heading = canvas().locator('[data-node-id="name"]');
     await page.locator('.style-section select[name="style-color"]').selectOption('primary');
     await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(255, 90, 54)');
 
@@ -156,7 +159,7 @@ describe('editor', () => {
   it('edits padding per side and lists other properties for editing', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
     await page.locator('.style-section input[name="style-margin-top"]').fill('md');
-    const heading = page.locator('.page-preview [data-node-id="name"]');
+    const heading = canvas().locator('[data-node-id="name"]');
     await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).marginTop)).toBe('16px');
     const maxWidth = page.locator('.style-section input[name="style-max-width"]');
     expect(await maxWidth.inputValue()).toBe('650');
@@ -168,7 +171,7 @@ describe('editor', () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
     const input = contentInput('text');
     await input.fill('Someone Else');
-    const heading = page.locator('.page-preview [data-node-id="name"]');
+    const heading = canvas().locator('[data-node-id="name"]');
     await expect.poll(() => heading.textContent()).toBe('Someone Else');
 
     await page.getByRole('button', { name: 'Undo' }).click();
@@ -314,7 +317,7 @@ describe('editor', () => {
     await other.locator('.property-section input[name="text"]').fill('From the other tab');
     await expect.poll(() => other.locator('.status').textContent()).toMatch(/all changes saved/i);
 
-    await expect.poll(() => page.locator('.page-preview [data-node-id="name"]').textContent()).toBe('From the other tab');
+    await expect.poll(() => canvas().locator('[data-node-id="name"]').textContent()).toBe('From the other tab');
     expect(await page.locator('.status').textContent()).toMatch(/all changes saved/i);
     expect(await page.getByRole('alert').count()).toBe(0);
     // The version it replaced is one Undo away.
@@ -381,7 +384,7 @@ describe('editor', () => {
   it('makes a component, reuses it, and edits every instance at once', async () => {
     await page.locator('.layer-item', { hasText: 'Project card' }).click();
     await page.getByRole('button', { name: 'Make component' }).click();
-    const instances = page.locator('.page-preview [data-component]');
+    const instances = canvas().locator('[data-component]');
     await expect.poll(() => instances.count()).toBe(1);
     expect(await page.locator('.component-item').textContent()).toContain('Project card');
 
@@ -389,7 +392,7 @@ describe('editor', () => {
     await page.getByRole('button', { name: 'Insert Project card' }).click();
     await expect.poll(() => instances.count()).toBe(2);
     // A click inside an instance selects the instance, not the component's content.
-    await page.locator('.page-preview [data-component] h3').first().click();
+    await canvas().locator('[data-component] h3').first().click();
     expect(await page.locator('.selected-summary strong').textContent()).toBe('Component instance');
 
     // Edit the component: the change shows in both instances.
@@ -398,19 +401,19 @@ describe('editor', () => {
     await page.locator('.layer-item', { hasText: 'Brand System' }).click();
     await contentInput('text').fill('Identity');
     await page.getByRole('button', { name: 'Done', exact: true }).click();
-    await expect.poll(() => page.locator('.page-preview [data-component] h3').allTextContents()).toEqual(['Identity', 'Identity']);
+    await expect.poll(() => canvas().locator('[data-component] h3').allTextContents()).toEqual(['Identity', 'Identity']);
 
     // Detach one: it becomes ordinary elements that no longer follow the component.
-    await page.locator('.page-preview [data-component]').first().click();
+    await canvas().locator('[data-component]').first().click();
     await page.getByRole('button', { name: 'Detach' }).click();
     await expect.poll(() => instances.count()).toBe(1);
-    expect(await page.locator('.page-preview h3').allTextContents()).toEqual(['Identity', 'Identity']);
+    expect(await canvas().locator('h3').allTextContents()).toEqual(['Identity', 'Identity']);
   });
 
   it('adds a link block and puts new elements inside it', async () => {
     await page.getByRole('button', { name: '+ link block' }).click();
     await page.getByRole('button', { name: '+ text' }).click();
-    const link = page.locator('.page-preview a[data-interactive="link"]');
+    const link = canvas().locator('a[data-interactive="link"]');
     await expect.poll(() => link.count()).toBe(1);
     expect(await link.locator('p').count()).toBe(1);
     expect(await link.getAttribute('href')).toBe('/');
@@ -420,7 +423,7 @@ describe('editor', () => {
     expect(page.url()).not.toContain('#');
     await page.locator('.layer-item', { hasText: 'Link block' }).click();
     await page.locator('select[name="kind"]').selectOption('disclosure');
-    await expect.poll(() => page.locator('.page-preview details[data-interactive="disclosure"] summary').textContent()).toBe('Details');
+    await expect.poll(() => canvas().locator('details[data-interactive="disclosure"] summary').textContent()).toBe('Details');
   });
 
   it('duplicates, reorders and deletes with buttons and keys', async () => {
@@ -438,14 +441,85 @@ describe('editor', () => {
   });
 
   it('shows no navigation the published page does not have (M7)', async () => {
-    expect(await page.locator('.page-preview nav').count()).toBe(0);
-    expect(await page.locator('.page-preview').getByText('Contact').count()).toBe(0);
+    expect(await canvas().locator('nav').count()).toBe(0);
+    expect(await canvas().getByText('Contact').count()).toBe(0);
+  });
+
+  it('shows the page in a sandboxed frame, where markup cannot run scripts (L6)', async () => {
+    expect(await page.locator('iframe[title="Page canvas"]').getAttribute('sandbox')).toBe('allow-same-origin');
+    await expect.poll(() => canvas().locator('[data-node-id="name"]').count()).toBe(1);
+    // None of the rendered page is in the editor's own document.
+    expect(await page.locator('[data-node-id]').count()).toBe(0);
+
+    // Markup a renderer bug let through stays inert in the frame; in the editor's page it would run.
+    const ran = await page.evaluate(async () => {
+      const handler = (flag: string) => `<img src="data:," onerror="window.top.${flag} = true">`;
+      const frame = document.querySelector<HTMLIFrameElement>('iframe[title="Page canvas"]')!.contentDocument!;
+      frame.querySelector('.page-html')!.insertAdjacentHTML('beforeend', handler('ranInFrame'));
+      const control = document.createElement('div');
+      control.innerHTML = handler('ranInEditor');
+      document.body.append(control);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const flags = window as unknown as { ranInFrame?: boolean; ranInEditor?: boolean };
+      return { frame: flags.ranInFrame ?? false, editor: flags.ranInEditor ?? false };
+    });
+    expect(ran).toEqual({ frame: false, editor: true });
+  });
+
+  it('selects, drags and deletes on the canvas, with keys pressed in its frame (L6)', async () => {
+    const name = canvas().locator('[data-node-id="name"]');
+    await name.click();
+    expect(await page.locator('.selected-summary small').textContent()).toBe('name');
+    await page.getByRole('button', { name: 'Position freely' }).click();
+    const x = page.locator('.layout-section input[type="number"]').first();
+    await x.waitFor();
+    const before = Number(await x.inputValue());
+    const box = (await name.boundingBox())!;
+    await page.mouse.move(box.x + 20, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, box.y + 20, { steps: 5 });
+    await page.mouse.move(box.x + 100, box.y + 20, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(async () => Number(await x.inputValue())).toBeGreaterThan(before + 30);
+
+    // A press on the canvas puts focus in its frame; Delete there still removes the selected element.
+    await canvas().locator('[data-node-id="eyebrow"]').click();
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
+    await page.keyboard.press('Delete');
+    await expect.poll(() => canvas().locator('[data-node-id="eyebrow"]').count()).toBe(0);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => canvas().locator('[data-node-id="eyebrow"]').count()).toBe(1);
+    // Escape there steps out of the selection.
+    await canvas().locator('[data-node-id="eyebrow"]').click();
+    expect(await page.locator('.selected-summary small').textContent()).toBe('eyebrow');
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.locator('.selected-summary').count()).toBe(0);
+  });
+
+  it('refuses to insert a component that would make the page too big to render (M4)', async () => {
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import document' });
+    await dialog.locator('textarea').fill(JSON.stringify(nestedComponents(4)));
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Replace document' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+
+    await page.getByRole('button', { name: 'Insert Level 4' }).click();
+    await expect.poll(() => page.locator('.status').textContent())
+      .toBe('Not inserted: the page "Home" would show more than 10,000 elements, the most a page can render.');
+    expect(await page.locator('.layer-item').count()).toBe(0);
+    expect(await canvas().locator('[data-component]').count()).toBe(0);
+
+    // One level less fits.
+    await page.getByRole('button', { name: 'Insert Level 3' }).click();
+    await expect.poll(() => page.locator('.layer-item', { hasText: 'Level 3' }).count()).toBe(1);
+    expect(await page.locator('.status').textContent()).not.toMatch(/Not inserted/);
   });
 });
 
 describe('editor: posts', () => {
   const field = (name: string) => page.locator(`.right-panel [name="${name}"]`);
-  const preview = () => page.locator('.content-preview');
+  const preview = () => page.frameLocator('.content-preview iframe');
 
   async function newPost() {
     await page.getByRole('button', { name: 'Add post' }).click();
@@ -556,12 +630,23 @@ describe('editor: posts', () => {
     await expect.poll(() => page.locator('.content-list').first().getByText('Short-lived', { exact: true }).count()).toBe(1);
   });
 
+  it('previews in a sandboxed frame too, where links do not navigate (L6)', async () => {
+    await newPost();
+    expect(await page.locator('.content-preview iframe').getAttribute('sandbox')).toBe('allow-same-origin');
+    await page.locator('#content-body').fill('Read [about me](/about).');
+    await expect.poll(() => preview().locator('.pb-body a').count()).toBe(1);
+    expect(await page.locator('.pb-body').count()).toBe(0);
+    await preview().locator('.pb-body a').click();
+    await page.waitForTimeout(300);
+    expect(await preview().locator('.pb-body a').textContent()).toBe('about me');
+  });
+
   it('goes back to the page canvas when a page is picked', async () => {
     await newPost();
     await page.getByRole('button', { name: /^Home/ }).click();
     await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
     expect(await page.locator('#content-body').count()).toBe(0);
-    expect(await page.locator('.page-preview [data-node-id="name"]').isVisible()).toBe(true);
+    expect(await canvas().locator('[data-node-id="name"]').isVisible()).toBe(true);
   });
 
   it('uploads an image to the asset server, shows it responsively, and bundles it into the download', async () => {
@@ -601,7 +686,7 @@ describe('editor: posts', () => {
     await page.locator('input[name="image-file"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') });
     await expect.poll(() => page.getByTestId('image-asset').textContent()).toBe('photo.jpg · 640×320 · 3 files');
     expect(uploads).toBe(1);
-    const picture = page.locator('.page-preview picture');
+    const picture = canvas().locator('picture');
     expect(await picture.locator('source[type="image/avif"]').getAttribute('srcset')).toBe(`${variants[0]!.url} 320w`);
     expect(await picture.locator('img').getAttribute('srcset')).toBe(`${variants[1]!.url} 320w, ${variants[2]!.url} 640w`);
     // The id is not a text field to edit.

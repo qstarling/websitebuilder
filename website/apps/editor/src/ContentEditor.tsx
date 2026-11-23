@@ -27,6 +27,7 @@ import {
   routeForTitle,
   withDate,
 } from './content-editing';
+import { PreviewFrame, isElement } from './PreviewFrame';
 
 /** What is open in the workspace: one item, or (`id: null`) the collection's listing page. */
 export interface ContentSelection {
@@ -108,9 +109,16 @@ export function ContentList(props: {
 // Workspace: writing and preview
 // =============================================================================
 
-/** Links in the preview would navigate the editor away; they are for reading only here. */
+/** Links in the preview would navigate the preview away; they are for reading only here. */
 function stopLinks(event: MouseEvent) {
-  if (event.target instanceof Element && event.target.closest('a')) event.preventDefault();
+  if (isElement(event.target) && event.target.closest('a')) event.preventDefault();
+}
+
+/** Listens for clicks on links in the preview frame's document while it is shown. */
+function watchPreviewLinks(doc: Document | null, previous: Document | null): Document | null {
+  previous?.removeEventListener('click', stopLinks);
+  doc?.addEventListener('click', stopLinks);
+  return doc;
 }
 
 export function ContentWorkspace(props: {
@@ -122,12 +130,13 @@ export function ContentWorkspace(props: {
   const item = createMemo(() =>
     props.selection.id === null ? undefined : getContentItem(props.api.document(), props.selection.kind, props.selection.id),
   );
-  const rendered = createMemo(() => {
-    const options = { responsive: 'container' as const, rootSelector: '.page-preview' };
-    return props.selection.id === null
-      ? renderContentListing(props.api.document(), props.selection.kind, options)
-      : renderContentItem(props.api.document(), props.selection.kind, props.selection.id, options);
-  });
+  // Rendered as for the published site: the preview frame is its viewport, so its breakpoints are media queries.
+  const rendered = createMemo(() =>
+    props.selection.id === null
+      ? renderContentListing(props.api.document(), props.selection.kind)
+      : renderContentItem(props.api.document(), props.selection.kind, props.selection.id),
+  );
+  let previewDoc: Document | null = null;
   const bodyField = () => `content:${props.selection.kind}:${props.selection.id}:body`;
 
   function editBody(value: string) {
@@ -162,18 +171,20 @@ export function ContentWorkspace(props: {
           <article
             class="page-preview content-preview"
             classList={{ tablet: props.previewWidth === 'tablet', mobile: props.previewWidth === 'mobile' }}
-            onClick={stopLinks}
           >
-            <style>{rendered().css}</style>
-            <Show when={rendered().html !== ''} fallback={
+            <PreviewFrame
+              title={props.selection.id === null ? 'Listing page preview' : `${capital(NOUN[props.selection.kind].one)} preview`}
+              html={rendered().html}
+              css={rendered().css}
+              hidden={rendered().html === ''}
+              onDocument={(doc) => { previewDoc = watchPreviewLinks(doc, previewDoc); }}
+            />
+            <Show when={rendered().html === ''}>
               <div class="empty-copy">
                 {props.selection.id === null
                   ? `There is no listing page for ${NOUN[props.selection.kind].many}. Turn it on in the panel on the right.`
                   : 'This item no longer exists.'}
               </div>
-            }>
-              {/* The renderer escapes everything it takes from the document, so its HTML is safe to insert. */}
-              <div class="page-html" innerHTML={rendered().html} />
             </Show>
           </article>
           <Show when={rendered().warnings.length > 0}>

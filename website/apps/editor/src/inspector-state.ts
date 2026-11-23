@@ -1,0 +1,167 @@
+/**
+ * The edits the Properties panel (`Inspector.tsx`) makes to the selected element, the active page
+ * and the component being edited, and how elements are named and marked in the panel and the
+ * Layers list. Each edit goes through the editor's commit path, so it is validated, undoable and saved.
+ */
+
+import type { Accessor } from 'solid-js';
+import type { Node, Page, SiteDocument } from '@portfolio-blog/document';
+import type { CommitCheck } from './ContentEditor';
+import { componentName, instanceTarget } from './components';
+import { parsePropertyInput } from './editor-state';
+import { REVERTED_MESSAGE, type FieldErrorState } from './field-errors';
+import { patchFlow, patchRect, type FlowRule, type Rect } from './layout-editing';
+
+/** Properties edited by their own control (or not at all), not as a text field in Content. */
+export const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId']);
+
+/** Starting properties for each interactive kind, filled in when the kind is switched to. */
+const KIND_DEFAULTS: Record<string, Record<string, unknown>> = {
+  link: { href: '/' },
+  disclosure: { summary: 'Details' },
+};
+
+/** A short glyph for a node type in the Layers list and the Properties header. */
+export function typeIcon(node: Node): string {
+  switch (node.type) {
+    case 'heading': return 'H';
+    case 'text': return 'T';
+    case 'image': return '▨';
+    case 'button': return '▭';
+    case 'component': return '◇';
+    case 'interactive': return node.properties?.kind === 'disclosure' ? '▸' : '↗';
+    default: return '□';
+  }
+}
+
+/** What an element is called in the Layers list. */
+export function layerName(doc: SiteDocument, node: Node): string {
+  const target = instanceTarget(node);
+  if (target !== null) return componentName(doc.nodes[target]);
+  const props = node.properties ?? {};
+  for (const key of ['label', 'text', 'summary', 'alt'] as const) {
+    const value = props[key];
+    if (typeof value === 'string' && value.trim() !== '') return value;
+  }
+  return node.type;
+}
+
+/** What the Properties panel calls the selected element. */
+export function kindLabel(node: Node): string {
+  if (node.type === 'component') return 'Component instance';
+  if (node.type === 'interactive') return node.properties?.kind === 'disclosure' ? 'Disclosure' : 'Link block';
+  return node.type;
+}
+
+/** The field key of a selected node's property, for its error message. */
+export function propertyField(nodeId: string, key: string): string {
+  return `prop:${nodeId}:${key}`;
+}
+
+/** A number from an input, or undefined while it is not one yet. */
+export function numberFrom(input: string, min = -Infinity): number | undefined {
+  const value = Number(input);
+  return input.trim() === '' || !Number.isFinite(value) || value < min ? undefined : value;
+}
+
+export interface InspectorEditDeps {
+  document: Accessor<SiteDocument>;
+  activePage: Accessor<Page | undefined>;
+  selectedNode: Accessor<Node | null>;
+  selectedNodeId: Accessor<string | null>;
+  /** The canvas frame's width, which picks the breakpoint a layout edit applies at. */
+  frameWidth: Accessor<number>;
+  fields: FieldErrorState;
+  commit(next: SiteDocument, options?: { group?: string; check?: CommitCheck }): boolean;
+  editField(field: string, next: SiteDocument | null, check?: CommitCheck, rejection?: string): boolean;
+}
+
+export type InspectorEdits = ReturnType<typeof createInspectorEdits>;
+
+export function createInspectorEdits(deps: InspectorEditDeps) {
+  const { document, selectedNode, selectedNodeId, editField } = deps;
+
+  function updatePage(field: 'title' | 'route', value: string) {
+    const page = deps.activePage();
+    if (!page) return;
+    editField(`page:${page.id}:${field}`, {
+      ...document(),
+      pages: { ...document().pages, [page.id]: { ...page, [field]: value } },
+    });
+  }
+
+  function updatePrimaryColor(value: string) {
+    editField('theme:primary', {
+      ...document(),
+      tokens: {
+        ...document().tokens,
+        colors: { ...document().tokens.colors, primary: value },
+      },
+    });
+  }
+
+  function renameComponent(id: string, name: string) {
+    const component = document().nodes[id];
+    if (!component) return;
+    editField(`component:${id}:name`, {
+      ...document(),
+      nodes: { ...document().nodes, [id]: { ...component, properties: { ...component.properties, label: name } } },
+    }, { node: id });
+  }
+
+  /** Sets a property that is not typed as text (a kind, a checkbox), adding the new kind's defaults. */
+  function setNodeProperties(patch: Record<string, unknown>) {
+    const node = selectedNode();
+    if (!node) return;
+    const kindDefaults = typeof patch.kind === 'string' ? KIND_DEFAULTS[patch.kind] ?? {} : {};
+    const properties = { ...kindDefaults, ...node.properties, ...patch };
+    deps.commit({ ...document(), nodes: { ...document().nodes, [node.id]: { ...node, properties } } }, { check: { node: node.id } });
+  }
+
+  function updateNodeProperty(key: string, input: string) {
+    const node = selectedNode();
+    if (!node) return;
+    // Every input here produces a string, but the renderer reads some properties as numbers (a
+    // heading's `level`): a numeric property stays numeric, and text that is not a number is rejected.
+    const parsed = parsePropertyInput(node.properties?.[key], input);
+    editField(propertyField(node.id, key), parsed.ok
+      ? {
+        ...document(),
+        nodes: {
+          ...document().nodes,
+          [node.id]: { ...node, properties: { ...node.properties, [key]: parsed.value } },
+        },
+      }
+      : null, { node: node.id });
+  }
+
+  function rectEdit(patch: Partial<Rect>): SiteDocument | null {
+    const id = selectedNodeId();
+    return id ? patchRect(document(), id, deps.frameWidth(), patch) : null;
+  }
+
+  function flowEdit(patch: Partial<Omit<FlowRule, 'breakpoint'>>): SiteDocument | null {
+    const id = selectedNodeId();
+    return id ? patchFlow(document(), id, deps.frameWidth(), patch) : null;
+  }
+
+  function editFlow(patch: Partial<Omit<FlowRule, 'breakpoint'>>) {
+    const next = flowEdit(patch);
+    const id = selectedNodeId();
+    if (next && id) deps.commit(next, { check: { node: id } });
+  }
+
+  /** onChange for a selected node's number field: commits a valid number, otherwise puts the saved one back. */
+  function numberChange(field: string, saved: () => number, min: number, apply: (value: number) => SiteDocument | null) {
+    return (event: Event & { currentTarget: HTMLInputElement }) => {
+      const input = event.currentTarget;
+      const value = numberFrom(input.value, min);
+      const node = selectedNodeId() ?? undefined;
+      if (value !== undefined && editField(field, apply(value), node === undefined ? undefined : { node })) return;
+      input.value = String(saved());
+      deps.fields.set({ field, message: REVERTED_MESSAGE });
+    };
+  }
+
+  return { updatePage, updatePrimaryColor, renameComponent, setNodeProperties, updateNodeProperty, rectEdit, flowEdit, editFlow, numberChange };
+}

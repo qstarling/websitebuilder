@@ -2,7 +2,6 @@ import { For, Show, createEffect, createMemo, createResource, createSignal, on, 
 import {
   addContentItem,
   addNodeToParent,
-  createEmptyDocument,
   createAndValidateDocument,
   createUniqueId,
   getContentItem,
@@ -15,50 +14,21 @@ import {
   removeNodeWithDescendants,
   serializeDocument,
   type ContentKind,
-  type Node,
-  type Page,
   type NodeType,
+  type Page,
   type SiteDocument,
   type ValidationIssue,
 } from '@portfolio-blog/document';
-import { createZip, fetchAsset, loadAssets, publishSite, type PublishResult } from '@portfolio-blog/publisher';
-import {
-  ACCEPTED_IMAGE_TYPES,
-  DEFAULT_ASSET_SERVER,
-  clearImage,
-  describeAsset,
-  hasBundlableImages,
-  imageAssets,
-  normalizeServerUrl,
-  placeAsset,
-  thumbnailUrl,
-  uploadImage,
-  type AssetServerSettings,
-} from './assets.js';
 import { loadLayoutSolver, type Frame, type Guide, type PageLayout } from '@portfolio-blog/layout';
 import { renderPage } from '@portfolio-blog/renderer';
-import {
-  LEAF_TYPES,
-  activeBreakpoint,
-  clearRects,
-  flowAt,
-  patchFlow,
-  patchRect,
-  rectAt,
-  setFlowEnabled,
-  setRect,
-  type FlowRule,
-  type Rect,
-} from './layout-editing';
+import { activeBreakpoint, setRect, type Rect } from './layout-editing';
 import {
   debounce,
   describeIssues,
-  editablePropertyKeys,
   emptyHistory,
   hasContent,
   idInUse,
   layerOrder,
-  parsePropertyInput,
   record,
   redo,
   undo,
@@ -72,7 +42,6 @@ import {
   type ContentEditorApi,
   type ContentSelection,
 } from './ContentEditor';
-import { StylePanel } from './StylePanel';
 import {
   COMPONENT_VIEW_PAGE,
   componentName,
@@ -80,11 +49,11 @@ import {
   deleteComponent,
   detachInstance,
   insertInstance,
-  instanceTarget,
   instancesOf,
   isComponent,
   listComponents,
   makeComponent,
+  nodeBudgetProblem,
   wouldContainItself,
 } from './components';
 import {
@@ -93,14 +62,12 @@ import {
   insertChild,
   insertionPoint,
   moveAmongSiblings,
-  siblingIndex,
 } from './tree-editing';
 import {
   INDEX_KEY,
   PROJECT_KEY_PREFIX,
   ProjectStore,
   UNSAVED_PROJECT_ID,
-  describeAge,
   memoryStorage,
   openInitialProject,
   revisionOf,
@@ -108,20 +75,22 @@ import {
   type ProjectMeta,
   type StorageLike,
 } from './projects';
-
-/** Where each project's site address (used for the sitemap and RSS feed) is remembered, by project id. */
-const SITE_URL_KEY_PREFIX = 'portfolio-builder-site-url:';
-/** The asset pipeline's address and upload token, shared by every project. */
-const ASSET_SERVER_KEY = 'portfolio-builder-asset-server';
+import { createAssetState } from './asset-state';
+import { NOT_A_NUMBER_MESSAGE, createFieldErrors } from './field-errors';
+import { ComponentProperties, ElementProperties, PageProperties, type InspectorApi } from './Inspector';
+import { createInspectorEdits, layerName, typeIcon } from './inspector-state';
+import { PreviewFrame, isElement } from './PreviewFrame';
+import { ProjectSwitcher, ProjectsDialog } from './ProjectsMenu';
+import { createProjectsMenu } from './projects-menu';
+import { PublishDialog } from './PublishDialog';
+import { createPublishState, downloadBlob } from './publish-state';
+import { makeStarterDocument } from './starter-documents';
 
 /** How long typing must pause before the document is written to localStorage. */
 const SAVE_DELAY_MS = 400;
-/** Shown beside a number field holding text that is not a number. */
-const NOT_A_NUMBER_MESSAGE = 'Not saved: enter a number.';
 const STORAGE_FULL_MESSAGE = 'Not saved: the browser’s storage is full or unavailable';
 const DELETED_ELSEWHERE_MESSAGE = 'Not saved: this project was deleted in another tab';
 const NEWER_ELSEWHERE_MESSAGE = 'Not saved: another tab saved newer changes to this project';
-const REVERTED_MESSAGE = 'That value was not valid, so the field is back to its last saved value.';
 /** What the Add buttons create, in toolbar order. Components are added from the Components list. */
 const ADDABLE: { type: NodeType; label: string; properties: Record<string, unknown> }[] = [
   { type: 'heading', label: 'heading', properties: { text: 'New heading', level: 2 } },
@@ -133,89 +102,26 @@ const ADDABLE: { type: NodeType; label: string; properties: Record<string, unkno
   { type: 'interactive', label: 'link block', properties: { kind: 'link', label: 'Link block', href: '/' } },
 ];
 
-/** Properties edited by their own control (or not at all), not as a text field in Content. */
-const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId']);
-
-/** Starting properties for each interactive kind, filled in when the kind is switched to. */
-const KIND_DEFAULTS: Record<string, Record<string, unknown>> = {
-  link: { href: '/' },
-  disclosure: { summary: 'Details' },
-};
-
-/** A short glyph for a node type in the Layers list and the Properties header. */
-function typeIcon(node: Node): string {
-  switch (node.type) {
-    case 'heading': return 'H';
-    case 'text': return 'T';
-    case 'image': return '▨';
-    case 'button': return '▭';
-    case 'component': return '◇';
-    case 'interactive': return node.properties?.kind === 'disclosure' ? '▸' : '↗';
-    default: return '□';
-  }
-}
-
-/** What an element is called in the Layers list. */
-function layerName(doc: SiteDocument, node: Node): string {
-  const target = instanceTarget(node);
-  if (target !== null) return componentName(doc.nodes[target]);
-  const props = node.properties ?? {};
-  for (const key of ['label', 'text', 'summary', 'alt'] as const) {
-    const value = props[key];
-    if (typeof value === 'string' && value.trim() !== '') return value;
-  }
-  return node.type;
-}
-
-/** A document with the editor's palette and one empty Home page. */
-function makeBlankDocument(): SiteDocument {
-  const document = createEmptyDocument();
-  document.tokens.colors = {
-    ...document.tokens.colors,
-    primary: '#ff5a36',
-    background: '#f4f1ea',
-    surface: '#fffdf8',
-    textPrimary: '#171717',
-  };
-  document.pages.home = {
-    id: 'home',
-    route: '/',
-    title: 'Home',
-  };
-  return document;
-}
-
-/** The sample portfolio a first visit opens with. */
-function makeStarterDocument(): SiteDocument {
-  const document = makeBlankDocument();
-  // The look lives in each node's `style` (token names like "serif" or "xxl", or literals), so the
-  // canvas and a published page are rendered from the same data by the same renderer.
-  const nodes: Node[] = [
-    { id: 'hero', type: 'section', parentId: 'home', order: 0, properties: { label: 'Hero' },
-      style: { padding: '0 xxl xxl' } },
-    { id: 'eyebrow', type: 'text', parentId: 'hero', order: 0,
-      properties: { text: 'Independent designer & developer' },
-      style: { marginTop: 76, color: '#77766f', fontSize: 11, textTransform: 'uppercase', letterSpacing: '.12em' } },
-    { id: 'name', type: 'heading', parentId: 'hero', order: 1, properties: { text: 'Avery Stone', level: 1 },
-      style: { marginTop: 14, maxWidth: 650, fontFamily: 'serif', fontSize: 72, lineHeight: 0.93, letterSpacing: '-.055em', fontWeight: 500 } },
-    { id: 'intro', type: 'text', parentId: 'hero', order: 2,
-      properties: { text: 'I design expressive digital products with sharp visual systems and thoughtful motion.' },
-      style: { marginTop: 30, maxWidth: 470, color: '#57574f', fontSize: 'lg', lineHeight: 1.55 } },
-    { id: 'project', type: 'container', parentId: 'hero', order: 3, properties: { label: 'Selected work' },
-      style: { marginTop: 58 } },
-    { id: 'project-label', type: 'text', parentId: 'project', order: 0, properties: { text: 'Selected work' },
-      style: { marginBottom: 13, fontSize: 11, textTransform: 'uppercase', letterSpacing: '.12em' } },
-    { id: 'project-card', type: 'container', parentId: 'project', order: 1, properties: { label: 'Project card' },
-      style: { height: 250, display: 'grid', alignContent: 'end', gap: 8, padding: 24, background: '#1d1d1b', color: '#fff' } },
-    { id: 'project-index', type: 'text', parentId: 'project-card', order: 0, properties: { text: '01' },
-      style: { color: '#aaa99f', fontSize: 11 } },
-    { id: 'project-title', type: 'heading', parentId: 'project-card', order: 1,
-      properties: { text: 'Brand System', level: 3 },
-      style: { fontFamily: 'serif', fontSize: 34, fontWeight: 400 } },
-  ];
-  for (const node of nodes) document.nodes[node.id] = node;
-  return document;
-}
+/**
+ * The canvas's own rules inside its frame, under the document's stylesheet: hover outlines,
+ * click targets for empty elements, and the layout overlay. The page itself is styled only by the document.
+ */
+const CANVAS_CSS = `html { touch-action: none; }
+[data-node-id] { cursor: default; }
+[data-node-id]:hover:not(:has([data-node-id]:hover)) { outline: 1px solid rgba(255,90,54,.45); outline-offset: 1px; }
+/* Nodes with nothing to show still need a target to click. :where() keeps these placeholders at zero
+   specificity, so a document's own min-height or border always wins over them. */
+:where(.pb-node:empty:not(img)) { min-height: 40px; border: 1px dashed rgba(23,23,23,.25); }
+:where(.pb-model3d:empty) { min-height: 160px; }
+/* An instance is selected and hovered as one piece; what is inside belongs to the component. */
+.pb-component [data-node-id]:hover { outline: none !important; }
+.pb-component:hover { outline: 1px dashed rgba(124, 77, 196, .7) !important; outline-offset: 1px; }
+.pb-component [data-node-id] { cursor: default; }
+.layout-overlay { position: absolute; inset: 0; pointer-events: none; }
+.snap-guide { position: absolute; background: #ff3b8d; }
+.snap-guide.x { width: 1px; transform: translateX(-0.5px); }
+.snap-guide.y { height: 1px; transform: translateY(-0.5px); }
+.frame-badge { position: absolute; padding: 2px 6px; border-radius: 3px; background: #ff5a36; color: white; font: 700 10px/1.4 system-ui, sans-serif; white-space: nowrap; }`;
 
 /**
  * localStorage, or a stand-in that lasts until the tab closes when the browser refuses storage
@@ -271,12 +177,6 @@ export default function App() {
   const store = new ProjectStore(storage);
   const initial = openInitialProject(store, () => ({ name: 'My site', doc: makeStarterDocument() }));
   const [project, setProject] = createSignal<ProjectMeta>(initial.meta);
-  const [projects, setProjects] = createSignal<ProjectMeta[]>(store.list());
-  const [projectsOpen, setProjectsOpen] = createSignal(false);
-  const [projectsError, setProjectsError] = createSignal<string | null>(null);
-  /** The project whose name is being edited in the Projects dialog, and the one waiting for a second Delete press. */
-  const [renaming, setRenaming] = createSignal<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = createSignal<string | null>(null);
   const [document, setDocument] = createSignal<SiteDocument>(initial.doc);
   const [activePageId, setActivePageId] = createSignal(Object.keys(document().pages)[0] ?? '');
   const [selectedNodeId, setSelectedNodeId] = createSignal<string | null>(null);
@@ -295,38 +195,8 @@ export default function App() {
   const [importJson, setImportJson] = createSignal('');
   const [importConfirm, setImportConfirm] = createSignal(false);
   const [importError, setImportError] = createSignal<string | null>(null);
-  const [publishReport, setPublishReport] = createSignal<PublishResult | null>(null);
-  /** The public address the open project is published at; empty when not set. */
-  const readSiteUrl = (id: string): string => {
-    try {
-      return storage.getItem(SITE_URL_KEY_PREFIX + id) ?? '';
-    } catch {
-      return '';
-    }
-  };
-  const [siteUrl, setSiteUrl] = createSignal(readSiteUrl(initial.meta.id));
-  const readAssetServer = (): AssetServerSettings => {
-    try {
-      const saved: unknown = JSON.parse(storage.getItem(ASSET_SERVER_KEY) ?? 'null');
-      if (saved && typeof saved === 'object') {
-        const { url, token } = saved as Record<string, unknown>;
-        return { url: typeof url === 'string' ? url : DEFAULT_ASSET_SERVER, token: typeof token === 'string' ? token : '' };
-      }
-    } catch {
-      // Unreadable settings mean the defaults.
-    }
-    return { url: DEFAULT_ASSET_SERVER, token: '' };
-  };
-  const [assetServer, setAssetServer] = createSignal(readAssetServer());
-  const [uploading, setUploading] = createSignal(false);
-  const [uploadError, setUploadError] = createSignal<string | null>(null);
-  /** Whether a published site carries its own copies of the images (on by default). */
-  const [bundleImages, setBundleImages] = createSignal(true);
-  const [downloading, setDownloading] = createSignal(false);
-  const [downloadError, setDownloadError] = createSignal<string | null>(null);
   const [history, setHistory] = createSignal<History<SiteDocument>>(emptyHistory());
-  /** The field whose last edit was rejected, and what to tell the user about it. */
-  const [fieldError, setFieldError] = createSignal<{ field: string; message: string } | null>(null);
+  const fields = createFieldErrors();
 
   /** The component open for editing; while set, the canvas shows it instead of the active page. */
   const [editingComponent, setEditingComponent] = createSignal<string | null>(null);
@@ -338,7 +208,7 @@ export default function App() {
   };
   const components = createMemo(() => listComponents(document()));
 
-  const activePage = createMemo(() => document().pages[activePageId()]);
+  const activePage = createMemo<Page | undefined>(() => document().pages[activePageId()]);
   const selectedNode = createMemo(() =>
     selectedNodeId() ? document().nodes[selectedNodeId()!] ?? null : null,
   );
@@ -347,19 +217,32 @@ export default function App() {
     return layerOrder(doc, viewRoot()).map((node) => ({ node, depth: depthBelow(doc, node.id, viewRoot()) }));
   });
   // An error belongs to the field it was shown beside; moving elsewhere clears it.
-  createEffect(on([selectedNodeId, activePageId, editingComponent], () => setFieldError(null), { defer: true }));
+  createEffect(on([selectedNodeId, activePageId, editingComponent], () => fields.set(null), { defer: true }));
+
+  const publishing = createPublishState({ storage, document, project, setStatus });
+  const assets = createAssetState({ storage, document, selectedNode, tryCommit: (next) => tryCommit(next), setStatus });
+  const menu = createProjectsMenu({
+    store,
+    project,
+    setProject,
+    flushSave: () => saver.flush(),
+    cancelSave: () => saver.cancel(),
+    openInEditor,
+    forgetProject: publishing.forgetProject,
+  });
+
+  // ---------------------------------------------------------------------------
+  // Canvas
+  // ---------------------------------------------------------------------------
 
   // While an element is dragged, the canvas shows this unsaved copy; it is committed on release.
   const [draft, setDraft] = createSignal<SiteDocument | null>(null);
   const shown = () => draft() ?? document();
   const shownView = createMemo(() => viewOf(shown()));
 
-  // The canvas shows exactly what the shared renderer produces. Breakpoints are measured against the
-  // preview frame (a container), not the browser window, so the Tablet and Mobile buttons really
-  // exercise the responsive layout.
-  const rendered = createMemo(() =>
-    renderPage(shownView(), viewRoot(), { responsive: 'container', rootSelector: '.page-preview' }),
-  );
+  // The canvas shows exactly what the shared renderer produces, in a sandboxed frame as wide as the
+  // Desktop, Tablet or Mobile button says, so the page's breakpoints are measured against it.
+  const rendered = createMemo(() => renderPage(shownView(), viewRoot()));
 
   // The layout solver knows where every element is at the frame's width, from the document alone:
   // it drives dragging, snapping and the numbers in the Layout panel. Text sizes it cannot work out
@@ -371,13 +254,14 @@ export default function App() {
     }),
   );
   let previewEl: HTMLElement | undefined;
-  let contentEl: HTMLDivElement | undefined;
+  /** The canvas frame's document, once it has loaded. */
+  const [canvasDoc, setCanvasDoc] = createSignal<Document | null>(null);
   const [frameWidth, setFrameWidth] = createSignal(0);
   const [pageWidth, setPageWidth] = createSignal(0);
   const [measured, setMeasured] = createSignal<Sizes>({}, { equals: sameSizes });
   const [guides, setGuides] = createSignal<Guide[]>([]);
   const [selectedBox, setSelectedBox] = createSignal<Rect | null>(null);
-  const pageElement = () => contentEl?.querySelector<HTMLElement>('main[data-page-id]') ?? null;
+  const pageElement = () => canvasDoc()?.querySelector<HTMLElement>('main[data-page-id]') ?? null;
   const nodeElement = (id: string) => pageElement()?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`) ?? null;
 
   /** An element's border box relative to the page. */
@@ -401,7 +285,7 @@ export default function App() {
 
   function readWidths() {
     if (!previewEl) return;
-    // The frame has no padding or border, so its client width is the width its container queries see.
+    // The frame has no padding or border, so its client width is the viewport width its media queries see.
     setFrameWidth(previewEl.clientWidth);
     setPageWidth(pageElement()?.getBoundingClientRect().width ?? previewEl.clientWidth);
   }
@@ -429,6 +313,7 @@ export default function App() {
   // After each render, read the sizes of content-sized elements (text, headings...) from the canvas.
   createEffect(() => {
     rendered();
+    canvasDoc();
     const current = layout();
     if (!current) return;
     const ids = current.frames.filter((frame) => frame.contentSized).map((frame) => frame.id);
@@ -453,9 +338,7 @@ export default function App() {
   });
   const selectionCss = createMemo(() => {
     const id = selectedNodeId();
-    return id
-      ? `.page-preview [data-node-id="${CSS.escape(id)}"] { outline: 2px solid #ff5a36; outline-offset: 1px; }`
-      : '';
+    return id ? `[data-node-id="${CSS.escape(id)}"] { outline: 2px solid #ff5a36; outline-offset: 1px; }` : '';
   });
 
   // One handler on the frame: a press selects the innermost node under it, or clears the selection
@@ -478,7 +361,7 @@ export default function App() {
   }
 
   function pointerDown(event: PointerEvent) {
-    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    if (event.button !== 0 || !isElement(event.target)) return;
     const id = canvasTarget(event.target);
     setSelectedNodeId(id);
     const current = layout();
@@ -531,10 +414,32 @@ export default function App() {
     if (finished?.moved && next) commit(next, { check: { node: finished.id } });
   }
 
-  function rectEdit(patch: Partial<Rect>): SiteDocument | null {
-    const id = selectedNodeId();
-    return id ? patchRect(document(), id, frameWidth(), patch) : null;
+  // Links and disclosures on the canvas are for editing: a click selects, it does not follow or fold.
+  function canvasClick(event: MouseEvent) {
+    if (isElement(event.target) && event.target.closest('a, summary')) event.preventDefault();
   }
+
+  // The canvas frame is a document of its own: presses and keys there are handled here.
+  createEffect(() => {
+    const doc = canvasDoc();
+    if (!doc) return;
+    const root = doc.documentElement;
+    root.addEventListener('pointerdown', pointerDown);
+    root.addEventListener('pointermove', pointerMove);
+    root.addEventListener('pointerup', pointerUp);
+    root.addEventListener('pointercancel', pointerUp);
+    root.addEventListener('click', canvasClick);
+    // After a press on the canvas, focus is in the frame; shortcuts still apply.
+    doc.addEventListener('keydown', onKey);
+    onCleanup(() => {
+      root.removeEventListener('pointerdown', pointerDown);
+      root.removeEventListener('pointermove', pointerMove);
+      root.removeEventListener('pointerup', pointerUp);
+      root.removeEventListener('pointercancel', pointerUp);
+      root.removeEventListener('click', canvasClick);
+      doc.removeEventListener('keydown', onKey);
+    });
+  });
 
   /** Pins the selected element where it is now, so it can be dragged. */
   function positionFreely() {
@@ -557,22 +462,9 @@ export default function App() {
     }), { check: { node: id } });
   }
 
-  function flowEdit(patch: Partial<Omit<FlowRule, 'breakpoint'>>): SiteDocument | null {
-    const id = selectedNodeId();
-    return id ? patchFlow(document(), id, frameWidth(), patch) : null;
-  }
-
-  function editFlow(patch: Partial<Omit<FlowRule, 'breakpoint'>>) {
-    const next = flowEdit(patch);
-    const id = selectedNodeId();
-    if (next && id) commit(next, { check: { node: id } });
-  }
-
-  /** A number from an input, or undefined while it is not one yet. */
-  function numberFrom(input: string, min = -Infinity): number | undefined {
-    const value = Number(input);
-    return input.trim() === '' || !Number.isFinite(value) || value < min ? undefined : value;
-  }
+  // ---------------------------------------------------------------------------
+  // Saving and projects
+  // ---------------------------------------------------------------------------
 
   /**
    * Writes the open project to storage. Called through `saver`, not on every keystroke. Refuses
@@ -585,7 +477,7 @@ export default function App() {
         savedRevision = result.revision;
         setSaveConflict(null);
         setStatus(persistent ? 'All changes saved' : 'Saved until this tab closes');
-        refreshProjects();
+        menu.refresh();
       } else if (project().id === UNSAVED_PROJECT_ID) {
         setStatus(STORAGE_FULL_MESSAGE);
       } else {
@@ -634,21 +526,15 @@ export default function App() {
     showDocument(doc);
     setSaveConflict(null);
     setStatus(persistent ? 'All changes saved' : 'Saved until this tab closes');
-    refreshProjects();
+    menu.refresh();
     return true;
   }
 
   /** "Keep this tab's version" after a conflict: saves it over what the other tab wrote. */
   function keepThisVersion() {
     saver.cancel();
-    if (saveConflict() === 'deleted') createProject(project().name, document());
+    if (saveConflict() === 'deleted') menu.createProject(project().name, document());
     else save(true);
-  }
-
-  function refreshProjects() {
-    setProjects(store.list());
-    const current = store.get(project().id);
-    if (current && current.name !== project().name) setProject(current);
   }
 
   createEffect(() => { globalThis.document.title = `${project().name} · Portfolio Builder`; });
@@ -667,104 +553,18 @@ export default function App() {
     setSelectedNodeId(null);
     setEditingComponent(null);
     setContentSelection(null);
-    setFieldError(null);
-    setPublishReport(null);
-    setSiteUrl(readSiteUrl(meta.id));
-    setRenaming(null);
-    setConfirmDelete(null);
-    setProjectsError(null);
+    fields.set(null);
+    publishing.openProject(meta.id);
+    menu.reset();
     store.setLastOpened(meta.id);
     setStatus(persistent ? 'All changes saved' : 'Saved until this tab closes');
-    refreshProjects();
-  }
-
-  function openProject(id: string) {
-    if (id === project().id) {
-      setProjectsOpen(false);
-      return;
-    }
-    saver.flush();
-    const meta = store.get(id);
-    const doc = meta ? store.load(id) : null;
-    if (!meta || !doc) {
-      setProjectsError('That project could not be opened: its saved data is missing or damaged.');
-      refreshProjects();
-      return;
-    }
-    openInEditor(meta, doc);
-    setProjectsOpen(false);
-  }
-
-  /** Creates a project, saves it, and opens it. Returns false (and says why) when it cannot be saved. */
-  function createProject(name: string, doc: SiteDocument): boolean {
-    saver.flush();
-    try {
-      openInEditor(store.create(name, doc), doc);
-      return true;
-    } catch {
-      setProjectsError('The new project could not be saved: the browser’s storage is full or unavailable.');
-      return false;
-    }
-  }
-
-  function newProject(kind: 'blank' | 'sample') {
-    if (createProject(kind === 'blank' ? 'Untitled project' : 'Sample portfolio', kind === 'blank' ? makeBlankDocument() : makeStarterDocument())) {
-      setProjectsOpen(false);
-    }
-  }
-
-  function renameProject(id: string, name: string) {
-    setRenaming(null);
-    try {
-      store.rename(id, name);
-    } catch {
-      setProjectsError('The name could not be saved: the browser’s storage is full or unavailable.');
-    }
-    refreshProjects();
-  }
-
-  function duplicateProject(id: string) {
-    // The copy should include edits still waiting to be saved.
-    if (id === project().id) saver.flush();
-    try {
-      if (!store.duplicate(id)) setProjectsError('That project could not be copied: its saved data is missing or damaged.');
-    } catch {
-      setProjectsError('The copy could not be saved: the browser’s storage is full or unavailable.');
-    }
-    refreshProjects();
-  }
-
-  /** Deletes a project after a second, confirming press. Deleting the open one opens the next. */
-  function deleteProject(id: string) {
-    if (confirmDelete() !== id) {
-      setConfirmDelete(id);
-      return;
-    }
-    setConfirmDelete(null);
-    const wasOpen = id === project().id;
-    if (wasOpen) saver.cancel();
-    store.remove(id);
-    try {
-      storage.removeItem(SITE_URL_KEY_PREFIX + id);
-    } catch {
-      // Only a convenience; nothing to do.
-    }
-    refreshProjects();
-    if (!wasOpen) return;
-    for (const meta of store.list()) {
-      const doc = store.load(meta.id);
-      if (doc) {
-        openInEditor(meta, doc);
-        return;
-      }
-    }
-    createProject('Untitled project', makeBlankDocument());
+    menu.refresh();
   }
 
   onMount(() => {
     // Another tab added, renamed, deleted or saved a project. A null key means storage was cleared.
     const onStorage = (event: StorageEvent) => {
-      if (event.key === INDEX_KEY || event.key === null) refreshProjects();
+      if (event.key === INDEX_KEY || event.key === null) menu.refresh();
       if (event.key === INDEX_KEY || event.key === null || event.key === PROJECT_KEY_PREFIX + project().id) checkOpenProject();
     };
     window.addEventListener('storage', onStorage);
@@ -783,6 +583,10 @@ export default function App() {
       saver.flush();
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // Committing edits, undo and keys
+  // ---------------------------------------------------------------------------
 
   /**
    * Validates and applies `next`, records the previous document for undo, and schedules a save.
@@ -846,7 +650,7 @@ export default function App() {
     if (open?.id && !getContentItem(doc, open.kind, open.id)) setContentSelection({ kind: open.kind, id: null });
     const editing = editingComponent();
     if (editing && !isComponent(doc.nodes[editing])) setEditingComponent(null);
-    setFieldError(null);
+    fields.set(null);
   }
 
   function undoEdit() {
@@ -865,45 +669,50 @@ export default function App() {
     restore(step.value);
   }
 
+  /** True while a dialog is open; the canvas shortcuts wait until it closes. */
+  const dialogOpen = () => importOpen() || menu.isOpen() || publishing.report() !== null;
+
+  /**
+   * Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z (or Ctrl+Y) undo and redo, Ctrl/Cmd+D duplicates, Delete
+   * removes the selected element, and Escape closes a dialog or steps out of the selection.
+   * Inside a text field the browser's own keys apply.
+   */
+  function onKey(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      if (importOpen()) closeImport();
+      else if (menu.isOpen()) menu.close();
+      else if (publishing.report()) publishing.close();
+      else if (selectedNodeId()) setSelectedNodeId(null);
+      else if (editingComponent()) stopEditingComponent();
+      else return;
+      event.preventDefault();
+      return;
+    }
+    const target = isElement(event.target) ? event.target : null;
+    if (target?.closest('input, textarea, select, [contenteditable]')) return;
+    // Shortcuts act on the canvas, not on whatever a dialog is showing.
+    if (dialogOpen()) return;
+    if ((event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (!selectedNodeId()) return;
+      event.preventDefault();
+      deleteSelectedNode();
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) redoEdit();
+      else undoEdit();
+    } else if (key === 'y') {
+      event.preventDefault();
+      redoEdit();
+    } else if (key === 'd' && selectedNodeId()) {
+      event.preventDefault();
+      duplicateSelected();
+    }
+  }
   onMount(() => {
-    // Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z (or Ctrl+Y) undo and redo, Ctrl/Cmd+D duplicates, Delete
-    // removes the selected element, and Escape closes a dialog or steps out of the selection.
-    // Inside a text field the browser's own keys apply.
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (importOpen()) closeImport();
-        else if (projectsOpen()) setProjectsOpen(false);
-        else if (publishReport()) setPublishReport(null);
-        else if (selectedNodeId()) setSelectedNodeId(null);
-        else if (editingComponent()) stopEditingComponent();
-        else return;
-        event.preventDefault();
-        return;
-      }
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable]')) return;
-      // Shortcuts act on the canvas, not on whatever a dialog is showing.
-      if (importOpen() || projectsOpen() || publishReport()) return;
-      if ((event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        if (!selectedNodeId()) return;
-        event.preventDefault();
-        deleteSelectedNode();
-        return;
-      }
-      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      const key = event.key.toLowerCase();
-      if (key === 'z') {
-        event.preventDefault();
-        if (event.shiftKey) redoEdit();
-        else undoEdit();
-      } else if (key === 'y') {
-        event.preventDefault();
-        redoEdit();
-      } else if (key === 'd' && selectedNodeId()) {
-        event.preventDefault();
-        duplicateSelected();
-      }
-    };
     window.addEventListener('keydown', onKey);
     onCleanup(() => window.removeEventListener('keydown', onKey));
   });
@@ -915,49 +724,16 @@ export default function App() {
   function editField(field: string, next: SiteDocument | null, check?: CommitCheck, rejection = NOT_A_NUMBER_MESSAGE): boolean {
     const issues = next === null ? null : tryCommit(next, { group: field, check });
     if (issues !== null && issues.length === 0) {
-      if (fieldError()?.field === field) setFieldError(null);
+      if (fields.current()?.field === field) fields.set(null);
       return true;
     }
-    setFieldError({ field, message: issues === null ? rejection : `Not saved: ${describeIssues(issues)}` });
+    fields.set({ field, message: issues === null ? rejection : `Not saved: ${describeIssues(issues)}` });
     return false;
   }
 
-  /** When a field is left holding a rejected value, puts back what is saved and says so. */
-  function revertIfInvalid(field: string, input: HTMLInputElement | HTMLTextAreaElement, saved: string) {
-    if (fieldError()?.field !== field) return;
-    input.value = saved;
-    setFieldError({ field, message: REVERTED_MESSAGE });
-  }
-
-  /** onChange for a selected node's number field: commits a valid number, otherwise puts the saved one back. */
-  function numberChange(field: string, saved: () => number, min: number, apply: (value: number) => SiteDocument | null) {
-    return (event: Event & { currentTarget: HTMLInputElement }) => {
-      const input = event.currentTarget;
-      const value = numberFrom(input.value, min);
-      const node = selectedNodeId() ?? undefined;
-      if (value !== undefined && editField(field, apply(value), node === undefined ? undefined : { node })) return;
-      input.value = String(saved());
-      setFieldError({ field, message: REVERTED_MESSAGE });
-    };
-  }
-
-  function FieldError(props: { field: string; prefix?: boolean }) {
-    const error = () => {
-      const current = fieldError();
-      if (!current) return null;
-      return (props.prefix ? current.field.startsWith(props.field) : current.field === props.field) ? current.message : null;
-    };
-    return <Show when={error()}>{(message) => <small class="field-error" role="alert">{message()}</small>}</Show>;
-  }
-
-  function updatePage(field: 'title' | 'route', value: string) {
-    const page = activePage();
-    if (!page) return;
-    editField(`page:${page.id}:${field}`, {
-      ...document(),
-      pages: { ...document().pages, [page.id]: { ...page, [field]: value } },
-    });
-  }
+  // ---------------------------------------------------------------------------
+  // Pages and elements
+  // ---------------------------------------------------------------------------
 
   /** Shows a page on the canvas, leaving any component being edited. */
   function showPage(id: string) {
@@ -1011,10 +787,24 @@ export default function App() {
     if (commit(removeNodeWithDescendants(document(), id))) setSelectedNodeId(null);
   }
 
+  /**
+   * Applies an edit that adds component instances, unless it would make a page render more nodes
+   * than the renderer allows (M4): nested instances multiply, and past the budget part of the page
+   * would be left out. Returns whether it was applied.
+   */
+  function commitWithinBudget(next: SiteDocument, refusal: string): boolean {
+    const problem = nodeBudgetProblem(document(), next, editingComponent());
+    if (problem !== null) {
+      setStatus(`${refusal}: ${problem}`);
+      return false;
+    }
+    return commit(next);
+  }
+
   function duplicateSelected() {
     const id = removableSelection();
     const copy = id ? duplicateNode(document(), id) : null;
-    if (copy && commit(copy.document)) setSelectedNodeId(copy.id);
+    if (copy && commitWithinBudget(copy.document, 'Not duplicated')) setSelectedNodeId(copy.id);
   }
 
   function moveSelected(delta: number) {
@@ -1060,22 +850,13 @@ export default function App() {
     if (insertProblem(componentId)) return;
     const at = insertionPoint(document(), selectedNodeId(), insertionRoot());
     const inserted = insertInstance(document(), componentId, at.parentId, at.index);
-    if (commit(inserted.document)) setSelectedNodeId(inserted.id);
+    if (commitWithinBudget(inserted.document, 'Not inserted')) setSelectedNodeId(inserted.id);
   }
 
   function detachSelected() {
     const id = selectedNodeId();
     const detached = id ? detachInstance(document(), id) : null;
     if (detached && commit(detached.document)) setSelectedNodeId(detached.id);
-  }
-
-  function renameComponent(id: string, name: string) {
-    const component = document().nodes[id];
-    if (!component) return;
-    editField(`component:${id}:name`, {
-      ...document(),
-      nodes: { ...document().nodes, [id]: { ...component, properties: { ...component.properties, label: name } } },
-    }, { node: id });
   }
 
   function deleteEditedComponent() {
@@ -1085,54 +866,24 @@ export default function App() {
   }
 
   // ---------------------------------------------------------------------------
-  // Interactive elements
+  // Posts and projects
   // ---------------------------------------------------------------------------
 
-  /** Sets a property that is not typed as text (a kind, a checkbox), adding the new kind's defaults. */
-  function setNodeProperties(patch: Record<string, unknown>) {
-    const node = selectedNode();
-    if (!node) return;
-    const kindDefaults = typeof patch.kind === 'string' ? KIND_DEFAULTS[patch.kind] ?? {} : {};
-    const properties = { ...kindDefaults, ...node.properties, ...patch };
-    commit({ ...document(), nodes: { ...document().nodes, [node.id]: { ...node, properties } } }, { check: { node: node.id } });
-  }
-
-  function propertyField(nodeId: string, key: string): string {
-    return `prop:${nodeId}:${key}`;
-  }
-
-  function updateNodeProperty(key: string, input: string) {
-    const node = selectedNode();
-    if (!node) return;
-    // Every input here produces a string, but the renderer reads some properties as numbers (a
-    // heading's `level`): a numeric property stays numeric, and text that is not a number is rejected.
-    const parsed = parsePropertyInput(node.properties?.[key], input);
-    editField(propertyField(node.id, key), parsed.ok
-      ? {
-        ...document(),
-        nodes: {
-          ...document().nodes,
-          [node.id]: { ...node, properties: { ...node.properties, [key]: parsed.value } },
-        },
-      }
-      : null, { node: node.id });
-  }
-
-  /** What the Posts and Projects panels use to read and change the document. */
+  /** What the Posts and Projects panels (and the Style panel) use to read and change the document. */
   const contentApi: ContentEditorApi = {
     document,
     editField,
     commit: (next, check) => commit(next, { check }),
-    revertIfInvalid,
-    isInvalid: (field) => fieldError()?.field === field,
-    FieldError,
+    revertIfInvalid: fields.revertIfInvalid,
+    isInvalid: fields.isInvalid,
+    FieldError: fields.FieldError,
   };
 
   function openContent(selection: ContentSelection | null) {
     if (selection) setEditingComponent(null);
     setContentSelection(selection);
     setSelectedNodeId(null);
-    setFieldError(null);
+    fields.set(null);
   }
 
   function addContent(kind: ContentKind) {
@@ -1155,136 +906,14 @@ export default function App() {
     );
   }
 
-  function updatePrimaryColor(value: string) {
-    editField('theme:primary', {
-      ...document(),
-      tokens: {
-        ...document().tokens,
-        colors: { ...document().tokens.colors, primary: value },
-      },
-    });
-  }
-
-  /** Hands `blob` to the browser as a download. `document` is the SiteDocument signal here, so reach the DOM via globalThis. */
-  function download(blob: Blob, filename: string) {
-    const url = URL.createObjectURL(blob);
-    const anchor = globalThis.document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    anchor.click();
-    // Revoking right after click() can cancel the download in some browsers; give it time to start.
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }
+  // ---------------------------------------------------------------------------
+  // Import and export
+  // ---------------------------------------------------------------------------
 
   function exportDocument() {
     const json = serializeDocument(document());
     if (!json) return;
-    download(new Blob([json], { type: 'application/json' }), `${slugify(project().name)}.json`);
-  }
-
-  function publish() {
-    const address = siteUrl().trim();
-    const bundleAssets = bundleImages() && hasBundlableImages(document());
-    const result = publishSite(document(), { ...(address === '' ? {} : { siteUrl: address }), ...(bundleAssets ? { bundleAssets } : {}) });
-    setDownloadError(null);
-    setPublishReport(result);
-    setStatus(result.ok ? `Published ${result.pages.length} page(s)` : 'Publish failed');
-  }
-
-  /** Remembers the site address for this project and publishes again with it. */
-  function changeSiteUrl(value: string) {
-    setSiteUrl(value.trim());
-    try {
-      if (value.trim() === '') storage.removeItem(SITE_URL_KEY_PREFIX + project().id);
-      else storage.setItem(SITE_URL_KEY_PREFIX + project().id, value.trim());
-    } catch {
-      // A full storage only means the address is asked for again next time.
-    }
-    publish();
-  }
-
-  /** Downloads the site as a zip, with copies of its images fetched from the asset server when they are bundled. */
-  async function downloadSite() {
-    const result = publishReport();
-    if (!result?.ok || downloading()) return;
-    setDownloadError(null);
-    setDownloading(true);
-    try {
-      // Skip the HTTP cache: the canvas loaded these same URLs as plain images, and a cached copy saved without
-      // CORS headers would make this cross-origin fetch fail.
-      const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, (url) => fetch(url, { cache: 'no-store' })));
-      if (images.failures.length > 0) {
-        const first = images.failures[0]!;
-        setDownloadError(
-          `${images.failures.length} image file(s) could not be fetched from the asset server, so nothing was downloaded ` +
-          `(first: ${first.asset.file}: ${first.reason}). Check that the asset server is running, or turn off "Include images".`,
-        );
-        return;
-      }
-      const zip = createZip([...result.files, ...images.files], { folder: 'site' });
-      download(new Blob([new Uint8Array(zip)], { type: 'application/zip' }), `${slugify(project().name)}-site.zip`);
-    } finally {
-      setDownloading(false);
-    }
-  }
-
-  function changeBundleImages(value: boolean) {
-    setBundleImages(value);
-    publish();
-  }
-
-  // ---------------------------------------------------------------------------
-  // Images
-  // ---------------------------------------------------------------------------
-
-  function changeAssetServer(patch: Partial<AssetServerSettings>) {
-    const next = { ...assetServer(), ...patch };
-    setAssetServer(next);
-    try {
-      storage.setItem(ASSET_SERVER_KEY, JSON.stringify(next));
-    } catch {
-      // A full storage only means the address is asked for again next time.
-    }
-  }
-
-  /** Sends `file` to the asset pipeline and shows the result in the selected image element. */
-  async function uploadToSelected(file: File) {
-    const node = selectedNode();
-    if (!node || node.type !== 'image' || uploading()) return;
-    setUploadError(null);
-    setUploading(true);
-    setStatus(`Optimizing ${file.name}…`);
-    try {
-      const result = await uploadImage(assetServer(), file, file.name);
-      if (!result.ok) {
-        setUploadError(result.message);
-        setStatus('Image not uploaded');
-        return;
-      }
-      if (!document().nodes[node.id]) {
-        setStatus('Image uploaded, but its element was deleted meanwhile');
-        return;
-      }
-      const issues = tryCommit(placeAsset(document(), node.id, result.asset));
-      if (issues.length > 0) setUploadError(`The image could not be added to the document: ${describeIssues(issues)}.`);
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  function useAsset(id: string) {
-    const node = selectedNode();
-    const asset = document().assets[id];
-    if (!node || !asset) return;
-    setUploadError(null);
-    commit(placeAsset(document(), node.id, asset));
-  }
-
-  function removeImage() {
-    const node = selectedNode();
-    if (!node) return;
-    setUploadError(null);
-    commit(clearImage(document(), node.id));
+    downloadBlob(new Blob([json], { type: 'application/json' }), `${slugify(project().name)}.json`);
   }
 
   /** Why pasted text is not an importable document, in a sentence. */
@@ -1342,8 +971,8 @@ export default function App() {
       return;
     }
     const home = Object.values(parsed.pages).find((page) => page.route === '/') ?? Object.values(parsed.pages)[0];
-    if (!createProject(home?.title ? `${home.title} (imported)` : 'Imported project', parsed)) {
-      setImportError(`Nothing was imported: ${projectsError() ?? 'it could not be saved.'}`);
+    if (!menu.createProject(home?.title ? `${home.title} (imported)` : 'Imported project', parsed)) {
+      setImportError(`Nothing was imported: ${menu.error() ?? 'it could not be saved.'}`);
       return;
     }
     setImportJson('');
@@ -1353,19 +982,40 @@ export default function App() {
   const pageCount = () => Object.keys(document().pages).length;
   const nodeCount = () => Object.keys(document().nodes).length;
 
+  const inspector: InspectorApi = {
+    document,
+    fields,
+    edits: createInspectorEdits({ document, activePage, selectedNode, selectedNodeId, frameWidth, fields, commit, editField }),
+    contentApi,
+    assets,
+    commit,
+    activePage,
+    activePageId,
+    pageCount,
+    deleteActivePage,
+    editingComponent,
+    editComponent,
+    stopEditingComponent,
+    deleteEditedComponent,
+    frameWidth,
+    breakpointName: () => breakpoint().name,
+    selectedFrame,
+    positionFreely,
+    moveSelected,
+    duplicateSelected,
+    makeSelectedComponent,
+    detachSelected,
+    deleteSelectedNode,
+  };
+
+  const hasCanvasPage = () => Boolean(editingComponent() || activePage());
+
   return (
     <main class="app-shell">
       <header class="topbar">
         <div class="brand">
           <span class="brand-mark">P</span>
-          <button
-            class="project-switcher"
-            aria-label={`Projects (open: ${project().name})`}
-            title="Open, create, rename or delete projects"
-            onClick={() => { refreshProjects(); setProjectsError(null); setProjectsOpen(true); }}
-          >
-            <span class="project-name">{project().name}</span><span aria-hidden="true">▾</span>
-          </button>
+          <ProjectSwitcher menu={menu} project={project} />
         </div>
         <div class="status" classList={{ warning: saveConflict() !== null }}><span class="status-dot" />{status()}</div>
         <div class="top-actions">
@@ -1374,7 +1024,7 @@ export default function App() {
           <span class="top-divider" aria-hidden="true" />
           <button class="button ghost" onClick={() => setImportOpen(true)}>Import</button>
           <button class="button ghost" onClick={exportDocument}>Export</button>
-          <button class="button primary" onClick={publish}>Publish</button>
+          <button class="button primary" onClick={publishing.publish}>Publish</button>
         </div>
       </header>
       {/* Outside the workspace, so it shows whether a page, a post or a project is open. */}
@@ -1497,39 +1147,38 @@ export default function App() {
             class="page-preview"
             classList={{ tablet: previewWidth() === 'tablet', mobile: previewWidth() === 'mobile' }}
             ref={(el) => { previewEl = el; }}
-            onPointerDown={pointerDown}
-            onPointerMove={pointerMove}
-            onPointerUp={pointerUp}
-            onPointerCancel={pointerUp}
-            // Links and disclosures on the canvas are for editing: a click selects, it does not follow or fold.
-            onClick={(event) => { if (event.target instanceof Element && event.target.closest('a, summary')) event.preventDefault(); }}
           >
-            <style>{rendered().css}</style>
-            <style>{selectionCss()}</style>
-            <Show when={editingComponent() || activePage()} fallback={<div class="empty-copy">Create a page to begin.</div>}>
-              {/* The renderer escapes everything it takes from the document, so its HTML is safe to insert. */}
-              <div class="page-content" ref={(el) => { contentEl = el; }}>
-                <div class="page-html" innerHTML={rendered().html} />
-                <div class="layout-overlay" aria-hidden="true">
-                  <For each={guides()}>
-                    {(guide) => (
-                      <div
-                        class={`snap-guide ${guide.axis}`}
-                        style={guide.axis === 'x'
-                          ? { left: `${guide.at}px`, top: `${guide.from}px`, height: `${guide.to - guide.from}px` }
-                          : { top: `${guide.at}px`, left: `${guide.from}px`, width: `${guide.to - guide.from}px` }}
-                      />
-                    )}
-                  </For>
-                  <Show when={selectedBox()}>
-                    {(box) => (
-                      <div class="frame-badge" style={{ left: `${box().x}px`, top: `${box().y + box().height + 6}px` }}>
-                        {px(box().width)} × {px(box().height)}
-                      </div>
-                    )}
-                  </Show>
-                </div>
+            <PreviewFrame
+              title="Page canvas"
+              html={rendered().html}
+              css={rendered().css}
+              frameCss={CANVAS_CSS}
+              extraCss={selectionCss()}
+              hidden={!hasCanvasPage()}
+              onDocument={(doc) => setCanvasDoc(doc)}
+            >
+              <div class="layout-overlay" aria-hidden="true">
+                <For each={guides()}>
+                  {(guide) => (
+                    <div
+                      class={`snap-guide ${guide.axis}`}
+                      style={guide.axis === 'x'
+                        ? { left: `${guide.at}px`, top: `${guide.from}px`, height: `${guide.to - guide.from}px` }
+                        : { top: `${guide.at}px`, left: `${guide.from}px`, width: `${guide.to - guide.from}px` }}
+                    />
+                  )}
+                </For>
+                <Show when={selectedBox()}>
+                  {(box) => (
+                    <div class="frame-badge" style={{ left: `${box().x}px`, top: `${box().y + box().height + 6}px` }}>
+                      {px(box().width)} × {px(box().height)}
+                    </div>
+                  )}
+                </Show>
               </div>
+            </PreviewFrame>
+            <Show when={!hasCanvasPage()}>
+              <div class="empty-copy">Create a page to begin.</div>
             </Show>
           </article>
         </div>
@@ -1540,328 +1189,14 @@ export default function App() {
         <Show when={contentSelection()}>
           {(selection) => <ContentProperties api={contentApi} selection={selection()} onDelete={deleteContent} />}
         </Show>
-        <Show when={!contentSelection() && selectedNode()} fallback={<Show when={!contentSelection()}>{
-          <Show when={editingComponent()} fallback={
-          <>
-            <div class="property-section">
-              <label>Page title
-                <input
-                  value={activePage()?.title ?? ''}
-                  aria-invalid={fieldError()?.field === `page:${activePageId()}:title`}
-                  onInput={(event) => updatePage('title', event.currentTarget.value)}
-                  onChange={(event) => revertIfInvalid(`page:${activePageId()}:title`, event.currentTarget, activePage()?.title ?? '')}
-                />
-                <FieldError field={`page:${activePageId()}:title`} />
-              </label>
-              <label>Route
-                <input
-                  value={activePage()?.route ?? ''}
-                  aria-invalid={fieldError()?.field === `page:${activePageId()}:route`}
-                  onInput={(event) => updatePage('route', event.currentTarget.value)}
-                  onChange={(event) => revertIfInvalid(`page:${activePageId()}:route`, event.currentTarget, activePage()?.route ?? '')}
-                />
-                <FieldError field={`page:${activePageId()}:route`} />
-              </label>
-            </div>
-            <div class="property-section">
-              <h3>Theme</h3>
-              <label>Primary color
-                <span class="color-input"><input type="color" value={document().tokens.colors.primary} onInput={(event) => updatePrimaryColor(event.currentTarget.value)} /><code>{document().tokens.colors.primary}</code></span>
-                <FieldError field="theme:primary" />
-              </label>
-            </div>
-            <button
-              class="button danger"
-              disabled={pageCount() === 1}
-              title={pageCount() === 1 ? 'A site needs at least one page' : undefined}
-              onClick={deleteActivePage}
-            >Delete page</button>
-          </>
-          }>
-            {(id) => {
-              const field = () => `component:${id()}:name`;
-              const uses = () => instancesOf(document(), id()).length;
-              return (
-                <>
-                  <div class="property-section">
-                    <h3>Component</h3>
-                    <label>Name
-                      <input
-                        name="component-name"
-                        value={componentName(document().nodes[id()])}
-                        aria-invalid={fieldError()?.field === field()}
-                        onInput={(event) => renameComponent(id(), event.currentTarget.value)}
-                      />
-                      <FieldError field={field()} />
-                    </label>
-                    <p class="layout-note">
-                      {uses() === 0 ? 'Not used anywhere yet.' : `Used ${uses()} ${uses() === 1 ? 'time' : 'times'}.`} Select an element below to edit it; every instance follows.
-                    </p>
-                    <button class="button small" onClick={stopEditingComponent}>Done editing</button>
-                  </div>
-                  <button
-                    class="button danger"
-                    disabled={uses() > 0}
-                    title={uses() > 0 ? 'Detach or delete its instances first' : undefined}
-                    onClick={deleteEditedComponent}
-                  >Delete component</button>
-                  <Show when={uses() > 0}><p class="layout-note danger-note">To delete it, detach or delete its instances first.</p></Show>
-                </>
-              );
-            }}
+        <Show when={!contentSelection() && selectedNode()} fallback={
+          <Show when={!contentSelection()}>
+            <Show when={editingComponent()} fallback={<PageProperties api={inspector} />}>
+              {(id) => <ComponentProperties api={inspector} id={id()} />}
+            </Show>
           </Show>
-        }</Show>}>
-          {(node) => (
-            <>
-              <div class="selected-summary">
-                <span class="selected-icon">{typeIcon(node())}</span>
-                <div>
-                  <strong>{node().type === 'component' ? 'Component instance' : node().type === 'interactive' ? (node().properties?.kind === 'disclosure' ? 'Disclosure' : 'Link block') : node().type}</strong>
-                  <small>{node().id}</small>
-                </div>
-              </div>
-              <Show when={node().id !== editingComponent()}>
-                <div class="property-section element-actions">
-                  <button class="button small ghost" aria-label="Move up" title="Move up" disabled={siblingIndex(document(), node().id).index <= 0} onClick={() => moveSelected(-1)}>↑</button>
-                  <button class="button small ghost" aria-label="Move down" title="Move down" disabled={siblingIndex(document(), node().id).index >= siblingIndex(document(), node().id).count - 1} onClick={() => moveSelected(1)}>↓</button>
-                  <button class="button small ghost" title="Duplicate (Ctrl+D)" onClick={duplicateSelected}>Duplicate</button>
-                  <Show when={node().type !== 'component'}>
-                    <button class="button small ghost" title="Reuse this element: it becomes a component, and this one an instance of it" onClick={makeSelectedComponent}>Make component</button>
-                  </Show>
-                </div>
-              </Show>
-              <Show when={instanceTarget(node())}>
-                {(target) => (
-                  <div class="property-section">
-                    <h3>Instance</h3>
-                    <Show when={isComponent(document().nodes[target()])} fallback={<p class="layout-note">The component it shows was deleted, so it is empty.</p>}>
-                      <p class="layout-note">Shows <strong>{componentName(document().nodes[target()])}</strong>. Edit the component to change every instance, or detach this one to edit it on its own.</p>
-                      <button class="button small" onClick={() => editComponent(target())}>Edit component</button>{' '}
-                      <button class="button small ghost" onClick={detachSelected}>Detach</button>
-                    </Show>
-                  </div>
-                )}
-              </Show>
-              <Show when={node().type === 'interactive'}>
-                <div class="property-section">
-                  <h3>Behaviour</h3>
-                  <label>Kind
-                    <select name="kind" value={String(node().properties?.kind ?? '')} onChange={(event) => setNodeProperties({ kind: event.currentTarget.value })}>
-                      <option value="link">Link block: the whole element is one link</option>
-                      <option value="disclosure">Disclosure: a summary that opens to show the content</option>
-                    </select>
-                  </label>
-                  <Show when={node().properties?.kind === 'link'}>
-                    <label class="checkbox">
-                      <input type="checkbox" checked={node().properties?.newTab === true} onChange={(event) => setNodeProperties({ newTab: event.currentTarget.checked })} />
-                      Open in a new tab
-                    </label>
-                  </Show>
-                  <Show when={node().properties?.kind === 'disclosure'}>
-                    <label class="checkbox">
-                      <input type="checkbox" checked={node().properties?.open === true} onChange={(event) => setNodeProperties({ open: event.currentTarget.checked })} />
-                      Open when the page loads
-                    </label>
-                  </Show>
-                  <p class="layout-note">Add elements inside it by selecting it and using the Add buttons.</p>
-                </div>
-              </Show>
-              <Show when={node().id !== editingComponent()} fallback={
-                <div class="property-section"><p class="layout-note">A component has no position of its own: each instance is placed where it is used.</p></div>
-              }>
-              <div class="property-section layout-section">
-                <h3>Layout <small>Editing {breakpoint().name} · {frameWidth()}px</small></h3>
-                <Show when={selectedFrame()} fallback={<p class="layout-note">Not laid out on this page.</p>}>
-                  {(frame) => {
-                    const rect = () => rectAt(node(), frameWidth());
-                    const flow = () => flowAt(node(), frameWidth());
-                    const isLeaf = () => LEAF_TYPES.has(node().type);
-                    return (
-                      <>
-                        <p class="layout-note">
-                          {frame().placement === 'absolute'
-                            ? 'Positioned in its parent. Drag it on the canvas; hold Alt to turn off snapping.'
-                            : frame().placement === 'flow'
-                              ? 'Placed by its parent’s flow layout.'
-                              : 'In normal flow: placed by its style and content.'}
-                        </p>
-                        <Show when={rect()} fallback={
-                          <button class="button small" onClick={positionFreely}>
-                            {frame().placement === 'flow' ? 'Set a fixed size' : 'Position freely'}
-                          </button>
-                        }>
-                          {(r) => (
-                            <>
-                              <div class="field-grid">
-                                <Show when={frame().placement !== 'flow'}>
-                                  <label>X<input type="number" value={r().x} onChange={numberChange('layout:x', () => r().x, -Infinity, (x) => rectEdit({ x }))} /></label>
-                                  <label>Y<input type="number" value={r().y} onChange={numberChange('layout:y', () => r().y, -Infinity, (y) => rectEdit({ y }))} /></label>
-                                </Show>
-                                <label>W<input type="number" min="0" value={r().width} onChange={numberChange('layout:width', () => r().width, 0, (width) => rectEdit({ width }))} /></label>
-                                <label>H<input type="number" min="0" value={r().height} onChange={numberChange('layout:height', () => r().height, 0, (height) => rectEdit({ height }))} /></label>
-                              </div>
-                              <FieldError field="layout:" prefix />
-                              <button class="button small ghost" onClick={() => commit(clearRects(document(), node().id), { check: { node: node().id } })}>Clear position</button>
-                            </>
-                          )}
-                        </Show>
-                        <Show when={!isLeaf()}>
-                          <label class="checkbox">
-                            <input type="checkbox" checked={(node().flow ?? []).length > 0} onChange={(e) => commit(setFlowEnabled(document(), node().id, e.currentTarget.checked), { check: { node: node().id } })} />
-                            Flow layout for children
-                          </label>
-                          <Show when={flow()}>
-                            {(rule) => (
-                              <div class="field-grid">
-                                <label>Direction
-                                  <select value={rule().direction} onChange={(e) => editFlow({ direction: e.currentTarget.value as FlowRule['direction'] })}>
-                                    <option value="column">Column</option>
-                                    <option value="row">Row</option>
-                                  </select>
-                                </label>
-                                <label>Wrap
-                                  <select value={rule().wrap ? 'wrap' : 'nowrap'} onChange={(e) => editFlow({ wrap: e.currentTarget.value === 'wrap' })}>
-                                    <option value="nowrap">No wrap</option>
-                                    <option value="wrap">Wrap</option>
-                                  </select>
-                                </label>
-                                <label>Gap<input type="number" min="0" value={rule().gap ?? 0} onChange={numberChange('flow:gap', () => rule().gap ?? 0, 0, (gap) => flowEdit({ gap }))} /></label>
-                                <label>Padding<input type="number" min="0" value={rule().padding ?? 0} onChange={numberChange('flow:padding', () => rule().padding ?? 0, 0, (padding) => flowEdit({ padding }))} /></label>
-                                <label>Align
-                                  <select value={rule().align ?? 'stretch'} onChange={(e) => editFlow({ align: e.currentTarget.value as FlowRule['align'] })}>
-                                    <option value="stretch">Stretch</option>
-                                    <option value="start">Start</option>
-                                    <option value="center">Center</option>
-                                    <option value="end">End</option>
-                                  </select>
-                                </label>
-                                <label>Justify
-                                  <select value={rule().justify ?? 'start'} onChange={(e) => editFlow({ justify: e.currentTarget.value as FlowRule['justify'] })}>
-                                    <option value="start">Start</option>
-                                    <option value="center">Center</option>
-                                    <option value="end">End</option>
-                                    <option value="space-between">Space between</option>
-                                  </select>
-                                </label>
-                              </div>
-                            )}
-                          </Show>
-                          <FieldError field="flow:" prefix />
-                        </Show>
-                      </>
-                    );
-                  }}
-                </Show>
-              </div>
-              </Show>
-              <StylePanel
-                api={contentApi}
-                node={node()}
-                width={frameWidth()}
-                flowContainer={!LEAF_TYPES.has(node().type) && (node().flow ?? []).length > 0}
-              />
-              <Show when={node().type === 'image'}>
-                <div class="property-section image-section">
-                  <h3>Image</h3>
-                  {(() => {
-                    const shown = () => {
-                      const id = node().properties?.assetId;
-                      return typeof id === 'string' ? document().assets[id] : undefined;
-                    };
-                    return (
-                      <>
-                        <Show when={shown()} fallback={<p class="layout-note">Upload an image: the asset pipeline makes AVIF, WebP and JPEG copies at several widths, and the site loads the smallest one that is sharp.</p>}>
-                          {(asset) => (
-                            <div class="image-current">
-                              <img src={thumbnailUrl(asset())} alt="" />
-                              <span data-testid="image-asset">{describeAsset(asset())}</span>
-                            </div>
-                          )}
-                        </Show>
-                        <label class="button small upload-button" classList={{ disabled: uploading() }}>
-                          {uploading() ? 'Optimizing…' : shown() ? 'Replace image…' : 'Upload image…'}
-                          <input
-                            type="file"
-                            name="image-file"
-                            accept={ACCEPTED_IMAGE_TYPES}
-                            disabled={uploading()}
-                            onChange={(event) => {
-                              const file = event.currentTarget.files?.[0];
-                              event.currentTarget.value = '';
-                              if (file) void uploadToSelected(file);
-                            }}
-                          />
-                        </label>{' '}
-                        <Show when={shown()}>
-                          <button class="button small ghost" onClick={removeImage}>Remove image</button>
-                        </Show>
-                        <Show when={uploadError()}>{(message) => <p class="field-error" role="alert">{message()}</p>}</Show>
-                        <Show when={imageAssets(document()).filter((asset) => asset.id !== shown()?.id).length > 0}>
-                          <label>Use an uploaded image
-                            <select name="asset" value="" onChange={(event) => { if (event.currentTarget.value) useAsset(event.currentTarget.value); }}>
-                              <option value="">Choose…</option>
-                              <For each={imageAssets(document()).filter((asset) => asset.id !== shown()?.id)}>
-                                {(asset) => <option value={asset.id}>{describeAsset(asset)}</option>}
-                              </For>
-                            </select>
-                          </label>
-                        </Show>
-                        <details class="asset-server">
-                          <summary>Asset server</summary>
-                          <label>Address
-                            <input
-                              name="asset-server-url"
-                              type="url"
-                              value={assetServer().url}
-                              aria-invalid={normalizeServerUrl(assetServer().url) === null}
-                              onChange={(event) => changeAssetServer({ url: event.currentTarget.value.trim() })}
-                            />
-                          </label>
-                          <label>Upload token
-                            <input
-                              name="asset-server-token"
-                              type="password"
-                              autocomplete="off"
-                              value={assetServer().token}
-                              placeholder="Only if the server has one"
-                              onChange={(event) => changeAssetServer({ token: event.currentTarget.value.trim() })}
-                            />
-                          </label>
-                          <small>Run it with <code>pb-assets serve</code> (in <code>website/services/asset-pipeline</code>).</small>
-                        </details>
-                      </>
-                    );
-                  })()}
-                </div>
-              </Show>
-              <div class="property-section">
-                <h3>Content</h3>
-                {/* Keyed by property name (a string compares by value), so typing re-renders the value
-                    but keeps the same input, and focus, in place. */}
-                <For each={editablePropertyKeys(node().properties).filter((key) => !HIDDEN_PROPERTIES.has(`${node().type}.${key}`))} fallback={<p class="layout-note">No text properties to edit.</p>}>
-                  {(key) => {
-                    const field = () => propertyField(node().id, key);
-                    const saved = () => String(node().properties?.[key] ?? '');
-                    return (
-                      <label>{key}
-                        <input
-                          name={key}
-                          value={saved()}
-                          aria-invalid={fieldError()?.field === field()}
-                          onInput={(event) => updateNodeProperty(key, event.currentTarget.value)}
-                          onChange={(event) => revertIfInvalid(field(), event.currentTarget, saved())}
-                        />
-                        <FieldError field={field()} />
-                      </label>
-                    );
-                  }}
-                </For>
-              </div>
-              <Show when={node().id !== editingComponent()}>
-                <button class="button danger" title="Delete (Del)" onClick={deleteSelectedNode}>Delete element</button>
-              </Show>
-            </>
-          )}
+        }>
+          {(node) => <ElementProperties api={inspector} node={node()} />}
         </Show>
       </aside>
 
@@ -1890,127 +1225,8 @@ export default function App() {
           </div>
         </div>
       </Show>
-      <Show when={projectsOpen()}>
-        <div class="modal-backdrop" onMouseDown={() => setProjectsOpen(false)}>
-          <div class="modal projects-modal" role="dialog" aria-label="Projects" onMouseDown={(event) => event.stopPropagation()}>
-            <div class="modal-heading">
-              <h2>Projects</h2>
-              <button class="icon-button" aria-label="Close" onClick={() => setProjectsOpen(false)}>×</button>
-            </div>
-            <div class="projects-actions">
-              <button class="button primary" onClick={() => newProject('blank')}>New blank project</button>
-              <button class="button ghost" onClick={() => newProject('sample')}>New from sample</button>
-            </div>
-            <Show when={projectsError()}>{(message) => <p class="import-error" role="alert">{message()}</p>}</Show>
-            <Show when={!persistent}>
-              <p class="import-warning">This browser is not letting the editor use storage, so projects last only until this tab closes. Export anything you want to keep.</p>
-            </Show>
-            <ul class="project-list">
-              <For each={projects()}>
-                {(meta) => (
-                  <li class="project-row" classList={{ current: meta.id === project().id }} data-project-id={meta.id}>
-                    <Show when={renaming() === meta.id} fallback={
-                      <div class="project-info">
-                        <strong>{meta.name}</strong>
-                        <small>{meta.id === project().id ? 'Open now · ' : ''}Edited {describeAge(meta.updatedAt)}</small>
-                      </div>
-                    }>
-                      <input
-                        class="project-rename"
-                        aria-label="Project name"
-                        value={meta.name}
-                        ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') renameProject(meta.id, event.currentTarget.value);
-                          else if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null); }
-                        }}
-                        onBlur={(event) => { if (renaming() === meta.id) renameProject(meta.id, event.currentTarget.value); }}
-                      />
-                    </Show>
-                    <Show when={confirmDelete() === meta.id} fallback={
-                      <div class="project-buttons">
-                        <button class="button small" onClick={() => openProject(meta.id)} disabled={meta.id === project().id}>Open</button>
-                        <button class="button small ghost" onClick={() => setRenaming(meta.id)}>Rename</button>
-                        <button class="button small ghost" onClick={() => duplicateProject(meta.id)}>Duplicate</button>
-                        <button class="button small ghost danger-text" onClick={() => deleteProject(meta.id)}>Delete</button>
-                      </div>
-                    }>
-                      <div class="project-buttons confirm-delete" role="alert">
-                        <span>Delete for good?</span>
-                        <button class="button small ghost" onClick={() => setConfirmDelete(null)}>Keep</button>
-                        <button class="button small primary confirm" onClick={() => deleteProject(meta.id)}>Delete project</button>
-                      </div>
-                    </Show>
-                  </li>
-                )}
-              </For>
-            </ul>
-          </div>
-        </div>
-      </Show>
-      <Show when={publishReport()}>
-        {(report) => (
-          <div class="modal-backdrop" onMouseDown={() => setPublishReport(null)}>
-            <div class="modal" role="dialog" aria-label="Publish report" onMouseDown={(event) => event.stopPropagation()}>
-              <div class="modal-heading">
-                <h2>{report().ok ? 'Ready to publish' : 'Cannot publish'}</h2>
-                <button class="icon-button" aria-label="Close" onClick={() => setPublishReport(null)}>×</button>
-              </div>
-              <div class="publish-body">
-                <label class="site-url">Site address
-                  <input
-                    name="site-url"
-                    type="url"
-                    placeholder="https://example.com"
-                    value={siteUrl()}
-                    onChange={(event) => changeSiteUrl(event.currentTarget.value)}
-                  />
-                  <small>Where the site will live. With it, the download also has a sitemap and an RSS feed of your posts.</small>
-                </label>
-                <Show when={hasBundlableImages(document())}>
-                  <label class="checkbox">
-                    <input type="checkbox" name="bundle-images" checked={bundleImages()} onChange={(event) => changeBundleImages(event.currentTarget.checked)} />
-                    Include images in the site
-                  </label>
-                  <small class="publish-note">
-                    {bundleImages()
-                      ? 'The download carries its own copies of the images, fetched from the asset server.'
-                      : 'Pages link to the images on the asset server, so it must stay reachable at its address.'}
-                  </small>
-                </Show>
-                <Show when={report().errors.length > 0}>
-                  <ul class="issues errors" data-testid="publish-errors">
-                    <For each={report().errors}>{(issue) => <li>{issue.message}</li>}</For>
-                  </ul>
-                  <p class="publish-note">Nothing was published. Fix these and try again.</p>
-                </Show>
-                <Show when={report().ok}>
-                  <ul class="published-files" data-testid="publish-files">
-                    <For each={report().files}>{(file) => <li><code>{file.path}</code></li>}</For>
-                    <Show when={report().assets.length > 0}>
-                      <li><code>assets/</code> ({report().assets.length} image files)</li>
-                    </Show>
-                  </ul>
-                </Show>
-                <Show when={downloadError()}>{(message) => <p class="import-error" role="alert" data-testid="download-error">{message()}</p>}</Show>
-                <Show when={report().warnings.length > 0}>
-                  <ul class="issues warnings" data-testid="publish-warnings">
-                    <For each={report().warnings}>{(issue) => <li>{issue.message}</li>}</For>
-                  </ul>
-                </Show>
-              </div>
-              <div class="modal-actions">
-                <button class="button ghost" onClick={() => setPublishReport(null)}>Close</button>
-                <Show when={report().ok}>
-                  <button class="button primary" disabled={downloading()} onClick={() => void downloadSite()}>
-                    {downloading() ? 'Fetching images…' : 'Download site.zip'}
-                  </button>
-                </Show>
-              </div>
-            </div>
-          </div>
-        )}
-      </Show>
+      <ProjectsDialog menu={menu} project={project} persistent={persistent} />
+      <PublishDialog publish={publishing} document={document} />
     </main>
   );
 }
