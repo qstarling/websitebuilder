@@ -138,7 +138,7 @@ describe('loadAssets', () => {
       calls.push(url);
       return new Response('x');
     }) as Fetcher;
-    for (const url of ['file:///etc/passwd', 'data:image/png;base64,AAAA', '/files/hero.jpg', 'ftp://host/x.jpg', 'http://', ' https://host/x.jpg', 'javascript:alert(1)']) {
+    for (const url of ['file:///etc/passwd', 'data:image/png;base64,AAAA', '/files/hero.jpg', 'ftp://host/x.jpg', 'http://', ' https://host/x.jpg', 'javascript:alert(1)', 'https://exa mple.com/x.jpg', 'https://[::1/x.jpg', 'https://host:99999/x.jpg', 'https://a%zz/x.jpg']) {
       await expect(fetchAsset({ ...published[0]!, url }, spy)).rejects.toThrow('is not an http(s) address');
     }
     expect(calls).toEqual([]);
