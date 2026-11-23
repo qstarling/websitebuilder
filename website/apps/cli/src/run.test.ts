@@ -52,6 +52,25 @@ describe('pb publish', () => {
     expect(await readFile(join(out, 'index.html'), 'utf8')).toContain('<html lang="de">');
   });
 
+  it('prefixes links with --base-path', async () => {
+    const path = await writeDoc({ home: '/', about: '/about' });
+    const doc = JSON.parse(await readFile(path, 'utf8'));
+    doc.nodes = { link: { id: 'link', type: 'button', parentId: 'home', properties: { label: 'About', href: '/about' } } };
+    await writeFile(path, JSON.stringify(doc));
+    const out = join(dir, 'site');
+    expect(await run(['publish', path, '-o', out, '--base-path', '/blog'], capture().io)).toBe(0);
+    expect(await readFile(join(out, 'index.html'), 'utf8')).toContain('href="/blog/about"');
+    expect(await exists(join(out, 'about/index.html'))).toBe(true);
+  });
+
+  it('exits 1 and writes nothing for a bad --base-path', async () => {
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', await writeDoc({ home: '/' }), '-o', out, '--base-path', '/a/../b'], c.io)).toBe(1);
+    expect(c.err()).toContain('error:');
+    expect(await exists(out)).toBe(false);
+  });
+
   it('writes nothing and exits 1 when the document cannot be published', async () => {
     const doc = await writeDoc({ home: '/', a: '/x', b: '/x/' });
     const out = join(dir, 'site');

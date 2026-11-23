@@ -5,12 +5,20 @@
 
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { formatNumber, isSafeCssValue } from './css.js';
-import { escapeHtml, sanitizeUrl } from './escape.js';
+import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { RenderWarning } from './types.js';
 
 export interface NodeContext {
   doc: SiteDocument;
   warn(warning: RenderWarning): void;
+  /** Normalised base path (`''` or `/blog`), put in front of root-relative URLs. */
+  basePath: string;
+}
+
+/** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
+function siteUrl(raw: unknown, ctx: NodeContext): string | null {
+  const url = sanitizeUrl(raw);
+  return url === null ? null : withBasePath(url, ctx.basePath);
 }
 
 const KNOWN_TYPES = new Set<string>([
@@ -63,7 +71,7 @@ function imageSource(node: Node, props: Record<string, unknown>, ctx: NodeContex
     else candidate = asset.url;
   }
   if (candidate === undefined || candidate === '') return undefined;
-  const url = sanitizeUrl(candidate);
+  const url = siteUrl(candidate, ctx);
   if (url === null) {
     ctx.warn({ code: 'invalid-url', message: 'Image URL uses a disallowed scheme and was dropped.', nodeId: node.id });
     return undefined;
@@ -182,7 +190,7 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext): stri
     case 'button': {
       const label = escapeHtml(str(props.label) ?? str(props.text) ?? '');
       const hrefProp = props.href;
-      const href = hrefProp === undefined || hrefProp === '' ? null : sanitizeUrl(hrefProp);
+      const href = hrefProp === undefined || hrefProp === '' ? null : siteUrl(hrefProp, ctx);
       if (hrefProp !== undefined && hrefProp !== '' && href === null) {
         ctx.warn({ code: 'invalid-url', message: 'Button link uses a disallowed scheme and was dropped.', nodeId: node.id });
       }
@@ -207,7 +215,7 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext): stri
       if (sceneId !== undefined && !scene) {
         ctx.warn({ code: 'invalid-node', message: `Model references missing scene "${sceneId}".`, nodeId: node.id });
       }
-      const modelUrl = scene ? sanitizeUrl(scene.modelUrl) : null;
+      const modelUrl = scene ? siteUrl(scene.modelUrl, ctx) : null;
       return tag('div', {
         ...common,
         'data-scene': scene ? sceneId : undefined,

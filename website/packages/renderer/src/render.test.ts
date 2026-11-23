@@ -359,6 +359,67 @@ describe('renderPage: options', () => {
   });
 });
 
+describe('renderPage: basePath', () => {
+  const linkDoc = () =>
+    makeDoc(
+      [
+        node('home-link', 'button', 'home', { properties: { label: 'Home', href: '/' } }),
+        node('about-link', 'button', 'home', { properties: { label: 'About', href: '/about#team' } }),
+        node('external', 'button', 'home', { properties: { label: 'Out', href: 'https://example.org/x' } }),
+        node('cdn', 'button', 'home', { properties: { label: 'CDN', href: '//cdn.example.com/a' } }),
+        node('relative', 'button', 'home', { properties: { label: 'Rel', href: 'contact' } }),
+        node('anchor', 'button', 'home', { properties: { label: 'Top', href: '#top' } }),
+        node('photo', 'image', 'home', { properties: { src: '/img/photo.jpg', alt: '' } }),
+        node('hero', 'image', 'home', { properties: { assetId: 'hero-img', alt: '' } }),
+        node('robot', 'model3d', 'home', { properties: { sceneId: 'robot' } }),
+      ],
+      {
+        assets: { 'hero-img': { id: 'hero-img', type: 'image', url: '/media/hero.webp' } },
+        scenes: { robot: { id: 'robot', modelUrl: '/models/robot.glb', camera: { type: 'perspective' } } },
+      },
+    );
+
+  it('puts the base path in front of root-relative links, images, assets and models', () => {
+    const { html, warnings } = renderPage(linkDoc(), 'home', { basePath: '/blog/' });
+    expect(warnings).toEqual([]);
+    expect(html).toContain('href="/blog/"');
+    expect(html).toContain('href="/blog/about#team"');
+    expect(html).toContain('src="/blog/img/photo.jpg"');
+    expect(html).toContain('src="/blog/media/hero.webp"');
+    expect(html).toContain('data-model-url="/blog/models/robot.glb"');
+  });
+
+  it('leaves absolute, protocol-relative, relative and fragment URLs alone', () => {
+    const { html } = renderPage(linkDoc(), 'home', { basePath: '/blog' });
+    expect(html).toContain('href="https://example.org/x"');
+    expect(html).toContain('href="//cdn.example.com/a"');
+    expect(html).toContain('href="contact"');
+    expect(html).toContain('href="#top"');
+  });
+
+  it('is the same as no base path for "" and "/"', () => {
+    const plain = renderPage(linkDoc(), 'home');
+    expect(plain.html).toContain('href="/about#team"');
+    expect(renderPage(linkDoc(), 'home', { basePath: '' })).toEqual(plain);
+    expect(renderPage(linkDoc(), 'home', { basePath: '/' })).toEqual(plain);
+  });
+
+  it('still drops disallowed schemes', () => {
+    const doc = makeDoc([node('bad', 'button', 'home', { properties: { label: 'x', href: 'javascript:alert(1)' } })]);
+    const { html, warnings } = renderPage(doc, 'home', { basePath: '/blog' });
+    expect(html).not.toContain('javascript');
+    expect(codes(warnings)).toEqual(['invalid-url']);
+  });
+
+  it.each(['/a/../b', 'https://example.com/blog', '/a b', '/a"b', '/blog?x'])('throws for the basePath %j', (basePath) => {
+    expect(() => renderPage(makeDoc(), 'home', { basePath })).toThrow(TypeError);
+  });
+
+  it('applies to renderHtmlDocument too', () => {
+    expect(renderHtmlDocument(linkDoc(), 'home', { basePath: '/blog' }).html).toContain('href="/blog/about#team"');
+  });
+});
+
 describe('renderPage: robustness', () => {
   it('returns an empty result and a warning for a missing page, including prototype names', () => {
     for (const id of ['nope', '__proto__', 'constructor', 'toString']) {
