@@ -1,338 +1,49 @@
 /**
  * @fileoverview Core document model for the portfolio blog builder platform.
  *
- * This module provides the SiteDocument type and related utilities for managing
- * blog content, pages, nodes, animations, 3D scenes, and assets in a normalized,
- * flat-map structure that serves as the single source of truth across all toolchains.
- *
- * The TypeScript types below are the authoritative runtime model. The JSON
- * schemas in `schema/` mirror these definitions so the same shape is used by the
- * editor, the publisher API, and the live website.
+ * `SiteDocument` and its related types are the normalized, flat-map model used
+ * across all toolchains (editor, publisher API, live website). They are NOT
+ * defined here: the JSON schemas in `website/schema/` are the single source of
+ * truth, and `@portfolio-blog/schema-ts` generates both the TypeScript types and
+ * the runtime validator from them. This module adds factories, node helpers and
+ * (de)serialization on top.
  */
 
+import { SCHEMA_VERSION } from '@portfolio-blog/schema-ts';
+import type { Node, NodeType, SiteDocument, ThemeTokens } from '@portfolio-blog/schema-ts';
 import { validateSchema } from './schema-validators';
 
-// =============================================================================
-// Design Tokens
-// =============================================================================
+export type {
+  AnimationType,
+  AssetRef,
+  CameraSettings,
+  ColorMap,
+  ContentIndex,
+  ContentRef,
+  DirectionalLight,
+  EasingFunction,
+  Hotspot,
+  Keyframe,
+  LayoutRect,
+  LightingSettings,
+  Node,
+  NodeType,
+  Page,
+  PointLight,
+  Scene3D,
+  SiteDocument,
+  SpacingMap,
+  StyleRefs,
+  ThemeTokens,
+  Timeline,
+  TypographySpec,
+  VectorShape,
+  VectorShapeType,
+  Vec3,
+} from '@portfolio-blog/schema-ts';
 
-/** Design tokens referencing color, spacing, and other styling values. */
-export interface ThemeTokens {
-  colors: ColorMap;
-  spacing: SpacingMap;
-  typography: TypographySpec;
-}
-
-/** Named color palette with semantic names. */
-export interface ColorMap {
-  primary: string;
-  secondary: string;
-  background: string;
-  surface: string;
-  textPrimary?: string;
-  textSecondary?: string;
-  border?: string;
-  success?: string;
-  error?: string;
-  warning?: string;
-  [key: string]: string;
-}
-
-/** Consistent spacing scale in pixels. */
-export interface SpacingMap {
-  xs: number;
-  sm: number;
-  md: number;
-  lg: number;
-  xl: number;
-  xxl: number;
-  [key: string]: number;
-}
-
-/** Font families and sizing system. */
-export interface TypographySpec {
-  fontFamily: {
-    sans: string;
-    serif: string;
-    mono: string;
-  };
-  fontSize: {
-    xs: number;
-    sm: number;
-    md: number;
-    lg: number;
-    xl: number;
-  };
-  fontWeight: {
-    regular: number;
-    medium: number;
-    bold: number;
-  };
-  lineHeight: {
-    tight: number;
-    normal: number;
-    relaxed: number;
-  };
-}
-
-// =============================================================================
-// Pages
-// =============================================================================
-
-/** Page-level metadata and routing information. */
-export interface Page {
-  id: string;
-  route: string;
-  title: string;
-  description?: string;
-  layout?: string;
-  [key: string]: unknown;
-}
-
-// =============================================================================
-// Nodes
-// =============================================================================
-
-/**
- * Supported node kinds. Content-oriented types (heading, text, image) coexist
- * with structural types (root, frame, section, container, component) and the
- * interaction-heavy types required by the vector editor (`vector`) and 3D layer
- * (`model3d`, `button`, `interactive`).
- */
-export type NodeType =
-  | 'root'
-  | 'frame'
-  | 'section'
-  | 'container'
-  | 'text'
-  | 'heading'
-  | 'image'
-  | 'button'
-  | 'vector'
-  | 'model3d'
-  | 'component'
-  | 'interactive';
-
-/**
- * Responsive geometry for a node at a specific viewport breakpoint. Breakpoints
- * use a mobile-first convention: `base`, `sm`, `md`, `lg`, `xl`.
- */
-export interface LayoutRect {
-  breakpoint: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-/**
- * Token references or raw CSS values applied to a node. Keys are CSS property
- * names (or semantic names) and values reference a design token (e.g. `primary`,
- * `md`) or a literal value (e.g. `16` or `#fff`).
- */
-export type StyleRefs = Record<string, string | number>;
-
-export type VectorShapeType = 'path' | 'rect' | 'ellipse' | 'polygon' | 'line';
-
-/**
- * A primitive shape produced by the vector editor. Shapes are stored on a
- * `vector` node via `properties.shapes`.
- */
-export interface VectorShape {
-  id: string;
-  type: VectorShapeType;
-  /** SVG path data for `path` shapes. */
-  d?: string;
-  /** Vertex list for `line` / `polygon` shapes (and fallback for `path`). */
-  points?: Array<[number, number]>;
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-  rx?: number;
-  ry?: number;
-  cx?: number;
-  cy?: number;
-  radius?: number;
-  fill?: string;
-  stroke?: string;
-  strokeWidth?: number;
-}
-
-/** Node in the flat-map document structure. */
-export interface Node {
-  id: string;
-  type: NodeType;
-  /** Reference to the parent page or node ID, or `null` for detached nodes. */
-  parentId: string | null;
-  /** Sibling ordering within the parent. */
-  order?: number;
-  /** Responsive geometry keyed by breakpoint name + position/size. */
-  layout?: LayoutRect[];
-  /** Token references / raw style values applied to this node. */
-  style?: StyleRefs;
-  /** Free-form, node-type-specific payload (text, label, shapes, hotspot config, etc.). */
-  properties?: Record<string, unknown>;
-  [key: string]: unknown;
-}
-
-// =============================================================================
-// Animations
-// =============================================================================
-
-/** Keyframe-based animation timeline. */
-export interface Timeline {
-  id: string;
-  type: AnimationType;
-  keyframes: Keyframe[];
-  /** Duration in milliseconds. */
-  duration?: number;
-  /** Delay in milliseconds before the animation starts. */
-  delay?: number;
-  easing?: EasingFunction;
-  [key: string]: unknown;
-}
-
-export type AnimationType = 'fade' | 'slide' | 'scale' | 'rotate' | 'custom';
-
-export interface Keyframe {
-  /** Normalized time in the range `0..1`, or a fraction of `duration`. */
-  time: number;
-  /** CSS-like property -> value map for the frame. */
-  properties: Record<string, number | string>;
-}
-
-export type EasingFunction =
-  | 'linear'
-  | 'ease-in'
-  | 'ease-out'
-  | 'ease-in-out'
-  | string;
-
-// =============================================================================
-// 3D Scenes & Interaction
-// =============================================================================
-
-/** 3D scene configuration with hotspots, lighting, and keyboard controls. */
-export interface Scene3D {
-  id: string;
-  modelUrl: string;
-  camera: CameraSettings;
-  hotspots?: Hotspot[];
-  lighting?: LightingSettings;
-  /** Maps a keyboard `event.code` (e.g. `KeyW`, `Space`) to an action name. */
-  keybindings?: Record<string, string>;
-  [key: string]: unknown;
-}
-
-export interface CameraSettings {
-  type: 'perspective' | 'orthographic';
-  /** Vertical field of view in degrees (perspective cameras). */
-  fov?: number;
-  position?: [number, number, number];
-  target?: [number, number, number];
-  up?: [number, number, number];
-}
-
-export interface Hotspot {
-  id: string;
-  /** 3D anchor point on the model surface. */
-  position: [number, number, number];
-  label: string;
-  type: 'button' | 'link' | 'info' | 'navigation';
-  url?: string;
-  action?: Record<string, unknown>;
-}
-
-export interface LightingSettings {
-  /** Global ambient light intensity. */
-  ambient?: number;
-  directional?: DirectionalLight;
-  pointLights?: PointLight[];
-}
-
-export interface DirectionalLight {
-  intensity: number;
-  position: [number, number, number];
-  direction: [number, number, number];
-}
-
-export interface PointLight {
-  id: string;
-  intensity: number;
-  position: [number, number, number];
-}
-
-// =============================================================================
-// Assets
-// =============================================================================
-
-/** Reference to an asset stored in the asset pipeline. */
-export interface AssetRef {
-  id: string;
-  type: 'image' | 'model' | 'font' | 'audio' | 'video';
-  url: string;
-  /** Content hash used for cache busting and asset identity. */
-  hash?: string;
-  mimeType?: string;
-  metadata?: Record<string, unknown>;
-}
-
-// =============================================================================
-// Content
-// =============================================================================
-
-/** Index for separately stored MDX content. */
-export interface ContentIndex {
-  posts: ContentRef[];
-  projects: ContentRef[];
-}
-
-export interface ContentRef {
-  id: string;
-  route: string;
-  title: string;
-  excerpt?: string | null;
-  tags?: string[];
-  publishedAt?: string | null;
-}
-
-// =============================================================================
-// SiteDocument
-// =============================================================================
-
-/** Schema version for the site document format. */
-export const SCHEMA_VERSION = 3 as const;
-
-/**
- * The normalized, flat-map document model used across all toolchains.
- * This is the single source of truth for state.
- */
-export interface SiteDocument {
-  /** Version of the site document format. */
-  schemaVersion: number;
-
-  /** Design tokens referencing color, spacing, and other styling values. */
-  tokens: ThemeTokens;
-
-  /** Record of page-level metadata and routing information. */
-  pages: Record<string, Page>;
-
-  /** Flat map of all nodes. Parent-child relationships are tracked via IDs. */
-  nodes: Record<string, Node>;
-
-  /** Timeline definitions for keyframe-based animations. */
-  animations: Record<string, Timeline>;
-
-  /** 3D scene configurations with hotspots, lighting, and camera settings. */
-  scenes: Record<string, Scene3D>;
-
-  /** Asset references (images, models, fonts, audio, video). */
-  assets: Record<string, AssetRef>;
-
-  /** Optional index for separately stored MDX content. */
-  content?: ContentIndex;
-}
+/** Schema version for the site document format (defined in the site document schema). */
+export { SCHEMA_VERSION };
 
 // =============================================================================
 // Factory Functions
@@ -562,10 +273,19 @@ export function getDefaultTokens(): ThemeTokens {
   return createEmptyDocument().tokens;
 }
 
+/** Token overrides: any subset of any token group, merged over the defaults. */
+export type TokenOverrides = {
+  colors?: Partial<ThemeTokens['colors']>;
+  spacing?: Partial<ThemeTokens['spacing']>;
+  typography?: {
+    [K in keyof ThemeTokens['typography']]?: Partial<ThemeTokens['typography'][K]>;
+  };
+};
+
 /**
  * Creates a document with custom tokens.
  */
-export function createWithTokens(tokens: Partial<ThemeTokens>): SiteDocument {
+export function createWithTokens(tokens: TokenOverrides): SiteDocument {
   const base = createEmptyDocument();
   return {
     ...base,
@@ -645,9 +365,3 @@ export function parseDocument(json: string): SiteDocument | null {
     return null;
   }
 }
-
-// =============================================================================
-// Exports
-// =============================================================================
-
-export { SCHEMA_VERSION };

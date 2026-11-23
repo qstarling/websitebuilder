@@ -1,115 +1,97 @@
-import Ajv from 'ajv';
+/**
+ * Runtime validation built from the generated, embedded schemas. No filesystem
+ * access, so this works in Node and in the browser.
+ */
+
+import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv';
 import addFormats from 'ajv-formats';
-import { readFileSync } from 'fs';
-import { join, dirname } from 'path';
-import { fileURLToPath } from 'url';
+import { allSchemas } from './generated/schemas.js';
+import { SCHEMA_REGISTRY, type SchemaName } from './registry.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+// ajv and ajv-formats are CommonJS with a `default` export; depending on the
+// bundler/runtime the default import is either the function or the module.
+const AjvClass = ((Ajv as unknown as { default?: typeof Ajv }).default ?? Ajv) as typeof Ajv;
+const applyFormats = ((addFormats as unknown as { default?: typeof addFormats }).default ??
+  addFormats) as typeof addFormats;
 
-// Registry of schema file paths and their AJV IDs
-export interface SchemaValidatorConfig {
-  [key: string]: string; // AJV ID -> file path
+/** CSS color: hex, rgb()/rgba()/hsl()/hsla(), or a bare name such as `transparent`. */
+const COLOR_PATTERNS: readonly RegExp[] = [
+  /^#[0-9a-fA-F]{3,8}$/,
+  /^(?:rgb|rgba|hsl|hsla)\(.+\)$/i,
+  /^[a-zA-Z]+$/,
+];
+
+export function isCssColor(value: string): boolean {
+  return COLOR_PATTERNS.some((pattern) => pattern.test(value));
 }
 
-const SCHEMA_CONFIG: SchemaValidatorConfig = {
-  'SiteDocument': join(__dirname, '..', '..', '..', 'schema', 'site-document.schema.json'),
-  'ThemeTokens': join(__dirname, '..', '..', '..', 'schema', 'theme-tokens.schema.json'),
-  'ContentIndex': join(__dirname, '..', '..', '..', 'schema', 'content.schema.json'),
-};
+export type ValidationError = ErrorObject;
 
-/**
- * Validator class that creates AJV instances for validating JSON schemas.
- */
+/** Validates JSON documents against the registered schemas. */
 export class SchemaValidator {
-  private ajv: Ajv;
+  private readonly ajv: Ajv;
+  private readonly ids = new Map<SchemaName, string>();
 
-  /**
-   * Create a new SchemaValidator instance with pre-loaded schemas.
-   */
   constructor() {
-    this.ajv = new Ajv({ allErrors: true, strict: false });
-    addFormats(this.ajv);
-    this.loadAllSchemas();
-  }
+    this.ajv = new AjvClass({ allErrors: true, strict: false });
+    applyFormats(this.ajv);
+    this.ajv.addFormat('color', { type: 'string', validate: isCssColor });
 
-  /**
-   * Load all registered schemas into the AJV instance.
-   */
-  private loadAllSchemas(): void {
-    Object.entries(SCHEMA_CONFIG).forEach(([id, filePath]) => {
-      try {
-        const schemaContent = readFileSync(filePath, 'utf-8');
-        this.ajv.addSchema(JSON.parse(schemaContent), id);
-      } catch (error) {
-        console.error(`Failed to load schema ${id}:`, error);
-      }
-    });
-  }
-
-  /**
-   * Validate a JSON document against a specific schema.
-   * @param document - The JSON document to validate.
-   * @param schemaName - The name/ID of the schema to use (e.g., 'SiteDocument').
-   * @returns true if valid, false otherwise.
-   */
-  validate(document: unknown, schemaName: string): boolean {
-    const isValid = this.ajv.validate(schemaName, document);
-    return isValid;
-  }
-
-  /**
-   * Validate a JSON document and return validation errors.
-   * @param document - The JSON document to validate.
-   * @param schemaName - The name/ID of the schema to use.
-   * @returns Validation errors (empty array if valid).
-   */
-  validateAndGetErrors(document: unknown, schemaName: string): Array<{
-    instancePath: string;
-    keyword: string;
-    message: string;
-  }> {
-    const validate = this.ajv.getSchema(schemaName);
-    if (!validate) {
-      throw new Error(`Schema "${schemaName}" not found. Available schemas: ${Object.keys(SCHEMA_CONFIG).join(', ')}`);
+    // Schemas reference each other by `$id`, so register all of them up front.
+    for (const schema of allSchemas) {
+      this.ajv.addSchema(schema);
     }
-
-    this.ajv.validate(validate, document);
-    return this.ajv.errors || [];
-  }
-
-  /**
-   * Get an AJV validation function for a specific schema.
-   * @param schemaName - The name/ID of the schema to use.
-   * @returns An AJV compile call that returns a validation function.
-   */
-  getValidator(schemaName: string): () => boolean {
-    const validate = this.ajv.getSchema(schemaName);
-    if (!validate) {
-      throw new Error(`Schema "${schemaName}" not found.`);
+    for (const entry of SCHEMA_REGISTRY) {
+      this.ids.set(entry.name, entry.file);
     }
-    return (document: unknown) => this.ajv.validate(validate, document);
   }
 
-  /**
-   * Check if a schema is registered and valid.
-   */
-  hasSchema(schemaName: string): boolean {
-    const validate = this.ajv.getSchema(schemaName);
-    return !!validate;
+  private compiled(schemaName: SchemaName, def?: string): ValidateFunction {
+    const id = this.ids.get(schemaName);
+    if (!id) {
+      throw new Error(`Schema "${schemaName}" not found. Available schemas: ${this.getSchemas().join(', ')}`);
+    }
+    const ref = def ? `${id}#/$defs/${def}` : id;
+    const validate = this.ajv.getSchema(ref);
+    if (!validate) {
+      throw new Error(def ? `Definition "${def}" not found in schema "${schemaName}".` : `Schema "${schemaName}" failed to compile.`);
+    }
+    return validate;
   }
 
-  /**
-   * Get available schema names for validation.
-   */
-  getSchemas(): string[] {
-    return Object.keys(SCHEMA_CONFIG).filter(name => this.hasSchema(name));
+  /** Validate a document against a schema. */
+  validate(document: unknown, schemaName: SchemaName): boolean {
+    return this.compiled(schemaName)(document) as boolean;
+  }
+
+  /** Validate a document against one `$defs` entry of a schema, e.g. `Page`. */
+  validateDef(document: unknown, schemaName: SchemaName, def: string): boolean {
+    return this.compiled(schemaName, def)(document) as boolean;
+  }
+
+  /** Validate and return the errors (empty array if valid). */
+  validateAndGetErrors(document: unknown, schemaName: SchemaName, def?: string): ValidationError[] {
+    const validate = this.compiled(schemaName, def);
+    validate(document);
+    return validate.errors ? [...validate.errors] : [];
+  }
+
+  /** A reusable validation function for a schema. */
+  getValidator(schemaName: SchemaName): (document: unknown) => boolean {
+    const validate = this.compiled(schemaName);
+    return (document: unknown) => validate(document) as boolean;
+  }
+
+  hasSchema(schemaName: string): schemaName is SchemaName {
+    return this.ids.has(schemaName as SchemaName);
+  }
+
+  getSchemas(): SchemaName[] {
+    return [...this.ids.keys()];
   }
 }
 
-/**
- * Create a validator instance and return it.
- */
+/** Create a validator with all schemas registered. */
 export function createValidator(): SchemaValidator {
   return new SchemaValidator();
 }

@@ -1,6 +1,7 @@
 {
   "name": "portfolio-builder-monorepo",
   "private": true,
+  "packageManager": "pnpm@10.28.0",
   "description": "A high-performance web builder platform for a portfolio blog.",
   "scripts": {
     "build": "turbo run build",
