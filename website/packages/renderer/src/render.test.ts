@@ -179,7 +179,36 @@ describe('renderPage: node types', () => {
     expect(result.html).toContain('viewBox="0 0 100 100"');
     expect(result.html).not.toContain('<script');
     expect(result.html).not.toContain('url(');
-    expect(codes(result.warnings)).toEqual(['invalid-shape', 'invalid-shape', 'invalid-shape', 'invalid-shape', 'invalid-shape']);
+    expect(codes(result.warnings)).toEqual(['invalid-shape', 'invalid-shape', 'invalid-shape', 'invalid-shape', 'invalid-shape', 'invalid-shape']);
+  });
+
+  it('warns when a vector shape fill or stroke is rejected but keeps the shape', () => {
+    const result = renderPage(
+      makeDoc([
+        node('v', 'vector', 'home', {
+          properties: {
+            shapes: [
+              { id: 'ok', type: 'rect', width: 5, height: 5, fill: '#e4522a' },
+              { id: 'bad', type: 'rect', x: 10, width: 5, height: 5, fill: 'url(#x)' },
+            ],
+          },
+        }),
+      ]),
+      'home',
+    );
+    expect(result.html).toContain('<rect width="5" height="5" fill="#e4522a"></rect>');
+    expect(result.html).toContain('<rect x="10" width="5" height="5"></rect>');
+    expect(result.html).not.toContain('url(');
+    expect(result.warnings).toEqual([
+      { code: 'invalid-shape', message: expect.stringContaining('fill'), nodeId: 'v' },
+    ]);
+
+    const stroke = renderPage(
+      makeDoc([node('v', 'vector', 'home', { properties: { shapes: [{ id: 's', type: 'ellipse', radius: 3, stroke: 'url(#y)' }] } })]),
+      'home',
+    );
+    expect(stroke.html).not.toContain('url(');
+    expect(codes(stroke.warnings)).toEqual(['invalid-shape']);
   });
 
   it('renders a 3D model as a mount point for its scene', () => {
