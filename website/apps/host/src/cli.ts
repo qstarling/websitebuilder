@@ -47,9 +47,9 @@ export interface ServeOptions {
 
 const DEFAULT_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 
-function positiveInt(value: string | undefined, flag: string, allowZero = false): number | undefined {
+function positiveInt(value: string | undefined, flag: string): number | undefined {
   if (value === undefined) return undefined;
-  if (!/^\d+$/.test(value) || (!allowZero && Number(value) === 0)) throw new Error(`${flag} needs a whole number${allowZero ? '' : ' above 0'}.`);
+  if (!/^\d+$/.test(value) || Number(value) === 0) throw new Error(`${flag} needs a whole number above 0.`);
   return Number(value);
 }
 
@@ -100,7 +100,8 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
     }
     const mb = (value: number | undefined) => (value === undefined ? undefined : value * 1024 * 1024);
     const limits: Partial<StoreLimits> = {};
-    const keep = positiveInt(values['keep-deploys'], '--keep-deploys', true);
+    // At least one, or a preview would be deleted as soon as it is finished.
+    const keep = positiveInt(values['keep-deploys'], '--keep-deploys');
     const maxFile = mb(positiveInt(values['max-file-mb'], '--max-file-mb'));
     const maxDeploy = mb(positiveInt(values['max-deploy-mb'], '--max-deploy-mb'));
     if (keep !== undefined) limits.keepDeploys = keep;

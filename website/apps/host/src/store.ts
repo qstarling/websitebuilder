@@ -354,7 +354,8 @@ export class HostStore {
       if (ready.production) await this.writeProduction(site, id);
       return ready;
     });
-    await this.prune();
+    // Cleaning up is housekeeping: the deploy is finished either way, and the next prune tries again.
+    await this.prune().catch(() => undefined);
     return record;
   }
 

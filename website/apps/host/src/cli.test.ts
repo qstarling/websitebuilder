@@ -63,6 +63,7 @@ describe('pb-host serve options', () => {
     expect(message(['serve', '--custom-domain', 'example.com'])).toContain('--custom-domain must be');
     expect(message(['serve', '--keep-deploys=-1'])).toContain('whole number');
     expect(message(['serve', '--max-file-mb', '0'])).toContain('above 0');
+    expect(message(['serve', '--keep-deploys', '0'])).toContain('above 0');
     expect(message(['--help'])).toBe('');
   });
 
