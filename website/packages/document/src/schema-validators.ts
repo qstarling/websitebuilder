@@ -6,20 +6,23 @@
  * validator can never drift from the generated types.
  */
 
-import { createValidator } from '@portfolio-blog/schema-ts';
+import { createValidator, type ValidationError } from '@portfolio-blog/schema-ts';
 
 /** Shared validator with all schemas registered. */
 export const validator = createValidator();
 
-/** Validate a whole document. Logs the validation errors when it is invalid. */
-export const validateSchema = (doc: unknown): boolean => {
-  const errors = validator.validateAndGetErrors(doc, 'SiteDocument');
-  if (errors.length > 0) {
-    console.warn('Validation errors:', JSON.stringify(errors, null, 2));
-    return false;
-  }
-  return true;
-};
+export type { ValidationError } from '@portfolio-blog/schema-ts';
+
+/** Schema errors for a whole document (empty when it is valid). Nothing is logged. */
+export const getSchemaErrors = (doc: unknown): ValidationError[] =>
+  validator.validateAndGetErrors(doc, 'SiteDocument');
+
+/** Schema errors for one node (empty when it is valid). Paths are relative to the node. */
+export const getNodeSchemaErrors = (node: unknown): ValidationError[] =>
+  validator.validateAndGetErrors(node, 'SiteDocument', 'Node');
+
+/** Validate a whole document against the schema. Use `getSchemaErrors` to see why it failed. */
+export const validateSchema = (doc: unknown): boolean => getSchemaErrors(doc).length === 0;
 
 export const validateTokens = (tokens: unknown): boolean =>
   validator.validate(tokens, 'ThemeTokens');

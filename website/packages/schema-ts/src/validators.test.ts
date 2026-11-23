@@ -73,10 +73,39 @@ describe('SchemaValidator', () => {
 });
 
 describe('isCssColor', () => {
-  it.each(['#fff', '#3b82f6', '#3b82f680', 'rgb(0, 0, 0)', 'hsla(0, 0%, 0%, 0.5)', 'transparent'])('accepts %s', (value) => {
+  it.each([
+    '#fff',
+    '#FFFA',
+    '#3b82f6',
+    '#3b82f680',
+    'rgb(0, 0, 0)',
+    'rgba(255,255,255,0.5)',
+    'rgb(0 0 0 / 50%)',
+    'hsl(210deg 50% 40%)',
+    'hsla(0, 0%, 0%, 0.5)',
+    'oklch(0.7 0.1 200)',
+    'transparent',
+    'currentColor',
+    'RebeccaPurple',
+  ])('accepts %s', (value) => {
     expect(isCssColor(value)).toBe(true);
   });
-  it.each(['not-a-color', '#xyz', '', '12px'])('rejects %s', (value) => {
+  it.each([
+    'not-a-color',
+    'notacolor',
+    '#xyz',
+    '#12345',
+    '',
+    '12px',
+    'rgb(anything at all)',
+    'rgb(0, 0)',
+    'rgb(0, 0, 0, 0, 0)',
+    'rgb(var(--x), 0, 0)',
+    'rgb(0, 0, 0 / 1)',
+    'rgb(0 0 0) red',
+    ' red',
+    'url(x)',
+  ])('rejects %s', (value) => {
     expect(isCssColor(value)).toBe(false);
   });
 });
