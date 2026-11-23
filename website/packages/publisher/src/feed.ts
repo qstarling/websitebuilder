@@ -1,4 +1,4 @@
-import type { ContentItem, ContentListing } from '@portfolio-blog/schema-ts';
+import type { ContentItem, ContentListing, SiteDocument } from '@portfolio-blog/schema-ts';
 import { escapeHtml, sanitizeUrl } from '@portfolio-blog/renderer';
 
 /** Where the feed is written, at the root of the site. */
@@ -26,10 +26,39 @@ const xml = (value: string): string => escapeHtml(value);
 const INVALID_XML = /[\u0000-\u0008\u000b\u000c\u000e-\u001f￾￿]/g;
 const text = (value: unknown): string => xml(String(value ?? '').replace(INVALID_XML, ''));
 
+/** What an enclosure needs to say about a file: its size in bytes and its type. */
+interface EnclosureFile {
+  bytes: number;
+  mimeType: string;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * The files the asset pipeline describes, by address, for those whose size it recorded. A cover image is an
+ * address, so this is how its size is found: an enclosure without its real `length` is invalid RSS.
+ */
+function enclosureFiles(assets: SiteDocument['assets'] | undefined): Map<string, EnclosureFile> {
+  const files = new Map<string, EnclosureFile>();
+  for (const asset of isRecord(assets) ? Object.values(assets) : []) {
+    if (!isRecord(asset) || !Array.isArray(asset.variants)) continue;
+    for (const variant of asset.variants as unknown[]) {
+      if (!isRecord(variant) || typeof variant.url !== 'string' || typeof variant.mimeType !== 'string') continue;
+      const { bytes } = variant;
+      if (typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes > 0 && !files.has(variant.url)) {
+        files.set(variant.url, { bytes, mimeType: variant.mimeType });
+      }
+    }
+  }
+  return files;
+}
+
 /**
  * An RSS 2.0 feed of the newest published posts. `siteBase` is the absolute address of the
  * site root (origin plus base path, no trailing slash), and `entries` are newest first.
  * Each item has the post's title, address, date, excerpt and tags; the body stays on the site.
+ * A cover image becomes an enclosure only when `assets` (the document's asset pipeline files) gives its size,
+ * since RSS requires the length in bytes; otherwise the item has no enclosure.
  */
 export function rssFeed(options: {
   siteBase: string;
@@ -37,8 +66,10 @@ export function rssFeed(options: {
   listingRoute: string;
   entries: readonly FeedEntry[];
   lang: string;
+  assets?: SiteDocument['assets'];
 }): string {
   const { siteBase, listing, listingRoute, entries, lang } = options;
+  const sized = enclosureFiles(options.assets);
   const title = String(listing.title ?? '') || 'Posts';
   const description = typeof listing.description === 'string' && listing.description !== '' ? listing.description : title;
   const newest = entries[0] === undefined ? null : rssDate(String(entries[0].item.publishedAt ?? ''));
@@ -56,7 +87,10 @@ export function rssFeed(options: {
     for (const tag of new Set(tags.map((value) => value.trim()))) parts.push(`    <category>${text(tag)}</category>`);
     const cover = item.coverImage;
     const coverUrl = cover && typeof cover.url === 'string' ? sanitizeUrl(cover.url) : null;
-    if (coverUrl !== null && /^https?:\/\//i.test(coverUrl)) parts.push(`    <enclosure url="${xml(coverUrl)}" length="0" type="${imageType(coverUrl)}"/>`);
+    const coverFile = coverUrl !== null && /^https?:\/\//i.test(coverUrl) ? sized.get(cover!.url) : undefined;
+    if (coverFile !== undefined) {
+      parts.push(`    <enclosure url="${xml(coverUrl!)}" length="${coverFile.bytes}" type="${xml(coverFile.mimeType)}"/>`);
+    }
     return `  <item>\n${parts.join('\n')}\n  </item>`;
   });
   const channel = [
@@ -69,17 +103,4 @@ export function rssFeed(options: {
     ...items,
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n<channel>\n${channel.join('\n')}\n</channel>\n</rss>\n`;
-}
-
-/** The image type for an enclosure, from the address's extension; JPEG when it does not say. */
-function imageType(url: string): string {
-  const extension = /\.([a-z0-9]+)(?:[?#]|$)/i.exec(url)?.[1]?.toLowerCase();
-  switch (extension) {
-    case 'png': return 'image/png';
-    case 'gif': return 'image/gif';
-    case 'webp': return 'image/webp';
-    case 'avif': return 'image/avif';
-    case 'svg': return 'image/svg+xml';
-    default: return 'image/jpeg';
-  }
 }

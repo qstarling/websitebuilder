@@ -1,15 +1,17 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { MANIFEST, run, writeSite } from './index.js';
+import { assetHostWarnings } from './run.js';
 
 let dir: string;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'pb-cli-'));
 });
 afterEach(async () => {
+  vi.unstubAllGlobals();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -337,5 +339,79 @@ describe('pb publish with bundled images', () => {
     expect(await run(['publish', path, '--out', out], c.io)).toBe(0);
     expect(c.err()).toContain('warning: Image "img-hero" is served from this computer (127.0.0.1:8787)');
     expect(await readFile(join(out, 'index.html'), 'utf8')).toContain('http://127.0.0.1:8787/files/');
+  });
+
+  /** The setup document with its files served from `urls` instead, by index. */
+  async function pointAt(path: string, urls: string[]) {
+    const doc = JSON.parse(await readFile(path, 'utf8'));
+    const variants = doc.assets['img-hero'].variants.map((v: { url: string }, i: number) => ({ ...v, url: urls[i] }));
+    doc.assets['img-hero'] = { ...doc.assets['img-hero'], url: variants[1].url, variants };
+    await writeFile(path, JSON.stringify(doc));
+  }
+
+  it('downloads with --bundle-assets, and refuses an address that is not http(s) before any request', async () => {
+    const { path, store, names } = await setup();
+    const requested: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      requested.push(url);
+      return new Response(await readFile(join(store, 'files', url.split('/').pop()!)));
+    });
+    const out = join(dir, 'site');
+    expect(await run(['publish', path, '--out', out, '--bundle-assets'], capture().io)).toBe(0);
+    expect(requested.sort()).toEqual(names.map((n) => `http://127.0.0.1:8787/files/${n}`).sort());
+
+    requested.length = 0;
+    await pointAt(path, [`file://${join(store, 'files', names[0]!)}`, `http://127.0.0.1:8787/files/${names[1]}`]);
+    const again = join(dir, 'again');
+    const c = capture();
+    expect(await run(['publish', path, '--out', again, '--bundle-assets'], c.io)).toBe(1);
+    expect(c.err()).toContain(`image ${names[0]} (asset "img-hero"): "file://`);
+    expect(c.err()).toContain('is not an http(s) address');
+    expect(c.err()).toContain('Nothing was written.');
+    expect(requested.every((url) => url.startsWith('http://'))).toBe(true);
+    expect(await exists(again)).toBe(false);
+  });
+
+  it('warns before downloading from several hosts or a private network address', async () => {
+    const { path, store, names } = await setup();
+    vi.stubGlobal('fetch', async (url: string) => new Response(await readFile(join(store, 'files', url.split('/').pop()!))));
+    await pointAt(path, [`http://169.254.169.254/latest/${names[0]}`, `https://assets.example/files/${names[1]}`]);
+    const c = capture();
+    expect(await run(['publish', path, '--out', join(dir, 'site'), '--bundle-assets'], c.io)).toBe(0);
+    expect(c.err()).toContain('warning: the images come from 2 hosts, not one asset pipeline: 169.254.169.254 (1), assets.example (1).');
+    expect(c.err()).toContain('warning: images are downloaded from 169.254.169.254, a private network address.');
+
+    // Reading from the store downloads nothing, so there is nothing to warn about.
+    const local = capture();
+    expect(await run(['publish', path, '--out', join(dir, 'site'), '--asset-store', store], local.io)).toBe(0);
+    expect(local.err()).not.toContain('hosts');
+  });
+});
+
+describe('assetHostWarnings', () => {
+  const at = (url: string) => ({ path: 'assets/x', file: 'x', url, mimeType: 'image/jpeg', assetId: 'a' });
+
+  it('says nothing for one public or local pipeline', () => {
+    expect(assetHostWarnings([at('https://cdn.example/a.jpg'), at('https://cdn.example/b.jpg')])).toEqual([]);
+    expect(assetHostWarnings([at('http://127.0.0.1:8787/files/a.jpg'), at('http://127.0.0.1:8787/files/b.jpg')])).toEqual([]);
+    expect(assetHostWarnings([])).toEqual([]);
+  });
+
+  it('lists every host, most files first, when there is more than one', () => {
+    const warnings = assetHostWarnings([at('https://a.example/1'), at('https://b.example/1'), at('https://b.example/2'), at('https://a.example:8443/1')]);
+    expect(warnings).toEqual([expect.stringContaining('3 hosts, not one asset pipeline: b.example (2), a.example (1), a.example:8443 (1).')]);
+  });
+
+  it('flags private, link-local and unique-local addresses, but not public ones that look alike', () => {
+    for (const host of ['10.1.2.3', '192.168.0.10', '172.16.0.1', '172.31.255.1', '169.254.169.254', '[fd00::1]', '[fe80::1]']) {
+      expect(assetHostWarnings([at(`http://${host}/x.jpg`)])).toEqual([`images are downloaded from ${host}, a private network address.`]);
+    }
+    for (const host of ['172.32.0.1', '11.0.0.1', '192.169.0.1', '10.example.com', '[2001:db8::1]']) {
+      expect(assetHostWarnings([at(`http://${host}/x.jpg`)])).toEqual([]);
+    }
+  });
+
+  it('leaves addresses that are not http(s) to fetchAsset', () => {
+    expect(assetHostWarnings([at('file:///etc/passwd'), at('not a url'), at('https://cdn.example/a.jpg')])).toEqual([]);
   });
 });

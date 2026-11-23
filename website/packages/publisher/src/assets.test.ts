@@ -132,6 +132,20 @@ describe('loadAssets', () => {
     await expect(fetchAsset(a, missing)).rejects.toThrow('answered 404');
   });
 
+  it('refuses to fetch anything but an http(s) address, without making the request', async () => {
+    const calls: string[] = [];
+    const spy = (async (url: string) => {
+      calls.push(url);
+      return new Response('x');
+    }) as Fetcher;
+    for (const url of ['file:///etc/passwd', 'data:image/png;base64,AAAA', '/files/hero.jpg', 'ftp://host/x.jpg', 'http://', ' https://host/x.jpg', 'javascript:alert(1)', 'https://exa mple.com/x.jpg', 'https://[::1/x.jpg', 'https://host:99999/x.jpg', 'https://a%zz/x.jpg']) {
+      await expect(fetchAsset({ ...published[0]!, url }, spy)).rejects.toThrow('is not an http(s) address');
+    }
+    expect(calls).toEqual([]);
+    await fetchAsset({ ...published[0]!, url: 'HTTPS://assets.example/x.jpg' }, spy);
+    expect(calls).toEqual(['HTTPS://assets.example/x.jpg']);
+  });
+
   it('zips images next to the pages, byte for byte', async () => {
     const result = publishSite(docWith([hero.ref], ['img-hero']), { bundleAssets: true });
     const loaded = await loadAssets(result.assets, async (a) => hero.bytes.get(a.file)!);

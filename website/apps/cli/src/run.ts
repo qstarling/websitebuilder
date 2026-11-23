@@ -20,6 +20,7 @@ Options:
       --base-path <path> Serve the site under a subpath, e.g. /blog (default: the path of --site-url)
       --lang <code>      Language of the pages (default: en)
       --bundle-assets    Copy the images from the asset pipeline into <dir>/assets instead of linking to it
+                         (downloads only http(s) addresses, and warns about unexpected hosts)
       --asset-store <dir> Read those images from the pipeline's store folder instead of downloading them
                          (implies --bundle-assets)
   -h, --help             Show this help
@@ -28,6 +29,40 @@ Exit codes: 0 published, 1 the document could not be published (nothing is writt
 `;
 
 const issueLine = (label: string, issue: PublishIssue) => `${label}: ${issue.message}\n`;
+
+/** Private, link-local and unique-local addresses: reachable from this computer, but not a public asset pipeline. */
+const PRIVATE_HOST =
+  /^(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|169\.254(?:\.\d{1,3}){2}|\[(?:f[cd][0-9a-f]{0,2}|fe[89ab][0-9a-f]):[^\]]*\])(?::\d+)?$/i;
+
+/**
+ * Warnings about where `assets` would be downloaded from, before any request goes out. A document's images all
+ * come from one asset pipeline, so files spread over several hosts, or served from a private network address,
+ * suggest an imported document that points somewhere unexpected. Addresses that are not http(s) are refused
+ * later, by `fetchAsset`.
+ */
+export function assetHostWarnings(assets: readonly PublishedAsset[]): string[] {
+  const hosts = new Map<string, number>();
+  for (const asset of assets) {
+    let host: string;
+    try {
+      const url = new URL(asset.url);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+      host = url.host;
+    } catch {
+      continue;
+    }
+    hosts.set(host, (hosts.get(host) ?? 0) + 1);
+  }
+  const warnings: string[] = [];
+  if (hosts.size > 1) {
+    const list = [...hosts].sort(([a, x], [b, y]) => y - x || a.localeCompare(b)).map(([host, count]) => `${host} (${count})`);
+    warnings.push(`the images come from ${hosts.size} hosts, not one asset pipeline: ${list.join(', ')}. Check that the document lists only addresses you expect.`);
+  }
+  for (const host of [...hosts.keys()].sort()) {
+    if (PRIVATE_HOST.test(host)) warnings.push(`images are downloaded from ${host}, a private network address.`);
+  }
+  return warnings;
+}
 
 /** Runs the CLI. Returns the exit code instead of exiting, so it can be tested. */
 export async function run(argv: readonly string[], io: Io): Promise<number> {
@@ -106,6 +141,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
   }
 
   // Images are gathered and checked before anything is written, so a missing one leaves the folder untouched.
+  if (store === undefined) for (const warning of assetHostWarnings(result.assets)) io.stderr(`warning: ${warning}\n`);
   const load = store === undefined
     ? (asset: PublishedAsset) => fetchAsset(asset)
     : async (asset: PublishedAsset) => new Uint8Array(await readFile(join(store, 'files', asset.file)));

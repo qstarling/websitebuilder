@@ -389,7 +389,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
     files.push({
       path: FEED_PATH,
-      content: rssFeed({ siteBase: siteBase!, listing: postsListing!, listingRoute: postsListingPage!.route, entries, lang: options.lang ?? 'en' }),
+      content: rssFeed({ siteBase: siteBase!, listing: postsListing!, listingRoute: postsListingPage!.route, entries, lang: options.lang ?? 'en', assets: doc.assets }),
       contentType: 'application/rss+xml; charset=utf-8',
     });
   }

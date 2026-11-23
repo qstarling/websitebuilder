@@ -17,7 +17,21 @@ interface Subtle {
   digest(algorithm: 'SHA-256', data: Uint8Array): Promise<ArrayBuffer>;
 }
 export type Fetcher = (url: string) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
-const runtime = globalThis as { crypto?: { subtle?: Subtle }; fetch?: Fetcher };
+/** The part of the WHATWG `URL` parser used here; it exists in browsers and in Node. */
+type UrlParser = new (url: string) => { protocol: string; hostname: string };
+const runtime = globalThis as { crypto?: { subtle?: Subtle }; fetch?: Fetcher; URL?: UrlParser };
+
+/** Whether `url` is a well-formed absolute `http:` or `https:` address with a host. */
+function isHttpUrl(url: string): boolean {
+  if (!/^https?:\/\/[^/?#\s]/i.test(url)) return false;
+  if (runtime.URL === undefined) return true;
+  try {
+    const parsed = new runtime.URL(url);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== '';
+  } catch {
+    return false;
+  }
+}
 
 const toHex = (buffer: ArrayBuffer): string =>
   [...new Uint8Array(buffer)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -67,8 +81,12 @@ export async function loadAssets(
   };
 }
 
-/** Loads an asset over HTTP(S) with `fetch`. */
+/**
+ * Loads an asset over HTTP(S) with `fetch`. The address comes from the document, which may have been imported,
+ * so anything other than an `http:` or `https:` address (`file:`, `data:`, a relative path) is refused before any request is made.
+ */
 export async function fetchAsset(asset: PublishedAsset, fetcher: Fetcher | undefined = runtime.fetch): Promise<Uint8Array> {
+  if (!isHttpUrl(asset.url)) throw new Error(`${JSON.stringify(asset.url)} is not an http(s) address`);
   if (fetcher === undefined) throw new Error('fetch is not available');
   const response = await fetcher(asset.url);
   if (!response.ok) throw new Error(`${asset.url} answered ${response.status}`);
