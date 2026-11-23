@@ -4,12 +4,15 @@
  *
  * - `publishSite` builds the files (pure; runs in the browser and in Node).
  * - `createZip` packs them for download.
+ * - `loadAssets` gathers the asset pipeline's image files for a site published with `bundleAssets`.
  * - `routeToPath` is the one place that decides which file a page route becomes.
  *
  * Writing the files to disk is the CLI's job (`@portfolio-blog/cli`); this package never touches a file system.
  */
 
-export { publishSite } from './publish.js';
+export { ASSETS_DIR, publishSite } from './publish.js';
+export { assetMatches, fetchAsset, loadAssets } from './assets.js';
+export type { AssetFailure, Fetcher, LoadedAssets } from './assets.js';
 export { createZip } from './zip.js';
 export type { ZipOptions } from './zip.js';
 export { routeToPath, findPathConflicts } from './routes.js';
@@ -20,7 +23,9 @@ export type {
   PublishIssueCode,
   PublishOptions,
   PublishResult,
+  PublishedAsset,
   PublishedFile,
+  SiteFile,
   PublishedKind,
   PublishedPage,
 } from './types.js';
