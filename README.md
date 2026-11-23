@@ -17,7 +17,7 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/crates/layout-solver/` | (Rust crate) | Computes where every node's box lands at any width, using the same rules the renderer writes as CSS. |
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping. |
 | `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, sitemap, robots.txt) and packs them into a zip. |
-| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): edit pages and layout, preview, and download the published site. |
+| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout and reusable components, preview, and download the published site. |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk. |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.

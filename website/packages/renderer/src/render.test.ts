@@ -223,16 +223,83 @@ describe('renderPage: node types', () => {
     expect(missing.html).not.toContain('data-scene');
   });
 
-  it('renders component and interactive nodes as containers with data attributes', () => {
+  it('renders a component instance as the component it names, sharing its CSS', () => {
     const result = renderPage(
       makeDoc([
-        node('c', 'component', 'home', { properties: { component: 'PricingTable' } }),
-        node('x', 'interactive', 'c', { properties: { kind: 'carousel' } }),
+        node('card', 'container', null, { style: { padding: 24 }, layout: [rect('base', 5, 5, 50, 50)] }),
+        node('card-title', 'heading', 'card', { properties: { text: 'Card' } }),
+        node('a', 'component', 'home', { properties: { component: 'card' } }),
+        node('b', 'component', 'home', { properties: { component: 'card' }, layout: [rect('base', 0, 100, 200, 80)] }),
       ]),
       'home',
     );
-    expect(result.html).toContain('data-component="PricingTable"');
+    expect(result.warnings).toEqual([]);
+    const inner = '<div data-node-id="card" class="pb-node pb-container"><h2 data-node-id="card-title" class="pb-node pb-heading">Card</h2></div>';
+    expect(result.html).toContain(`<div data-node-id="a" class="pb-node pb-component" data-component="card">${inner}</div>`);
+    expect(result.html).toContain(`<div data-node-id="b" class="pb-node pb-component" data-component="card">${inner}</div>`);
+    // One rule for the component however many instances there are; its own rect is not used.
+    expect(count(result.css, '[data-node-id="card"] {')).toBe(1);
+    expect(result.css).toContain('[data-node-id="card"] { padding: 24px; }');
+    expect(result.css).toMatch(/\[data-node-id="b"\] \{[^}]*position: absolute/);
+  });
+
+  it('warns about an instance of a missing component, and one that contains itself', () => {
+    const missing = renderPage(makeDoc([node('a', 'component', 'home', { properties: { component: 'ghost' } })]), 'home');
+    expect(codes(missing.warnings)).toEqual(['missing-component']);
+    expect(missing.html).toContain('<div data-node-id="a" class="pb-node pb-component" data-component="ghost"></div>');
+    // Only a detached node can be a component: a node on a page is not one.
+    const onPage = renderPage(makeDoc([node('t', 'text', 'home'), node('a', 'component', 'home', { properties: { component: 't' } })]), 'home');
+    expect(codes(onPage.warnings)).toEqual(['missing-component']);
+
+    const loop = renderPage(
+      makeDoc([
+        node('box', 'container', null),
+        node('inner', 'component', 'box', { properties: { component: 'box' } }),
+        node('a', 'component', 'home', { properties: { component: 'box' } }),
+      ]),
+      'home',
+    );
+    expect(codes(loop.warnings)).toEqual(['cycle']);
+    expect(count(loop.html, 'data-node-id="box"')).toBe(1);
+  });
+
+  it('renders a link block as one link around its children', () => {
+    const result = renderPage(
+      makeDoc([
+        node('card', 'interactive', 'home', { properties: { kind: 'link', href: '/work', label: 'Brand System' } }),
+        node('t', 'text', 'card', { order: 0, properties: { text: 'Read more' } }),
+        node('cta', 'button', 'card', { order: 1, properties: { label: 'Go', href: '/elsewhere' } }),
+      ]),
+      'home',
+    );
+    expect(result.html).toContain('<a data-node-id="card" class="pb-node pb-interactive" data-interactive="link" href="/work" aria-label="Brand System"><p ');
+    // A link inside a link is invalid HTML: the inner one becomes text.
+    expect(result.html).toContain('<span data-node-id="cta" class="pb-node pb-button">Go</span>');
+    expect(codes(result.warnings)).toEqual(['nested-link']);
+
+    const newTab = renderPage(makeDoc([node('l', 'interactive', 'home', { properties: { kind: 'link', href: 'https://example.com', newTab: true } })]), 'home');
+    expect(newTab.html).toContain('target="_blank" rel="noopener noreferrer"');
+    const unsafe = renderPage(makeDoc([node('l', 'interactive', 'home', { properties: { kind: 'link', href: 'javascript:alert(1)' } })]), 'home');
+    expect(unsafe.html).not.toContain('href');
+    expect(codes(unsafe.warnings)).toEqual(['invalid-url']);
+  });
+
+  it('renders a disclosure as details and summary', () => {
+    const result = renderPage(
+      makeDoc([
+        node('faq', 'interactive', 'home', { properties: { kind: 'disclosure', summary: 'What do you do?' } }),
+        node('answer', 'text', 'faq', { properties: { text: 'Design.' } }),
+      ]),
+      'home',
+    );
+    expect(result.html).toContain('<details data-node-id="faq" class="pb-node pb-interactive" data-interactive="disclosure"><summary class="pb-summary">What do you do?</summary><p ');
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('renders an interactive node of an unknown kind as a container, with a warning', () => {
+    const result = renderPage(makeDoc([node('x', 'interactive', 'home', { properties: { kind: 'carousel' } })]), 'home');
     expect(result.html).toContain('data-interactive="carousel"');
+    expect(codes(result.warnings)).toEqual(['invalid-node']);
   });
 
   it('renders an unknown node type as a plain container, with a warning', () => {

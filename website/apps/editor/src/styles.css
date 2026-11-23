@@ -254,3 +254,92 @@ button { cursor: pointer; }
 .import-error, .import-warning { margin: 0 16px 14px; padding: 9px 11px; border-radius: 6px; font-size: 12px; line-height: 1.45; }
 .import-error { border: 1px solid #ead0ca; background: #fffaf8; color: #a43e2d; }
 .import-warning { border: 1px solid #eadfb8; background: #fffbea; color: #6b5a17; }
+
+/* Projects: the switcher in the top bar and the dialog it opens. */
+.project-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 170px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #171717;
+  font-size: 13px;
+  font-weight: 750;
+}
+.project-switcher:hover { border-color: #d8d8d2; background: #fff; }
+.project-switcher span[aria-hidden] { color: #8a8a82; font-size: 10px; }
+.project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projects-modal { width: 600px; }
+.projects-actions { display: flex; gap: 7px; padding: 16px 16px 12px; }
+.project-list { list-style: none; margin: 0; padding: 0 16px 16px; max-height: 420px; overflow: auto; }
+.project-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid #e4e4dd;
+  border-radius: 7px;
+  background: #fff;
+  margin-bottom: 6px;
+}
+.project-row.current { border-color: #171717; }
+.project-info { display: grid; gap: 3px; min-width: 0; }
+.project-info strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-info small { color: #8a8a82; font-size: 11px; }
+.project-rename { flex: 1; height: 32px; padding: 0 9px; border: 1px solid #171717; border-radius: 5px; font-size: 13px; }
+.project-buttons { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.project-buttons .button.small { margin: 0; }
+.button.danger-text { color: #a43e2d; }
+.confirm-delete span { margin-right: 4px; color: #a43e2d; font-size: 12px; font-weight: 600; }
+
+/* Components: the list in the left panel, the banner while one is edited, and instances on the canvas. */
+.left-panel { overflow-y: auto; }
+.component-list { padding: 5px 8px; border-bottom: 1px solid #e6e6df; }
+.component-list .empty-copy { padding: 8px 6px; text-align: left; line-height: 1.4; }
+.component-item { display: flex; align-items: center; gap: 4px; border-radius: 5px; }
+.component-item.active { background: #eeeae4; }
+.component-name {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: #55554e;
+  text-align: left;
+  font-size: 11px;
+}
+.component-name span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.component-item .icon-button:disabled { opacity: .35; cursor: default; }
+.component-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #d9c8f2;
+  background: #f4effc;
+  color: #4b3a6b;
+  font-size: 12px;
+}
+.component-banner .button.small { margin: 0; }
+.workspace:has(.component-banner) { grid-template-rows: 47px auto 1fr; }
+/* An instance is selected and hovered as one piece; what is inside belongs to the component. */
+.page-preview .pb-component [data-node-id]:hover { outline: none !important; }
+.page-preview .pb-component:hover { outline: 1px dashed rgba(124, 77, 196, .7) !important; outline-offset: 1px; }
+.page-preview .pb-component [data-node-id] { cursor: default; }
+
+.element-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 16px; }
+.element-actions .button.small { margin: 0; }
+.button.danger:disabled { opacity: .5; }
+.danger-note { margin: -8px 16px 12px; }
+.layer-item { padding-right: 6px; }
+.layer-item .layer-icon { margin-left: 4px; }

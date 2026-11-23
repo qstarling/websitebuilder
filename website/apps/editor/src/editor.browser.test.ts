@@ -106,10 +106,10 @@ describe('editor', () => {
   });
 
   it('asks before Import replaces the document, and the import can be undone (M5)', async () => {
-    await page.getByRole('button', { name: 'Import' }).click();
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Import document' });
     await dialog.locator('textarea').fill(emptySiteJson());
-    await dialog.getByRole('button', { name: 'Import' }).click();
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
     // The first press only warns.
     expect(await dialog.getByRole('alert').textContent()).toMatch(/replaces the current document/i);
     expect(await page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(1);
@@ -123,10 +123,10 @@ describe('editor', () => {
   });
 
   it('says why a pasted document cannot be imported (M2)', async () => {
-    await page.getByRole('button', { name: 'Import' }).click();
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Import document' });
     const textarea = dialog.locator('textarea');
-    const importButton = dialog.getByRole('button', { name: 'Import' });
+    const importButton = dialog.getByRole('button', { name: 'Import', exact: true });
 
     await textarea.fill('{ not json');
     await importButton.click();
@@ -147,8 +147,131 @@ describe('editor', () => {
     await page.keyboard.type('!!');
     expect(await page.locator('.status').textContent()).toMatch(/saving/i);
     await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
-    const stored = await page.evaluate(() => localStorage.getItem('portfolio-builder-document'));
+    const stored = await page.evaluate(() => {
+      const id = localStorage.getItem('portfolio-builder-last-project');
+      return localStorage.getItem(`portfolio-builder-project:${id}`);
+    });
     expect(JSON.parse(stored!).nodes.name.properties.text).toBe('Avery Stone!!');
+  });
+
+  it('creates, switches between, renames and deletes projects', async () => {
+    const projectsButton = page.getByRole('button', { name: /^Projects/ });
+    const dialog = page.getByRole('dialog', { name: 'Projects' });
+    await projectsButton.click();
+    await dialog.getByRole('button', { name: 'New blank project' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+    // A blank project has one empty page and no undo history from the other project.
+    expect(await page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(0);
+    expect(await page.getByText('No elements on this page.').count()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true);
+    await page.getByRole('button', { name: '+ heading' }).click();
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+
+    // Rename it.
+    await projectsButton.click();
+    const blankRow = dialog.locator('.project-row.current');
+    await blankRow.getByRole('button', { name: 'Rename' }).click();
+    await dialog.getByLabel('Project name').fill('Blog');
+    await dialog.getByLabel('Project name').press('Enter');
+    await expect.poll(() => blankRow.locator('strong').textContent()).toBe('Blog');
+    expect(await page.title()).toBe('Blog · Portfolio Builder');
+
+    // Switch back to the sample, which kept its content.
+    await dialog.locator('.project-row', { hasText: 'My site' }).getByRole('button', { name: 'Open' }).click();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+
+    // A reload reopens the project that was open last.
+    await page.reload();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+
+    // Delete the other project: the first press only asks.
+    await projectsButton.click();
+    const blogRow = dialog.locator('.project-row', { hasText: 'Blog' });
+    await blogRow.getByRole('button', { name: 'Delete' }).click();
+    expect(await dialog.locator('.project-row').count()).toBe(2);
+    await blogRow.getByRole('button', { name: 'Delete project' }).click();
+    await expect.poll(() => dialog.locator('.project-row').count()).toBe(1);
+  });
+
+  it('moves a document from the old single save slot into a project', async () => {
+    await page.evaluate((json) => {
+      localStorage.clear();
+      localStorage.setItem('portfolio-builder-document', json);
+    }, emptySiteJson());
+    await page.reload();
+    await page.getByText('No elements on this page.').waitFor();
+    expect(await page.title()).toBe('My site · Portfolio Builder');
+    expect(await page.evaluate(() => localStorage.getItem('portfolio-builder-document'))).toBeNull();
+  });
+
+  it('imports a document as a new project, leaving the open one alone', async () => {
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import document' });
+    await dialog.locator('textarea').fill(emptySiteJson());
+    await dialog.getByRole('button', { name: 'Import as new project' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+    expect(await page.title()).toBe('Blank (imported) · Portfolio Builder');
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    expect(await page.locator('.project-row').count()).toBe(2);
+  });
+
+  it('makes a component, reuses it, and edits every instance at once', async () => {
+    await page.locator('.layer-item', { hasText: 'Project card' }).click();
+    await page.getByRole('button', { name: 'Make component' }).click();
+    const instances = page.locator('.page-preview [data-component]');
+    await expect.poll(() => instances.count()).toBe(1);
+    expect(await page.locator('.component-item').textContent()).toContain('Project card');
+
+    // Insert a second instance (after the first, which is selected).
+    await page.getByRole('button', { name: 'Insert Project card' }).click();
+    await expect.poll(() => instances.count()).toBe(2);
+    // A click inside an instance selects the instance, not the component's content.
+    await page.locator('.page-preview [data-component] h3').first().click();
+    expect(await page.locator('.selected-summary strong').textContent()).toBe('Component instance');
+
+    // Edit the component: the change shows in both instances.
+    await page.getByRole('button', { name: 'Edit component' }).click();
+    await page.getByRole('status').filter({ hasText: 'Editing component' }).waitFor();
+    await page.locator('.layer-item', { hasText: 'Brand System' }).click();
+    await contentInput('text').fill('Identity');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect.poll(() => page.locator('.page-preview [data-component] h3').allTextContents()).toEqual(['Identity', 'Identity']);
+
+    // Detach one: it becomes ordinary elements that no longer follow the component.
+    await page.locator('.page-preview [data-component]').first().click();
+    await page.getByRole('button', { name: 'Detach' }).click();
+    await expect.poll(() => instances.count()).toBe(1);
+    expect(await page.locator('.page-preview h3').allTextContents()).toEqual(['Identity', 'Identity']);
+  });
+
+  it('adds a link block and puts new elements inside it', async () => {
+    await page.getByRole('button', { name: '+ link block' }).click();
+    await page.getByRole('button', { name: '+ text' }).click();
+    const link = page.locator('.page-preview a[data-interactive="link"]');
+    await expect.poll(() => link.count()).toBe(1);
+    expect(await link.locator('p').count()).toBe(1);
+    expect(await link.getAttribute('href')).toBe('/');
+
+    // Clicking the link on the canvas selects it instead of following it.
+    await link.click({ position: { x: 2, y: 2 } });
+    expect(page.url()).not.toContain('#');
+    await page.locator('.layer-item', { hasText: 'Link block' }).click();
+    await page.locator('select[name="kind"]').selectOption('disclosure');
+    await expect.poll(() => page.locator('.page-preview details[data-interactive="disclosure"] summary').textContent()).toBe('Details');
+  });
+
+  it('duplicates, reorders and deletes with buttons and keys', async () => {
+    const headings = () => page.locator('.layer-item').allTextContents();
+    await page.locator('.layer-item', { hasText: 'Avery Stone' }).click();
+    await page.keyboard.press('Control+d');
+    await expect.poll(async () => (await headings()).filter((name) => name.includes('Avery Stone')).length).toBe(2);
+    await page.getByRole('button', { name: 'Move up' }).click();
+    await page.keyboard.press('Delete');
+    await expect.poll(async () => (await headings()).filter((name) => name.includes('Avery Stone')).length).toBe(1);
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await headings()).filter((name) => name.includes('Avery Stone')).length).toBe(2);
+    await page.keyboard.press('Escape');
+    expect(await page.locator('.selected-summary').count()).toBe(0);
   });
 
   it('shows no navigation the published page does not have (M7)', async () => {

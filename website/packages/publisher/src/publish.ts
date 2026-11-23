@@ -26,8 +26,6 @@ function sitemap(base: string, pages: readonly PublishedPage[]): string {
 /** What each node type that needs a browser runtime becomes in a static page. */
 const RUNTIME_NOTES: readonly { type: string; note: string }[] = [
   { type: 'model3d', note: 'render as empty placeholders: the 3D runtime is not part of static publishing yet' },
-  { type: 'interactive', note: 'render as empty containers: no interactive behaviour is published yet' },
-  { type: 'component', note: 'render as plain containers: components are not implemented yet' },
 ];
 
 /**
