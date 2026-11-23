@@ -1,0 +1,24 @@
+/**
+ * @packageDocumentation
+ * Static publishing: a `SiteDocument` in, the files of a website out.
+ *
+ * - `publishSite` builds the files (pure; runs in the browser and in Node).
+ * - `createZip` packs them for download.
+ * - `routeToPath` is the one place that decides which file a page route becomes.
+ *
+ * Writing the files to disk is the CLI's job (`@portfolio-blog/cli`); this package never touches a file system.
+ */
+
+export { publishSite } from './publish.js';
+export { createZip } from './zip.js';
+export type { ZipOptions } from './zip.js';
+export { routeToPath, findPathConflicts } from './routes.js';
+export type { RouteResult } from './routes.js';
+export type {
+  PublishIssue,
+  PublishIssueCode,
+  PublishOptions,
+  PublishResult,
+  PublishedFile,
+  PublishedPage,
+} from './types.js';

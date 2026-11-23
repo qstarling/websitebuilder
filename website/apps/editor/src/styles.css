@@ -222,3 +222,12 @@ button { cursor: pointer; }
   .canvas-stage { padding: 16px; }
   .page-preview { min-height: 540px; }
 }
+
+.publish-body { padding: 14px 18px 4px; max-height: 360px; overflow: auto; font-size: 12px; }
+.publish-body ul { margin: 0 0 12px; padding-left: 18px; }
+.publish-body li { margin: 3px 0; }
+.publish-body .issues.errors { color: #9b1c1c; }
+.publish-body .issues.warnings { color: #8a5a00; }
+.publish-body .published-files { list-style: none; padding-left: 0; }
+.publish-body .published-files code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
+.publish-note { margin: 0 0 12px; color: #6b6b64; }

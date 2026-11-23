@@ -10,6 +10,7 @@ import {
   type NodeType,
   type SiteDocument,
 } from '@portfolio-blog/document';
+import { createZip, publishSite, type PublishResult } from '@portfolio-blog/publisher';
 import { renderPage } from '@portfolio-blog/renderer';
 
 const STORAGE_KEY = 'portfolio-builder-document';
@@ -83,6 +84,7 @@ export default function App() {
   const [previewWidth, setPreviewWidth] = createSignal<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [importOpen, setImportOpen] = createSignal(false);
   const [importJson, setImportJson] = createSignal('');
+  const [publishReport, setPublishReport] = createSignal<PublishResult | null>(null);
 
   const activePage = createMemo(() => document().pages[activePageId()]);
   const selectedNode = createMemo(() =>
@@ -248,17 +250,32 @@ export default function App() {
     });
   }
 
+  /** Hands `blob` to the browser as a download. `document` is the SiteDocument signal here, so reach the DOM via globalThis. */
+  function download(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const anchor = globalThis.document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
   function exportDocument() {
     const json = serializeDocument(document());
     if (!json) return;
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    // `document` is the SiteDocument signal in this scope, so reach the DOM via globalThis.
-    const anchor = globalThis.document.createElement('a');
-    anchor.href = url;
-    anchor.download = 'portfolio-document.json';
-    anchor.click();
-    URL.revokeObjectURL(url);
+    download(new Blob([json], { type: 'application/json' }), 'portfolio-document.json');
+  }
+
+  function publish() {
+    const result = publishSite(document());
+    setPublishReport(result);
+    setStatus(result.ok ? `Published ${result.pages.length} page(s)` : 'Publish failed');
+  }
+
+  function downloadSite() {
+    const result = publishReport();
+    if (!result?.ok) return;
+    download(new Blob([new Uint8Array(createZip(result.files, { folder: 'site' }))], { type: 'application/zip' }), 'site.zip');
   }
 
   function importDocument() {
@@ -282,7 +299,7 @@ export default function App() {
         <div class="top-actions">
           <button class="button ghost" onClick={() => setImportOpen(true)}>Import</button>
           <button class="button ghost" onClick={exportDocument}>Export</button>
-          <button class="button primary" onClick={() => setStatus('Published locally')}>Publish</button>
+          <button class="button primary" onClick={publish}>Publish</button>
         </div>
       </header>
 
@@ -410,6 +427,42 @@ export default function App() {
             <div class="modal-actions"><button class="button ghost" onClick={() => setImportOpen(false)}>Cancel</button><button class="button primary" onClick={importDocument}>Import</button></div>
           </div>
         </div>
+      </Show>
+      <Show when={publishReport()}>
+        {(report) => (
+          <div class="modal-backdrop" onMouseDown={() => setPublishReport(null)}>
+            <div class="modal" role="dialog" aria-label="Publish report" onMouseDown={(event) => event.stopPropagation()}>
+              <div class="modal-heading">
+                <h2>{report().ok ? 'Ready to publish' : 'Cannot publish'}</h2>
+                <button class="icon-button" aria-label="Close" onClick={() => setPublishReport(null)}>×</button>
+              </div>
+              <div class="publish-body">
+                <Show when={report().errors.length > 0}>
+                  <ul class="issues errors" data-testid="publish-errors">
+                    <For each={report().errors}>{(issue) => <li>{issue.message}</li>}</For>
+                  </ul>
+                  <p class="publish-note">Nothing was published. Fix these and try again.</p>
+                </Show>
+                <Show when={report().ok}>
+                  <ul class="published-files" data-testid="publish-files">
+                    <For each={report().files}>{(file) => <li><code>{file.path}</code></li>}</For>
+                  </ul>
+                </Show>
+                <Show when={report().warnings.length > 0}>
+                  <ul class="issues warnings" data-testid="publish-warnings">
+                    <For each={report().warnings}>{(issue) => <li>{issue.message}</li>}</For>
+                  </ul>
+                </Show>
+              </div>
+              <div class="modal-actions">
+                <button class="button ghost" onClick={() => setPublishReport(null)}>Close</button>
+                <Show when={report().ok}>
+                  <button class="button primary" onClick={downloadSite}>Download site.zip</button>
+                </Show>
+              </div>
+            </div>
+          </div>
+        )}
       </Show>
     </main>
   );

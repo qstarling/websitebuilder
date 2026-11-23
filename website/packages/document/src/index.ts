@@ -11,11 +11,11 @@
 
 import { SCHEMA_VERSION } from '@portfolio-blog/schema-ts';
 import type { Node, NodeType, SiteDocument, ThemeTokens } from '@portfolio-blog/schema-ts';
-import { MIGRATIONS, runMigrations, type MigrationRegistry } from './migrations';
-import { validateSchema } from './schema-validators';
+import { MIGRATIONS, runMigrations, type MigrationRegistry } from './migrations.js';
+import { validateSchema } from './schema-validators.js';
 
-export { MIGRATIONS, runMigrations } from './migrations';
-export type { Migration, MigrationRegistry, RawDocument } from './migrations';
+export { MIGRATIONS, runMigrations } from './migrations.js';
+export type { Migration, MigrationRegistry, RawDocument } from './migrations.js';
 
 export type {
   AnimationType,
