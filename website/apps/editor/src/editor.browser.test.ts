@@ -356,6 +356,34 @@ describe('editor: posts', () => {
     expect(stored.content.posts[0].tags).toEqual(['design', 'process']);
   });
 
+  it('publishes tag pages, and a feed once the site address is set', async () => {
+    await newPost();
+    await field('title').fill('Tagged');
+    await field('published').check();
+    await field('tags').fill('Rust, Web Dev');
+    await field('tags').blur();
+    await expect.poll(() => preview().locator('a.pb-tag').count()).toBe(2);
+    expect(await preview().locator('a.pb-tag').first().getAttribute('href')).toBe('/blog/tags/rust');
+
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    let files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    expect(files).toEqual(expect.arrayContaining(['blog/tags/index.html', 'blog/tags/rust/index.html', 'blog/tags/web-dev/index.html']));
+    expect(files).not.toContain('feed.xml');
+
+    const address = page.locator('.modal [name="site-url"]');
+    await address.fill('https://me.example');
+    await address.press('Enter');
+    await expect.poll(async () => page.getByTestId('publish-files').locator('li').allTextContents()).toEqual(
+      expect.arrayContaining(['feed.xml', 'sitemap.xml']),
+    );
+    // The address is remembered for this project.
+    await page.getByRole('button', { name: 'Close' }).first().click();
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    expect(await address.inputValue()).toBe('https://me.example');
+    files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    expect(files).toContain('feed.xml');
+  });
+
   it('deletes a post, and Undo brings it back', async () => {
     await newPost();
     await field('title').fill('Short-lived');

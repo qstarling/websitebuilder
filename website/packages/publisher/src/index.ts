@@ -24,3 +24,4 @@ export type {
   PublishedKind,
   PublishedPage,
 } from './types.js';
+export { rssFeed, FEED_PATH, FEED_LIMIT } from './feed.js';

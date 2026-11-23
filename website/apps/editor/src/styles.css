@@ -229,6 +229,9 @@ button { cursor: pointer; }
 .publish-body .issues.warnings { color: #8a5a00; }
 .publish-body .published-files { list-style: none; padding-left: 0; }
 .publish-body .published-files code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
+.publish-body .site-url { display: grid; gap: 4px; margin-bottom: 12px; font-weight: 600; }
+.publish-body .site-url input { padding: 6px 8px; border: 1px solid #d9d9d2; border-radius: 6px; background: white; font: inherit; font-weight: 400; }
+.publish-body .site-url small { color: #6b6b64; font-weight: 400; }
 .publish-note { margin: 0 0 12px; color: #6b6b64; }
 
 /* Layout: the solver's view of the canvas, drawn over the rendered page. */

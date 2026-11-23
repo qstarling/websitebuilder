@@ -92,6 +92,9 @@ import {
   type StorageLike,
 } from './projects';
 
+/** Where each project's site address (used for the sitemap and RSS feed) is remembered, by project id. */
+const SITE_URL_KEY_PREFIX = 'portfolio-builder-site-url:';
+
 /** How long typing must pause before the document is written to localStorage. */
 const SAVE_DELAY_MS = 400;
 /** Shown beside a number field holding text that is not a number. */
@@ -264,6 +267,15 @@ export default function App() {
   const [importConfirm, setImportConfirm] = createSignal(false);
   const [importError, setImportError] = createSignal<string | null>(null);
   const [publishReport, setPublishReport] = createSignal<PublishResult | null>(null);
+  /** The public address the open project is published at; empty when not set. */
+  const readSiteUrl = (id: string): string => {
+    try {
+      return storage.getItem(SITE_URL_KEY_PREFIX + id) ?? '';
+    } catch {
+      return '';
+    }
+  };
+  const [siteUrl, setSiteUrl] = createSignal(readSiteUrl(initial.meta.id));
   const [history, setHistory] = createSignal<History<SiteDocument>>(emptyHistory());
   /** The field whose last edit was rejected, and what to tell the user about it. */
   const [fieldError, setFieldError] = createSignal<{ field: string; message: string } | null>(null);
@@ -548,6 +560,7 @@ export default function App() {
     setContentSelection(null);
     setFieldError(null);
     setPublishReport(null);
+    setSiteUrl(readSiteUrl(meta.id));
     setRenaming(null);
     setConfirmDelete(null);
     setProjectsError(null);
@@ -622,6 +635,11 @@ export default function App() {
     const wasOpen = id === project().id;
     if (wasOpen) saver.cancel();
     store.remove(id);
+    try {
+      storage.removeItem(SITE_URL_KEY_PREFIX + id);
+    } catch {
+      // Only a convenience; nothing to do.
+    }
     refreshProjects();
     if (!wasOpen) return;
     for (const meta of store.list()) {
@@ -1048,9 +1066,22 @@ export default function App() {
   }
 
   function publish() {
-    const result = publishSite(document());
+    const address = siteUrl().trim();
+    const result = publishSite(document(), address === '' ? {} : { siteUrl: address });
     setPublishReport(result);
     setStatus(result.ok ? `Published ${result.pages.length} page(s)` : 'Publish failed');
+  }
+
+  /** Remembers the site address for this project and publishes again with it. */
+  function changeSiteUrl(value: string) {
+    setSiteUrl(value.trim());
+    try {
+      if (value.trim() === '') storage.removeItem(SITE_URL_KEY_PREFIX + project().id);
+      else storage.setItem(SITE_URL_KEY_PREFIX + project().id, value.trim());
+    } catch {
+      // A full storage only means the address is asked for again next time.
+    }
+    publish();
   }
 
   function downloadSite() {
@@ -1633,6 +1664,16 @@ export default function App() {
                 <button class="icon-button" aria-label="Close" onClick={() => setPublishReport(null)}>×</button>
               </div>
               <div class="publish-body">
+                <label class="site-url">Site address
+                  <input
+                    name="site-url"
+                    type="url"
+                    placeholder="https://example.com"
+                    value={siteUrl()}
+                    onChange={(event) => changeSiteUrl(event.currentTarget.value)}
+                  />
+                  <small>Where the site will live. With it, the download also has a sitemap and an RSS feed of your posts.</small>
+                </label>
                 <Show when={report().errors.length > 0}>
                   <ul class="issues errors" data-testid="publish-errors">
                     <For each={report().errors}>{(issue) => <li>{issue.message}</li>}</For>

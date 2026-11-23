@@ -5,7 +5,8 @@ export interface PublishOptions {
   lang?: string;
   /**
    * Public address of the site, e.g. `https://example.com` (a path is allowed: `https://me.github.io/site`).
-   * When set, `sitemap.xml` is generated, and `robots.txt` too when the site is at the domain root.
+   * When set, `sitemap.xml` is generated, `robots.txt` too when the site is at the domain root, and an RSS
+   * feed of the newest posts (`feed.xml`) when the posts have a listing page.
    * Only `http` and `https` are accepted. A path in it is also the base path, unless `basePath` is given.
    */
   siteUrl?: string;
@@ -27,8 +28,11 @@ export interface PublishedFile {
   contentType: string;
 }
 
-/** What produced a published file: a page of the document, a post or project, or a collection's listing. */
-export type PublishedKind = 'page' | 'post' | 'project' | 'listing';
+/**
+ * What produced a published file: a page of the document, a post or project, a collection's listing,
+ * one tag's page, or a collection's tag index.
+ */
+export type PublishedKind = 'page' | 'post' | 'project' | 'listing' | 'tag' | 'tag-index';
 
 export interface PublishedPage {
   kind: PublishedKind;
@@ -36,9 +40,11 @@ export interface PublishedPage {
   pageId?: string;
   /** The post's or project's id, for `kind: 'post'` and `'project'`. */
   contentId?: string;
-  /** The collection a post, project or listing belongs to. */
+  /** The collection a post, project, listing or tag page belongs to. */
   collection?: ContentKind;
-  /** When the content last changed (an ISO timestamp), for posts, projects and listings; used as the sitemap's `lastmod`. */
+  /** The tag's slug, for `kind: 'tag'`, e.g. `typescript`. */
+  tag?: string;
+  /** When the content last changed (an ISO timestamp), for posts, projects, listings and tag pages; used as the sitemap's `lastmod`. */
   lastModified?: string;
   /** The route as normalised for the site, e.g. `/about`. */
   route: string;

@@ -8,13 +8,15 @@
  * - Node `style` entries may name tokens (`color: "primary"`) or give literals.
  * - Every element carries `data-node-id`, so hosts can map clicks back to nodes.
  *
- * - Posts and projects (`doc.content`) render as article pages and listing pages, their bodies from Markdown.
+ * - Posts and projects (`doc.content`) render as article pages and listing pages, their bodies from Markdown,
+ *   plus a page per tag and a tag index for each collection that has a listing.
  *
  * No DOM or Node APIs are used, and everything taken from the document is escaped.
  */
 
 export { renderPage, renderHtmlDocument } from './render.js';
 export {
+  collectTags,
   formatDate,
   getListing,
   isPublishedItem,
@@ -23,11 +25,18 @@ export {
   renderContentItemDocument,
   renderContentListing,
   renderContentListingDocument,
+  renderTagIndex,
+  renderTagIndexDocument,
+  renderTagPage,
+  renderTagPageDocument,
+  tagIndexRoute,
+  tagRoute,
+  tagSlug,
 } from './content.js';
-export type { ContentKind } from './content.js';
+export type { ContentKind, ContentTag } from './content.js';
 export { renderMarkdown } from './markdown.js';
 export type { MarkdownContext } from './markdown.js';
-export type { HtmlDocumentOptions } from './render.js';
+export type { FeedLink, HtmlDocumentOptions } from './render.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
 export { INTERACTIVE_KINDS, LEAF_TYPES, isLinkBlock, type InteractiveKind } from './nodes.js';
 export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
