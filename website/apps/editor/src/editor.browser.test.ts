@@ -293,6 +293,21 @@ describe('editor', () => {
     expect(await storedText(page)).toBe('Kept');
   });
 
+  it('shows the deleted-project banner while a post is open, not only on the page canvas (M2)', async () => {
+    await page.getByRole('button', { name: 'Add post' }).click();
+    await page.locator('.right-panel [name="title"]').waitFor();
+    const other = await openSecondTab();
+    await other.getByRole('button', { name: /^Projects/ }).click();
+    const row = other.locator('.project-row', { hasText: 'My site' });
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await row.getByRole('button', { name: 'Delete project' }).click();
+
+    await expect.poll(() => page.locator('.status').textContent()).toBe('Not saved: this project was deleted in another tab');
+    expect(await page.locator('.save-conflict').count()).toBe(1);
+    await page.getByRole('button', { name: 'Keep as new project' }).click();
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+  });
+
   it('shows what another tab saved when this tab has no unsaved edits (M2)', async () => {
     const other = await openSecondTab();
     await other.getByRole('button', { name: 'Avery Stone' }).click();

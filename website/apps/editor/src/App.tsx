@@ -1377,6 +1377,22 @@ export default function App() {
           <button class="button primary" onClick={publish}>Publish</button>
         </div>
       </header>
+      {/* Outside the workspace, so it shows whether a page, a post or a project is open. */}
+      <Show when={saveConflict()}>
+        {(kind) => (
+          <div class="save-conflict" role="alert">
+            <span>
+              {kind() === 'deleted'
+                ? 'This project was deleted in another tab, so changes here are not being saved.'
+                : 'Another tab saved newer changes to this project, so changes here are not being saved.'}
+            </span>
+            <Show when={kind() === 'newer'}>
+              <button class="button small" onClick={() => { if (!loadNewerVersion()) markConflict('deleted'); }}>Load newer version</button>
+            </Show>
+            <button class="button small" onClick={keepThisVersion}>{kind() === 'deleted' ? 'Keep as new project' : 'Keep this tab’s version'}</button>
+          </div>
+        )}
+      </Show>
 
       <aside class="left-panel">
         <div class="panel-heading">
@@ -1468,21 +1484,6 @@ export default function App() {
           </div>
           <ViewportControls />
         </div>
-        <Show when={saveConflict()}>
-          {(kind) => (
-            <div class="save-conflict" role="alert">
-              <span>
-                {kind() === 'deleted'
-                  ? 'This project was deleted in another tab, so changes here are not being saved.'
-                  : 'Another tab saved newer changes to this project, so changes here are not being saved.'}
-              </span>
-              <Show when={kind() === 'newer'}>
-                <button class="button small" onClick={() => { if (!loadNewerVersion()) markConflict('deleted'); }}>Load newer version</button>
-              </Show>
-              <button class="button small" onClick={keepThisVersion}>{kind() === 'deleted' ? 'Keep as new project' : 'Keep this tab’s version'}</button>
-            </div>
-          )}
-        </Show>
         <Show when={editingComponent()}>
           {(id) => (
             <div class="component-banner" role="status">
