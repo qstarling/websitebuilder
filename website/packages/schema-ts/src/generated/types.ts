@@ -55,7 +55,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 4;
+  schemaVersion: 5;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -425,7 +425,7 @@ export interface PointLight {
   position: Vec3;
 }
 /**
- * Reference to an asset stored in the asset pipeline.
+ * Reference to an asset stored in the asset pipeline (website/services/asset-pipeline). An image the pipeline processed lists its responsive variants; the renderer turns those into a <picture> with a srcset per format.
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "AssetRef".
@@ -433,15 +433,53 @@ export interface PointLight {
 export interface AssetRef {
   id: string;
   type: "image" | "model" | "font" | "audio" | "video";
+  /**
+   * The default file: for a processed image, the JPEG or PNG fallback at its largest width.
+   */
   url: string;
   /**
-   * Content hash used for cache busting and asset identity.
+   * Content hash used for cache busting and asset identity. The pipeline writes `sha256:<hex>` of the uploaded file.
    */
   hash?: string;
   mimeType?: string;
+  /**
+   * Width of the original image in px, upright.
+   */
+  width?: number;
+  /**
+   * Height of the original image in px, upright.
+   */
+  height?: number;
+  /**
+   * Encoded copies of the image at several widths and formats. Every file is named by its content hash, so it never changes and can be cached forever.
+   */
+  variants?: AssetVariant[];
   metadata?: {
     [k: string]: unknown;
   };
+}
+/**
+ * One encoded file of an asset: one format at one width.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "AssetVariant".
+ */
+export interface AssetVariant {
+  /**
+   * Where the asset pipeline serves the file.
+   */
+  url: string;
+  /**
+   * The file's name in the pipeline's store, e.g. `hero-640w.3f9a1c2b7d4e.avif`. Publishing with bundled assets copies it to `assets/<file>`.
+   */
+  file: string;
+  mimeType: "image/avif" | "image/webp" | "image/jpeg" | "image/png";
+  width: number;
+  height: number;
+  /**
+   * Size of the file.
+   */
+  bytes?: number;
 }
 /**
  * Blog posts and projects, stored in the document itself. Each item is published as its own page at its `route`, and each collection can also get a listing page.

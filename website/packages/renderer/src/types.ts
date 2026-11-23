@@ -48,6 +48,13 @@ export interface RenderOptions {
    * `''` or `/` (the default) means the domain root. Throws a `TypeError` if it is not a plain path.
    */
   basePath?: string;
+  /**
+   * Where the asset pipeline's files are served from on the site, as a root-relative folder such as `/assets`
+   * (the base path goes in front). Set it when the files are copied into the site, as the publisher does with
+   * `bundleAssets`: an image's variants are then linked as `<assetPath>/<file>`. Left out, they are linked at
+   * the URLs the asset pipeline gave them. Throws a `TypeError` if it is not a plain path.
+   */
+  assetPath?: string;
 }
 
 export interface RenderResult {

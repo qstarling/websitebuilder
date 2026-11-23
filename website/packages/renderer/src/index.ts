@@ -37,6 +37,8 @@ export type { ContentKind, ContentTag } from './content.js';
 export { renderMarkdown } from './markdown.js';
 export type { MarkdownContext } from './markdown.js';
 export type { FeedLink, HtmlDocumentOptions } from './render.js';
+export { ASSET_FILE_PATTERN, assetFiles, imageVariants, pictureSources } from './assets.js';
+export type { ImageVariant, PictureSources } from './assets.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
 export { INTERACTIVE_KINDS, LEAF_TYPES, isLinkBlock, type InteractiveKind } from './nodes.js';
 export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';

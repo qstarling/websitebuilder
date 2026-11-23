@@ -35,9 +35,19 @@ function v3ToV4(doc: RawDocument): RawDocument {
   return { ...doc, content: { ...content, posts: withBody(content.posts), projects: withBody(content.projects) } };
 }
 
+/**
+ * Version 5 lets an asset list its responsive variants (`width`, `height`, `variants`), as the asset pipeline
+ * writes them. Nothing older has those fields, so a version 4 document is already a valid version 5 one; the
+ * bump is there so an older editor refuses a document with variants instead of failing to validate it.
+ */
+function v4ToV5(doc: RawDocument): RawDocument {
+  return { ...doc };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
+  4: v4ToV5,
 };
 
 function isRecord(value: unknown): value is RawDocument {

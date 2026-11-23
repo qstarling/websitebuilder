@@ -181,7 +181,7 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
   run.sheet.add(0, selector, base);
 
   const inner = node.type === 'component' ? renderInstance(node, depth, run) : isLeaf ? '' : rendered.html;
-  return { html: renderElement(node, inner, run), rects };
+  return { html: renderElement(node, inner, run, rects), rects };
 }
 
 export function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'container'): string {
@@ -202,7 +202,9 @@ export function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'cont
 }
 
 /** Validates the options every render function shares. Throws a `TypeError` for invalid ones. */
-export function checkOptions(options: RenderOptions): { root: string; basePath: string; mode: 'media' | 'container' } {
+export function checkOptions(
+  options: RenderOptions,
+): { root: string; basePath: string; mode: 'media' | 'container'; assetPath: string | undefined } {
   const root = options.rootSelector ?? ':root';
   if (!SAFE_ROOT_SELECTOR.test(root) || root.includes('*/')) {
     throw new TypeError(`rootSelector must be a simple selector (got ${JSON.stringify(root)}).`);
@@ -211,7 +213,15 @@ export function checkOptions(options: RenderOptions): { root: string; basePath: 
   if (basePath === null) {
     throw new TypeError(`basePath must be a path like "/blog" (got ${JSON.stringify(options.basePath)}).`);
   }
-  return { root, basePath, mode: options.responsive ?? 'media' };
+  let assetPath: string | undefined;
+  if (options.assetPath !== undefined) {
+    const normalized = normalizeBasePath(options.assetPath);
+    if (normalized === null || normalized === '') {
+      throw new TypeError(`assetPath must be a folder path like "/assets" (got ${JSON.stringify(options.assetPath)}).`);
+    }
+    assetPath = normalized;
+  }
+  return { root, basePath, mode: options.responsive ?? 'media', assetPath };
 }
 
 /**
@@ -226,7 +236,9 @@ export function baseCss(root: string, tokens: TokenIndex, mode: 'media' | 'conta
     `${scope} :where(p, h1, h2, h3, h4, h5, h6) { margin: 0; }\n` +
     // A link block is a block that happens to be a link: it keeps the look of what is inside it.
     `${scope} :where(a.pb-interactive) { display: block; color: inherit; text-decoration: none; }\n` +
-    `${scope} :where(.pb-summary) { cursor: pointer; }`;
+    `${scope} :where(.pb-summary) { cursor: pointer; }\n` +
+    // The <picture> around a responsive image only chooses the file; the <img> is the box that is laid out.
+    `${scope} :where(.pb-picture) { display: contents; }`;
   return `${rootRule(root, tokens, mode)}\n${reset}`;
 }
 
@@ -239,7 +251,7 @@ export function baseCss(root: string, tokens: TokenIndex, mode: 'media' | 'conta
  * reported in `warnings`; this function only throws for invalid *options*.
  */
 export function renderPage(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
-  const { root, basePath, mode } = checkOptions(options);
+  const { root, basePath, mode, assetPath } = checkOptions(options);
   const breakpoints = buildBreakpoints(options.breakpoints);
 
   const warnings: RenderWarning[] = [];
@@ -256,6 +268,7 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
     doc,
     warn,
     basePath,
+    ...(assetPath === undefined ? {} : { assetPath }),
     tokens,
     breakpoints,
     children: indexChildren(doc, warn),

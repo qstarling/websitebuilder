@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 4,
+      "const": 5,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": { "$ref": "theme-tokens.schema.json" },
@@ -292,16 +292,41 @@
 
     "AssetRef": {
       "type": "object",
-      "description": "Reference to an asset stored in the asset pipeline.",
+      "description": "Reference to an asset stored in the asset pipeline (website/services/asset-pipeline). An image the pipeline processed lists its responsive variants; the renderer turns those into a <picture> with a srcset per format.",
       "required": ["id", "type", "url"],
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string" },
         "type": { "enum": ["image", "model", "font", "audio", "video"] },
-        "url": { "type": "string", "format": "uri" },
-        "hash": { "type": "string", "description": "Content hash used for cache busting and asset identity." },
+        "url": { "type": "string", "format": "uri", "description": "The default file: for a processed image, the JPEG or PNG fallback at its largest width." },
+        "hash": { "type": "string", "description": "Content hash used for cache busting and asset identity. The pipeline writes `sha256:<hex>` of the uploaded file." },
         "mimeType": { "type": "string" },
+        "width": { "type": "integer", "minimum": 1, "description": "Width of the original image in px, upright." },
+        "height": { "type": "integer", "minimum": 1, "description": "Height of the original image in px, upright." },
+        "variants": {
+          "type": "array",
+          "description": "Encoded copies of the image at several widths and formats. Every file is named by its content hash, so it never changes and can be cached forever.",
+          "items": { "$ref": "#/$defs/AssetVariant" }
+        },
         "metadata": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "AssetVariant": {
+      "type": "object",
+      "description": "One encoded file of an asset: one format at one width.",
+      "required": ["url", "file", "mimeType", "width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "url": { "type": "string", "format": "uri", "description": "Where the asset pipeline serves the file." },
+        "file": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*-[0-9]+w\\.[0-9a-f]{12}\\.(avif|webp|jpg|png)$",
+          "description": "The file's name in the pipeline's store, e.g. `hero-640w.3f9a1c2b7d4e.avif`. Publishing with bundled assets copies it to `assets/<file>`."
+        },
+        "mimeType": { "enum": ["image/avif", "image/webp", "image/jpeg", "image/png"] },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "bytes": { "type": "integer", "minimum": 0, "description": "Size of the file." }
       }
     }
   }

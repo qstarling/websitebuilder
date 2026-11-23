@@ -4,8 +4,10 @@
  */
 
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
+import { pictureSources, type PictureSources } from './assets.js';
 import { formatNumber, isSafeCssValue } from './css.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
+import type { ResolvedRect } from './layout.js';
 import type { RenderWarning } from './types.js';
 
 export interface NodeContext {
@@ -15,6 +17,11 @@ export interface NodeContext {
   basePath: string;
   /** Set inside a link block, where another link would be invalid HTML (a link inside a link). */
   insideLink?: boolean;
+  /**
+   * Where asset files are served from, as a root-relative folder (`/assets`), or `undefined` to use the URLs the
+   * asset pipeline gave them. See `RenderOptions.assetPath`.
+   */
+  assetPath?: string;
 }
 
 /** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
@@ -43,7 +50,7 @@ export function isLinkBlock(node: Node): boolean {
   return node.type === 'interactive' && isRecord(node.properties) && node.properties.kind === 'link';
 }
 
-const VOID_ELEMENTS = new Set(['img']);
+const VOID_ELEMENTS = new Set(['img', 'source']);
 
 /** Builds an element. Attributes with an `undefined` value are left out. */
 export function tag(name: string, attributes: Record<string, string | undefined>, inner = ''): string {
@@ -76,13 +83,18 @@ function multiline(text: string): string {
   return escapeHtml(text).replace(/\r?\n/g, '<br>');
 }
 
-function imageSource(node: Node, props: Record<string, unknown>, ctx: NodeContext): string | undefined {
+/** An image node's picture: its responsive sources when it shows a processed asset, or a single URL. */
+function imageSource(node: Node, props: Record<string, unknown>, ctx: NodeContext): PictureSources | undefined {
   const assetId = str(props.assetId);
   let candidate: unknown = props.src;
   if (assetId !== undefined) {
     const asset = own(ctx.doc.assets, assetId);
     if (!asset) ctx.warn({ code: 'invalid-node', message: `Image references missing asset "${assetId}".`, nodeId: node.id });
-    else candidate = asset.url;
+    else {
+      const picture = pictureSources(asset, ctx.basePath, ctx.assetPath);
+      if (picture) return picture;
+      candidate = asset.url;
+    }
   }
   if (candidate === undefined || candidate === '') return undefined;
   const url = siteUrl(candidate, ctx);
@@ -90,7 +102,22 @@ function imageSource(node: Node, props: Record<string, unknown>, ctx: NodeContex
     ctx.warn({ code: 'invalid-url', message: 'Image URL uses a disallowed scheme and was dropped.', nodeId: node.id });
     return undefined;
   }
-  return url;
+  return { src: url, sources: [] };
+}
+
+/**
+ * The `sizes` attribute for an image laid out by `rects`: its width in px at each breakpoint, widest first, so
+ * the browser fetches the smallest file that is sharp at that width. Without a base rect it is the viewport width.
+ */
+export function imageSizes(rects: readonly ResolvedRect[]): string {
+  const entries: string[] = [];
+  let fallback = '100vw';
+  for (const rect of [...rects].sort((a, b) => b.minWidth - a.minWidth)) {
+    const width = `${formatNumber(Math.max(1, rect.width))}px`;
+    if (rect.minWidth === 0) fallback = width;
+    else entries.push(`(min-width: ${formatNumber(rect.minWidth)}px) ${width}`);
+  }
+  return [...entries, fallback].join(', ');
 }
 
 const VIEWBOX = /^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}$/;
@@ -169,7 +196,7 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
 }
 
 /** Renders one node. `inner` is the already-rendered children (empty for leaf types). */
-export function renderElement(node: Node, inner: string, ctx: NodeContext): string {
+export function renderElement(node: Node, inner: string, ctx: NodeContext, rects: readonly ResolvedRect[] = []): string {
   const props = isRecord(node.properties) ? node.properties : {};
   const known = KNOWN_TYPES.has(node.type);
   const common = {
@@ -233,9 +260,24 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext): stri
 
     case 'image': {
       const alt = str(props.alt) ?? '';
-      const src = imageSource(node, props, ctx);
-      if (src === undefined) return tag('div', { ...common, 'data-empty': '', role: 'img', 'aria-label': alt });
-      return tag('img', { ...common, src, alt, loading: 'lazy', decoding: 'async' });
+      const picture = imageSource(node, props, ctx);
+      if (picture === undefined) return tag('div', { ...common, 'data-empty': '', role: 'img', 'aria-label': alt });
+      const sizes = picture.srcset !== undefined || picture.sources.length > 0 ? imageSizes(rects) : undefined;
+      const img = tag('img', {
+        ...common,
+        src: picture.src,
+        srcset: picture.srcset,
+        sizes: picture.srcset === undefined ? undefined : sizes,
+        width: picture.width === undefined ? undefined : String(picture.width),
+        height: picture.height === undefined ? undefined : String(picture.height),
+        alt,
+        loading: 'lazy',
+        decoding: 'async',
+      });
+      if (picture.sources.length === 0) return img;
+      // `display: contents` keeps the <img> itself the laid-out box, so the wrapper changes nothing about layout.
+      const sources = picture.sources.map((source) => tag('source', { type: source.type, srcset: source.srcset, sizes }));
+      return tag('picture', { class: 'pb-picture' }, sources.join('') + img);
     }
 
     case 'button': {
