@@ -377,3 +377,23 @@ button { cursor: pointer; }
 .asset-server summary { cursor: pointer; margin-bottom: 8px; }
 .publish-body label.checkbox { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; }
 .publish-body label.checkbox input { width: auto; }
+
+/* Style panel */
+.style-section h4 { margin: 16px 0 10px; color: #30302c; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+.style-section h4:first-of-type { margin-top: 4px; }
+.style-field { margin-bottom: 12px; }
+.style-label { min-height: 16px; display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; color: #77776f; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.style-label code { color: #484841; font-size: 11px; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.style-source { display: inline-flex; align-items: center; gap: 4px; color: #9a9a92; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.style-reset { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 3px; background: #ecece6; color: #66665f; font-size: 11px; line-height: 16px; cursor: pointer; }
+.style-reset:hover { background: #e0ded6; color: #171717; }
+.style-control.with-swatch { display: grid; grid-template-columns: 34px 1fr; gap: 8px; }
+.style-control .style-swatch { height: 34px; padding: 3px; }
+.property-section .style-custom { margin-top: 6px; }
+.box-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.property-section .box-grid label { margin-bottom: 0; font-size: 9px; }
+.property-section .box-grid input { padding: 0 5px; }
+.style-other { margin-top: 8px; }
+.style-other summary { margin-bottom: 10px; color: #30302c; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; cursor: pointer; }
+.style-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: start; }
+.style-add .button.small { height: 34px; margin: 0; }

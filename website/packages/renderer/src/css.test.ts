@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildTokenIndex, formatNumber, isSafeCssValue, resolveDeclaration, toKebab } from './css.js';
+import { styleValueProblem } from './style.js';
 import type { RenderWarning } from './types.js';
 import { tokens } from './test/fixtures.js';
 
@@ -178,5 +179,14 @@ describe('resolveDeclaration', () => {
     ['color', ''],
   ])('rejects %s: %j', (property, value) => {
     expect(decl(property, value).ok).toBe(false);
+  });
+});
+
+describe('styleValueProblem', () => {
+  it('accepts what the renderer writes and explains what it skips', () => {
+    expect(styleValueProblem('fontSize', 'md', undefined)).toBeNull();
+    expect(styleValueProblem('color', '#fff', undefined)).toBeNull();
+    expect(styleValueProblem('color', 'red; }', undefined)).toMatch(/not a safe CSS value/);
+    expect(styleValueProblem('background', 'url(x)', undefined)).toMatch(/not a safe CSS value/);
   });
 });

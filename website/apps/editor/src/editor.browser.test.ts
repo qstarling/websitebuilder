@@ -86,8 +86,66 @@ describe('editor', () => {
 
   it('lists only text and number properties (M3)', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
-    const names = await page.locator('.property-section input[name]').evaluateAll((inputs) => inputs.map((input) => input.getAttribute('name')));
+    const names = await page.locator('.property-section:not(.style-section) input[name]').evaluateAll((inputs) => inputs.map((input) => input.getAttribute('name')));
     expect(names).toEqual(['text', 'level']);
+  });
+
+  it('changes a style for wider screens only, and Undo puts it back', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const heading = page.locator('.page-preview [data-node-id="name"]');
+    const fontSize = () => heading.evaluate((el) => getComputedStyle(el).fontSize);
+    const size = page.locator('.style-section input[name="style-font-size-custom"]');
+    expect(await size.inputValue()).toBe('72');
+    // At the desktop width the edit is saved for this breakpoint and up, not for phones.
+    await page.getByRole('button', { name: 'Desktop' }).click();
+    await size.fill('60');
+    await expect.poll(fontSize).toBe('60px');
+    await page.getByRole('button', { name: 'Mobile' }).click();
+    await expect.poll(fontSize).toBe('72px');
+    await page.getByRole('button', { name: 'Desktop' }).click();
+    await expect.poll(fontSize).toBe('60px');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(fontSize).toBe('72px');
+  });
+
+  it('keeps a wider override when the size for every screen is changed on Mobile', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const heading = page.locator('.page-preview [data-node-id="name"]');
+    const fontSize = () => heading.evaluate((el) => getComputedStyle(el).fontSize);
+    const size = page.locator('.style-section input[name="style-font-size-custom"]');
+    await page.getByRole('button', { name: 'Desktop' }).click();
+    await size.fill('60');
+    await expect.poll(fontSize).toBe('60px');
+    await page.getByRole('button', { name: 'Mobile' }).click();
+    await expect.poll(fontSize).toBe('72px');
+    await size.fill('48');
+    await expect.poll(fontSize).toBe('48px');
+    await page.getByRole('button', { name: 'Desktop' }).click();
+    await expect.poll(fontSize).toBe('60px');
+  });
+
+  it('applies a theme color token, and refuses a value the renderer would drop', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const heading = page.locator('.page-preview [data-node-id="name"]');
+    await page.locator('.style-section select[name="style-color"]').selectOption('primary');
+    await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).color)).toBe('rgb(255, 90, 54)');
+
+    await page.locator('.style-section select[name="style-background"]').selectOption({ label: 'Custom…' });
+    const custom = page.locator('.style-section input[name="style-background-custom"]');
+    await custom.fill('url(https://example.com/x.png)');
+    await expect.poll(() => page.locator('.style-section .field-error').textContent()).toContain('not a safe CSS value');
+    expect(await heading.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
+  });
+
+  it('edits padding per side and lists other properties for editing', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    await page.locator('.style-section input[name="style-margin-top"]').fill('md');
+    const heading = page.locator('.page-preview [data-node-id="name"]');
+    await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).marginTop)).toBe('16px');
+    const maxWidth = page.locator('.style-section input[name="style-max-width"]');
+    expect(await maxWidth.inputValue()).toBe('650');
+    await maxWidth.fill('400');
+    await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).maxWidth)).toBe('400px');
   });
 
   it('undoes and redoes an edit (M5)', async () => {

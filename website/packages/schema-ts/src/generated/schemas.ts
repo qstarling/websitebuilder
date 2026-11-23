@@ -207,6 +207,23 @@ export const siteDocumentSchema = {
         ]
       }
     },
+    "StyleOverride": {
+      "type": "object",
+      "description": "Style properties that apply to a node from a breakpoint upwards. See `Node.responsiveStyle`.",
+      "required": [
+        "breakpoint",
+        "style"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "breakpoint": {
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/$defs/StyleRefs"
+        }
+      }
+    },
     "Node": {
       "type": "object",
       "description": "Node in the flat-map document structure.",
@@ -250,6 +267,13 @@ export const siteDocumentSchema = {
         },
         "style": {
           "$ref": "#/$defs/StyleRefs"
+        },
+        "responsiveStyle": {
+          "type": "array",
+          "description": "Style changes from a breakpoint upwards (mobile-first, like `layout`). `style` applies at every width; each entry adds to it, or overrides some of its properties, from its breakpoint up, and a wider entry overrides a narrower one property by property. Rects and flow rules still win over style at every width.",
+          "items": {
+            "$ref": "#/$defs/StyleOverride"
+          }
         },
         "properties": {
           "type": "object",

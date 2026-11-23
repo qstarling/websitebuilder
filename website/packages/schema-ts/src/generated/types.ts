@@ -244,6 +244,10 @@ export interface Node {
   flow?: FlowRule[];
   style?: StyleRefs;
   /**
+   * Style changes from a breakpoint upwards (mobile-first, like `layout`). `style` applies at every width; each entry adds to it, or overrides some of its properties, from its breakpoint up, and a wider entry overrides a narrower one property by property. Rects and flow rules still win over style at every width.
+   */
+  responsiveStyle?: StyleOverride[];
+  /**
    * Free-form, node-type-specific payload (text, label, shapes, hotspot config, etc.).
    */
   properties?: {
@@ -305,6 +309,16 @@ export interface FlowRule {
  */
 export interface StyleRefs {
   [k: string]: string | number;
+}
+/**
+ * Style properties that apply to a node from a breakpoint upwards. See `Node.responsiveStyle`.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "StyleOverride".
+ */
+export interface StyleOverride {
+  breakpoint: string;
+  style: StyleRefs;
 }
 /**
  * Keyframe-based animation timeline.
