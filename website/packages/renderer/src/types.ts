@@ -34,7 +34,8 @@ export interface RenderOptions {
    * What the breakpoints measure.
    * - `media` (default): the viewport. Use for published sites.
    * - `container`: the element matching `rootSelector`, which the host must provide. Use for
-   *   previews inside another page (e.g. the editor canvas), where the viewport is not the page width.
+   *   previews drawn inside another page, where the viewport is not the page width. (The editor
+   *   shows its previews in iframes, which are their own viewport, so it uses `media`.)
    */
   responsive?: 'media' | 'container';
   /**

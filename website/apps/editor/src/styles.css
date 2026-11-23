@@ -171,10 +171,14 @@ button { cursor: pointer; }
   width: 100%;
   max-width: 1100px;
   min-height: 620px;
+  /* As tall as the stage: the page scrolls inside its frame, like a browser window. */
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
   margin: 0 auto;
   border-radius: 3px;
-  /* A ring, not a border: a container query measures the content box, so a border would make a
-     768px frame look 766px wide and miss the md breakpoint. */
+  /* A ring, not a border: the frame inside must be exactly as wide as the button says, or a
+     768px frame would look 766px wide and miss the md breakpoint. */
   box-shadow: 0 0 0 1px #d1d1ca, 0 12px 30px rgba(35,35,30,.12);
   overflow: hidden;
   transition: width .18s ease;
@@ -182,13 +186,10 @@ button { cursor: pointer; }
 /* Frame widths are real viewport widths, so they land on the renderer's md (768) and base breakpoints. */
 .page-preview.tablet { width: 768px; max-width: none; }
 .page-preview.mobile { width: 390px; max-width: none; }
-/* Editor overlays on the renderer's output. The page itself is styled only by the document. */
-.page-preview [data-node-id] { cursor: default; }
-.page-preview [data-node-id]:hover:not(:has([data-node-id]:hover)) { outline: 1px solid rgba(255,90,54,.45); outline-offset: 1px; }
-/* Nodes with nothing to show still need a target to click. :where() keeps these placeholders at zero
-   specificity, so a document's own min-height or border always wins over them. */
-:where(.page-preview .pb-node:empty:not(img)) { min-height: 40px; border: 1px dashed rgba(23,23,23,.25); }
-:where(.page-preview .pb-model3d:empty) { min-height: 160px; }
+/* The rendered page, in a sandboxed frame (see PreviewFrame.tsx). Its hover outlines and overlays
+   are styled inside the frame; the page itself is styled only by the document. */
+.preview-frame { display: block; flex: 1; width: 100%; min-height: 0; border: 0; }
+.preview-frame.hidden { display: none; }
 
 .property-section { padding: 14px 16px; border-bottom: 1px solid #e6e6df; }
 .property-section h3 { margin: 0 0 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
@@ -240,13 +241,6 @@ button { cursor: pointer; }
 .publish-note { margin: 0 0 12px; color: #6b6b64; }
 
 /* Layout: the solver's view of the canvas, drawn over the rendered page. */
-.page-content { position: relative; }
-.layout-overlay { position: absolute; inset: 0; pointer-events: none; }
-.snap-guide { position: absolute; background: #ff3b8d; }
-.snap-guide.x { width: 1px; transform: translateX(-0.5px); }
-.snap-guide.y { height: 1px; transform: translateY(-0.5px); }
-.frame-badge { position: absolute; padding: 2px 6px; border-radius: 3px; background: #ff5a36; color: white; font: 700 10px/1.4 system-ui, sans-serif; white-space: nowrap; }
-.page-preview { touch-action: none; }
 .right-panel { overflow-y: auto; }
 .layout-section h3 small { margin-left: 6px; color: #9a9a92; font-weight: 600; text-transform: none; letter-spacing: 0; }
 .layout-note { margin: 0 0 10px; color: #66665f; font-size: 11px; line-height: 1.4; }
@@ -340,10 +334,6 @@ button { cursor: pointer; }
 }
 .component-banner .button.small { margin: 0; }
 .workspace:has(.component-banner) { grid-template-rows: 47px auto 1fr; }
-/* An instance is selected and hovered as one piece; what is inside belongs to the component. */
-.page-preview .pb-component [data-node-id]:hover { outline: none !important; }
-.page-preview .pb-component:hover { outline: 1px dashed rgba(124, 77, 196, .7) !important; outline-offset: 1px; }
-.page-preview .pb-component [data-node-id] { cursor: default; }
 
 .element-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 16px; }
 .element-actions .button.small { margin: 0; }
@@ -365,8 +355,8 @@ button { cursor: pointer; }
 .writing-pane label { color: #55554e; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
 .writing-pane label small { display: block; margin-top: 4px; color: #96968d; font-weight: 500; text-transform: none; letter-spacing: 0; }
 .writing-pane textarea { width: 100%; min-height: 0; resize: none; padding: 14px; border: 1px solid #d9d9d2; border-radius: 6px; background: white; color: #222; font-family: "SFMono-Regular", Consolas, monospace; font-size: 13px; line-height: 1.6; }
-.preview-pane { align-content: start; }
-.content-preview { min-height: 0; touch-action: auto; }
+.preview-pane { grid-template-rows: minmax(0, 1fr) auto; }
+.content-preview { min-height: 320px; }
 .preview-warnings { width: 100%; max-width: 1100px; margin: 12px auto 0; padding: 10px 12px 10px 28px; border: 1px solid #eadfb8; border-radius: 6px; background: #fffbea; color: #6b5a17; font-size: 12px; }
 .property-section textarea { width: 100%; padding: 8px 9px; resize: vertical; border: 1px solid #ddddd6; border-radius: 5px; background: white; color: #30302c; font-size: 12px; line-height: 1.45; text-transform: none; letter-spacing: 0; }
 .property-section input:disabled { background: #f3f3ef; }

@@ -5,6 +5,7 @@
  */
 
 import { addNodeToParent, createUniqueId, removeNodeWithDescendants, type Node, type SiteDocument } from '@portfolio-blog/document';
+import { MAX_RENDERED_NODES, pagesOverNodeBudget, renderedNodeCount } from '@portfolio-blog/renderer';
 import { idInUse } from './editor-state';
 import { cloneSubtree, insertChild, siblingIndex, subtree, withNodes } from './tree-editing';
 
@@ -138,4 +139,32 @@ export function detachInstance(doc: SiteDocument, instanceId: string): { documen
 /** Removes a component and its content. Instances of it are left in place (they render empty). */
 export function deleteComponent(doc: SiteDocument, componentId: string): SiteDocument {
   return removeNodeWithDescendants(doc, componentId);
+}
+
+/**
+ * Why `after` is refused for rendering too much, or null: an edit (such as inserting an instance)
+ * must not make a page render more nodes than the renderer's budget, since each instance is drawn
+ * as a whole copy of its component and nesting multiplies them. Past the budget the renderer leaves
+ * part of the page out, so the canvas and the published site would both be cut short.
+ *
+ * Pages that were already over the budget before the edit (an imported document) are left to the
+ * renderer's own warning. While a component is being edited (`editingComponent`), its view on the
+ * canvas is checked the same way, even where no page uses it yet.
+ */
+export function nodeBudgetProblem(before: SiteDocument, after: SiteDocument, editingComponent: string | null = null): string | null {
+  const limit = MAX_RENDERED_NODES.toLocaleString('en-US');
+  const alreadyOver = new Set(pagesOverNodeBudget(before));
+  const page = pagesOverNodeBudget(after).find((id) => !alreadyOver.has(id));
+  if (page !== undefined) {
+    const title = after.pages[page]?.title?.trim() || page;
+    return `the page "${title}" would show more than ${limit} elements, the most a page can render.`;
+  }
+  if (editingComponent !== null && isComponent(after.nodes[editingComponent])) {
+    const count = (doc: SiteDocument) =>
+      isComponent(doc.nodes[editingComponent]) ? renderedNodeCount(componentView(doc, editingComponent), COMPONENT_VIEW_PAGE) : 0;
+    if (count(after) > MAX_RENDERED_NODES && count(before) <= MAX_RENDERED_NODES) {
+      return `this component would show more than ${limit} elements, the most a page can render.`;
+    }
+  }
+  return null;
 }
