@@ -1,0 +1,97 @@
+import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import type { PublishedFile } from '@portfolio-blog/publisher';
+
+/** Lists what the last publish wrote, so the next one can remove files that are no longer produced. */
+export const MANIFEST = '.pb-publish.json';
+
+export interface WriteSummary {
+  written: number;
+  removed: number;
+}
+
+/** True only for a relative path that stays inside `root` once resolved. */
+function isInside(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && rel.split(sep)[0] !== '..';
+}
+
+/**
+ * True if `abs` is inside `root` after following symlinks in its folders. The file itself may be a symlink: removing
+ * it removes the link, not its target. This stops a manifest entry like `link/file` from reaching through a symlinked
+ * folder to delete something outside the output folder.
+ */
+async function isReallyInside(root: string, abs: string): Promise<boolean> {
+  try {
+    const realRoot = await realpath(root);
+    const realParent = await realpath(dirname(abs));
+    return realParent === realRoot || isInside(realRoot, realParent);
+  } catch {
+    return false;
+  }
+}
+
+/** Reads the manifest; anything unexpected (missing, corrupt, wrong shape) means "no previous publish". */
+async function readManifest(outDir: string): Promise<string[]> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(join(outDir, MANIFEST), 'utf8'));
+    const files = (parsed as { files?: unknown } | null)?.files;
+    return Array.isArray(files) ? files.filter((entry): entry is string => typeof entry === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Removes `dir` and its parents up to (not including) `root`, as long as they are empty. */
+async function pruneEmptyDirs(root: string, dir: string): Promise<void> {
+  let current = dir;
+  while (isInside(root, current)) {
+    try {
+      if ((await readdir(current)).length > 0) return;
+      await rmdir(current);
+    } catch {
+      return;
+    }
+    current = dirname(current);
+  }
+}
+
+/**
+ * Writes the published files under `outDir` and nothing outside it.
+ *
+ * Files that an earlier publish wrote (per the manifest) but this one did not produce are removed, so renamed or
+ * deleted pages do not linger. Only files named in the manifest are ever removed, and only if they resolve inside
+ * `outDir`, so a hand-edited manifest cannot make the CLI delete anything else.
+ */
+export async function writeSite(outDir: string, files: readonly PublishedFile[]): Promise<WriteSummary> {
+  const root = resolve(outDir);
+  const targets = files.map((file) => ({ file, abs: resolve(root, file.path) }));
+  for (const { file, abs } of targets) {
+    if (!isInside(root, abs)) throw new Error(`Refusing to write outside the output folder: ${file.path}`);
+  }
+
+  await mkdir(root, { recursive: true });
+  for (const { file, abs } of targets) {
+    await mkdir(dirname(abs), { recursive: true });
+    await writeFile(abs, file.content, 'utf8');
+  }
+
+  const current = new Set(files.map((file) => file.path));
+  let removed = 0;
+  for (const previous of await readManifest(root)) {
+    if (current.has(previous)) continue;
+    const abs = resolve(root, previous);
+    if (!isInside(root, abs) || previous === MANIFEST || !(await isReallyInside(root, abs))) continue;
+    try {
+      if ((await lstat(abs)).isDirectory()) continue;
+      await rm(abs, { force: true });
+      removed += 1;
+      await pruneEmptyDirs(root, dirname(abs));
+    } catch {
+      // Could not remove it (permissions, it is a directory): leave it rather than fail the publish.
+    }
+  }
+
+  await writeFile(join(root, MANIFEST), `${JSON.stringify({ files: [...current].sort() }, null, 2)}\n`, 'utf8');
+  return { written: files.length, removed };
+}

@@ -15,6 +15,7 @@
     "baseUrl": ".",
     "paths": {
       "@portfolio-blog/document": ["../../packages/document/src/index.ts"],
+      "@portfolio-blog/publisher": ["../../packages/publisher/src/index.ts"],
       "@portfolio-blog/renderer": ["../../packages/renderer/src/index.ts"]
     }
   },
