@@ -16,6 +16,8 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -95,8 +97,12 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	publicURL := fs.String("public-url", "", "address the server is reached at, used in file URLs (default http://<addr>)")
 	origins := fs.String("allow-origin", "http://localhost:5173,http://127.0.0.1:5173",
 		"comma-separated browser origins allowed to call the API (the editor's), or *")
+	hosts := fs.String("allow-host", "",
+		"comma-separated extra Host names the server answers to, besides loopback names and -public-url's host, or *")
 	maxMB := fs.Int("max-upload-mb", 25, "largest upload accepted, in MB")
-	concurrent := fs.Int("concurrency", 2, "images processed at once")
+	concurrent := fs.Int("concurrency", 2, "uploads read and processed at once")
+	budgetMB := fs.Int("memory-budget-mb", server.DefaultMemoryBudget>>20,
+		"memory the images being processed may take together, in MB, by estimate; larger images wait their turn")
 	insecure := fs.Bool("allow-no-token", false, "allow uploads without a token on a non-loopback address")
 	storeDir, build := pipelineFlags(fs)
 	fs.Usage = func() {
@@ -116,6 +122,21 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintf(stderr, "Refusing to accept uploads from the network without a token: set $%s, listen on 127.0.0.1, or pass -allow-no-token.\n", TokenEnv)
 		return 2
 	}
+	allowedOrigins := splitList(*origins)
+	if token == "" && slices.Contains(allowedOrigins, "*") && !*insecure {
+		fmt.Fprintf(stderr, "Refusing -allow-origin * without a token: it lets every website you visit upload. Set $%s, list the editor's origin, or pass -allow-no-token.\n", TokenEnv)
+		return 2
+	}
+	if *budgetMB <= 0 {
+		fmt.Fprintln(stderr, "-memory-budget-mb must be positive")
+		return 2
+	}
+	budget := int64(*budgetMB) << 20
+	if getenv("GOMEMLIMIT") == "" {
+		// Collect garbage harder near the budget instead of letting the heap
+		// grow to twice what is live. Past it, the process slows; it does not stop.
+		debug.SetMemoryLimit(budget + 512<<20)
+	}
 	public := *publicURL
 	if public == "" {
 		public = "http://" + *addr
@@ -134,10 +155,12 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		Store:          st,
 		Options:        opts,
 		PublicURL:      public,
-		AllowedOrigins: splitList(*origins),
+		AllowedOrigins: allowedOrigins,
+		AllowedHosts:   splitList(*hosts),
 		Token:          token,
 		MaxUploadBytes: int64(*maxMB) << 20,
 		MaxConcurrent:  *concurrent,
+		MemoryBudget:   budget,
 		Logger:         logger,
 	})
 	if err != nil {

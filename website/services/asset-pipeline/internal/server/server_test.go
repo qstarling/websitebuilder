@@ -46,7 +46,9 @@ func newServer(t *testing.T, mutate func(*Config)) *Server {
 	cfg := Config{
 		Store: st, Options: opts, PublicURL: "https://assets.example.com/",
 		AllowedOrigins: []string{"http://localhost:5173"},
-		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		// httptest.NewRequest's default Host.
+		AllowedHosts: []string{"example.com"},
+		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -68,6 +70,12 @@ func multipartUpload(t *testing.T, field, name string, data []byte) *http.Reques
 	_ = mw.Close()
 	req := httptest.NewRequest(http.MethodPost, "/v1/assets", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set(UploadHeader, "1")
+	return req
+}
+
+func withUploadHeader(req *http.Request) *http.Request {
+	req.Header.Set(UploadHeader, "1")
 	return req
 }
 
@@ -145,6 +153,7 @@ func TestRawBodyUpload(t *testing.T) {
 	s := newServer(t, nil)
 	req := httptest.NewRequest(http.MethodPost, "/v1/assets?name=raw.jpg", bytes.NewReader(testJPEG(t, 100, 100)))
 	req.Header.Set("Content-Type", "image/jpeg")
+	req.Header.Set(UploadHeader, "1")
 	rec := do(s, req)
 	if rec.Code != http.StatusCreated || !strings.Contains(decodeRef(t, rec).URL, "/raw-100w.") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
@@ -164,7 +173,7 @@ func TestUploadErrors(t *testing.T) {
 		{"corrupt", multipartUpload(t, "file", "x.jpg", testJPEG(t, 20, 20)[:300]), 422, "corrupt"},
 		{"too large", multipartUpload(t, "file", "x.jpg", bytes.Repeat([]byte{0xFF}, 100_000)), 413, "too-large"},
 		{"no file field", multipartUpload(t, "image", "x.jpg", testJPEG(t, 20, 20)), 400, "bad-request"},
-		{"empty", httptest.NewRequest(http.MethodPost, "/v1/assets", nil), 400, "empty"},
+		{"empty", withUploadHeader(httptest.NewRequest(http.MethodPost, "/v1/assets", nil)), 400, "empty"},
 	}
 	for _, tc := range cases {
 		rec := do(s, tc.req)
@@ -224,7 +233,8 @@ func TestCORS(t *testing.T) {
 	pre.Header.Set("Access-Control-Request-Method", "POST")
 	rec := do(s, pre)
 	if rec.Code != http.StatusNoContent || rec.Header().Get("Access-Control-Allow-Origin") != "http://localhost:5173" ||
-		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
+		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Authorization") ||
+		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), UploadHeader) {
 		t.Fatalf("allowed origin: %d %v", rec.Code, rec.Header())
 	}
 	// Files vary by Origin even when fetched without one, so caches keep the two answers apart.

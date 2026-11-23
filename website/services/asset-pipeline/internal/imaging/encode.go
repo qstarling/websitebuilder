@@ -10,7 +10,6 @@ import (
 
 	"github.com/gen2brain/avif"
 	"github.com/gen2brain/webp"
-	xdraw "golang.org/x/image/draw"
 )
 
 // Output is an encoded format the pipeline writes.
@@ -66,24 +65,6 @@ func Opaque(img *image.RGBA) bool {
 		}
 	}
 	return true
-}
-
-// Resize scales img to width, keeping its aspect ratio, with a Catmull-Rom
-// filter. It never enlarges: a width at or above the image's returns img.
-func Resize(img *image.RGBA, width int) *image.RGBA {
-	b := img.Bounds()
-	if width >= b.Dx() {
-		return img
-	}
-	height := ScaledHeight(b.Dx(), b.Dy(), width)
-	dst := image.NewRGBA(image.Rect(0, 0, width, height))
-	xdraw.CatmullRom.Scale(dst, dst.Bounds(), img, b, xdraw.Src, nil)
-	return dst
-}
-
-// ScaledHeight is the height of a w x h image scaled to width, rounded, at least 1.
-func ScaledHeight(w, h, width int) int {
-	return max(1, (h*width+w/2)/w)
 }
 
 // Encode writes img in the output format.

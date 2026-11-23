@@ -1,7 +1,7 @@
 // Package server is the asset pipeline's HTTP API: upload an image, read an
 // asset's reference, and fetch its variant files.
 //
-//	POST /v1/assets         upload (multipart field "file", or a raw image body); returns the AssetRef
+//	POST /v1/assets         upload (multipart field "file", or a raw image body, with `X-PB-Upload: 1`); returns the AssetRef
 //	GET  /v1/assets/{id}    the AssetRef of an uploaded image
 //	GET  /files/{name}      a variant file, cacheable forever
 //	GET  /healthz           liveness
@@ -12,11 +12,14 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -36,25 +39,48 @@ type Config struct {
 	// File URLs in asset references are `<PublicURL>/files/<name>`.
 	PublicURL string
 	// AllowedOrigins may call the API from a browser (the editor's origin). `*` allows any.
+	// An upload from a browser page on any other origin is refused.
 	AllowedOrigins []string
+	// AllowedHosts are Host header values accepted besides loopback names
+	// (localhost, 127.0.0.1, ::1) and PublicURL's host, which always are. An
+	// entry without a port matches any port; `*` turns the check off. The check
+	// stops DNS rebinding: a page on another site whose name has been pointed at
+	// this machine.
+	AllowedHosts []string
 	// Token, when set, must be sent as `Authorization: Bearer <token>` to upload.
 	// Reading assets and files never needs it: they end up on a public site.
 	Token string
 	// MaxUploadBytes caps an upload's size.
 	MaxUploadBytes int64
-	// MaxConcurrent caps how many images are processed at once; more wait.
+	// MaxConcurrent caps how many uploads are read and processed at once; more
+	// wait before their bodies are read.
 	MaxConcurrent int
+	// MemoryBudget caps the memory, in bytes, that images being processed may
+	// take together, by Options.MemoryEstimate. An image larger than the whole
+	// budget runs alone. 0 means DefaultMemoryBudget.
+	MemoryBudget int64
 	// Logger receives one line per upload. Nil uses slog.Default().
 	Logger *slog.Logger
 }
 
+// DefaultMemoryBudget fits the largest image the default limits accept, about
+// 1.7 GB by MemoryEstimate, so such images are processed one at a time.
+const DefaultMemoryBudget = 2 << 30
+
+// UploadHeader must be sent with every upload, as `X-PB-Upload: 1`. A plain
+// HTML form cannot send it, and a page's script can only after the browser has
+// asked this server (a CORS preflight), which allows only AllowedOrigins.
+const UploadHeader = "X-PB-Upload"
+
 // Server handles the API. Create it with New.
 type Server struct {
-	cfg  Config
-	sem  chan struct{}
-	mux  *http.ServeMux
-	log  *slog.Logger
-	base string
+	cfg     Config
+	uploads chan struct{}
+	memory  *budget
+	hosts   []string
+	mux     *http.ServeMux
+	log     *slog.Logger
+	base    string
 }
 
 // New checks cfg and builds the handler.
@@ -71,16 +97,31 @@ func New(cfg Config) (*Server, error) {
 	if cfg.MaxConcurrent <= 0 {
 		cfg.MaxConcurrent = 2
 	}
+	if cfg.MemoryBudget <= 0 {
+		cfg.MemoryBudget = DefaultMemoryBudget
+	}
+	public, err := url.Parse(cfg.PublicURL)
+	if err != nil {
+		return nil, fmt.Errorf("public URL: %w", err)
+	}
+	var hosts []string
+	for _, host := range append([]string{public.Host}, cfg.AllowedHosts...) {
+		if host != "" {
+			hosts = append(hosts, host)
+		}
+	}
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Server{
-		cfg:  cfg,
-		sem:  make(chan struct{}, cfg.MaxConcurrent),
-		mux:  http.NewServeMux(),
-		log:  logger,
-		base: strings.TrimRight(cfg.PublicURL, "/") + "/files",
+		cfg:     cfg,
+		uploads: make(chan struct{}, cfg.MaxConcurrent),
+		memory:  newBudget(cfg.MemoryBudget),
+		hosts:   hosts,
+		mux:     http.NewServeMux(),
+		log:     logger,
+		base:    strings.TrimRight(cfg.PublicURL, "/") + "/files",
 	}
 	s.mux.HandleFunc("POST /v1/assets", s.upload)
 	s.mux.HandleFunc("GET /v1/assets/{id}", s.getAsset)
@@ -92,12 +133,17 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// ServeHTTP adds CORS and security headers, answers preflight requests, and
-// routes everything else.
+// ServeHTTP checks the Host header, adds CORS and security headers, answers
+// preflight requests, and routes everything else.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
+	if !s.hostAllowed(r.Host) {
+		writeError(w, http.StatusMisdirectedRequest, "bad-host",
+			"This server does not answer to "+strconv.Quote(r.Host)+". Start it with -allow-host to add the name.")
+		return
+	}
 	// Variant files are embedded by sites on other origins.
 	h.Set("Cross-Origin-Resource-Policy", "cross-origin")
 	wildcard := slices.Contains(s.cfg.AllowedOrigins, "*")
@@ -113,7 +159,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.Set("Access-Control-Allow-Origin", origin)
 		}
 		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, "+UploadHeader)
 		h.Set("Access-Control-Max-Age", "600")
 	}
 	if r.Method == http.MethodOptions {
@@ -126,6 +172,35 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) originAllowed(origin string) bool {
 	for _, allowed := range s.cfg.AllowedOrigins {
 		if allowed == "*" || strings.EqualFold(allowed, origin) {
+			return true
+		}
+	}
+	return false
+}
+
+// hostAllowed reports whether a request's Host is a loopback name, PublicURL's
+// host, or one of AllowedHosts.
+func (s *Server) hostAllowed(hostport string) bool {
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host, port = hostport, ""
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	for _, allowed := range s.hosts {
+		if allowed == "*" {
+			return true
+		}
+		aHost, aPort, err := net.SplitHostPort(allowed)
+		if err != nil {
+			aHost, aPort = allowed, ""
+		}
+		if strings.EqualFold(strings.TrimSuffix(aHost, "."), host) && (aPort == "" || aPort == port) {
 			return true
 		}
 	}
@@ -198,11 +273,34 @@ var (
 )
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	// Browsers send Origin with every cross-origin POST, forms included; tools
+	// such as curl send none.
+	if origin := r.Header.Get("Origin"); origin != "" && !s.originAllowed(origin) {
+		s.log.Info("upload refused", "origin", origin)
+		writeError(w, http.StatusForbidden, "forbidden-origin",
+			"Uploads from "+origin+" are not allowed. Start the server with -allow-origin "+origin+" to allow them.")
+		return
+	}
+	if r.Header.Get(UploadHeader) != "1" {
+		writeError(w, http.StatusForbidden, "missing-upload-header",
+			"Send the header "+UploadHeader+": 1 with an upload.")
+		return
+	}
 	if !s.authorised(r) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="assets"`)
 		writeError(w, http.StatusUnauthorized, "unauthorized", "Uploading needs the asset server's token.")
 		return
 	}
+
+	// Wait for a turn before reading the body, so waiting uploads hold no more
+	// than their connection; give up if the client does.
+	select {
+	case s.uploads <- struct{}{}:
+		defer func() { <-s.uploads }()
+	case <-r.Context().Done():
+		return
+	}
+
 	data, name, err := s.readUpload(w, r)
 	var tooBig *http.MaxBytesError
 	switch {
@@ -221,20 +319,23 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Wait for a processing slot, but give up if the client does.
-	select {
-	case s.sem <- struct{}{}:
-		defer func() { <-s.sem }()
-	case <-r.Context().Done():
+	// The header says how large the image is; refuse it or wait for enough of
+	// the memory budget before decoding any pixels.
+	_, cfg, err := imaging.Probe(data, s.cfg.Options.Limits)
+	if err != nil {
+		s.reject(w, name, data, err)
 		return
 	}
+	weight, err := s.memory.acquire(r.Context(), s.cfg.Options.MemoryEstimate(cfg.Width, cfg.Height))
+	if err != nil {
+		return
+	}
+	defer s.memory.release(weight)
 
 	start := time.Now()
 	asset, created, err := Ingest(s.cfg.Store, data, name, s.cfg.Options)
 	if err != nil {
-		status, code := classify(err)
-		s.log.Info("upload rejected", "name", name, "bytes", len(data), "error", err)
-		writeError(w, status, code, message(err))
+		s.reject(w, name, data, err)
 		return
 	}
 	s.log.Info("upload", "id", asset.ID, "name", name, "bytes", len(data),
@@ -244,6 +345,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, asset.Ref(s.base))
+}
+
+func (s *Server) reject(w http.ResponseWriter, name string, data []byte, err error) {
+	status, code := classify(err)
+	s.log.Info("upload rejected", "name", name, "bytes", len(data), "error", err)
+	writeError(w, status, code, message(err))
 }
 
 // Ingest processes an upload into the store, or returns the stored asset when

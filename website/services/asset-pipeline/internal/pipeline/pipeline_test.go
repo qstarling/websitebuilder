@@ -200,6 +200,63 @@ func TestFingerprint(t *testing.T) {
 	if a.Fingerprint() == c.Fingerprint() {
 		t.Error("formats did not change the fingerprint")
 	}
+	d := DefaultOptions()
+	d.MaxVariantPixels = 0
+	if a.Fingerprint() == d.Fingerprint() {
+		t.Error("the variant size cap did not change the fingerprint")
+	}
+}
+
+// M1: a tall image's largest variant is narrowed so it has at most
+// MaxVariantPixels pixels; the AVIF encoder's memory grows with it.
+func TestTopWidth(t *testing.T) {
+	cases := []struct{ w, h, max, want int }{
+		{4000, 3000, 2560 * 2560, 2956}, // above the ladder's 2560, so no change
+		{2000, 8000, 2560 * 2560, 1280},
+		{2560, 16384, 2560 * 2560, 1011},
+		{100, 100, 0, 100},
+		{100, 100, 2560 * 2560, 100},
+	}
+	for _, tc := range cases {
+		got := TopWidth(tc.w, tc.h, tc.max)
+		if got != tc.want {
+			t.Errorf("TopWidth(%d, %d, %d) = %d, want %d", tc.w, tc.h, tc.max, got, tc.want)
+		}
+		if tc.max > 0 && got < tc.w && got*imaging.ScaledHeight(tc.w, tc.h, got) > tc.max {
+			t.Errorf("TopWidth(%d, %d) = %d is over the cap", tc.w, tc.h, got)
+		}
+	}
+
+	opts := smallOptions()
+	opts.MaxVariantPixels = 100 * 400
+	asset, _, err := Process(photo(t, 300, 1200, false), "tall.jpg", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range asset.Variants {
+		if v.Width*v.Height > opts.MaxVariantPixels {
+			t.Errorf("variant %dx%d is over the cap", v.Width, v.Height)
+		}
+	}
+	if top := asset.Variants[len(asset.Variants)-1]; top.Width != 100 || top.Height != 400 {
+		t.Errorf("largest variant %dx%d, want 100x400", top.Width, top.Height)
+	}
+}
+
+func TestMemoryEstimate(t *testing.T) {
+	opts := DefaultOptions()
+	small, large := opts.MemoryEstimate(640, 480), opts.MemoryEstimate(7000, 7000)
+	if small >= 150<<20 || large < 1<<30 || large > 2<<30 {
+		t.Errorf("estimates %d MB and %d MB", small>>20, large>>20)
+	}
+	// A tall image costs no more to encode than the capped variant.
+	if tall := opts.MemoryEstimate(2560, 16384); tall > large {
+		t.Errorf("tall image estimated at %d MB, more than a 7000x7000 one", tall>>20)
+	}
+	opts.Modern = []imaging.Output{imaging.OutWebP}
+	if opts.MemoryEstimate(7000, 7000) >= large {
+		t.Error("leaving out AVIF did not lower the estimate")
+	}
 }
 
 func TestRef(t *testing.T) {

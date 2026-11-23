@@ -85,6 +85,10 @@ cd website/services/asset-pipeline
 go run ./cmd/pb-assets serve      # http://127.0.0.1:8787, keeping files in ./asset-store
 ```
 
+It takes uploads only from the editor: from the origins in `-allow-origin` (by default the dev server,
+`http://localhost:5173`), with a header a form on another website cannot send. If the editor runs at another address,
+start the server with `-allow-origin <that address>`.
+
 In the editor, select an image element and use **Upload image…**. The pipeline makes AVIF, WebP and JPEG (or PNG)
 copies at up to six widths and returns an asset that lists them; the element then shows it from the document's
 `assets`. The renderer writes such an image as a `<picture>` with a `srcset` per format and a `sizes` taken from the

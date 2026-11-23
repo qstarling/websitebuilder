@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
+	"math"
 	"path"
 	"regexp"
 	"runtime"
@@ -26,6 +27,13 @@ const Version = 1
 // wide screens at 2x; images are never enlarged beyond their own width.
 var DefaultWidths = []int{320, 640, 960, 1280, 1920, 2560}
 
+// DefaultMaxVariantPixels is the largest variant, in pixels: the top of the
+// default ladder, squared. Wider images are already capped by the ladder; this
+// caps tall ones, whose largest variant would otherwise be 2560 wide and up to
+// 16,384 high. The AVIF encoder needs about 170 bytes per pixel of the image it
+// encodes, so a 2000x8000 variant took 2.9 GB, and a larger one fails outright.
+const DefaultMaxVariantPixels = 2560 * 2560
+
 // Options control what Process produces.
 type Options struct {
 	// Widths is the ladder of target widths, in pixels.
@@ -37,6 +45,9 @@ type Options struct {
 	Quality imaging.Quality
 	// Limits on the source image.
 	Limits imaging.Limits
+	// MaxVariantPixels caps the largest variant's width times height; a taller
+	// image's ladder tops out at a narrower width. 0 means no cap.
+	MaxVariantPixels int
 	// Workers is how many encodes run at once within one image. 0 means one per CPU.
 	Workers int
 }
@@ -48,6 +59,8 @@ func DefaultOptions() Options {
 		Modern:  []imaging.Output{imaging.OutAVIF, imaging.OutWebP},
 		Quality: imaging.DefaultQuality,
 		Limits:  imaging.DefaultLimits,
+
+		MaxVariantPixels: DefaultMaxVariantPixels,
 	}
 }
 
@@ -69,6 +82,9 @@ func (o Options) Validate() error {
 	if o.Limits.MaxPixels <= 0 || o.Limits.MaxSide <= 0 {
 		return fmt.Errorf("limits must be positive")
 	}
+	if o.MaxVariantPixels < 0 || (o.MaxVariantPixels > 0 && o.MaxVariantPixels < 16*16) {
+		return fmt.Errorf("the largest variant must be at least 256 pixels (or 0 for no cap)")
+	}
 	return nil
 }
 
@@ -78,11 +94,12 @@ func (o Options) Fingerprint() string {
 	widths := slices.Clone(o.Widths)
 	slices.Sort(widths)
 	payload, _ := json.Marshal(struct {
-		Version int
-		Widths  []int
-		Modern  []imaging.Output
-		Quality imaging.Quality
-	}{Version, slices.Compact(widths), o.Modern, o.Quality})
+		Version          int
+		Widths           []int
+		Modern           []imaging.Output
+		Quality          imaging.Quality
+		MaxVariantPixels int
+	}{Version, slices.Compact(widths), o.Modern, o.Quality, o.MaxVariantPixels})
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:8])
 }
@@ -136,7 +153,9 @@ func IDFor(data []byte) string { return "img-" + SourceHash(data)[:16] }
 // IDPattern matches asset ids made by IDFor.
 var IDPattern = regexp.MustCompile(`^img-[0-9a-f]{16}$`)
 
-// FilePattern matches variant file names made by Process.
+// FilePattern matches variant file names made by Process. The renderer's
+// ASSET_FILE_PATTERN (packages/renderer/src/assets.ts) is the same pattern
+// without the length caps; a test reads it and checks.
 var FilePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,47})-[0-9]{1,5}w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)$`)
 
 // Ladder is the widths to produce for an image `source` pixels wide: every
@@ -154,6 +173,37 @@ func Ladder(widths []int, source int) []int {
 		}
 	}
 	return append(out, top)
+}
+
+// TopWidth is the widest variant for a w x h image: the image's own width,
+// narrowed until the variant has at most maxPixels pixels (0: no cap).
+func TopWidth(w, h, maxPixels int) int {
+	if maxPixels <= 0 || w*h <= maxPixels {
+		return w
+	}
+	top := int(math.Sqrt(float64(maxPixels) * float64(w) / float64(h)))
+	for top > 1 && top*imaging.ScaledHeight(w, h, top) > maxPixels {
+		top--
+	}
+	return max(top, 1)
+}
+
+// MemoryEstimate is roughly the most memory, in bytes, that processing a w x h
+// image takes, for weighing uploads against a memory budget. It was measured on
+// solid-colour PNGs (which compress to almost nothing, so they are the cheapest
+// way to ask for a lot of work): decoding and the premultiplied copy take up to
+// 12 bytes a pixel (16-bit PNGs), and encoding the largest variant about 170
+// bytes a pixel for AVIF and 25 for WebP, JPEG or PNG.
+func (o Options) MemoryEstimate(w, h int) int64 {
+	source := int64(w) * int64(h)
+	top := int64(TopWidth(w, h, o.MaxVariantPixels))
+	top *= int64(imaging.ScaledHeight(w, h, int(top)))
+	perPixel := int64(25)
+	if slices.Contains(o.Modern, imaging.OutAVIF) {
+		perPixel = 170
+	}
+	const base = 64 << 20
+	return base + 12*source + perPixel*top
 }
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
@@ -180,19 +230,26 @@ func Process(data []byte, name string, opts Options) (Asset, []File, error) {
 	if err != nil {
 		return Asset{}, nil, err
 	}
+	format := decoded.Format
 	src := imaging.ToRGBA(decoded.Image)
+	// The decoder's copy (up to 8 bytes a pixel, for 16-bit PNGs) can go now.
+	decoded = imaging.Decoded{}
 	fallback := imaging.OutJPEG
 	if !imaging.Opaque(src) {
 		fallback = imaging.OutPNG
 	}
 	outputs := append(slices.Clone(opts.Modern), fallback)
-	widths := Ladder(opts.Widths, src.Bounds().Dx())
+	width, height := src.Bounds().Dx(), src.Bounds().Dy()
+	widths := Ladder(opts.Widths, TopWidth(width, height, opts.MaxVariantPixels))
 
-	// Resize once per width, then encode every format of it.
+	// Resize once per width, then encode every format of it. The full-size
+	// source is dropped before encoding, which is the slow part, unless it is
+	// itself the largest variant.
 	sized := make([]*image.RGBA, len(widths))
 	for i, w := range widths {
 		sized[i] = imaging.Resize(src, w)
 	}
+	src = nil
 
 	type job struct{ width, format int }
 	jobs := make([]job, 0, len(widths)*len(outputs))
@@ -229,11 +286,11 @@ func Process(data []byte, name string, opts Options) (Asset, []File, error) {
 	asset := Asset{
 		ID:             IDFor(data),
 		Hash:           "sha256:" + SourceHash(data),
-		Width:          src.Bounds().Dx(),
-		Height:         src.Bounds().Dy(),
+		Width:          width,
+		Height:         height,
 		MimeType:       fallback.MimeType(),
 		OriginalName:   path.Base(strings.ReplaceAll(name, "\\", "/")),
-		OriginalFormat: string(decoded.Format),
+		OriginalFormat: string(format),
 		OriginalBytes:  len(data),
 		Fingerprint:    opts.Fingerprint(),
 	}

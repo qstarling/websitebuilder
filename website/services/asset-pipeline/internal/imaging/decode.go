@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
@@ -106,29 +107,48 @@ type Decoded struct {
 	Format Format
 }
 
+// Probe identifies data and reads its size from the header, checking it
+// against limits, without decoding any pixels. It is cheap enough to run before
+// waiting for a turn to process the image.
+func Probe(data []byte, limits Limits) (Format, image.Config, error) {
+	format, err := Sniff(data)
+	if err != nil {
+		return "", image.Config{}, err
+	}
+	cfg, err := decodeConfig(format, data)
+	if err != nil {
+		return "", image.Config{}, fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 {
+		return "", image.Config{}, fmt.Errorf("%w: it has no pixels", ErrCorrupt)
+	}
+	if cfg.Width > limits.MaxSide || cfg.Height > limits.MaxSide || cfg.Width*cfg.Height > limits.MaxPixels {
+		return "", image.Config{}, fmt.Errorf("%w: %dx%d (the limit is %d pixels, at most %d on a side)",
+			ErrTooLarge, cfg.Width, cfg.Height, limits.MaxPixels, limits.MaxSide)
+	}
+	return format, cfg, nil
+}
+
 // Decode identifies, bounds-checks and decodes data. JPEG images are turned
 // upright according to their EXIF orientation, and every other piece of
 // metadata (EXIF, GPS position, colour profiles) is dropped, because only the
 // pixels are kept. Animated GIF, WebP and AVIF images keep their first frame.
 func Decode(data []byte, limits Limits) (Decoded, error) {
-	format, err := Sniff(data)
+	format, cfg, err := Probe(data, limits)
 	if err != nil {
 		return Decoded{}, err
-	}
-	cfg, err := decodeConfig(format, data)
-	if err != nil {
-		return Decoded{}, fmt.Errorf("%w: %v", ErrCorrupt, err)
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return Decoded{}, fmt.Errorf("%w: it has no pixels", ErrCorrupt)
-	}
-	if cfg.Width > limits.MaxSide || cfg.Height > limits.MaxSide || cfg.Width*cfg.Height > limits.MaxPixels {
-		return Decoded{}, fmt.Errorf("%w: %dx%d (the limit is %d pixels, at most %d on a side)",
-			ErrTooLarge, cfg.Width, cfg.Height, limits.MaxPixels, limits.MaxSide)
 	}
 	img, err := decodeImage(format, data)
 	if err != nil {
 		return Decoded{}, fmt.Errorf("%w: %v", ErrCorrupt, err)
+	}
+	canvas := image.Rect(0, 0, cfg.Width, cfg.Height)
+	if b := img.Bounds(); format == GIF && b != canvas && b.In(canvas) {
+		// A GIF's first frame can cover only part of its canvas (the decoder
+		// returns the frame at its own position); the rest is transparent.
+		full := image.NewRGBA(canvas)
+		draw.Draw(full, b, img, b.Min, draw.Src)
+		img = full
 	}
 	if b := img.Bounds(); b.Dx() != cfg.Width || b.Dy() != cfg.Height {
 		return Decoded{}, fmt.Errorf("%w: its size does not match its header", ErrCorrupt)

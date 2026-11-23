@@ -8,6 +8,9 @@ import type { AssetRef, SiteDocument } from '@portfolio-blog/document';
 /** Where `pb-assets serve` listens by default. */
 export const DEFAULT_ASSET_SERVER = 'http://127.0.0.1:8787';
 
+/** Sent with every upload; `pb-assets serve` refuses uploads without it (see its README). */
+export const UPLOAD_HEADER = 'X-PB-Upload';
+
 /** The image types the pipeline accepts, for the file picker. */
 export const ACCEPTED_IMAGE_TYPES = 'image/jpeg,image/png,image/gif,image/webp,image/avif';
 
@@ -52,7 +55,8 @@ export async function uploadImage(settings: AssetServerSettings, file: Blob, nam
     response = await fetcher(`${base}/v1/assets`, {
       method: 'POST',
       body: form,
-      headers: settings.token === '' ? {} : { Authorization: `Bearer ${settings.token}` },
+      // The server refuses uploads without this header: a form on another website cannot send it.
+      headers: { [UPLOAD_HEADER]: '1', ...(settings.token === '' ? {} : { Authorization: `Bearer ${settings.token}` }) },
     });
   } catch {
     return { ok: false, message: `Could not reach the asset server at ${base}. Is it running? Start it with "pb-assets serve".` };

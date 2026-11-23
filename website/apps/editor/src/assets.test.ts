@@ -42,20 +42,21 @@ describe('uploadImage', () => {
     expect(result).toEqual({ ok: true, asset });
     expect(calls[0]!.url).toBe('http://127.0.0.1:8787/v1/assets');
     expect(calls[0]!.init?.method).toBe('POST');
-    expect(calls[0]!.init?.headers).toEqual({ Authorization: 'Bearer t0k' });
+    expect(calls[0]!.init?.headers).toEqual({ 'X-PB-Upload': '1', Authorization: 'Bearer t0k' });
     const sent = (calls[0]!.init?.body as FormData).get('file') as File;
     expect(sent.name).toBe('hero.jpg');
   });
 
-  it('sends no Authorization header without a token', async () => {
+  it('sends no Authorization header without a token, but always the upload header', async () => {
     const calls: Call[] = [];
     await uploadImage({ url: 'http://127.0.0.1:8787', token: '' }, file, 'a.jpg', fakeFetch(json(asset), calls));
-    expect(calls[0]!.init?.headers).toEqual({});
+    expect(calls[0]!.init?.headers).toEqual({ 'X-PB-Upload': '1' });
   });
 
   it.each([
     ['the server is down', fakeFetch(new TypeError('Failed to fetch')), 'Could not reach the asset server at http://127.0.0.1:8787'],
     ['it refuses the file', fakeFetch(json({ error: { code: 'unsupported-format', message: 'This is not a JPEG, PNG, GIF, WebP or AVIF image.' } }, 415)), 'This is not a JPEG'],
+    ['it refuses the page origin', fakeFetch(json({ error: { code: 'forbidden-origin', message: 'Uploads from http://x are not allowed. Start the server with -allow-origin http://x to allow them.' } }, 403)), '-allow-origin http://x'],
     ['it needs a token', fakeFetch(json({ error: { code: 'unauthorized', message: 'x' } }, 401)), 'needs its upload token'],
     ['it answers without a body', fakeFetch(new Response('oops', { status: 502 })), 'answered 502'],
     ['it sends something else', fakeFetch(json({ id: 'x', type: 'model', url: 'u' })), 'not an image asset'],
