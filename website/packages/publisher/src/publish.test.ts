@@ -168,6 +168,17 @@ describe('publishSite: errors stop the whole site', () => {
     expect(codes(result.errors)).toEqual(['path-conflict']);
   });
 
+  it('names the file that would also have to be a folder, and both pages', () => {
+    const result = publishSite(makeDoc({ home: '/', a: '/404', b: '/404.html' }));
+    expect(result.errors).toEqual([
+      {
+        code: 'path-conflict',
+        message: '404.html would be both the file for page "/404" and the folder for page "/404.html" (404.html/index.html).',
+        pageId: 'b',
+      },
+    ]);
+  });
+
   it('reports every problem at once, not just the first', () => {
     const result = publishSite(makeDoc({ a: '/..', b: 'x', c: '/ok', d: '/ok/' }), { siteUrl: 'nope' });
     expect(codes(result.errors).sort()).toEqual(['duplicate-route', 'invalid-route', 'invalid-route', 'invalid-site-url']);

@@ -13,6 +13,7 @@ export { publishSite } from './publish.js';
 export { createZip } from './zip.js';
 export type { ZipOptions } from './zip.js';
 export { routeToPath, findPathConflicts } from './routes.js';
+export type { PathConflict } from './routes.js';
 export type { RouteResult } from './routes.js';
 export type {
   PublishIssue,

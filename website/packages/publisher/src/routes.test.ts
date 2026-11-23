@@ -77,11 +77,11 @@ describe('routeToPath', () => {
 
 describe('findPathConflicts', () => {
   it('finds a file that is also a folder', () => {
-    expect(findPathConflicts(['404.html', '404.html/index.html'])).toEqual(['404.html/index.html']);
+    expect(findPathConflicts(['404.html', '404.html/index.html'])).toEqual([{ file: '404.html', nested: '404.html/index.html' }]);
   });
 
   it('ignores case, as macOS and Windows do', () => {
-    expect(findPathConflicts(['X.html', 'x.html/index.html'])).toEqual(['x.html/index.html']);
+    expect(findPathConflicts(['X.html', 'x.html/index.html'])).toEqual([{ file: 'X.html', nested: 'x.html/index.html' }]);
   });
 
   it('allows ordinary nesting', () => {

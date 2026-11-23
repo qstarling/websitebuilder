@@ -86,12 +86,15 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     pages.push({ pageId, route: mapped.route, path: mapped.path });
   }
 
-  for (const path of findPathConflicts(pages.map((page) => page.path))) {
-    const page = pages.find((candidate) => candidate.path === path);
+  for (const { file, nested } of findPathConflicts(pages.map((page) => page.path))) {
+    const filePage = pages.find((candidate) => candidate.path === file);
+    const nestedPage = pages.find((candidate) => candidate.path === nested);
+    const fileRoute = filePage ? `page "${filePage.route}"` : 'another page';
+    const nestedRoute = nestedPage ? `page "${nestedPage.route}"` : 'another page';
     errors.push({
       code: 'path-conflict',
-      message: `${path} is both a file and a folder of another page.`,
-      ...(page ? { pageId: page.pageId } : {}),
+      message: `${file} would be both the file for ${fileRoute} and the folder for ${nestedRoute} (${nested}).`,
+      ...(nestedPage ? { pageId: nestedPage.pageId } : {}),
     });
   }
 

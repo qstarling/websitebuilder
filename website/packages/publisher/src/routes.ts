@@ -46,17 +46,33 @@ export function routeToPath(route: unknown): RouteResult {
   return { ok: true, route: normalised, path: `${segments.join('/')}/index.html` };
 }
 
+export interface PathConflict {
+  /** The path that is a file, e.g. `404.html`. */
+  file: string;
+  /** The other path, which needs `file` to be a folder, e.g. `404.html/index.html`. */
+  nested: string;
+}
+
 /**
  * Paths that are a file and also the directory of another path (`404.html` and `404.html/index.html`),
  * which no file system can hold. Comparison ignores case, because macOS and Windows do.
  */
-export function findPathConflicts(paths: readonly string[]): string[] {
-  const all = new Set(paths.map((path) => path.toLowerCase()));
-  return paths.filter((path) => {
-    const parts = path.toLowerCase().split('/');
+export function findPathConflicts(paths: readonly string[]): PathConflict[] {
+  const byLower = new Map<string, string>();
+  for (const path of paths) {
+    const key = path.toLowerCase();
+    if (!byLower.has(key)) byLower.set(key, path);
+  }
+  const conflicts: PathConflict[] = [];
+  for (const nested of paths) {
+    const parts = nested.toLowerCase().split('/');
     for (let length = 1; length < parts.length; length += 1) {
-      if (all.has(parts.slice(0, length).join('/'))) return true;
+      const file = byLower.get(parts.slice(0, length).join('/'));
+      if (file !== undefined) {
+        conflicts.push({ file, nested });
+        break;
+      }
     }
-    return false;
-  });
+  }
+  return conflicts;
 }
