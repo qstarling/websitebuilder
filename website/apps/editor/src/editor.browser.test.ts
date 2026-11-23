@@ -75,7 +75,7 @@ describe('editor', () => {
     const level = contentInput('level');
     await level.fill('abc');
     await expect.poll(() => level.getAttribute('aria-invalid')).toBe('true');
-    expect(await page.getByRole('alert').textContent()).toMatch(/not saved/i);
+    expect(await page.getByRole('alert').textContent()).toBe('Not saved: enter a number.');
 
     // Leaving the field reverts it to what is saved and says so.
     await level.blur();
@@ -120,6 +120,23 @@ describe('editor', () => {
 
     await page.getByRole('button', { name: 'Undo' }).click();
     await expect.poll(() => page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(1);
+  });
+
+  it('says why a pasted document cannot be imported (M2)', async () => {
+    await page.getByRole('button', { name: 'Import' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import document' });
+    const textarea = dialog.locator('textarea');
+    const importButton = dialog.getByRole('button', { name: 'Import' });
+
+    await textarea.fill('{ not json');
+    await importButton.click();
+    expect(await dialog.getByRole('alert').textContent()).toBe('Nothing was imported: this is not valid JSON.');
+
+    const { nodes: _nodes, ...withoutNodes } = createEmptyDocument();
+    await textarea.fill(JSON.stringify(withoutNodes));
+    await importButton.click();
+    expect(await dialog.getByRole('alert').textContent()).toMatch(/^Nothing was imported: nodes is required\./);
+    expect(await page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(1);
   });
 
   it('saves to localStorage once typing pauses (M4)', async () => {
