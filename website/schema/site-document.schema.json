@@ -84,6 +84,21 @@
         "height": { "type": "number" }
       }
     },
+    "FlowRule": {
+      "type": "object",
+      "description": "How a flow container arranges its children from a breakpoint upwards (mobile-first, like `LayoutRect`). Children are placed one after another instead of at their rects' x/y; a child's rect still sets its size. Each rule replaces the previous one whole, and a field left out takes its default. Below the first rule's breakpoint the container uses the defaults: a column with no gap or padding.",
+      "required": ["breakpoint", "direction"],
+      "additionalProperties": false,
+      "properties": {
+        "breakpoint": { "type": "string" },
+        "direction": { "enum": ["row", "column"], "description": "Main axis: children side by side (`row`) or stacked (`column`)." },
+        "gap": { "type": "number", "minimum": 0, "description": "Space between children in px. Default 0." },
+        "padding": { "type": "number", "minimum": 0, "description": "Space inside the container's edges in px. Default 0." },
+        "align": { "enum": ["start", "center", "end", "stretch"], "description": "Cross-axis alignment. `stretch` (the default) fills the cross axis for children without a rect." },
+        "justify": { "enum": ["start", "center", "end", "space-between"], "description": "Main-axis distribution. Default `start`." },
+        "wrap": { "type": "boolean", "description": "Start a new line when children run out of room. Default false." }
+      }
+    },
     "StyleRefs": {
       "type": "object",
       "description": "Token references or raw CSS values applied to a node. Keys are CSS property names (or semantic names); values reference a design token (e.g. `primary`, `md`) or a literal (e.g. `16`, `#fff`).",
@@ -106,6 +121,11 @@
           "type": "array",
           "description": "Responsive geometry keyed by breakpoint name.",
           "items": { "$ref": "#/$defs/LayoutRect" }
+        },
+        "flow": {
+          "type": "array",
+          "description": "Makes the node a flow container: its children are laid out one after another by these rules, keyed by breakpoint. Ignored on leaf types (text, heading, image, button, vector, model3d).",
+          "items": { "$ref": "#/$defs/FlowRule" }
         },
         "style": { "$ref": "#/$defs/StyleRefs" },
         "properties": {

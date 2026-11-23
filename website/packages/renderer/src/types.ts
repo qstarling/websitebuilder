@@ -6,6 +6,7 @@ export type RenderWarningCode =
   | 'invalid-token'
   | 'invalid-url'
   | 'invalid-layout'
+  | 'invalid-flow'
   | 'invalid-shape'
   | 'unknown-breakpoint'
   | 'duplicate-breakpoint'

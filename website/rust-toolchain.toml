@@ -1,0 +1,6 @@
+# Pinned so CI and every machine build the same Wasm. rustup installs it on first use.
+[toolchain]
+channel = "1.97.0"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

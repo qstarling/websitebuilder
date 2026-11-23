@@ -1,6 +1,7 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex, resolveDeclaration, type TokenIndex } from './css.js';
 import { escapeCssString, escapeHtml, normalizeBasePath } from './escape.js';
+import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } from './flow.js';
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
 import { LEAF_TYPES, renderElement, tag, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
@@ -63,8 +64,11 @@ interface Rendered {
   laidOut: ResolvedRect[][];
 }
 
-/** Renders the children of `parentId`, in order, and reports which of them are positioned. */
-function renderChildren(parentId: string, depth: number, run: Run): Rendered {
+/**
+ * Renders the children of `parentId`, in order, and reports which of them have rects.
+ * `inFlow` says the parent is a flow container, so the children are its flex items.
+ */
+function renderChildren(parentId: string, depth: number, run: Run, inFlow = false): Rendered {
   const out: Rendered = { html: '', laidOut: [] };
   for (const child of run.children.get(parentId) ?? []) {
     if (run.visited.has(child.id)) {
@@ -76,7 +80,7 @@ function renderChildren(parentId: string, depth: number, run: Run): Rendered {
       continue;
     }
     run.visited.add(child.id);
-    const { html, rects } = renderNode(child, depth, run);
+    const { html, rects } = renderNode(child, depth, run, inFlow);
     out.html += html;
     if (rects.length > 0) out.laidOut.push(rects);
   }
@@ -93,16 +97,20 @@ function containChildren(selector: string, laidOut: ResolvedRect[][], sheet: Sty
   return ['position: relative', ...(base === undefined ? [] : [`min-height: ${base}px`])];
 }
 
-function renderNode(node: Node, depth: number, run: Run): { html: string; rects: ResolvedRect[] } {
+function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { html: string; rects: ResolvedRect[] } {
   const isLeaf = LEAF_TYPES.has(node.type);
-  const rendered = renderChildren(node.id, depth + 1, run);
+  // Leaves have no children to arrange, so their `flow` is not read.
+  const flow = isLeaf ? [] : resolveFlow(node.flow, run.breakpoints, node.id, run.warn);
+  const isFlow = flow.length > 0;
+  const rendered = renderChildren(node.id, depth + 1, run, isFlow);
   if (isLeaf && rendered.html !== '') {
     run.warn({ code: 'ignored-children', message: `A "${node.type}" node cannot contain children; they were not rendered.`, nodeId: node.id });
   }
 
   const selector = nodeSelector(node.id);
   const rects = resolveRects(node.layout, run.breakpoints, node.id, run.warn);
-  const base: string[] = isLeaf ? [] : containChildren(selector, rendered.laidOut, run.sheet);
+  // A flow container's children are in flow and size it themselves; only other containers need containment.
+  const base: string[] = isLeaf || isFlow ? [] : containChildren(selector, rendered.laidOut, run.sheet);
 
   if (isRecord(node.style)) {
     for (const [property, value] of Object.entries(node.style)) {
@@ -112,10 +120,20 @@ function renderNode(node: Node, depth: number, run: Run): { html: string; rects:
     }
   }
 
-  // The rect wins over any style, and a wider breakpoint's rect over a narrower one's.
+  // The rect wins over any style, and a wider breakpoint's rect over a narrower one's. In a flow
+  // container the rect only sizes the child; the flow places it.
   for (const rect of rects) {
-    if (rect.minWidth === 0) base.push(...rectDeclarations(rect));
-    else run.sheet.add(rect.minWidth, selector, rectDeclarations(rect));
+    const declarations = inFlow ? flowItemDeclarations(rect, isFlow) : rectDeclarations(rect, isFlow);
+    if (rect.minWidth === 0) base.push(...declarations);
+    else run.sheet.add(rect.minWidth, selector, declarations);
+  }
+  // Flow rules win over style too. Below the first rule the container uses the defaults.
+  if (isFlow) {
+    if (flow[0]!.minWidth > 0) base.push(...flowDeclarations(DEFAULT_FLOW));
+    for (const rule of flow) {
+      if (rule.minWidth === 0) base.push(...flowDeclarations(rule));
+      else run.sheet.add(rule.minWidth, selector, flowDeclarations(rule));
+    }
   }
   run.sheet.add(0, selector, base);
 

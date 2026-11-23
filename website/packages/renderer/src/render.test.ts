@@ -374,6 +374,72 @@ describe('renderPage: responsive layout', () => {
   });
 });
 
+describe('renderPage: flow layout', () => {
+  const flowDoc = () =>
+    makeDoc([
+      node('row', 'container', 'home', {
+        layout: [rect('base', 10, 20, 400, 50)],
+        flow: [
+          { breakpoint: 'base', direction: 'column', gap: 8 },
+          { breakpoint: 'md', direction: 'row', gap: 16, padding: 24, align: 'center', wrap: true },
+        ],
+      }),
+      node('a', 'container', 'row', { order: 0, layout: [rect('base', 999, 999, 100, 40), rect('lg', 0, 0, 120, 40)] }),
+      node('b', 'text', 'row', { order: 1, properties: { text: 'In flow' } }),
+    ]);
+
+  it('makes a flow container a flex box, rule by rule, and its rect height a minimum', () => {
+    const { css, warnings } = renderPage(flowDoc(), 'home');
+    expect(warnings).toEqual([]);
+    expect(css).toContain(
+      '[data-node-id="row"] { position: absolute; left: 10px; top: 20px; width: 400px; min-height: 50px; display: flex; ' +
+        'flex-direction: column; flex-wrap: nowrap; gap: 8px; padding: 0px; align-items: stretch; justify-content: flex-start; ' +
+        'align-content: flex-start; }',
+    );
+    expect(css).toMatch(
+      /@media \(min-width: 768px\) \{\n {2}\[data-node-id="row"\] \{ display: flex; flex-direction: row; flex-wrap: wrap; gap: 16px; padding: 24px; align-items: center;/,
+    );
+    // No containment: the children are in flow and size the container themselves.
+    expect(css).not.toMatch(/\[data-node-id="row"\] \{[^}]*position: relative/);
+  });
+
+  it('sizes flow children by their rects and lets the flow place them', () => {
+    const { css } = renderPage(flowDoc(), 'home');
+    expect(css).toContain('[data-node-id="a"] { flex: none; width: 100px; height: 40px; }');
+    expect(css).toMatch(/@media \(min-width: 1024px\) \{\n {2}\[data-node-id="a"\] \{ flex: none; width: 120px; height: 40px; \}/);
+    expect(css).not.toMatch(/\[data-node-id="a"\] \{[^}]*left:/);
+    // A child without a rect gets no layout rule at all.
+    expect(css).not.toContain('[data-node-id="b"]');
+  });
+
+  it('uses the default column below the first rule', () => {
+    const doc = makeDoc([node('f', 'section', 'home', { flow: [{ breakpoint: 'md', direction: 'row' }] })]);
+    const { css } = renderPage(doc, 'home');
+    expect(css).toContain('[data-node-id="f"] { display: flex; flex-direction: column;');
+    expect(css).toMatch(/@media \(min-width: 768px\) \{\n {2}\[data-node-id="f"\] \{ display: flex; flex-direction: row;/);
+  });
+
+  it('ignores flow on leaves and reports bad rules without failing the page', () => {
+    const doc = makeDoc([
+      node('t', 'text', 'home', { properties: { text: 'x' }, flow: [{ breakpoint: 'base', direction: 'row' }] }),
+      node('c', 'container', 'home', { flow: [{ breakpoint: 'base', direction: 'sideways' }] as never }),
+    ]);
+    const { css, warnings } = renderPage(doc, 'home');
+    expect(css).not.toContain('display: flex');
+    expect(codes(warnings)).toEqual(['invalid-flow']);
+  });
+
+  it('leaves documents without flow exactly as before', () => {
+    const doc = makeDoc([
+      node('box', 'container', 'home', { layout: [rect('base', 0, 0, 100, 50)] }),
+      node('kid', 'container', 'box', { layout: [rect('base', 5, 5, 10, 10)] }),
+    ]);
+    expect(renderPage(doc, 'home').css).toContain(
+      '[data-node-id="box"] { position: relative; min-height: 15px; position: absolute; left: 0px; top: 0px; width: 100px; height: 50px; }',
+    );
+  });
+});
+
 describe('renderPage: options', () => {
   it.each(['a, b', 'x { }', 'a/* b', '.a;.b', 'a\\b', '', '<style>'])('rejects the rootSelector %j', (rootSelector) => {
     expect(() => renderPage(makeDoc(), 'home', { rootSelector })).toThrow(TypeError);

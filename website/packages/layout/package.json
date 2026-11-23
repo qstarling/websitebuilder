@@ -1,0 +1,31 @@
+{
+  "name": "@portfolio-blog/layout",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "The Rust layout solver (crates/layout-solver) as WebAssembly, with a typed API.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "build": "node scripts/build-wasm.mjs && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "lint": "eslint src scripts && tsc --noEmit"
+  },
+  "dependencies": {
+    "@portfolio-blog/schema-ts": "workspace:*"
+  },
+  "devDependencies": {
+    "@portfolio-blog/renderer": "workspace:*",
+    "playwright": "1.63.0",
+    "typescript": "^5.6.2",
+    "vitest": "^2.0.0"
+  }
+}
