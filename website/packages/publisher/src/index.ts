@@ -6,6 +6,7 @@
  * - `createZip` packs them for download.
  * - `loadAssets` gathers the asset pipeline's image files for a site published with `bundleAssets`.
  * - `routeToPath` is the one place that decides which file a page route becomes.
+ * - `deploySite` sends the files to a host (`pb-host`) as a preview or for production.
  *
  * Writing the files to disk is the CLI's job (`@portfolio-blog/cli`); this package never touches a file system.
  */
@@ -30,3 +31,16 @@ export type {
   PublishedPage,
 } from './types.js';
 export { rssFeed, FEED_PATH, FEED_LIMIT } from './feed.js';
+export {
+  DEFAULT_HOST_URL,
+  DEPLOY_HEADER,
+  DeployError,
+  deploySite,
+  getSiteInfo,
+  isSiteName,
+  listDeploys,
+  normalizeHostUrl,
+  setProduction,
+  toSiteName,
+} from './deploy.js';
+export type { DeployFetcher, DeployInfo, DeployOptions, HostTarget, SiteInfo } from './deploy.js';
