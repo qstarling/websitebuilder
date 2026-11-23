@@ -1,0 +1,217 @@
+import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
+import { buildTokenIndex, resolveDeclaration, type TokenIndex } from './css.js';
+import { escapeCssString, escapeHtml } from './escape.js';
+import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
+import { LEAF_TYPES, renderElement, tag, type NodeContext } from './nodes.js';
+import { Stylesheet } from './stylesheet.js';
+import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
+
+/** Deepest nesting rendered. Guards the call stack against pathological or hostile documents. */
+const MAX_DEPTH = 200;
+
+// Simple selectors only: it is placed in front of other selectors, so no commas, braces, or comments.
+const SAFE_ROOT_SELECTOR = /^[A-Za-z0-9_\s.#:[\]="'>~+*-]+$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function orderOf(node: Node): number {
+  return typeof node.order === 'number' && Number.isFinite(node.order) ? node.order : Number.MAX_SAFE_INTEGER;
+}
+
+/** Siblings in document order: by `order`, then id, so output never depends on object key order. */
+function compareSiblings(a: Node, b: Node): number {
+  const byOrder = orderOf(a) - orderOf(b);
+  if (byOrder !== 0) return byOrder < 0 ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function indexChildren(doc: SiteDocument, warn: (warning: RenderWarning) => void): Map<string, Node[]> {
+  const children = new Map<string, Node[]>();
+  for (const node of Object.values(doc.nodes ?? {})) {
+    if (!isRecord(node) || typeof node.id !== 'string' || typeof node.parentId !== 'string') {
+      // Detached nodes (parentId null) are not part of any page; anything else malformed is reported.
+      if (isRecord(node) && node.parentId !== null && node.parentId !== undefined) {
+        warn({ code: 'invalid-node', message: 'A node without a string id/parentId was skipped.' });
+      }
+      continue;
+    }
+    const siblings = children.get(node.parentId);
+    if (siblings) siblings.push(node);
+    else children.set(node.parentId, [node]);
+  }
+  for (const siblings of children.values()) siblings.sort(compareSiblings);
+  return children;
+}
+
+const nodeSelector = (id: string) => `[data-node-id="${escapeCssString(id)}"]`;
+const pageSelector = (id: string) => `[data-page-id="${escapeCssString(id)}"]`;
+
+/** Everything the traversal shares, so each node renders with a plain function call. */
+interface Run extends NodeContext {
+  tokens: TokenIndex;
+  breakpoints: ReadonlyMap<string, number>;
+  children: Map<string, Node[]>;
+  sheet: Stylesheet;
+  visited: Set<string>;
+}
+
+interface Rendered {
+  html: string;
+  /** The rects of the child nodes that are positioned, for sizing the parent. */
+  laidOut: ResolvedRect[][];
+}
+
+/** Renders the children of `parentId`, in order, and reports which of them are positioned. */
+function renderChildren(parentId: string, depth: number, run: Run): Rendered {
+  const out: Rendered = { html: '', laidOut: [] };
+  for (const child of run.children.get(parentId) ?? []) {
+    if (run.visited.has(child.id)) {
+      run.warn({ code: 'cycle', message: `Node "${child.id}" appears more than once in the tree; the repeat was skipped.`, nodeId: child.id });
+      continue;
+    }
+    if (depth >= MAX_DEPTH) {
+      run.warn({ code: 'depth-limit', message: `Nesting deeper than ${MAX_DEPTH} levels was skipped.`, nodeId: child.id });
+      continue;
+    }
+    run.visited.add(child.id);
+    const { html, rects } = renderNode(child, depth, run);
+    out.html += html;
+    if (rects.length > 0) out.laidOut.push(rects);
+  }
+  return out;
+}
+
+/** Emits the rules that make `selector` contain absolutely-positioned children. */
+function containChildren(selector: string, laidOut: ResolvedRect[][], sheet: Stylesheet): string[] {
+  if (laidOut.length === 0) return [];
+  for (const [width, height] of containmentHeights(laidOut)) {
+    if (width > 0) sheet.add(width, selector, [`min-height: ${height}px`]);
+  }
+  const base = containmentHeights(laidOut).get(0);
+  return ['position: relative', ...(base === undefined ? [] : [`min-height: ${base}px`])];
+}
+
+function renderNode(node: Node, depth: number, run: Run): { html: string; rects: ResolvedRect[] } {
+  const isLeaf = LEAF_TYPES.has(node.type);
+  const rendered = renderChildren(node.id, depth + 1, run);
+  if (isLeaf && rendered.html !== '') {
+    run.warn({ code: 'ignored-children', message: `A "${node.type}" node cannot contain children; they were not rendered.`, nodeId: node.id });
+  }
+
+  const selector = nodeSelector(node.id);
+  const rects = resolveRects(node.layout, run.breakpoints, node.id, run.warn);
+  const base: string[] = isLeaf ? [] : containChildren(selector, rendered.laidOut, run.sheet);
+
+  if (isRecord(node.style)) {
+    for (const [property, value] of Object.entries(node.style)) {
+      const result = resolveDeclaration(property, value, run.tokens);
+      if (result.ok) base.push(result.css);
+      else run.warn({ code: 'invalid-style', message: `Style skipped: ${result.reason}.`, nodeId: node.id });
+    }
+  }
+
+  // The rect wins over any style, and a wider breakpoint's rect over a narrower one's.
+  for (const rect of rects) {
+    if (rect.minWidth === 0) base.push(...rectDeclarations(rect));
+    else run.sheet.add(rect.minWidth, selector, rectDeclarations(rect));
+  }
+  run.sheet.add(0, selector, base);
+
+  return { html: renderElement(node, isLeaf ? '' : rendered.html, run), rects };
+}
+
+function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'container'): string {
+  const lines = [...tokens.declarations];
+  const has = (category: keyof TokenIndex['refs'], key: string) => tokens.refs[category].get(key);
+  const background = has('color', 'background');
+  const text = has('color', 'textPrimary');
+  const font = has('fontFamily', 'sans');
+  const size = has('fontSize', 'md');
+  const lineHeight = has('lineHeight', 'normal');
+  if (background) lines.push(`background: ${background}`);
+  if (text) lines.push(`color: ${text}`);
+  if (font) lines.push(`font-family: ${font}`);
+  if (size) lines.push(`font-size: ${size}`);
+  if (lineHeight) lines.push(`line-height: ${lineHeight}`);
+  if (mode === 'container') lines.push('container-type: inline-size');
+  return `${root} {\n${lines.map((line) => `  ${line};`).join('\n')}\n}`;
+}
+
+/**
+ * Renders one page of a document to an HTML fragment plus the CSS it needs.
+ *
+ * Pure and deterministic: the same document and options always give the same
+ * output, and it needs no DOM, so it runs in the editor, in a browser at
+ * runtime, and in Node for static publishing. Bad document data is skipped and
+ * reported in `warnings`; this function only throws for invalid *options*.
+ */
+export function renderPage(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
+  const root = options.rootSelector ?? ':root';
+  if (!SAFE_ROOT_SELECTOR.test(root) || root.includes('*/')) {
+    throw new TypeError(`rootSelector must be a simple selector (got ${JSON.stringify(root)}).`);
+  }
+  const mode = options.responsive ?? 'media';
+  const breakpoints = buildBreakpoints(options.breakpoints);
+
+  const warnings: RenderWarning[] = [];
+  const warn = (warning: RenderWarning) => warnings.push(warning);
+
+  const page = isRecord(doc.pages) && Object.hasOwn(doc.pages, pageId) ? doc.pages[pageId] : undefined;
+  if (!page) {
+    warn({ code: 'missing-page', message: `Page "${pageId}" does not exist.` });
+    return { html: '', css: '', warnings };
+  }
+
+  const tokens = buildTokenIndex(doc.tokens, warn);
+  const run: Run = {
+    doc,
+    warn,
+    tokens,
+    breakpoints,
+    children: indexChildren(doc, warn),
+    sheet: new Stylesheet(),
+    visited: new Set([pageId]),
+  };
+
+  const body = renderChildren(pageId, 0, run);
+  const selector = pageSelector(pageId);
+  run.sheet.add(0, selector, containChildren(selector, body.laidOut, run.sheet));
+
+  const html = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
+  // `:where()` gives the reset zero specificity, so any node style beats it. Without it, `.root p`
+  // would outrank a node's `[data-node-id]` rule and silently zero every margin set on text.
+  const scope = `:where(${root})`;
+  const reset =
+    `${scope} *, ${scope} *::before, ${scope} *::after { box-sizing: border-box; }\n` +
+    `${scope} :where(p, h1, h2, h3, h4, h5, h6) { margin: 0; }`;
+  const css = [rootRule(root, tokens, mode), reset, run.sheet.toCss(mode)].filter(Boolean).join('\n');
+  return { html, css, warnings };
+}
+
+export interface HtmlDocumentOptions extends RenderOptions {
+  /** `lang` attribute for the `<html>` element. Defaults to `en`. */
+  lang?: string;
+}
+
+/**
+ * Renders a page as a complete, standalone HTML document: what a static publisher writes to disk.
+ * Uses the page's `title` and `description`, and the viewport meta that makes breakpoints meaningful on phones.
+ */
+export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: HtmlDocumentOptions = {}): RenderResult {
+  const { lang = 'en', ...renderOptions } = options;
+  const result = renderPage(doc, pageId, renderOptions);
+  if (result.html === '') return result;
+
+  const page = doc.pages[pageId];
+  const description = typeof page?.description === 'string' && page.description !== ''
+    ? `\n<meta name="description" content="${escapeHtml(page.description)}">`
+    : '';
+  const html =
+    `<!doctype html>\n<html lang="${escapeHtml(lang)}">\n<head>\n<meta charset="utf-8">\n` +
+    `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +
+    `<title>${escapeHtml(typeof page?.title === 'string' ? page.title : '')}</title>${description}\n` +
+    `<style>\n${result.css}\n</style>\n</head>\n<body>\n${result.html}\n</body>\n</html>\n`;
+  return { ...result, html };
+}
