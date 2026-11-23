@@ -205,4 +205,61 @@ describe('writeSite safety', () => {
     await writeSite(out, [file('index.html')]);
     expect(await readFile(join(elsewhere, 'precious.txt'), 'utf8')).toBe('keep');
   });
+
+  describe('does not write through symlinks', () => {
+    const setup = async () => {
+      const out = join(dir, 'site');
+      const elsewhere = join(dir, 'elsewhere');
+      await mkdir(out);
+      await mkdir(elsewhere);
+      await writeFile(join(elsewhere, 'precious.txt'), 'keep');
+      return { out, elsewhere };
+    };
+
+    it('refuses a symlinked folder that leads outside, and writes nothing', async () => {
+      const { out, elsewhere } = await setup();
+      await symlink(elsewhere, join(out, 'link'));
+      await expect(writeSite(out, [file('index.html'), file('link/precious.txt')])).rejects.toThrow(/symlink/);
+      expect(await readFile(join(elsewhere, 'precious.txt'), 'utf8')).toBe('keep');
+      expect(await exists(join(out, 'index.html'))).toBe(false);
+    });
+
+    it('refuses to create new folders under a symlinked folder that leads outside', async () => {
+      const { out, elsewhere } = await setup();
+      await symlink(elsewhere, join(out, 'link'));
+      await expect(writeSite(out, [file('link/new/deep.txt')])).rejects.toThrow(/outside the output folder/);
+      expect(await exists(join(elsewhere, 'new'))).toBe(false);
+    });
+
+    it('refuses to overwrite a file that is a symlink', async () => {
+      const { out, elsewhere } = await setup();
+      await symlink(join(elsewhere, 'precious.txt'), join(out, 'index.html'));
+      await expect(writeSite(out, [file('index.html')])).rejects.toThrow(/to a symlink/);
+      expect(await readFile(join(elsewhere, 'precious.txt'), 'utf8')).toBe('keep');
+    });
+
+    it('refuses when the manifest is a symlink', async () => {
+      const { out, elsewhere } = await setup();
+      await symlink(join(elsewhere, 'precious.txt'), join(out, MANIFEST));
+      await expect(writeSite(out, [file('index.html')])).rejects.toThrow(/to a symlink/);
+      expect(await readFile(join(elsewhere, 'precious.txt'), 'utf8')).toBe('keep');
+      expect(await exists(join(out, 'index.html'))).toBe(false);
+    });
+
+    it('still writes through a symlinked folder that stays inside', async () => {
+      const { out } = await setup();
+      await mkdir(join(out, 'real'));
+      await symlink(join(out, 'real'), join(out, 'alias'));
+      await writeSite(out, [file('alias/page.html')]);
+      expect(await readFile(join(out, 'real', 'page.html'), 'utf8')).toBe('x');
+    });
+
+    it('works when the output folder itself is reached through a symlink', async () => {
+      const { out } = await setup();
+      const viaLink = join(dir, 'site-link');
+      await symlink(out, viaLink);
+      await expect(writeSite(viaLink, [file('a/index.html')])).resolves.toEqual({ written: 1, removed: 0 });
+      expect(await readFile(join(out, 'a', 'index.html'), 'utf8')).toBe('x');
+    });
+  });
 });
