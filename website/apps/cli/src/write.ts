@@ -13,7 +13,7 @@ export interface WriteSummary {
 /** True only for a relative path that stays inside `root` once resolved. */
 function isInside(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && rel.split(sep)[0] !== '..';
+  return rel !== '' && !isAbsolute(rel) && rel.split(sep)[0] !== '..';
 }
 
 /**

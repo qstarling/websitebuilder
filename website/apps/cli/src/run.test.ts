@@ -246,6 +246,16 @@ describe('writeSite safety', () => {
       expect(await exists(join(out, 'index.html'))).toBe(false);
     });
 
+    it('treats names that merely start with two dots as ordinary folders', async () => {
+      const { out } = await setup();
+      await mkdir(join(out, '..assets'));
+      await symlink(join(out, '..assets'), join(out, 'alias'));
+      await writeSite(out, [file('..assets/page.html'), file('..x.html'), file('alias/other.html')]);
+      expect(await readFile(join(out, '..assets', 'page.html'), 'utf8')).toBe('x');
+      expect(await readFile(join(out, '..assets', 'other.html'), 'utf8')).toBe('x');
+      expect(await readFile(join(out, '..x.html'), 'utf8')).toBe('x');
+    });
+
     it('still writes through a symlinked folder that stays inside', async () => {
       const { out } = await setup();
       await mkdir(join(out, 'real'));
