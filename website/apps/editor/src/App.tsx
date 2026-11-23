@@ -10,6 +10,8 @@ import {
   type NodeType,
   type SiteDocument,
 } from '@portfolio-blog/document';
+import { createZip, publishSite, type PublishResult } from '@portfolio-blog/publisher';
+import { renderPage } from '@portfolio-blog/renderer';
 
 const STORAGE_KEY = 'portfolio-builder-document';
 const nodeTypes: NodeType[] = ['heading', 'text', 'section', 'container', 'component', 'image', 'interactive'];
@@ -28,36 +30,32 @@ function makeStarterDocument(): SiteDocument {
     route: '/',
     title: 'Home',
   };
-  document.nodes.hero = {
-    id: 'hero',
-    type: 'section',
-    parentId: 'home',
-    order: 0,
-    properties: { label: 'Hero' },
-  };
-  document.nodes.name = {
-    id: 'name',
-    type: 'heading',
-    parentId: 'hero',
-    order: 0,
-    properties: { text: 'Avery Stone', eyebrow: 'Independent designer & developer' },
-  };
-  document.nodes.intro = {
-    id: 'intro',
-    type: 'text',
-    parentId: 'hero',
-    order: 1,
-    properties: {
-      text: 'I design expressive digital products with sharp visual systems and thoughtful motion.',
-    },
-  };
-  document.nodes.project = {
-    id: 'project',
-    type: 'container',
-    parentId: 'hero',
-    order: 2,
-    properties: { label: 'Selected work', accent: '#ff5a36' },
-  };
+  // The look lives in each node's `style` (token names like "serif" or "xxl", or literals), so the
+  // canvas and a published page are rendered from the same data by the same renderer.
+  const nodes: Node[] = [
+    { id: 'hero', type: 'section', parentId: 'home', order: 0, properties: { label: 'Hero' },
+      style: { padding: '0 xxl xxl' } },
+    { id: 'eyebrow', type: 'text', parentId: 'hero', order: 0,
+      properties: { text: 'Independent designer & developer' },
+      style: { marginTop: 76, color: '#77766f', fontSize: 11, textTransform: 'uppercase', letterSpacing: '.12em' } },
+    { id: 'name', type: 'heading', parentId: 'hero', order: 1, properties: { text: 'Avery Stone', level: 1 },
+      style: { marginTop: 14, maxWidth: 650, fontFamily: 'serif', fontSize: 72, lineHeight: 0.93, letterSpacing: '-.055em', fontWeight: 500 } },
+    { id: 'intro', type: 'text', parentId: 'hero', order: 2,
+      properties: { text: 'I design expressive digital products with sharp visual systems and thoughtful motion.' },
+      style: { marginTop: 30, maxWidth: 470, color: '#57574f', fontSize: 'lg', lineHeight: 1.55 } },
+    { id: 'project', type: 'container', parentId: 'hero', order: 3, properties: { label: 'Selected work' },
+      style: { marginTop: 58 } },
+    { id: 'project-label', type: 'text', parentId: 'project', order: 0, properties: { text: 'Selected work' },
+      style: { marginBottom: 13, fontSize: 11, textTransform: 'uppercase', letterSpacing: '.12em' } },
+    { id: 'project-card', type: 'container', parentId: 'project', order: 1, properties: { label: 'Project card' },
+      style: { height: 250, display: 'grid', alignContent: 'end', gap: 8, padding: 24, background: '#1d1d1b', color: '#fff' } },
+    { id: 'project-index', type: 'text', parentId: 'project-card', order: 0, properties: { text: '01' },
+      style: { color: '#aaa99f', fontSize: 11 } },
+    { id: 'project-title', type: 'heading', parentId: 'project-card', order: 1,
+      properties: { text: 'Brand System', level: 3 },
+      style: { fontFamily: 'serif', fontSize: 34, fontWeight: 400 } },
+  ];
+  for (const node of nodes) document.nodes[node.id] = node;
   return document;
 }
 
@@ -86,6 +84,7 @@ export default function App() {
   const [previewWidth, setPreviewWidth] = createSignal<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [importOpen, setImportOpen] = createSignal(false);
   const [importJson, setImportJson] = createSignal('');
+  const [publishReport, setPublishReport] = createSignal<PublishResult | null>(null);
 
   const activePage = createMemo(() => document().pages[activePageId()]);
   const selectedNode = createMemo(() =>
@@ -108,6 +107,26 @@ export default function App() {
       .map((id) => nodes[id])
       .filter((node): node is Node => Boolean(node));
   });
+
+  // The canvas shows exactly what the shared renderer produces. Breakpoints are measured against the
+  // preview frame (a container), not the browser window, so the Tablet and Mobile buttons really
+  // exercise the responsive layout.
+  const rendered = createMemo(() =>
+    renderPage(document(), activePageId(), { responsive: 'container', rootSelector: '.page-preview' }),
+  );
+  const selectionCss = createMemo(() => {
+    const id = selectedNodeId();
+    return id
+      ? `.page-preview [data-node-id="${CSS.escape(id)}"] { outline: 2px solid #ff5a36; outline-offset: 1px; }`
+      : '';
+  });
+
+  // One handler on the frame: a click selects the innermost node under it, or clears the selection
+  // when it lands on the frame itself (the editor's own header, or empty space).
+  function selectFromCanvas(event: MouseEvent) {
+    if (!(event.target instanceof Element)) return;
+    setSelectedNodeId(event.target.closest('[data-node-id]')?.getAttribute('data-node-id') ?? null);
+  }
 
   function commit(next: SiteDocument) {
     const valid = createAndValidateDocument(next);
@@ -201,9 +220,17 @@ export default function App() {
     setSelectedNodeId(null);
   }
 
-  function updateNodeProperty(key: string, value: unknown) {
+  function updateNodeProperty(key: string, input: string) {
     const node = selectedNode();
     if (!node) return;
+    // Every input here produces a string, but the renderer reads some properties as numbers (a
+    // heading's `level`). Keep a numeric property numeric, and ignore text that is not a number yet.
+    let value: unknown = input;
+    if (typeof node.properties?.[key] === 'number') {
+      const parsed = Number(input);
+      if (input.trim() === '' || !Number.isFinite(parsed)) return;
+      value = parsed;
+    }
     commit({
       ...document(),
       nodes: {
@@ -223,17 +250,32 @@ export default function App() {
     });
   }
 
+  /** Hands `blob` to the browser as a download. `document` is the SiteDocument signal here, so reach the DOM via globalThis. */
+  function download(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    const anchor = globalThis.document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
   function exportDocument() {
     const json = serializeDocument(document());
     if (!json) return;
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    // `document` is the SiteDocument signal in this scope, so reach the DOM via globalThis.
-    const anchor = globalThis.document.createElement('a');
-    anchor.href = url;
-    anchor.download = 'portfolio-document.json';
-    anchor.click();
-    URL.revokeObjectURL(url);
+    download(new Blob([json], { type: 'application/json' }), 'portfolio-document.json');
+  }
+
+  function publish() {
+    const result = publishSite(document());
+    setPublishReport(result);
+    setStatus(result.ok ? `Published ${result.pages.length} page(s)` : 'Publish failed');
+  }
+
+  function downloadSite() {
+    const result = publishReport();
+    if (!result?.ok) return;
+    download(new Blob([new Uint8Array(createZip(result.files, { folder: 'site' }))], { type: 'application/zip' }), 'site.zip');
   }
 
   function importDocument() {
@@ -257,7 +299,7 @@ export default function App() {
         <div class="top-actions">
           <button class="button ghost" onClick={() => setImportOpen(true)}>Import</button>
           <button class="button ghost" onClick={exportDocument}>Export</button>
-          <button class="button primary" onClick={() => setStatus('Published locally')}>Publish</button>
+          <button class="button primary" onClick={publish}>Publish</button>
         </div>
       </header>
 
@@ -319,45 +361,17 @@ export default function App() {
           <article
             class="page-preview"
             classList={{ tablet: previewWidth() === 'tablet', mobile: previewWidth() === 'mobile' }}
-            style={{ 'background': document().tokens.colors.background }}
+            onClick={selectFromCanvas}
           >
+            <style>{rendered().css}</style>
+            <style>{selectionCss()}</style>
             <Show when={activePage()} fallback={<div class="empty-copy">Create a page to begin.</div>}>
               <header class="preview-nav">
                 <strong>{activePage()?.title}</strong>
                 <nav><span>Work</span><span>About</span><span>Contact</span></nav>
               </header>
-              <For each={visibleNodes()}>
-                {(node) => (
-                  <button
-                    type="button"
-                    class={`canvas-node canvas-${node.type}`}
-                    classList={{ selected: selectedNodeId() === node.id }}
-                    onClick={() => setSelectedNodeId(node.id)}
-                  >
-                    <Show when={node.type === 'heading'}>
-                      <span class="eyebrow">{String(node.properties?.eyebrow ?? '')}</span>
-                      <h1>{String(node.properties?.text ?? 'New heading')}</h1>
-                    </Show>
-                    <Show when={node.type === 'text'}>
-                      <p>{String(node.properties?.text ?? '')}</p>
-                    </Show>
-                    <Show when={node.type === 'section'}>
-                      <div class="section-accent" />
-                    </Show>
-                    <Show when={node.type === 'container'}>
-                      <span class="project-label">{String(node.properties?.label ?? 'Selected work')}</span>
-                      <div class="project-card">
-                        <span>01</span>
-                        <strong>Brand System</strong>
-                        <i />
-                      </div>
-                    </Show>
-                    <Show when={!['heading', 'text', 'section', 'container'].includes(node.type)}>
-                      <span>{String(node.properties?.label ?? node.type)}</span>
-                    </Show>
-                  </button>
-                )}
-              </For>
+              {/* The renderer escapes everything it takes from the document, so its HTML is safe to insert. */}
+              <div class="page-content" innerHTML={rendered().html} />
             </Show>
           </article>
         </div>
@@ -413,6 +427,42 @@ export default function App() {
             <div class="modal-actions"><button class="button ghost" onClick={() => setImportOpen(false)}>Cancel</button><button class="button primary" onClick={importDocument}>Import</button></div>
           </div>
         </div>
+      </Show>
+      <Show when={publishReport()}>
+        {(report) => (
+          <div class="modal-backdrop" onMouseDown={() => setPublishReport(null)}>
+            <div class="modal" role="dialog" aria-label="Publish report" onMouseDown={(event) => event.stopPropagation()}>
+              <div class="modal-heading">
+                <h2>{report().ok ? 'Ready to publish' : 'Cannot publish'}</h2>
+                <button class="icon-button" aria-label="Close" onClick={() => setPublishReport(null)}>×</button>
+              </div>
+              <div class="publish-body">
+                <Show when={report().errors.length > 0}>
+                  <ul class="issues errors" data-testid="publish-errors">
+                    <For each={report().errors}>{(issue) => <li>{issue.message}</li>}</For>
+                  </ul>
+                  <p class="publish-note">Nothing was published. Fix these and try again.</p>
+                </Show>
+                <Show when={report().ok}>
+                  <ul class="published-files" data-testid="publish-files">
+                    <For each={report().files}>{(file) => <li><code>{file.path}</code></li>}</For>
+                  </ul>
+                </Show>
+                <Show when={report().warnings.length > 0}>
+                  <ul class="issues warnings" data-testid="publish-warnings">
+                    <For each={report().warnings}>{(issue) => <li>{issue.message}</li>}</For>
+                  </ul>
+                </Show>
+              </div>
+              <div class="modal-actions">
+                <button class="button ghost" onClick={() => setPublishReport(null)}>Close</button>
+                <Show when={report().ok}>
+                  <button class="button primary" onClick={downloadSite}>Download site.zip</button>
+                </Show>
+              </div>
+            </div>
+          </div>
+        )}
       </Show>
     </main>
   );

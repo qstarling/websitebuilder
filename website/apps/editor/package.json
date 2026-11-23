@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@portfolio-blog/document": "workspace:*",
+    "@portfolio-blog/publisher": "workspace:*",
+    "@portfolio-blog/renderer": "workspace:*",
     "solid-js": "^1.9.4"
   },
   "devDependencies": {

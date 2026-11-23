@@ -1,0 +1,222 @@
+/**
+ * Design tokens -> CSS custom properties, and node styles -> safe CSS declarations.
+ *
+ * Node `style` values may be literals (`16`, `#fff`) or token names (`primary`,
+ * `md`). Token names resolve to `var(--...)` according to the property they are
+ * used on, so `color: primary` finds a color token and `padding: md` a spacing
+ * token. Anything that could escape the declaration is rejected, never repaired.
+ */
+
+import type { ThemeTokens } from '@portfolio-blog/schema-ts';
+import type { RenderWarning } from './types.js';
+
+export type TokenCategory =
+  | 'color'
+  | 'spacing'
+  | 'fontSize'
+  | 'fontWeight'
+  | 'lineHeight'
+  | 'fontFamily';
+
+export interface TokenIndex {
+  /** `--name: value` declarations for every valid token, ready for a rule body. */
+  declarations: string[];
+  /** Per category: token key (original and kebab-case) -> `var(--name)`. */
+  refs: Record<TokenCategory, Map<string, string>>;
+}
+
+const VAR_PREFIX: Record<TokenCategory, string> = {
+  color: '--color-',
+  spacing: '--space-',
+  fontSize: '--font-size-',
+  fontWeight: '--font-weight-',
+  lineHeight: '--line-height-',
+  fontFamily: '--font-family-',
+};
+
+/** Properties whose numeric values are plain numbers rather than pixels. */
+const UNITLESS_PROPERTIES = new Set([
+  'opacity',
+  'z-index',
+  'flex',
+  'flex-grow',
+  'flex-shrink',
+  'order',
+  'font-weight',
+  'line-height',
+  'zoom',
+  'aspect-ratio',
+  'scale',
+]);
+
+const COLOR_PROPERTIES = new Set([
+  'color',
+  'background',
+  'background-color',
+  'border-color',
+  'border-top-color',
+  'border-right-color',
+  'border-bottom-color',
+  'border-left-color',
+  'outline-color',
+  'fill',
+  'stroke',
+  'caret-color',
+  'text-decoration-color',
+  'accent-color',
+]);
+
+const SPACING_PROPERTY =
+  /^(?:(?:margin|padding)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?|gap|row-gap|column-gap)$/;
+
+const PROPERTY_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const TOKEN_SEGMENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const BLOCKED_PROPERTIES = new Set(['behavior']);
+
+// Letters and digits in any script (font names), whitespace, and the punctuation CSS values use.
+// No `;{}<>@\!:` and no `/` followed by `*`, so a value cannot end its declaration or open a comment.
+const SAFE_VALUE = /^[\p{L}\p{N}\s#%.,()'"+\-*/_]+$/u;
+// Functions that load resources or run script. Documents reference assets through nodes, not CSS.
+const BLOCKED_FUNCTION =
+  /(?:^|[^a-z-])(?:-[a-z]+-)?(?:url|src|image-set|image|cross-fade|element|paint|expression)\s*\(/i;
+
+export function toKebab(value: string): string {
+  return value.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
+}
+
+/** Formats a number for CSS: no exponents, at most three decimals. */
+export function formatNumber(value: number): string {
+  return String(Math.round(value * 1000) / 1000);
+}
+
+function isBalanced(value: string): boolean {
+  let depth = 0;
+  for (const char of value) {
+    if (char === '(') depth += 1;
+    else if (char === ')' && --depth < 0) return false;
+  }
+  if (depth !== 0) return false;
+  const count = (quote: string) => value.split(quote).length - 1;
+  return count("'") % 2 === 0 && count('"') % 2 === 0;
+}
+
+/** True if `value` can be placed in a declaration without changing the structure of the stylesheet. */
+export function isSafeCssValue(value: string): boolean {
+  if (value.length === 0 || value.length > 500) return false;
+  if (!SAFE_VALUE.test(value)) return false;
+  if (value.includes('/*') || value.includes('*/')) return false;
+  if (BLOCKED_FUNCTION.test(value)) return false;
+  return isBalanced(value);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Builds the token variables and the lookup used to resolve token names in node styles. */
+export function buildTokenIndex(
+  tokens: ThemeTokens | undefined,
+  warn: (warning: RenderWarning) => void,
+): TokenIndex {
+  const index: TokenIndex = {
+    declarations: [],
+    refs: {
+      color: new Map(),
+      spacing: new Map(),
+      fontSize: new Map(),
+      fontWeight: new Map(),
+      lineHeight: new Map(),
+      fontFamily: new Map(),
+    },
+  };
+
+  const add = (category: TokenCategory, key: string, value: unknown) => {
+    const segment = toKebab(key);
+    let text: string | null = null;
+    if (typeof value === 'string') text = value.trim();
+    else if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+      text = category === 'spacing' || category === 'fontSize' ? `${formatNumber(value)}px` : formatNumber(value);
+    }
+    if (!TOKEN_SEGMENT.test(segment) || text === null || !isSafeCssValue(text)) {
+      warn({ code: 'invalid-token', message: `Token ${category}.${key} is not a valid name/value and was skipped.` });
+      return;
+    }
+    const name = `${VAR_PREFIX[category]}${segment}`;
+    const ref = `var(${name})`;
+    index.declarations.push(`${name}: ${text}`);
+    index.refs[category].set(key, ref);
+    index.refs[category].set(segment, ref);
+  };
+
+  const group = (category: TokenCategory, source: unknown) => {
+    if (!isRecord(source)) return;
+    for (const [key, value] of Object.entries(source)) add(category, key, value);
+  };
+
+  const typography: Record<string, unknown> = isRecord(tokens?.typography) ? tokens.typography : {};
+  group('color', tokens?.colors);
+  group('spacing', tokens?.spacing);
+  group('fontFamily', typography.fontFamily);
+  group('fontSize', typography.fontSize);
+  group('fontWeight', typography.fontWeight);
+  group('lineHeight', typography.lineHeight);
+  return index;
+}
+
+export type DeclarationResult = { ok: true; css: string } | { ok: false; reason: string };
+
+function categoryFor(property: string): TokenCategory | null {
+  if (COLOR_PROPERTIES.has(property)) return 'color';
+  if (SPACING_PROPERTY.test(property)) return 'spacing';
+  switch (property) {
+    case 'font-size':
+      return 'fontSize';
+    case 'font-weight':
+      return 'fontWeight';
+    case 'line-height':
+      return 'lineHeight';
+    case 'font-family':
+      return 'fontFamily';
+    default:
+      return null;
+  }
+}
+
+function resolveValue(property: string, value: string, tokens: TokenIndex): string {
+  const category = categoryFor(property);
+  if (!category) return value;
+  if (category !== 'spacing') return tokens.refs[category].get(value) ?? value;
+  // Spacing is often a shorthand ("md lg"): resolve each part; bare numbers are pixels.
+  return value
+    .split(/\s+/)
+    .map((part) => {
+      const ref = tokens.refs.spacing.get(part);
+      if (ref) return ref;
+      return /^-?\d+(?:\.\d+)?$/.test(part) && Number(part) !== 0 ? `${part}px` : part;
+    })
+    .join(' ');
+}
+
+/** Turns one `style` entry into a declaration, or says why it was rejected. */
+export function resolveDeclaration(rawProperty: string, rawValue: unknown, tokens: TokenIndex): DeclarationResult {
+  const property = toKebab(rawProperty.trim());
+  if (!PROPERTY_NAME.test(property) || BLOCKED_PROPERTIES.has(property)) {
+    return { ok: false, reason: `property "${rawProperty}" is not allowed` };
+  }
+
+  let value: string;
+  if (typeof rawValue === 'number') {
+    if (!Number.isFinite(rawValue)) return { ok: false, reason: `"${rawProperty}" must be a finite number` };
+    value =
+      UNITLESS_PROPERTIES.has(property) || rawValue === 0
+        ? formatNumber(rawValue)
+        : `${formatNumber(rawValue)}px`;
+  } else if (typeof rawValue === 'string') {
+    value = resolveValue(property, rawValue.trim(), tokens);
+  } else {
+    return { ok: false, reason: `"${rawProperty}" must be a string or number` };
+  }
+
+  if (!isSafeCssValue(value)) return { ok: false, reason: `value for "${rawProperty}" is not a safe CSS value` };
+  return { ok: true, css: `${property}: ${value}` };
+}

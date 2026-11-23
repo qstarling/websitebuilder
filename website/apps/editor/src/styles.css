@@ -154,62 +154,37 @@ button { cursor: pointer; }
   overflow: auto;
   display: grid;
   align-items: start;
-  justify-items: center;
+  justify-items: start;
   padding: 28px;
   background-image: radial-gradient(#cacbc5 0.65px, transparent 0.65px);
   background-size: 12px 12px;
 }
 .page-preview {
   width: 100%;
-  max-width: 860px;
+  max-width: 1100px;
   min-height: 620px;
   margin: 0 auto;
-  padding: 24px 48px 48px;
-  border: 1px solid #d1d1ca;
   border-radius: 3px;
-  box-shadow: 0 12px 30px rgba(35,35,30,.12);
+  /* A ring, not a border: a container query measures the content box, so a border would make a
+     768px frame look 766px wide and miss the md breakpoint. */
+  box-shadow: 0 0 0 1px #d1d1ca, 0 12px 30px rgba(35,35,30,.12);
   overflow: hidden;
   transition: width .18s ease;
 }
-.page-preview.tablet { width: 620px; }
-.page-preview.mobile { width: 390px; }
-.preview-nav { height: 48px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(23,23,23,.12); }
+/* Frame widths are real viewport widths, so they land on the renderer's md (768) and base breakpoints. */
+.page-preview.tablet { width: 768px; max-width: none; }
+.page-preview.mobile { width: 390px; max-width: none; }
+.preview-nav { height: 48px; margin: 24px 48px 0; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(23,23,23,.12); }
 .preview-nav strong { font-family: Georgia, serif; font-size: 17px; }
 .preview-nav nav { display: flex; gap: 20px; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
 
-.canvas-node {
-  width: 100%;
-  display: block;
-  border: 1px solid transparent;
-  border-radius: 2px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  position: relative;
-}
-.canvas-node:hover { border-color: rgba(255,90,54,.45); }
-.canvas-node.selected { border-color: #ff5a36; box-shadow: 0 0 0 1px #ff5a36; }
-.canvas-heading { margin-top: 76px; padding: 0; }
-.canvas-heading .eyebrow { display: block; margin-bottom: 14px; color: #77766f; font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
-.canvas-heading h1 { max-width: 650px; margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: 72px; line-height: .93; letter-spacing: -.055em; font-weight: 500; }
-.canvas-text { max-width: 470px; margin-top: 30px; padding: 0; }
-.canvas-text p { margin: 0; color: #57574f; font-size: 18px; line-height: 1.55; }
-.canvas-section { min-height: 60px; margin-top: 30px; }
-.section-accent { width: 58px; height: 7px; margin: 12px 0 0; background: #ff5a36; }
-.canvas-container { margin-top: 58px; }
-.project-label { display: block; margin-bottom: 13px; font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
-.project-card {
-  height: 250px;
-  display: grid;
-  grid-template-columns: 60px 1fr;
-  align-content: end;
-  padding: 24px;
-  background: #1d1d1b;
-  color: white;
-}
-.project-card span { color: #aaa99f; font-size: 11px; }
-.project-card strong { font-family: Georgia, serif; font-size: 34px; font-weight: 400; }
-.project-card i { grid-column: 2; width: 45px; height: 45px; margin-top: 18px; border: 1px solid #77776f; border-radius: 50%; }
+/* Editor overlays on the renderer's output. The page itself is styled only by the document. */
+.page-preview [data-node-id] { cursor: default; }
+.page-preview [data-node-id]:hover:not(:has([data-node-id]:hover)) { outline: 1px solid rgba(255,90,54,.45); outline-offset: 1px; }
+/* Nodes with nothing to show still need a target to click. :where() keeps these placeholders at zero
+   specificity, so a document's own min-height or border always wins over them. */
+:where(.page-preview .pb-node:empty:not(img)) { min-height: 40px; border: 1px dashed rgba(23,23,23,.25); }
+:where(.page-preview .pb-model3d:empty) { min-height: 160px; }
 
 .property-section { padding: 14px 16px; border-bottom: 1px solid #e6e6df; }
 .property-section h3 { margin: 0 0 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
@@ -246,5 +221,13 @@ button { cursor: pointer; }
 @media (max-height: 720px) {
   .canvas-stage { padding: 16px; }
   .page-preview { min-height: 540px; }
-  .canvas-heading { margin-top: 48px; }
 }
+
+.publish-body { padding: 14px 18px 4px; max-height: 360px; overflow: auto; font-size: 12px; }
+.publish-body ul { margin: 0 0 12px; padding-left: 18px; }
+.publish-body li { margin: 3px 0; }
+.publish-body .issues.errors { color: #9b1c1c; }
+.publish-body .issues.warnings { color: #8a5a00; }
+.publish-body .published-files { list-style: none; padding-left: 0; }
+.publish-body .published-files code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
+.publish-note { margin: 0 0 12px; color: #6b6b64; }

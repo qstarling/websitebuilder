@@ -1,0 +1,18 @@
+/**
+ * @packageDocumentation
+ * Renders a `SiteDocument` page to HTML and CSS. One renderer for every surface:
+ * the editor canvas, previews, and the static publisher all call `renderPage`.
+ *
+ * - Design tokens become CSS custom properties (`--color-primary`, `--space-md`, ...).
+ * - Per-breakpoint layout rects become mobile-first `@media` (or `@container`) rules.
+ * - Node `style` entries may name tokens (`color: "primary"`) or give literals.
+ * - Every element carries `data-node-id`, so hosts can map clicks back to nodes.
+ *
+ * No DOM or Node APIs are used, and everything taken from the document is escaped.
+ */
+
+export { renderPage, renderHtmlDocument } from './render.js';
+export type { HtmlDocumentOptions } from './render.js';
+export { DEFAULT_BREAKPOINTS } from './layout.js';
+export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
+export type { RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';

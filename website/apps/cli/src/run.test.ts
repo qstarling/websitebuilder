@@ -1,0 +1,208 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createEmptyDocument } from '@portfolio-blog/document';
+import { MANIFEST, run, writeSite } from './index.js';
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'pb-cli-'));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+function capture() {
+  const out: string[] = [];
+  const err: string[] = [];
+  return { io: { stdout: (t: string) => out.push(t), stderr: (t: string) => err.push(t) }, out: () => out.join(''), err: () => err.join('') };
+}
+
+async function writeDoc(routes: Record<string, string>, name = 'doc.json'): Promise<string> {
+  const doc = createEmptyDocument();
+  const [first] = Object.values(doc.pages);
+  doc.pages = {};
+  for (const [id, route] of Object.entries(routes)) doc.pages[id] = { ...first!, id, route, title: `Title ${id}` };
+  const path = join(dir, name);
+  await writeFile(path, JSON.stringify(doc));
+  return path;
+}
+
+const files = async (root: string): Promise<string[]> =>
+  ((await readdir(root, { recursive: true })) as string[]).filter((p) => !p.endsWith('.json') || p === MANIFEST).sort();
+const exists = (p: string) => stat(p).then(() => true, () => false);
+
+describe('pb publish', () => {
+  it('writes the site and a manifest, and exits 0', async () => {
+    const doc = await writeDoc({ home: '/', about: '/about' });
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', doc, '--out', out], c.io)).toBe(0);
+    expect(c.out()).toContain('Published 2 page(s)');
+    expect(await readFile(join(out, 'about/index.html'), 'utf8')).toContain('<title>Title about</title>');
+    expect(await files(out)).toEqual(expect.arrayContaining(['about/index.html', 'index.html', MANIFEST]));
+  });
+
+  it('adds sitemap and robots with --site-url, and passes --lang', async () => {
+    const doc = await writeDoc({ home: '/' });
+    const out = join(dir, 'site');
+    expect(await run(['publish', doc, '-o', out, '--site-url', 'https://example.com', '--lang', 'de'], capture().io)).toBe(0);
+    expect(await readFile(join(out, 'sitemap.xml'), 'utf8')).toContain('https://example.com/');
+    expect(await readFile(join(out, 'index.html'), 'utf8')).toContain('<html lang="de">');
+  });
+
+  it('prefixes links with --base-path', async () => {
+    const path = await writeDoc({ home: '/', about: '/about' });
+    const doc = JSON.parse(await readFile(path, 'utf8'));
+    doc.nodes = { link: { id: 'link', type: 'button', parentId: 'home', properties: { label: 'About', href: '/about' } } };
+    await writeFile(path, JSON.stringify(doc));
+    const out = join(dir, 'site');
+    expect(await run(['publish', path, '-o', out, '--base-path', '/blog'], capture().io)).toBe(0);
+    expect(await readFile(join(out, 'index.html'), 'utf8')).toContain('href="/blog/about"');
+    expect(await exists(join(out, 'about/index.html'))).toBe(true);
+  });
+
+  it('exits 1 and writes nothing for a bad --base-path', async () => {
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', await writeDoc({ home: '/' }), '-o', out, '--base-path', '/a/../b'], c.io)).toBe(1);
+    expect(c.err()).toContain('error:');
+    expect(await exists(out)).toBe(false);
+  });
+
+  it('writes nothing and exits 1 when the document cannot be published', async () => {
+    const doc = await writeDoc({ home: '/', a: '/x', b: '/x/' });
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', doc, '--out', out], c.io)).toBe(1);
+    expect(c.err()).toContain('error:');
+    expect(c.err()).toContain('Nothing was written.');
+    expect(await exists(out)).toBe(false);
+  });
+
+  it('keeps the previous site intact when a later publish fails', async () => {
+    const out = join(dir, 'site');
+    await run(['publish', await writeDoc({ home: '/' }), '--out', out], capture().io);
+    const bad = await writeDoc({ home: '/', a: '/x', b: '/x/' }, 'bad.json');
+    expect(await run(['publish', bad, '--out', out], capture().io)).toBe(1);
+    expect(await exists(join(out, 'index.html'))).toBe(true);
+  });
+
+  it('reports warnings on stderr but still succeeds', async () => {
+    const c = capture();
+    expect(await run(['publish', await writeDoc({ about: '/about' }), '--out', join(dir, 's')], c.io)).toBe(0);
+    expect(c.err()).toContain('warning:');
+  });
+
+  it('removes files and empty folders from an earlier publish that are no longer produced', async () => {
+    const out = join(dir, 'site');
+    await run(['publish', await writeDoc({ home: '/', post: '/blog/post' }), '--out', out], capture().io);
+    expect(await exists(join(out, 'blog/post/index.html'))).toBe(true);
+    const c = capture();
+    await run(['publish', await writeDoc({ home: '/' }, 'two.json'), '--out', out], c.io);
+    expect(await exists(join(out, 'blog'))).toBe(false);
+    expect(c.out()).toContain('removed 1 stale');
+  });
+
+  it('does not touch files it did not write', async () => {
+    const out = join(dir, 'site');
+    await mkdir(out);
+    await writeFile(join(out, 'CNAME'), 'example.com');
+    await run(['publish', await writeDoc({ home: '/' }), '--out', out], capture().io);
+    await run(['publish', await writeDoc({ home: '/' }, 'again.json'), '--out', out], capture().io);
+    expect(await readFile(join(out, 'CNAME'), 'utf8')).toBe('example.com');
+  });
+});
+
+describe('pb publish: errors', () => {
+  it.each([
+    [[], 'No command given'],
+    [['build', 'x.json', '--out', 'o'], 'Unknown command "build"'],
+    [['publish', '--out', 'o'], 'Expected exactly one document'],
+    [['publish', 'a.json', 'b.json', '--out', 'o'], 'Expected exactly one document'],
+    [['publish', 'a.json'], 'Missing --out'],
+    [['publish', 'a.json', '--out', 'o', '--bogus'], 'bogus'],
+  ])('exits 2 for %j', async (argv, message) => {
+    const c = capture();
+    expect(await run(argv, c.io)).toBe(2);
+    expect(c.err()).toContain(message);
+    expect(c.err()).toContain('Usage:');
+  });
+
+  it('prints help to stdout and exits 0', async () => {
+    const c = capture();
+    expect(await run(['--help'], c.io)).toBe(0);
+    expect(c.out()).toContain('Usage:');
+  });
+
+  it('exits 1 for a missing file, bad JSON, and a document that is not valid', async () => {
+    const out = join(dir, 'site');
+    const missing = capture();
+    expect(await run(['publish', join(dir, 'nope.json'), '--out', out], missing.io)).toBe(1);
+    expect(missing.err()).toContain('Cannot read');
+
+    await writeFile(join(dir, 'bad.json'), '{ nope');
+    const bad = capture();
+    expect(await run(['publish', join(dir, 'bad.json'), '--out', out], bad.io)).toBe(1);
+    expect(bad.err()).toContain('not valid JSON');
+
+    await writeFile(join(dir, 'wrong.json'), '{"hello":1}');
+    const wrong = capture();
+    expect(await run(['publish', join(dir, 'wrong.json'), '--out', out], wrong.io)).toBe(1);
+    expect(wrong.err()).toContain('not a valid site document');
+    expect(await exists(out)).toBe(false);
+  });
+
+  it('rejects a bad --site-url as a publish error', async () => {
+    const c = capture();
+    expect(await run(['publish', await writeDoc({ home: '/' }), '--out', join(dir, 's'), '--site-url', 'nope'], c.io)).toBe(1);
+    expect(c.err()).toContain('error:');
+  });
+});
+
+describe('writeSite safety', () => {
+  const file = (path: string) => ({ path, content: 'x', contentType: 'text/plain' });
+
+  it.each(['../escape.txt', 'a/../../escape.txt', '/abs.txt', ''])('refuses to write %j outside the output folder', async (path) => {
+    const out = join(dir, 'site');
+    await expect(writeSite(out, [file(path)])).rejects.toThrow(/outside the output folder/);
+    expect(await exists(join(dir, 'escape.txt'))).toBe(false);
+  });
+
+  it('writes nothing at all if any one path is unsafe', async () => {
+    const out = join(dir, 'site');
+    await expect(writeSite(out, [file('ok.txt'), file('../bad.txt')])).rejects.toThrow();
+    expect(await exists(join(out, 'ok.txt'))).toBe(false);
+  });
+
+  it('ignores manifest entries that point outside the folder, at the manifest itself, or are malformed', async () => {
+    const out = join(dir, 'site');
+    await mkdir(out);
+    const victim = join(dir, 'victim.txt');
+    await writeFile(victim, 'keep me');
+    await writeFile(join(out, MANIFEST), JSON.stringify({ files: ['../victim.txt', '/etc/hostname', MANIFEST, '', 5, null] }));
+    await writeSite(out, [file('index.html')]);
+    expect(await readFile(victim, 'utf8')).toBe('keep me');
+    expect(JSON.parse(await readFile(join(out, MANIFEST), 'utf8'))).toEqual({ files: ['index.html'] });
+  });
+
+  it.each(['not json', '[]', '{"files":"x"}', 'null'])('treats a corrupt manifest (%s) as no previous publish', async (body) => {
+    const out = join(dir, 'site');
+    await mkdir(out);
+    await writeFile(join(out, MANIFEST), body);
+    await expect(writeSite(out, [file('index.html')])).resolves.toEqual({ written: 1, removed: 0 });
+  });
+
+  it('does not remove through a symlinked folder that leads outside', async () => {
+    const out = join(dir, 'site');
+    const elsewhere = join(dir, 'elsewhere');
+    await mkdir(out);
+    await mkdir(elsewhere);
+    await writeFile(join(elsewhere, 'precious.txt'), 'keep');
+    await symlink(elsewhere, join(out, 'link'));
+    await writeFile(join(out, MANIFEST), JSON.stringify({ files: ['link/precious.txt'] }));
+    await writeSite(out, [file('index.html')]);
+    expect(await readFile(join(elsewhere, 'precious.txt'), 'utf8')).toBe('keep');
+  });
+});
