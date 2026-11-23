@@ -1,6 +1,7 @@
 //! The raw WebAssembly exports. The host (packages/layout) writes a UTF-8 JSON request
-//! into memory it got from `pb_alloc`, calls `pb_invoke`, then reads the response from
-//! `pb_output_ptr`/`pb_output_len`. The response stays valid until the next call.
+//! into memory it got from `pb_alloc`, then calls `pb_invoke`, which consumes (frees) the
+//! request and returns the response's length in bytes. The response starts at
+//! `pb_output_ptr()` and stays valid until the next `pb_invoke`.
 
 use std::cell::RefCell;
 
@@ -8,22 +9,13 @@ thread_local! {
     static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Allocates `len` bytes for the host to write a request into.
+/// Allocates `len` bytes for the host to write a request into. [`pb_invoke`] frees them.
 #[no_mangle]
 pub extern "C" fn pb_alloc(len: usize) -> *mut u8 {
     let mut buffer = Vec::<u8>::with_capacity(len);
     let ptr = buffer.as_mut_ptr();
     std::mem::forget(buffer);
     ptr
-}
-
-/// Frees memory from [`pb_alloc`].
-///
-/// # Safety
-/// `ptr` and `len` must come from one earlier `pb_alloc(len)` call, freed once.
-#[no_mangle]
-pub unsafe extern "C" fn pb_dealloc(ptr: *mut u8, len: usize) {
-    drop(Vec::from_raw_parts(ptr, 0, len));
 }
 
 /// Handles the request in `ptr[..len]` and frees it. Returns the response length.

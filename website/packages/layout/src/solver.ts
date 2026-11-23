@@ -13,7 +13,10 @@ interface Exports {
 
 type Response<T> = { ok: true; value: T } | { ok: false; error: string };
 
-/** The solver failed on a bad request (bad options) or crashed. Bad document data never throws: it becomes warnings. */
+/**
+ * The solver failed on a bad request (bad options), crashed, or sent back a malformed response.
+ * Bad document data never throws: it becomes warnings.
+ */
 export class LayoutSolverError extends Error {
   override name = 'LayoutSolverError';
 }
@@ -112,10 +115,26 @@ export class LayoutSolver {
       if (wasmModule) this.#instance = new WebAssembly.Instance(wasmModule);
       throw new LayoutSolverError(`The layout solver crashed: ${String(error)}`, { cause: error });
     }
-    const response = JSON.parse(text) as Response<T>;
+    const response = parseResponse<T>(text);
     if (!response.ok) throw new LayoutSolverError(response.error);
     return response.value;
   }
+}
+
+/** Reads the solver's JSON reply, throwing {@link LayoutSolverError} if it is not one. */
+function parseResponse<T>(text: string): Response<T> {
+  let response: unknown;
+  try {
+    response = JSON.parse(text);
+  } catch (error) {
+    throw new LayoutSolverError(`The layout solver sent a response that is not JSON: ${String(error)}`, { cause: error });
+  }
+  if (typeof response === 'object' && response !== null) {
+    const { ok, error } = response as { ok?: unknown; error?: unknown };
+    if (ok === true && 'value' in response) return response as Response<T>;
+    if (ok === false && typeof error === 'string') return response as Response<T>;
+  }
+  throw new LayoutSolverError('The layout solver sent a response without "ok" and "value" or "error".');
 }
 
 function toBox({ x, y, width, height }: Box): Box {
