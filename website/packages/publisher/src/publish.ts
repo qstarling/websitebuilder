@@ -1,5 +1,6 @@
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
+  assetFiles,
   collectTags,
   escapeHtml,
   getListing,
@@ -18,7 +19,7 @@ import {
 } from '@portfolio-blog/renderer';
 import { FEED_PATH, rssFeed, type FeedEntry } from './feed.js';
 import { findPathConflicts, routeToPath } from './routes.js';
-import type { PublishIssue, PublishOptions, PublishResult, PublishedFile, PublishedPage } from './types.js';
+import type { PublishIssue, PublishOptions, PublishResult, PublishedAsset, PublishedFile, PublishedPage } from './types.js';
 
 const HTML = 'text/html; charset=utf-8';
 
@@ -68,6 +69,64 @@ function isoTime(value: unknown): string | undefined {
   const time = Date.parse(value);
   return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
+
+/** The folder bundled asset files go in, at the site root. */
+export const ASSETS_DIR = 'assets';
+
+/**
+ * Assets that image nodes on the published pages show, sorted by id: the pages' node trees, plus the trees of the
+ * components their instances show. Assets only shown by detached nodes or unused components are not published.
+ */
+function usedImageAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<SiteDocument['assets']>[string][] {
+  if (!isRecord(doc)) return [];
+  const assets = isRecord(doc.assets) ? doc.assets : {};
+  const nodes = isRecord(doc.nodes) ? doc.nodes : {};
+  const children = new Map<string, Record<string, unknown>[]>();
+  for (const node of Object.values(nodes)) {
+    if (!isRecord(node) || typeof node.parentId !== 'string') continue;
+    const siblings = children.get(node.parentId) ?? [];
+    siblings.push(node);
+    children.set(node.parentId, siblings);
+  }
+  const ids = new Set<string>();
+  const seen = new Set<string>();
+  const queue = [...pageIds];
+  while (queue.length > 0) {
+    const parent = queue.pop()!;
+    if (seen.has(parent)) continue;
+    seen.add(parent);
+    for (const node of children.get(parent) ?? []) {
+      if (typeof node.id !== 'string') continue;
+      queue.push(node.id);
+      const props = isRecord(node.properties) ? node.properties : {};
+      if (node.type === 'image' && typeof props.assetId === 'string' && Object.hasOwn(assets, props.assetId)) ids.add(props.assetId);
+      if (node.type === 'component' && typeof props.component === 'string' && Object.hasOwn(nodes, props.component)) {
+        const component = nodes[props.component];
+        // The component node itself renders in place, so it counts too, then its subtree.
+        if (isRecord(component) && component.parentId === null) {
+          const cprops = isRecord(component.properties) ? component.properties : {};
+          if (component.type === 'image' && typeof cprops.assetId === 'string' && Object.hasOwn(assets, cprops.assetId)) ids.add(cprops.assetId);
+          queue.push(props.component);
+        }
+      }
+    }
+  }
+  return [...ids].sort().map((id) => assets[id]!).filter(isRecord) as NonNullable<SiteDocument['assets']>[string][];
+}
+
+/** The files to bundle for `assets`, once each, sorted by path. */
+function bundledAssets(assets: readonly NonNullable<SiteDocument['assets']>[string][]): PublishedAsset[] {
+  const byPath = new Map<string, PublishedAsset>();
+  for (const asset of assets) {
+    for (const variant of assetFiles(asset)) {
+      const path = `${ASSETS_DIR}/${variant.file!}`;
+      if (!byPath.has(path)) byPath.set(path, { path, file: variant.file!, url: variant.url, mimeType: variant.mimeType, assetId: asset.id });
+    }
+  }
+  return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+const LOCAL_HOST = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)/i;
 
 /** What each node type that needs a browser runtime becomes in a static page. */
 const RUNTIME_NOTES: readonly { type: string; note: string }[] = [
@@ -236,7 +295,39 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
   }
 
-  if (errors.length > 0) return { ok: false, files: [], pages, errors, warnings };
+  const imageAssets = usedImageAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])));
+  const assets = options.bundleAssets === true ? bundledAssets(imageAssets) : [];
+  // A page whose folder is named like an asset file would turn that file into a folder.
+  const assetPaths = new Set(assets.map((asset) => asset.path.toLowerCase()));
+  for (const [index, page] of pages.entries()) {
+    const path = page.path.toLowerCase();
+    const clash = [...assetPaths].find((asset) => path === asset || path.startsWith(`${asset}/`));
+    const target = mappedTargets[index];
+    if (clash !== undefined && target !== undefined) {
+      errors.push({
+        code: 'path-conflict',
+        message: `${capitalise(target.label)} ("${page.route}") publishes inside ${clash}, which is a bundled image file.`,
+        ...issueContext(target),
+      });
+    }
+  }
+
+  if (errors.length > 0) return { ok: false, files: [], pages, assets: [], errors, warnings };
+
+  if (options.bundleAssets !== true) {
+    for (const asset of imageAssets) {
+      const urls: unknown[] = [asset.url, ...(Array.isArray(asset.variants) ? asset.variants.map((variant: unknown) => (isRecord(variant) ? variant.url : undefined)) : [])];
+      const local = urls.find((url): url is string => typeof url === 'string' && LOCAL_HOST.test(url));
+      if (local !== undefined) {
+        const host = local.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
+        warnings.push({
+          code: 'local-asset',
+          message: `Image "${asset.id}" is served from this computer (${host}), which visitors cannot reach. Bundle the images into the site, or run the asset pipeline at a public address.`,
+          assetId: asset.id,
+        });
+      }
+    }
+  }
 
   // The feed needs absolute links, so it is only written when the site's address is known.
   const postsListing = getListing(doc, 'posts');
@@ -248,6 +339,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     ...(options.lang !== undefined ? { lang: options.lang } : {}),
     ...(options.breakpoints !== undefined ? { breakpoints: options.breakpoints } : {}),
     basePath: basePath ?? '',
+    ...(options.bundleAssets === true ? { assetPath: `/${ASSETS_DIR}` } : {}),
     ...(writeFeed ? { feed: { href: `${siteBase}/${FEED_PATH}`, title: feedTitle } } : {}),
   };
   for (const page of pages) {
@@ -320,5 +412,5 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
   }
 
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { ok: true, files, pages, errors, warnings };
+  return { ok: true, files, pages, assets, errors, warnings };
 }

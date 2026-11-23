@@ -1,6 +1,6 @@
 import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { PublishedFile } from '@portfolio-blog/publisher';
+import type { SiteFile } from '@portfolio-blog/publisher';
 
 /** Lists what the last publish wrote, so the next one can remove files that are no longer produced. */
 export const MANIFEST = '.pb-publish.json';
@@ -107,7 +107,7 @@ async function pruneEmptyDirs(root: string, dir: string): Promise<void> {
  * Every write is checked the same way: nothing is written if any target (or the manifest) would land outside `outDir`
  * by following a symlink, so a planted `link -> /elsewhere` cannot redirect a publish.
  */
-export async function writeSite(outDir: string, files: readonly PublishedFile[]): Promise<WriteSummary> {
+export async function writeSite(outDir: string, files: readonly SiteFile[]): Promise<WriteSummary> {
   const root = resolve(outDir);
   const targets = files.map((file) => ({ file, abs: resolve(root, file.path) }));
   for (const { file, abs } of targets) {
@@ -123,7 +123,7 @@ export async function writeSite(outDir: string, files: readonly PublishedFile[])
     await mkdir(dirname(abs), { recursive: true });
     // Re-check now that the folders exist, in case one was swapped for a symlink in between.
     await assertSafeWrite(root, abs, file.path);
-    await writeFile(abs, file.content, 'utf8');
+    await (typeof file.content === 'string' ? writeFile(abs, file.content, 'utf8') : writeFile(abs, file.content));
   }
 
   const current = new Set(files.map((file) => file.path));

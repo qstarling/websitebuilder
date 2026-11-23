@@ -22,10 +22,10 @@ describe('schema generator', () => {
     const types = files.find((f) => f.path === 'types.ts')!.content;
     const schemas = files.find((f) => f.path === 'schemas.ts')!.content;
 
-    for (const name of ['SiteDocument', 'ThemeTokens', 'ContentIndex', 'ContentItem', 'ContentListing', 'Node', 'Page', 'VectorShape']) {
+    for (const name of ['SiteDocument', 'ThemeTokens', 'ContentIndex', 'ContentItem', 'ContentListing', 'Node', 'Page', 'VectorShape', 'AssetRef', 'AssetVariant']) {
       const declarations = types.match(new RegExp(`export (?:interface|type) ${name}\\b`, 'g')) ?? [];
       expect(declarations, name).toHaveLength(1);
     }
-    expect(schemas).toContain('export const SCHEMA_VERSION = 4 as const;');
+    expect(schemas).toContain('export const SCHEMA_VERSION = 5 as const;');
   });
 });

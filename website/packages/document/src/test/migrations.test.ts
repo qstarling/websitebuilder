@@ -106,3 +106,41 @@ describe('version 3 to 4: posts and projects hold their own text', () => {
     expect(migrateDocument(v3({ posts: [{ id: 'x', route: 'no-slash', title: 'X' }], projects: [] }))).toBeNull();
   });
 });
+
+describe('version 4 to 5: assets can list responsive variants', () => {
+  const variant = {
+    url: 'https://assets.example.com/files/hero-640w.0123456789ab.avif',
+    file: 'hero-640w.0123456789ab.avif',
+    mimeType: 'image/avif',
+    width: 640,
+    height: 427,
+    bytes: 31_607,
+  };
+  const asset = {
+    id: 'img-0123456789abcdef',
+    type: 'image',
+    url: 'https://assets.example.com/files/hero-640w.0123456789ab.jpg',
+    hash: 'sha256:00',
+    mimeType: 'image/jpeg',
+  };
+
+  it('keeps a version 4 document and its assets as they are', () => {
+    const v4 = { ...createEmptyDocument(), schemaVersion: 4, assets: { [asset.id]: asset } };
+    expect(migrateDocument(v4)).toEqual({ ...createEmptyDocument(), assets: { [asset.id]: asset } });
+  });
+
+  it('accepts an asset with variants, as the asset pipeline writes it', () => {
+    const doc = { ...createEmptyDocument(), assets: { [asset.id]: { ...asset, width: 3000, height: 2000, variants: [variant] } } };
+    expect(migrateDocument(doc)).not.toBeNull();
+  });
+
+  it.each([
+    ['a file name with a path', { ...variant, file: '../hero-640w.0123456789ab.avif' }],
+    ['an unknown image type', { ...variant, mimeType: 'image/svg+xml' }],
+    ['a zero width', { ...variant, width: 0 }],
+    ['a relative URL', { ...variant, url: '/files/x.avif' }],
+  ])('rejects a variant with %s', (_label, bad) => {
+    const doc = { ...createEmptyDocument(), assets: { [asset.id]: { ...asset, variants: [bad] } } };
+    expect(migrateDocument(doc)).toBeNull();
+  });
+});

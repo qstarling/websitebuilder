@@ -273,3 +273,69 @@ describe('writeSite safety', () => {
     });
   });
 });
+
+describe('pb publish with bundled images', () => {
+  /** A store folder like the asset pipeline's, holding one image in two files, and a document showing it. */
+  async function setup(show = true) {
+    const { createHash } = await import('node:crypto');
+    const store = join(dir, 'asset-store');
+    await mkdir(join(store, 'files'), { recursive: true });
+    const variants = [];
+    for (const [width, ext, type] of [[320, 'webp', 'image/webp'], [320, 'jpg', 'image/jpeg']] as const) {
+      const bytes = Buffer.from(`pixels ${width} ${ext}`);
+      const file = `hero-${width}w.${createHash('sha256').update(bytes).digest('hex').slice(0, 12)}.${ext}`;
+      await writeFile(join(store, 'files', file), bytes);
+      variants.push({ url: `http://127.0.0.1:8787/files/${file}`, file, mimeType: type, width, height: 160 });
+    }
+    const path = await writeDoc({ home: '/' });
+    const doc = JSON.parse(await readFile(path, 'utf8'));
+    doc.assets = { 'img-hero': { id: 'img-hero', type: 'image', url: variants[1]!.url, mimeType: 'image/jpeg', variants } };
+    doc.nodes = show ? { pic: { id: 'pic', type: 'image', parentId: 'home', properties: { assetId: 'img-hero', alt: 'Hero' } } } : {};
+    await writeFile(path, JSON.stringify(doc));
+    return { path, store, names: variants.map((v) => v.file) };
+  }
+
+  it('copies the images from the store into assets/ and links them there', async () => {
+    const { path, store, names } = await setup();
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', path, '--out', out, '--asset-store', store], c.io)).toBe(0);
+    expect(c.out()).toContain('2 image files');
+    for (const name of names) {
+      expect(await readFile(join(out, 'assets', name))).toEqual(await readFile(join(store, 'files', name)));
+    }
+    const html = await readFile(join(out, 'index.html'), 'utf8');
+    expect(html).toContain(`srcset="/assets/${names[0]} 320w"`);
+    expect(html).not.toContain('127.0.0.1');
+    expect(c.err()).not.toContain('local-asset');
+
+    // Images no longer shown are removed by the next publish, like any other stale file.
+    const doc = JSON.parse(await readFile(path, 'utf8'));
+    doc.nodes = {};
+    await writeFile(path, JSON.stringify(doc));
+    expect(await run(['publish', path, '--out', out, '--asset-store', store], capture().io)).toBe(0);
+    expect(await exists(join(out, 'assets'))).toBe(false);
+  });
+
+  it('writes nothing when an image is missing or does not match its name', async () => {
+    const { path, store, names } = await setup();
+    await writeFile(join(store, 'files', names[0]!), 'corrupted');
+    await rm(join(store, 'files', names[1]!));
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', path, '--out', out, '--asset-store', store], c.io)).toBe(1);
+    expect(c.err()).toContain(`image ${names[0]} (asset "img-hero"): its content does not match`);
+    expect(c.err()).toContain(`image ${names[1]} (asset "img-hero"): ENOENT`);
+    expect(c.err()).toContain('Nothing was written.');
+    expect(await exists(out)).toBe(false);
+  });
+
+  it('links the pipeline without bundling, and warns that it is local', async () => {
+    const { path } = await setup();
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', path, '--out', out], c.io)).toBe(0);
+    expect(c.err()).toContain('warning: Image "img-hero" is served from this computer (127.0.0.1:8787)');
+    expect(await readFile(join(out, 'index.html'), 'utf8')).toContain('http://127.0.0.1:8787/files/');
+  });
+});

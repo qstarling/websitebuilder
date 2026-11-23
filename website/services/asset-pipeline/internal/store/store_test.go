@@ -1,0 +1,138 @@
+package store
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
+)
+
+func sample() (pipeline.Asset, []pipeline.File) {
+	file := pipeline.File{Name: "pic-100w.0123456789ab.jpg", MimeType: "image/jpeg", Data: []byte("jpeg bytes")}
+	asset := pipeline.Asset{
+		ID: "img-0123456789abcdef", Hash: "sha256:00", Width: 100, Height: 50, File: file.Name, MimeType: "image/jpeg",
+		Variants: []pipeline.Variant{{File: file.Name, MimeType: "image/jpeg", Width: 100, Height: 50, Bytes: len(file.Data)}},
+	}
+	return asset, []pipeline.File{file}
+}
+
+func TestPutGet(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset, files := sample()
+	if _, err := s.Get(asset.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("Get before Put: %v", err)
+	}
+	if s.Complete(asset) {
+		t.Fatal("Complete before Put")
+	}
+	if err := s.Put(asset, files); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(asset.ID)
+	if err != nil || got.File != asset.File || len(got.Variants) != 1 {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+	if !s.Complete(got) {
+		t.Fatal("not Complete after Put")
+	}
+	p, err := s.FilePath(asset.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(p); string(data) != "jpeg bytes" {
+		t.Fatalf("file holds %q", data)
+	}
+	// No temporary files are left behind.
+	entries, _ := os.ReadDir(filepath.Join(s.Root(), "files"))
+	if len(entries) != 1 {
+		t.Fatalf("files folder has %d entries", len(entries))
+	}
+}
+
+func TestPutKeepsExistingFiles(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	asset, files := sample()
+	_ = s.Put(asset, files)
+	files[0].Data = []byte("different")
+	if err := s.Put(asset, files); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.FilePath(asset.File)
+	if data, _ := os.ReadFile(p); string(data) != "jpeg bytes" {
+		t.Fatalf("immutable file was rewritten: %q", data)
+	}
+}
+
+func TestRejectsUnsafeNames(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	if err := os.WriteFile(filepath.Join(s.Root(), "secret.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"../secret.txt", "..", "", "a/b-1w.0123456789ab.jpg", "pic-100w.0123456789ab.exe", "pic.jpg"} {
+		if _, err := s.FilePath(name); !errors.Is(err, ErrNotFound) {
+			t.Errorf("FilePath(%q) = %v", name, err)
+		}
+	}
+	for _, id := range []string{"../assets/x", "img-XYZ", ""} {
+		if _, err := s.Get(id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Get(%q) = %v", id, err)
+		}
+	}
+	asset, files := sample()
+	files[0].Name = "../escape-1w.0123456789ab.jpg"
+	if err := s.Put(asset, files); err == nil {
+		t.Error("Put accepted a path")
+	}
+	asset.ID = "../x"
+	if err := s.Put(asset, nil); err == nil {
+		t.Error("Put accepted a bad id")
+	}
+}
+
+func TestFilePathIgnoresSymlinks(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	outside := filepath.Join(t.TempDir(), "outside")
+	_ = os.WriteFile(outside, []byte("x"), 0o644)
+	link := filepath.Join(s.Root(), "files", "pic-100w.0123456789ab.jpg")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if _, err := s.FilePath("pic-100w.0123456789ab.jpg"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("symlink served: %v", err)
+	}
+}
+
+func TestLockSerialisesOneID(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	var inside, peak atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			unlock := s.Lock("img-0000000000000000")
+			n := inside.Add(1)
+			if n > peak.Load() {
+				peak.Store(n)
+			}
+			time.Sleep(2 * time.Millisecond)
+			inside.Add(-1)
+			unlock()
+		}()
+	}
+	wg.Wait()
+	if peak.Load() != 1 {
+		t.Fatalf("%d holders at once", peak.Load())
+	}
+	if len(s.locks) != 0 {
+		t.Fatalf("%d locks left", len(s.locks))
+	}
+}

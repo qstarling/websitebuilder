@@ -19,6 +19,26 @@ export interface PublishOptions {
   basePath?: string;
   /** Breakpoint name -> minimum width in px, as for the renderer. */
   breakpoints?: RenderOptions['breakpoints'];
+  /**
+   * Copy the asset pipeline's image files into the site instead of linking to the pipeline. Pages then link
+   * every variant at `/assets/<file>` (after the base path), and `assets` in the result lists the files to copy
+   * there. The publisher only builds strings, so the caller fetches the bytes: the CLI reads them from the
+   * pipeline's store or downloads them, and the editor downloads them into the zip.
+   */
+  bundleAssets?: boolean;
+}
+
+/** An asset pipeline file the site needs at `path`, when publishing with `bundleAssets`. */
+export interface PublishedAsset {
+  /** Where it goes in the site, e.g. `assets/hero-640w.3f9a1c2b7d4e.avif`. */
+  path: string;
+  /** Its name in the pipeline's store (`<root>/files/<file>`). Its 12 hex digits are the start of its SHA-256. */
+  file: string;
+  /** Where the asset pipeline serves it. */
+  url: string;
+  mimeType: string;
+  /** The asset it belongs to. */
+  assetId: string;
 }
 
 export interface PublishedFile {
@@ -26,6 +46,12 @@ export interface PublishedFile {
   path: string;
   content: string;
   contentType: string;
+}
+
+/** A file to write or zip: a published page (text) or a bundled asset (bytes). */
+export interface SiteFile {
+  path: string;
+  content: string | Uint8Array;
 }
 
 /**
@@ -63,7 +89,8 @@ export type PublishIssueCode =
   | 'base-path-mismatch'
   | 'no-robots-txt'
   | 'no-home-page'
-  | 'needs-runtime';
+  | 'needs-runtime'
+  | 'local-asset';
 
 export interface PublishIssue {
   code: PublishIssueCode;
@@ -71,6 +98,8 @@ export interface PublishIssue {
   pageId?: string;
   /** The post or project the issue is about. */
   contentId?: string;
+  /** The asset the issue is about. */
+  assetId?: string;
   collection?: ContentKind;
   nodeId?: string;
 }
@@ -85,6 +114,8 @@ export interface PublishResult {
    * a whole published. Drafts (items without `publishedAt`) are not included.
    */
   pages: PublishedPage[];
+  /** With `bundleAssets`, the asset files the pages link to, sorted by path; otherwise empty. */
+  assets: PublishedAsset[];
   /** Problems that stop publishing. */
   errors: PublishIssue[];
   /** Things that were skipped or degraded but do not stop publishing. */

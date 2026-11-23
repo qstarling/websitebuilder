@@ -352,7 +352,7 @@ describe('editor: posts', () => {
       const id = localStorage.getItem('portfolio-builder-last-project');
       return localStorage.getItem(`portfolio-builder-project:${id}`);
     }))!);
-    expect(stored.schemaVersion).toBe(4);
+    expect(stored.schemaVersion).toBe(5);
     expect(stored.content.posts[0].tags).toEqual(['design', 'process']);
   });
 
@@ -399,6 +399,74 @@ describe('editor: posts', () => {
     await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
     expect(await page.locator('#content-body').count()).toBe(0);
     expect(await page.locator('.page-preview [data-node-id="name"]').isVisible()).toBe(true);
+  });
+
+  it('uploads an image to the asset server, shows it responsively, and bundles it into the download', async () => {
+    const { createHash } = await import('node:crypto');
+    const server = 'http://127.0.0.1:8787';
+    const bytes = new Map<string, Buffer>();
+    const variants = [];
+    for (const [width, ext, type] of [[320, 'avif', 'image/avif'], [320, 'jpg', 'image/jpeg'], [640, 'jpg', 'image/jpeg']] as const) {
+      const content = Buffer.from(`pixels ${width} ${ext}`);
+      const file = `photo-${width}w.${createHash('sha256').update(content).digest('hex').slice(0, 12)}.${ext}`;
+      bytes.set(file, content);
+      variants.push({ url: `${server}/files/${file}`, file, mimeType: type, width, height: width / 2, bytes: content.length });
+    }
+    const ref = {
+      id: 'img-00112233aabbccdd', type: 'image', url: variants[2]!.url, hash: 'sha256:00', mimeType: 'image/jpeg',
+      width: 640, height: 320, variants, metadata: { originalName: 'photo.jpg' },
+    };
+    let uploads = 0;
+    // Stands in for `pb-assets serve`.
+    await page.route(`${server}/**`, async (route) => {
+      const request = route.request();
+      const headers = { 'Access-Control-Allow-Origin': '*' };
+      if (request.method() === 'POST' && request.url().endsWith('/v1/assets')) {
+        uploads += 1;
+        expect(request.postDataBuffer()?.includes('filename="photo.jpg"')).toBe(true);
+        await route.fulfill({ status: 201, headers, contentType: 'application/json', body: JSON.stringify(ref) });
+        return;
+      }
+      const name = request.url().split('/files/')[1] ?? '';
+      const content = bytes.get(name);
+      if (content) await route.fulfill({ status: 200, headers, contentType: 'application/octet-stream', body: content });
+      else await route.fulfill({ status: 404, headers, body: 'not found' });
+    });
+
+    await page.getByRole('button', { name: '+ image' }).click();
+    await page.locator('input[name="image-file"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') });
+    await expect.poll(() => page.getByTestId('image-asset').textContent()).toBe('photo.jpg · 640×320 · 3 files');
+    expect(uploads).toBe(1);
+    const picture = page.locator('.page-preview picture');
+    expect(await picture.locator('source[type="image/avif"]').getAttribute('srcset')).toBe(`${variants[0]!.url} 320w`);
+    expect(await picture.locator('img').getAttribute('srcset')).toBe(`${variants[1]!.url} 320w, ${variants[2]!.url} 640w`);
+    // The id is not a text field to edit.
+    expect(await contentInput('assetId').count()).toBe(0);
+
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    expect(await page.locator('.modal [name="bundle-images"]').isChecked()).toBe(true);
+    expect(await page.getByTestId('publish-files').locator('li').allTextContents()).toContain('assets/ (3 image files)');
+    const downloaded = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download site.zip' }).click();
+    const zip = await (await downloaded).createReadStream().then(async (stream) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(chunk as Buffer);
+      return Buffer.concat(chunks);
+    });
+    for (const [name, content] of bytes) {
+      expect(zip.includes(`site/assets/${name}`)).toBe(true);
+      // Stored uncompressed, so the bytes appear as they are.
+      expect(zip.includes(content)).toBe(true);
+    }
+
+    // When an image cannot be fetched, nothing is downloaded and the dialog says why.
+    bytes.delete([...bytes.keys()][0]!);
+    await page.getByRole('button', { name: 'Download site.zip' }).click();
+    await expect.poll(() => page.getByTestId('download-error').textContent()).toContain('1 image file(s) could not be fetched');
+
+    // Without bundling, pages link to the asset server and the dialog warns that it is local.
+    await page.locator('.modal [name="bundle-images"]').uncheck();
+    await expect.poll(() => page.getByTestId('publish-warnings').textContent()).toContain('is served from this computer');
   });
 });
 

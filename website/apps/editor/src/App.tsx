@@ -21,7 +21,20 @@ import {
   type SiteDocument,
   type ValidationIssue,
 } from '@portfolio-blog/document';
-import { createZip, publishSite, type PublishResult } from '@portfolio-blog/publisher';
+import { createZip, fetchAsset, loadAssets, publishSite, type PublishResult } from '@portfolio-blog/publisher';
+import {
+  ACCEPTED_IMAGE_TYPES,
+  DEFAULT_ASSET_SERVER,
+  clearImage,
+  describeAsset,
+  hasBundlableImages,
+  imageAssets,
+  normalizeServerUrl,
+  placeAsset,
+  thumbnailUrl,
+  uploadImage,
+  type AssetServerSettings,
+} from './assets.js';
 import { loadLayoutSolver, type Frame, type Guide, type PageLayout } from '@portfolio-blog/layout';
 import { renderPage } from '@portfolio-blog/renderer';
 import {
@@ -94,6 +107,8 @@ import {
 
 /** Where each project's site address (used for the sitemap and RSS feed) is remembered, by project id. */
 const SITE_URL_KEY_PREFIX = 'portfolio-builder-site-url:';
+/** The asset pipeline's address and upload token, shared by every project. */
+const ASSET_SERVER_KEY = 'portfolio-builder-asset-server';
 
 /** How long typing must pause before the document is written to localStorage. */
 const SAVE_DELAY_MS = 400;
@@ -112,7 +127,7 @@ const ADDABLE: { type: NodeType; label: string; properties: Record<string, unkno
 ];
 
 /** Properties edited by their own control (or not at all), not as a text field in Content. */
-const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component']);
+const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId']);
 
 /** Starting properties for each interactive kind, filled in when the kind is switched to. */
 const KIND_DEFAULTS: Record<string, Record<string, unknown>> = {
@@ -276,6 +291,25 @@ export default function App() {
     }
   };
   const [siteUrl, setSiteUrl] = createSignal(readSiteUrl(initial.meta.id));
+  const readAssetServer = (): AssetServerSettings => {
+    try {
+      const saved: unknown = JSON.parse(storage.getItem(ASSET_SERVER_KEY) ?? 'null');
+      if (saved && typeof saved === 'object') {
+        const { url, token } = saved as Record<string, unknown>;
+        return { url: typeof url === 'string' ? url : DEFAULT_ASSET_SERVER, token: typeof token === 'string' ? token : '' };
+      }
+    } catch {
+      // Unreadable settings mean the defaults.
+    }
+    return { url: DEFAULT_ASSET_SERVER, token: '' };
+  };
+  const [assetServer, setAssetServer] = createSignal(readAssetServer());
+  const [uploading, setUploading] = createSignal(false);
+  const [uploadError, setUploadError] = createSignal<string | null>(null);
+  /** Whether a published site carries its own copies of the images (on by default). */
+  const [bundleImages, setBundleImages] = createSignal(true);
+  const [downloading, setDownloading] = createSignal(false);
+  const [downloadError, setDownloadError] = createSignal<string | null>(null);
   const [history, setHistory] = createSignal<History<SiteDocument>>(emptyHistory());
   /** The field whose last edit was rejected, and what to tell the user about it. */
   const [fieldError, setFieldError] = createSignal<{ field: string; message: string } | null>(null);
@@ -1067,7 +1101,9 @@ export default function App() {
 
   function publish() {
     const address = siteUrl().trim();
-    const result = publishSite(document(), address === '' ? {} : { siteUrl: address });
+    const bundleAssets = bundleImages() && hasBundlableImages(document());
+    const result = publishSite(document(), { ...(address === '' ? {} : { siteUrl: address }), ...(bundleAssets ? { bundleAssets } : {}) });
+    setDownloadError(null);
     setPublishReport(result);
     setStatus(result.ok ? `Published ${result.pages.length} page(s)` : 'Publish failed');
   }
@@ -1084,10 +1120,88 @@ export default function App() {
     publish();
   }
 
-  function downloadSite() {
+  /** Downloads the site as a zip, with copies of its images fetched from the asset server when they are bundled. */
+  async function downloadSite() {
     const result = publishReport();
-    if (!result?.ok) return;
-    download(new Blob([new Uint8Array(createZip(result.files, { folder: 'site' }))], { type: 'application/zip' }), `${slugify(project().name)}-site.zip`);
+    if (!result?.ok || downloading()) return;
+    setDownloadError(null);
+    setDownloading(true);
+    try {
+      // Skip the HTTP cache: the canvas loaded these same URLs as plain images, and a cached copy saved without
+      // CORS headers would make this cross-origin fetch fail.
+      const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, (url) => fetch(url, { cache: 'no-store' })));
+      if (images.failures.length > 0) {
+        const first = images.failures[0]!;
+        setDownloadError(
+          `${images.failures.length} image file(s) could not be fetched from the asset server, so nothing was downloaded ` +
+          `(first: ${first.asset.file}: ${first.reason}). Check that the asset server is running, or turn off "Include images".`,
+        );
+        return;
+      }
+      const zip = createZip([...result.files, ...images.files], { folder: 'site' });
+      download(new Blob([new Uint8Array(zip)], { type: 'application/zip' }), `${slugify(project().name)}-site.zip`);
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  function changeBundleImages(value: boolean) {
+    setBundleImages(value);
+    publish();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Images
+  // ---------------------------------------------------------------------------
+
+  function changeAssetServer(patch: Partial<AssetServerSettings>) {
+    const next = { ...assetServer(), ...patch };
+    setAssetServer(next);
+    try {
+      storage.setItem(ASSET_SERVER_KEY, JSON.stringify(next));
+    } catch {
+      // A full storage only means the address is asked for again next time.
+    }
+  }
+
+  /** Sends `file` to the asset pipeline and shows the result in the selected image element. */
+  async function uploadToSelected(file: File) {
+    const node = selectedNode();
+    if (!node || node.type !== 'image' || uploading()) return;
+    setUploadError(null);
+    setUploading(true);
+    setStatus(`Optimizing ${file.name}…`);
+    try {
+      const result = await uploadImage(assetServer(), file, file.name);
+      if (!result.ok) {
+        setUploadError(result.message);
+        setStatus('Image not uploaded');
+        return;
+      }
+      if (!document().nodes[node.id]) {
+        setStatus('Image uploaded, but its element was deleted meanwhile');
+        return;
+      }
+      const issues = tryCommit(placeAsset(document(), node.id, result.asset));
+      if (issues.length > 0) setUploadError(`The image could not be added to the document: ${describeIssues(issues)}.`);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function useAsset(id: string) {
+    const node = selectedNode();
+    const asset = document().assets[id];
+    if (!node || !asset) return;
+    setUploadError(null);
+    commit(placeAsset(document(), node.id, asset));
+  }
+
+  function removeImage() {
+    const node = selectedNode();
+    if (!node) return;
+    setUploadError(null);
+    commit(clearImage(document(), node.id));
   }
 
   /** Why pasted text is not an importable document, in a sentence. */
@@ -1541,6 +1655,80 @@ export default function App() {
                 </Show>
               </div>
               </Show>
+              <Show when={node().type === 'image'}>
+                <div class="property-section image-section">
+                  <h3>Image</h3>
+                  {(() => {
+                    const shown = () => {
+                      const id = node().properties?.assetId;
+                      return typeof id === 'string' ? document().assets[id] : undefined;
+                    };
+                    return (
+                      <>
+                        <Show when={shown()} fallback={<p class="layout-note">Upload an image: the asset pipeline makes AVIF, WebP and JPEG copies at several widths, and the site loads the smallest one that is sharp.</p>}>
+                          {(asset) => (
+                            <div class="image-current">
+                              <img src={thumbnailUrl(asset())} alt="" />
+                              <span data-testid="image-asset">{describeAsset(asset())}</span>
+                            </div>
+                          )}
+                        </Show>
+                        <label class="button small upload-button" classList={{ disabled: uploading() }}>
+                          {uploading() ? 'Optimizing…' : shown() ? 'Replace image…' : 'Upload image…'}
+                          <input
+                            type="file"
+                            name="image-file"
+                            accept={ACCEPTED_IMAGE_TYPES}
+                            disabled={uploading()}
+                            onChange={(event) => {
+                              const file = event.currentTarget.files?.[0];
+                              event.currentTarget.value = '';
+                              if (file) void uploadToSelected(file);
+                            }}
+                          />
+                        </label>{' '}
+                        <Show when={shown()}>
+                          <button class="button small ghost" onClick={removeImage}>Remove image</button>
+                        </Show>
+                        <Show when={uploadError()}>{(message) => <p class="field-error" role="alert">{message()}</p>}</Show>
+                        <Show when={imageAssets(document()).filter((asset) => asset.id !== shown()?.id).length > 0}>
+                          <label>Use an uploaded image
+                            <select name="asset" value="" onChange={(event) => { if (event.currentTarget.value) useAsset(event.currentTarget.value); }}>
+                              <option value="">Choose…</option>
+                              <For each={imageAssets(document()).filter((asset) => asset.id !== shown()?.id)}>
+                                {(asset) => <option value={asset.id}>{describeAsset(asset)}</option>}
+                              </For>
+                            </select>
+                          </label>
+                        </Show>
+                        <details class="asset-server">
+                          <summary>Asset server</summary>
+                          <label>Address
+                            <input
+                              name="asset-server-url"
+                              type="url"
+                              value={assetServer().url}
+                              aria-invalid={normalizeServerUrl(assetServer().url) === null}
+                              onChange={(event) => changeAssetServer({ url: event.currentTarget.value.trim() })}
+                            />
+                          </label>
+                          <label>Upload token
+                            <input
+                              name="asset-server-token"
+                              type="password"
+                              autocomplete="off"
+                              value={assetServer().token}
+                              placeholder="Only if the server has one"
+                              onChange={(event) => changeAssetServer({ token: event.currentTarget.value.trim() })}
+                            />
+                          </label>
+                          <small>Run it with <code>pb-assets serve</code> (in <code>website/services/asset-pipeline</code>).</small>
+                        </details>
+                      </>
+                    );
+                  })()}
+                </div>
+              </Show>
               <div class="property-section">
                 <h3>Content</h3>
                 {/* Keyed by property name (a string compares by value), so typing re-renders the value
@@ -1674,6 +1862,17 @@ export default function App() {
                   />
                   <small>Where the site will live. With it, the download also has a sitemap and an RSS feed of your posts.</small>
                 </label>
+                <Show when={hasBundlableImages(document())}>
+                  <label class="checkbox">
+                    <input type="checkbox" name="bundle-images" checked={bundleImages()} onChange={(event) => changeBundleImages(event.currentTarget.checked)} />
+                    Include images in the site
+                  </label>
+                  <small class="publish-note">
+                    {bundleImages()
+                      ? 'The download carries its own copies of the images, fetched from the asset server.'
+                      : 'Pages link to the images on the asset server, so it must stay reachable at its address.'}
+                  </small>
+                </Show>
                 <Show when={report().errors.length > 0}>
                   <ul class="issues errors" data-testid="publish-errors">
                     <For each={report().errors}>{(issue) => <li>{issue.message}</li>}</For>
@@ -1683,8 +1882,12 @@ export default function App() {
                 <Show when={report().ok}>
                   <ul class="published-files" data-testid="publish-files">
                     <For each={report().files}>{(file) => <li><code>{file.path}</code></li>}</For>
+                    <Show when={report().assets.length > 0}>
+                      <li><code>assets/</code> ({report().assets.length} image files)</li>
+                    </Show>
                   </ul>
                 </Show>
+                <Show when={downloadError()}>{(message) => <p class="import-error" role="alert" data-testid="download-error">{message()}</p>}</Show>
                 <Show when={report().warnings.length > 0}>
                   <ul class="issues warnings" data-testid="publish-warnings">
                     <For each={report().warnings}>{(issue) => <li>{issue.message}</li>}</For>
@@ -1694,7 +1897,9 @@ export default function App() {
               <div class="modal-actions">
                 <button class="button ghost" onClick={() => setPublishReport(null)}>Close</button>
                 <Show when={report().ok}>
-                  <button class="button primary" onClick={downloadSite}>Download site.zip</button>
+                  <button class="button primary" disabled={downloading()} onClick={() => void downloadSite()}>
+                    {downloading() ? 'Fetching images…' : 'Download site.zip'}
+                  </button>
                 </Show>
               </div>
             </div>
