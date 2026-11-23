@@ -232,7 +232,8 @@ export default function App() {
     if (!json) return;
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
+    // `document` is the SiteDocument signal in this scope, so reach the DOM via globalThis.
+    const anchor = globalThis.document.createElement('a');
     anchor.href = url;
     anchor.download = 'portfolio-document.json';
     anchor.click();

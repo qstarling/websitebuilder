@@ -1,260 +1,287 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "site-document.schema.json",
   "title": "SiteDocument",
-  "description": "The normalized, flat-map document model used across all toolchains. This is the single source of truth for state.",
+  "description": "The normalized, flat-map document model used across all toolchains. This is the single source of truth for state: the TypeScript types and the runtime validators are both generated from these files.",
   "type": "object",
-  "required": ["schemaVersion", "tokens", "pages", "nodes", "animations"],
+  "required": ["schemaVersion", "tokens", "pages", "nodes", "animations", "scenes", "assets"],
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "type": "integer",
-      "description": "The version of the site document format. Increment on structural changes.",
-      "default": 3
+      "const": 3,
+      "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
-    "tokens": {
-      "$ref": "#/$defs/ThemeTokens",
-      "description": "Design tokens referencing color, spacing, and other styling values."
-    },
+    "tokens": { "$ref": "theme-tokens.schema.json" },
     "pages": {
       "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/Page"
-      },
-      "description": "Record of page-level metadata and routing information."
+      "description": "Record of page-level metadata and routing information, keyed by page id.",
+      "additionalProperties": { "$ref": "#/$defs/Page" }
     },
     "nodes": {
       "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/Node"
-      },
-      "description": "Flat map of all nodes in the document. Parent-child relationships are tracked via IDs."
+      "description": "Flat map of all nodes. Parent-child relationships are tracked via IDs.",
+      "additionalProperties": { "$ref": "#/$defs/Node" }
     },
     "animations": {
       "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/Timeline"
-      },
-      "description": "Timeline definitions for keyframe-based animations."
+      "description": "Timeline definitions for keyframe-based animations.",
+      "additionalProperties": { "$ref": "#/$defs/Timeline" }
     },
     "scenes": {
       "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/Scene3D"
-      },
-      "description": "3D scene configurations with hotspots and camera settings."
+      "description": "3D scene configurations with hotspots, lighting, and camera settings.",
+      "additionalProperties": { "$ref": "#/$defs/Scene3D" }
     },
     "assets": {
       "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/AssetRef"
-      },
-      "description": "Asset references (images, 3D models) with hashes and sources."
+      "description": "Asset references (images, models, fonts, audio, video).",
+      "additionalProperties": { "$ref": "#/$defs/AssetRef" }
     },
-    "content": {
-      "$ref": "#/$defs/ContentIndex",
-      "description": "Index for posts and projects (stored as MDX files separately)."
-    }
+    "content": { "$ref": "content.schema.json" }
   },
   "$defs": {
-    "ThemeTokens": {
-      "type": "object",
-      "properties": {
-        "colors": {"$ref": "#/$defs/ColorMap"},
-        "spacing": {"$ref": "#/$defs/SpacingMap"},
-        "typography": {"$ref": "#/$defs/TypographySpec"}
-      }
-    },
-    "ColorMap": {
-      "type": "object",
-      "additionalProperties": {"type": "string"},
-      "description": "Named colors (e.g., 'primary', 'background', 'text')"
-    },
-    "SpacingMap": {
-      "type": "object",
-      "properties": {
-        "xs": {"type": "number"},
-        "sm": {"type": "number"},
-        "md": {"type": "number"},
-        "lg": {"type": "number"}
-      }
-    },
-    "TypographySpec": {
-      "type": "object",
-      "properties": {
-        "fontFamily": {"type": "string"},
-        "fontSizeScale": {"$ref": "#/$defs/FontSizeScale"}
-      }
-    },
-    "FontSizeScale": {
-      "type": "object",
-      "additionalProperties": {"type": "number"}
-    },
     "Page": {
       "type": "object",
+      "description": "Page-level metadata and routing information.",
       "required": ["id", "route", "title"],
+      "additionalProperties": true,
       "properties": {
-        "id": {"type": "string"},
-        "route": {"type": "string"},
-        "title": {"type": "string"}
+        "id": { "type": "string" },
+        "route": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "layout": { "type": "string" }
       }
+    },
+
+    "NodeType": {
+      "description": "Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive).",
+      "enum": [
+        "root",
+        "frame",
+        "section",
+        "container",
+        "text",
+        "heading",
+        "image",
+        "button",
+        "vector",
+        "model3d",
+        "component",
+        "interactive"
+      ]
+    },
+    "LayoutRect": {
+      "type": "object",
+      "description": "Responsive geometry for a node at a specific viewport breakpoint (mobile-first: base, sm, md, lg, xl).",
+      "required": ["breakpoint", "x", "y", "width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "breakpoint": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" }
+      }
+    },
+    "StyleRefs": {
+      "type": "object",
+      "description": "Token references or raw CSS values applied to a node. Keys are CSS property names (or semantic names); values reference a design token (e.g. `primary`, `md`) or a literal (e.g. `16`, `#fff`).",
+      "additionalProperties": { "type": ["string", "number"] }
     },
     "Node": {
       "type": "object",
-      "required": ["id", "type", "parent"],
+      "description": "Node in the flat-map document structure.",
+      "required": ["id", "type", "parentId"],
+      "additionalProperties": true,
       "properties": {
-        "id": {"type": "string"},
-        "type": {"type": "string", "enum": ["root", "frame", "text", "vector", "model3d", "button", "container"]},
-        "parent": {"type": ["string", "null"]},
-        "children": {
-          "type": "array",
-          "items": {"type": "string"}
+        "id": { "type": "string" },
+        "type": { "$ref": "#/$defs/NodeType" },
+        "parentId": {
+          "type": ["string", "null"],
+          "description": "Reference to the parent page or node ID, or null for detached nodes."
         },
+        "order": { "type": "number", "description": "Sibling ordering within the parent." },
         "layout": {
-          "additionalProperties": {
-            "$ref": "#/$defs/LayoutSpec"
-          }
+          "type": "array",
+          "description": "Responsive geometry keyed by breakpoint name.",
+          "items": { "$ref": "#/$defs/LayoutRect" }
         },
-        "style": {
+        "style": { "$ref": "#/$defs/StyleRefs" },
+        "properties": {
           "type": "object",
-          "description": "References to tokens (e.g., color: 'primary', spacing: 'md')"
-        },
-        "props": {"type": "unknown"}
+          "description": "Free-form, node-type-specific payload (text, label, shapes, hotspot config, etc.).",
+          "additionalProperties": true
+        }
       }
     },
-    "LayoutSpec": {
+    "VectorShapeType": {
+      "enum": ["path", "rect", "ellipse", "polygon", "line"]
+    },
+    "VectorShape": {
       "type": "object",
+      "description": "A primitive shape produced by the vector editor. Stored on a `vector` node via `properties.shapes`.",
+      "required": ["id", "type"],
+      "additionalProperties": false,
       "properties": {
-        "x": {"type": "number"},
-        "y": {"type": "number"},
-        "width": {"type": "number"},
-        "height": {"type": "number"},
-        "breakpoint": {"type": ["string", "null"]}
+        "id": { "type": "string" },
+        "type": { "$ref": "#/$defs/VectorShapeType" },
+        "d": { "type": "string", "description": "SVG path data for `path` shapes." },
+        "points": {
+          "type": "array",
+          "description": "Vertex list for `line` / `polygon` shapes (and fallback for `path`).",
+          "items": {
+            "type": "array",
+            "items": [{ "type": "number" }, { "type": "number" }],
+            "minItems": 2,
+            "additionalItems": false
+          }
+        },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "rx": { "type": "number" },
+        "ry": { "type": "number" },
+        "cx": { "type": "number" },
+        "cy": { "type": "number" },
+        "radius": { "type": "number" },
+        "fill": { "type": "string" },
+        "stroke": { "type": "string" },
+        "strokeWidth": { "type": "number" }
+      }
+    },
+
+    "AnimationType": {
+      "enum": ["fade", "slide", "scale", "rotate", "custom"]
+    },
+    "EasingFunction": {
+      "type": "string",
+      "description": "Easing name or CSS easing expression, e.g. `linear`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(...)`."
+    },
+    "Keyframe": {
+      "type": "object",
+      "required": ["time", "properties"],
+      "additionalProperties": false,
+      "properties": {
+        "time": { "type": "number", "minimum": 0, "description": "Normalized time in the range 0..1, or a fraction of `duration`." },
+        "properties": {
+          "type": "object",
+          "description": "CSS-like property -> value map for the frame.",
+          "additionalProperties": { "type": ["number", "string"] }
+        }
       }
     },
     "Timeline": {
       "type": "object",
-      "required": ["id", "keyframes"],
+      "description": "Keyframe-based animation timeline.",
+      "required": ["id", "type", "keyframes"],
+      "additionalProperties": true,
       "properties": {
-        "id": {"type": "string"},
-        "duration": {"type": "number"},
-        "easing": {"type": "string"},
-        "keyframes": {"type": "array"}
-      }
-    },
-    "Keyframe": {
-      "type": "object",
-      "required": ["time", "values"],
-      "properties": {
-        "time": {"type": "number"},
-        "values": {
-          "additionalProperties": {
-            "oneOf": [
-              {"type": "number"},
-              {"type": "string"}
-            ]
-          }
-        }
-      }
-    },
-    "Scene3D": {
-      "type": "object",
-      "required": ["id", "model"],
-      "properties": {
-        "id": {"type": "string"},
-        "model": {"type": "string"},
-        "camera": {"$ref": "#/$defs/CameraSpec"},
-        "hotspots": {
+        "id": { "type": "string" },
+        "type": { "$ref": "#/$defs/AnimationType" },
+        "keyframes": {
           "type": "array",
-          "items": {"$ref": "#/$defs/Hotspot"}
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Keyframe" }
         },
-        "keybindings": {
-          "type": "object",
-          "additionalProperties": {"type": "string"}
-        }
+        "duration": { "type": "number", "description": "Duration in milliseconds." },
+        "delay": { "type": "number", "description": "Delay in milliseconds before the animation starts." },
+        "easing": { "$ref": "#/$defs/EasingFunction" }
       }
     },
-    "CameraSpec": {
+
+    "Vec3": {
+      "type": "array",
+      "items": [{ "type": "number" }, { "type": "number" }, { "type": "number" }],
+      "minItems": 3,
+      "additionalItems": false
+    },
+    "CameraSettings": {
       "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
       "properties": {
-        "position": {"$ref": "#/$defs/Vector3"},
-        "lookAt": {"$ref": "#/$defs/Vector3"},
-        "up": {"$ref": "#/$defs/Vector3"}
+        "type": { "enum": ["perspective", "orthographic"] },
+        "fov": { "type": "number", "description": "Vertical field of view in degrees (perspective cameras)." },
+        "position": { "$ref": "#/$defs/Vec3" },
+        "target": { "$ref": "#/$defs/Vec3" },
+        "up": { "$ref": "#/$defs/Vec3" }
       }
     },
     "Hotspot": {
       "type": "object",
-      "required": ["id", "label"],
+      "required": ["id", "position", "label", "type"],
+      "additionalProperties": false,
       "properties": {
-        "id": {"type": "string"},
-        "label": {"type": "string"},
-        "action": {"$ref": "#/$defs/ActionSpec"},
-        "bounds": {"$ref": "#/$defs/HotspotBounds"}
+        "id": { "type": "string" },
+        "position": { "$ref": "#/$defs/Vec3" },
+        "label": { "type": "string" },
+        "type": { "enum": ["button", "link", "info", "navigation"] },
+        "url": { "type": "string" },
+        "action": { "type": "object", "additionalProperties": true }
       }
     },
-    "Vector3": {
+    "DirectionalLight": {
       "type": "object",
+      "required": ["intensity", "position", "direction"],
+      "additionalProperties": false,
       "properties": {
-        "x": {"type": "number"},
-        "y": {"type": "number"},
-        "z": {"type": "number"}
+        "intensity": { "type": "number" },
+        "position": { "$ref": "#/$defs/Vec3" },
+        "direction": { "$ref": "#/$defs/Vec3" }
       }
     },
-    "ActionSpec": {
-      "oneOf": [
-        {"type": "null"},
-        {"type": "string"},
-        {"type": "object", "additionalProperties": {"type": "string"}}
-      ]
-    },
-    "HotspotBounds": {
+    "PointLight": {
       "type": "object",
+      "required": ["id", "intensity", "position"],
+      "additionalProperties": false,
       "properties": {
-        "centerX": {"type": "number"},
-        "centerY": {"type": "number"}
+        "id": { "type": "string" },
+        "intensity": { "type": "number" },
+        "position": { "$ref": "#/$defs/Vec3" }
       }
     },
-    "AssetRef": {
+    "LightingSettings": {
       "type": "object",
-      "required": ["id", "hash"],
+      "additionalProperties": false,
       "properties": {
-        "id": {"type": "string"},
-        "hash": {"type": "string"},
-        "src": {"$ref": "#/$defs/AssetSourceSpec"},
-        "metadata": {"$ref": "#/$defs/AssetMetadata"}
+        "ambient": { "type": "number", "description": "Global ambient light intensity." },
+        "directional": { "$ref": "#/$defs/DirectionalLight" },
+        "pointLights": { "type": "array", "items": { "$ref": "#/$defs/PointLight" } }
       }
     },
-    "AssetSourceSpec": {
-      "oneOf": [
-        {"type": "string"},
-        {"type": "object", "additionalProperties": {"type": "string"}}
-      ]
-    },
-    "AssetMetadata": {
+    "Scene3D": {
       "type": "object",
-      "additionalProperties": {"type": ["string", "number"]}
-    },
-    "ContentIndex": {
-      "type": "object",
+      "description": "3D scene configuration with hotspots, lighting, and keyboard controls.",
+      "required": ["id", "modelUrl", "camera"],
+      "additionalProperties": true,
       "properties": {
-        "posts": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/ContentRef"}
-        },
-        "projects": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/ContentRef"}
+        "id": { "type": "string" },
+        "modelUrl": { "type": "string", "format": "uri" },
+        "camera": { "$ref": "#/$defs/CameraSettings" },
+        "hotspots": { "type": "array", "items": { "$ref": "#/$defs/Hotspot" } },
+        "lighting": { "$ref": "#/$defs/LightingSettings" },
+        "keybindings": {
+          "type": "object",
+          "description": "Maps a keyboard `event.code` (e.g. `KeyW`, `Space`) to an action name.",
+          "additionalProperties": { "type": "string" }
         }
       }
     },
-    "ContentRef": {
+
+    "AssetRef": {
       "type": "object",
-      "required": ["id", "route", "title"],
+      "description": "Reference to an asset stored in the asset pipeline.",
+      "required": ["id", "type", "url"],
+      "additionalProperties": false,
       "properties": {
-        "id": {"type": "string"},
-        "route": {"type": "string"},
-        "title": {"type": "string"},
-        "excerpt": {"type": ["string", "null"]},
-        "tags": {"type": "array", "items": {"type": "string"}}
+        "id": { "type": "string" },
+        "type": { "enum": ["image", "model", "font", "audio", "video"] },
+        "url": { "type": "string", "format": "uri" },
+        "hash": { "type": "string", "description": "Content hash used for cache busting and asset identity." },
+        "mimeType": { "type": "string" },
+        "metadata": { "type": "object", "additionalProperties": true }
       }
     }
   }
