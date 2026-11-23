@@ -89,15 +89,25 @@ export function formatNumber(value: number): string {
   return String(Math.round(value * 1000) / 1000);
 }
 
+/**
+ * Scans `value` the way a CSS tokenizer would: every string must close with the quote that opened
+ * it, on the same line, and parentheses outside strings must balance. Counting quotes is not enough:
+ * `"a'b"c'` has an even number of each, yet its last `'` opens a string that runs past the
+ * declaration and swallows the rules after it.
+ */
 function isBalanced(value: string): boolean {
   let depth = 0;
+  let quote: string | null = null;
   for (const char of value) {
-    if (char === '(') depth += 1;
+    if (quote !== null) {
+      if (char === quote) quote = null;
+      // A newline ends a CSS string as a bad-string token, which also breaks the declaration.
+      else if (char === '\n' || char === '\r' || char === '\f') return false;
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === '(') depth += 1;
     else if (char === ')' && --depth < 0) return false;
   }
-  if (depth !== 0) return false;
-  const count = (quote: string) => value.split(quote).length - 1;
-  return count("'") % 2 === 0 && count('"') % 2 === 0;
+  return quote === null && depth === 0;
 }
 
 /** True if `value` can be placed in a declaration without changing the structure of the stylesheet. */

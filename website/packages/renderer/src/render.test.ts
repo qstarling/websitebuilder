@@ -283,6 +283,16 @@ describe('renderPage: tokens and styles', () => {
     expect(codes(warnings)).toEqual(['invalid-style', 'invalid-style', 'invalid-style']);
   });
 
+  it('rejects a value with mismatched quotes and keeps the declarations after it', () => {
+    const { css, warnings } = renderPage(
+      makeDoc([node('a', 'section', 'home', { style: { fontFamily: `"a'b"c'`, color: 'primary' } })]),
+      'home',
+    );
+    expect(css).not.toContain(`"a'b"c'`);
+    expect(css).toContain('[data-node-id="a"] { color: var(--color-primary); }');
+    expect(codes(warnings)).toEqual(['invalid-style']);
+  });
+
   it('skips unsafe tokens without breaking the rest', () => {
     const doc = makeDoc([], { tokens: { ...makeDoc().tokens, colors: { ...makeDoc().tokens.colors, primary: 'red; } x { y: z' } } });
     const { css, warnings } = renderPage(doc, 'home');

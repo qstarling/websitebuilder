@@ -90,10 +90,11 @@ function renderChildren(parentId: string, depth: number, run: Run, inFlow = fals
 /** Emits the rules that make `selector` contain absolutely-positioned children. */
 function containChildren(selector: string, laidOut: ResolvedRect[][], sheet: Stylesheet): string[] {
   if (laidOut.length === 0) return [];
-  for (const [width, height] of containmentHeights(laidOut)) {
+  const heights = containmentHeights(laidOut);
+  for (const [width, height] of heights) {
     if (width > 0) sheet.add(width, selector, [`min-height: ${height}px`]);
   }
-  const base = containmentHeights(laidOut).get(0);
+  const base = heights.get(0);
   return ['position: relative', ...(base === undefined ? [] : [`min-height: ${base}px`])];
 }
 

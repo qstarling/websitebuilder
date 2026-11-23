@@ -30,6 +30,8 @@ describe('isSafeCssValue', () => {
     'translateY(-4px) rotate(2deg)',
     '"Noto Sans JP", 游ゴシック',
     'linear-gradient(90deg, #000, #fff)',
+    `"It's" , 'say "hi"', serif`,
+    '"a(b", serif',
   ])('accepts %s', (value) => {
     expect(isSafeCssValue(value)).toBe(true);
   });
@@ -51,6 +53,10 @@ describe('isSafeCssValue', () => {
     ['calc(1px', 'unbalanced paren'],
     ['1px)', 'stray closing paren'],
     ['"abc', 'unbalanced quote'],
+    [`"a'b"c'`, 'mismatched quotes with even counts'],
+    [`'a"b' "c'd`, 'string left open by the other quote'],
+    ['"(" )', 'paren inside a string does not open a group'],
+    ['"a\nb"', 'newline inside a string'],
     ['a'.repeat(501), 'too long'],
   ])('rejects %j (%s)', (value) => {
     expect(isSafeCssValue(value)).toBe(false);
