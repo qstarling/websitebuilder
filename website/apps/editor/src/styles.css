@@ -46,6 +46,11 @@ button { cursor: pointer; }
 
 .status { justify-self: center; display: flex; align-items: center; gap: 7px; color: #77776f; font-size: 11px; }
 .status-dot { width: 6px; height: 6px; border-radius: 50%; background: #69a66f; }
+.status.warning { color: #8a4b12; }
+.status.warning .status-dot { background: #d9822b; }
+/* Another tab deleted the open project or saved newer work: shown over the canvas until resolved. */
+.save-conflict { position: fixed; top: 60px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: min(640px, calc(100vw - 32px)); padding: 10px 14px; border: 1px solid #e8c79c; border-radius: 8px; background: #fff7ec; color: #5c3410; font-size: 12px; box-shadow: 0 6px 20px rgba(0, 0, 0, .12); }
+.save-conflict .button.small { margin: 0; }
 .top-actions { display: flex; gap: 7px; }
 
 .button, .icon-button {

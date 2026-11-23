@@ -13,7 +13,9 @@
     },
     "test": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", "../schema/**"]
+      "inputs": ["$TURBO_DEFAULT$", "../schema/**"],
+      "env": ["SKIP_BROWSER"],
+      "passThroughEnv": ["PLAYWRIGHT_BROWSERS_PATH"]
     },
     "lint": {
       "dependsOn": ["^build"]

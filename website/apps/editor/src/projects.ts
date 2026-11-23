@@ -17,6 +17,8 @@ export const PROJECT_KEY_PREFIX = 'portfolio-builder-project:';
 export const LAST_PROJECT_KEY = 'portfolio-builder-last-project';
 export const LEGACY_KEY = 'portfolio-builder-document';
 export const LEGACY_PROJECT_NAME = 'My site';
+/** The id of a project opened when nothing could be written, so it is in no index. */
+export const UNSAVED_PROJECT_ID = 'unsaved';
 
 export interface ProjectMeta {
   id: string;
@@ -24,6 +26,28 @@ export interface ProjectMeta {
   /** Milliseconds since the epoch, for sorting and "edited 5 minutes ago". */
   createdAt: number;
   updatedAt: number;
+  /**
+   * Goes up by one on every save of the document, so a tab can tell that another tab saved newer
+   * work since it last read or wrote the project. Missing from indexes written before it existed: read as 0.
+   */
+  revision?: number;
+}
+
+/**
+ * What a save did:
+ * - `saved`: written; `revision` is the project's revision now.
+ * - `deleted`: the project is gone from the index (deleted in another tab), so nothing was written.
+ * - `conflict`: another save moved the project past the revision the caller expected, so nothing
+ *   was written; `revision` is the newer one.
+ */
+export type SaveResult =
+  | { status: 'saved'; revision: number }
+  | { status: 'deleted' }
+  | { status: 'conflict'; revision: number };
+
+/** A project's revision, treating one from before revisions existed as 0. */
+export function revisionOf(meta: ProjectMeta): number {
+  return meta.revision ?? 0;
 }
 
 /** The part of the Web Storage API the store needs. */
@@ -83,7 +107,8 @@ function isMeta(value: unknown): value is ProjectMeta {
   if (typeof value !== 'object' || value === null) return false;
   const meta = value as Record<string, unknown>;
   return typeof meta.id === 'string' && meta.id !== '' && typeof meta.name === 'string'
-    && typeof meta.createdAt === 'number' && typeof meta.updatedAt === 'number';
+    && typeof meta.createdAt === 'number' && typeof meta.updatedAt === 'number'
+    && (meta.revision === undefined || typeof meta.revision === 'number');
 }
 
 export class ProjectStore {
@@ -116,14 +141,27 @@ export class ProjectStore {
   }
 
   /**
-   * Writes the project's document and marks it edited now. Throws what the storage throws (a full
-   * quota, most often), so the caller can say the save failed.
+   * Writes the project's document, marks it edited now and moves its revision up by one.
+   *
+   * Writes nothing when the project is no longer in the index (another tab deleted it: writing would
+   * leave a document no project lists, and the caller should not say the work is saved), or when
+   * `expectedRevision` is given and differs from the stored one (another tab saved newer work, which
+   * this write would silently replace). Leave `expectedRevision` out to overwrite regardless.
+   *
+   * Throws what the storage throws (a full quota, most often), so the caller can say the save failed.
    */
-  save(id: string, doc: SiteDocument): void {
+  save(id: string, doc: SiteDocument, expectedRevision?: number): SaveResult {
+    const current = this.get(id);
+    if (!current) return { status: 'deleted' };
+    if (expectedRevision !== undefined && revisionOf(current) !== expectedRevision) {
+      return { status: 'conflict', revision: revisionOf(current) };
+    }
     const json = serializeDocument(doc);
     if (json === null) throw new Error('The document could not be serialized.');
+    const revision = revisionOf(current) + 1;
     this.storage.setItem(PROJECT_KEY_PREFIX + id, json);
-    this.update(id, (meta) => ({ ...meta, updatedAt: this.now() }));
+    this.update(id, (meta) => ({ ...meta, updatedAt: this.now(), revision }));
+    return { status: 'saved', revision };
   }
 
   /** Adds a project holding `doc`. The name is made unique among the existing projects. */
@@ -131,7 +169,7 @@ export class ProjectStore {
     const projects = this.list();
     const id = createUniqueId('project', (candidate) => projects.some((meta) => meta.id === candidate));
     const at = this.now();
-    const meta: ProjectMeta = { id, name: uniqueName(cleanName(name), projects.map((p) => p.name)), createdAt: at, updatedAt: at };
+    const meta: ProjectMeta = { id, name: uniqueName(cleanName(name), projects.map((p) => p.name)), createdAt: at, updatedAt: at, revision: 1 };
     const json = serializeDocument(doc);
     if (json === null) throw new Error('The document could not be serialized.');
     this.storage.setItem(PROJECT_KEY_PREFIX + id, json);
@@ -229,6 +267,6 @@ export function openInitialProject(
   } catch {
     // Nowhere to save: still open it, so the editor works for this session.
     const at = Date.now();
-    return { meta: { id: 'unsaved', name, createdAt: at, updatedAt: at }, doc };
+    return { meta: { id: UNSAVED_PROJECT_ID, name, createdAt: at, updatedAt: at }, doc };
   }
 }
