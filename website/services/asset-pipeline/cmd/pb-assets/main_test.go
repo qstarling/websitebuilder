@@ -75,6 +75,9 @@ func TestUsageErrors(t *testing.T) {
 		"bad format":        {"add", "-formats", "bmp", "x.png"},
 		"public token":      {"serve", "-addr", "0.0.0.0:0"},
 		"bad public url":    {"serve", "-public-url", "ftp://x"},
+		// H1: with *, every website could upload; it needs a token.
+		"any origin, no token": {"serve", "-allow-origin", "*"},
+		"no memory budget":     {"serve", "-memory-budget-mb", "0"},
 	}
 	for name, args := range cases {
 		var stdout, stderr bytes.Buffer

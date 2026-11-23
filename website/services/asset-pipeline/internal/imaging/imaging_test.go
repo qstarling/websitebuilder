@@ -246,3 +246,53 @@ func TestEncodeOutputsAreTheirFormat(t *testing.T) {
 		t.Error("unknown format accepted")
 	}
 }
+
+// L4: a GIF whose first frame covers only part of its canvas is drawn onto a
+// transparent canvas of the header's size instead of being refused as damaged.
+func TestDecodeGIFWithSmallFirstFrame(t *testing.T) {
+	pal := color.Palette{color.NRGBA{0, 0, 0, 0}, color.NRGBA{255, 0, 0, 255}}
+	frame := image.NewPaletted(image.Rect(5, 4, 15, 10), pal)
+	for i := range frame.Pix {
+		frame.Pix[i] = 1
+	}
+	var buf bytes.Buffer
+	err := gif.EncodeAll(&buf, &gif.GIF{
+		Image: []*image.Paletted{frame}, Delay: []int{0},
+		Config: image.Config{ColorModel: pal, Width: 30, Height: 20},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := Decode(buf.Bytes(), DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := decoded.Image
+	if img.Bounds() != image.Rect(0, 0, 30, 20) {
+		t.Fatalf("bounds %v, want the 30x20 canvas", img.Bounds())
+	}
+	if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+		t.Errorf("outside the frame is not transparent: alpha %d", a)
+	}
+	if r, _, _, a := img.At(5, 4).RGBA(); r>>8 != 255 || a>>8 != 255 {
+		t.Errorf("the frame's corner is %d/%d, want opaque red", r>>8, a>>8)
+	}
+	if _, _, _, a := img.At(15, 10).RGBA(); a != 0 {
+		t.Errorf("just past the frame is not transparent: alpha %d", a)
+	}
+}
+
+func TestProbeReadsOnlyTheHeader(t *testing.T) {
+	data := mustEncode(t, gradient(40, 30), PNG)
+	format, cfg, err := Probe(data, DefaultLimits)
+	if err != nil || format != PNG || cfg.Width != 40 || cfg.Height != 30 {
+		t.Fatalf("Probe = %q %v %v", format, cfg, err)
+	}
+	if _, _, err := Probe(data, Limits{MaxPixels: 1000, MaxSide: 100}); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("over the limit: %v", err)
+	}
+	// The header alone is enough: the pixel data can be missing.
+	if _, _, err := Probe(data[:40], DefaultLimits); err != nil {
+		t.Fatalf("header only: %v", err)
+	}
+}

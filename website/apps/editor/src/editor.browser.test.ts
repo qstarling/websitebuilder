@@ -482,6 +482,7 @@ describe('editor: posts', () => {
       if (request.method() === 'POST' && request.url().endsWith('/v1/assets')) {
         uploads += 1;
         expect(request.postDataBuffer()?.includes('filename="photo.jpg"')).toBe(true);
+        expect(request.headers()['x-pb-upload']).toBe('1');
         await route.fulfill({ status: 201, headers, contentType: 'application/json', body: JSON.stringify(ref) });
         return;
       }

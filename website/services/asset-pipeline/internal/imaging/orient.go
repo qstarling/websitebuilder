@@ -3,7 +3,6 @@ package imaging
 import (
 	"encoding/binary"
 	"image"
-	"image/draw"
 )
 
 // ExifOrientation reads the EXIF orientation tag (1 to 8) from a JPEG file. It
@@ -84,21 +83,21 @@ func tiffOrientation(tiff []byte) int {
 	return 1
 }
 
-// Orient returns img turned upright for an EXIF orientation value. Values other
+// Orient returns img turned upright for an EXIF orientation value, as an
+// *image.RGBA that ToRGBA passes through without another copy. Values other
 // than 2 to 8 return img unchanged.
 func Orient(img image.Image, orientation int) image.Image {
 	if orientation < 2 || orientation > 8 {
 		return img
 	}
 	b := img.Bounds()
-	src := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	draw.Draw(src, src.Bounds(), img, b.Min, draw.Src)
+	src := ToRGBA(img)
 	sw, sh := b.Dx(), b.Dy()
 	dw, dh := sw, sh
 	if orientation >= 5 {
 		dw, dh = sh, sw
 	}
-	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
 	for dy := range dh {
 		for dx := range dw {
 			var sx, sy int
