@@ -227,6 +227,11 @@ func TestCORS(t *testing.T) {
 		!strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
 		t.Fatalf("allowed origin: %d %v", rec.Code, rec.Header())
 	}
+	// Files vary by Origin even when fetched without one, so caches keep the two answers apart.
+	plain := do(s, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if plain.Header().Get("Vary") != "Origin" || plain.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("no origin: %v", plain.Header())
+	}
 	other := httptest.NewRequest(http.MethodOptions, "/v1/assets", nil)
 	other.Header.Set("Origin", "https://evil.example")
 	if rec := do(s, other); rec.Header().Get("Access-Control-Allow-Origin") != "" {

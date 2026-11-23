@@ -100,12 +100,17 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "no-referrer")
 	// Variant files are embedded by sites on other origins.
 	h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+	wildcard := slices.Contains(s.cfg.AllowedOrigins, "*")
+	if !wildcard {
+		// The answer depends on Origin even when there is none: a copy cached for a plain <img> (no CORS headers)
+		// must not be reused for the editor's fetch of the same file.
+		h.Add("Vary", "Origin")
+	}
 	if origin := r.Header.Get("Origin"); origin != "" && s.originAllowed(origin) {
-		if slices.Contains(s.cfg.AllowedOrigins, "*") {
+		if wildcard {
 			h.Set("Access-Control-Allow-Origin", "*")
 		} else {
 			h.Set("Access-Control-Allow-Origin", origin)
-			h.Add("Vary", "Origin")
 		}
 		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")

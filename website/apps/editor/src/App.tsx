@@ -1127,7 +1127,9 @@ export default function App() {
     setDownloadError(null);
     setDownloading(true);
     try {
-      const images = await loadAssets(result.assets, (asset) => fetchAsset(asset));
+      // Skip the HTTP cache: the canvas loaded these same URLs as plain images, and a cached copy saved without
+      // CORS headers would make this cross-origin fetch fail.
+      const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, (url) => fetch(url, { cache: 'no-store' })));
       if (images.failures.length > 0) {
         const first = images.failures[0]!;
         setDownloadError(

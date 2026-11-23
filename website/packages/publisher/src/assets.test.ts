@@ -51,6 +51,21 @@ describe('publishing with bundled assets', () => {
     expect(result.warnings.map((w) => w.code)).not.toContain('local-asset');
   });
 
+  it('bundles images that components show on a page, but not those of detached nodes or unused components', () => {
+    const base = makeDoc({ home: '/' }, [
+      node('inst', 'component', 'home', { properties: { component: 'card' } }),
+      node('card', 'container', null, { properties: { label: 'Card' } }),
+      node('cardImg', 'image', 'card', { properties: { assetId: 'img-hero', alt: '' } }),
+      node('unused', 'container', null, { properties: { label: 'Unused' } }),
+      node('unusedImg', 'image', 'unused', { properties: { assetId: 'img-logo', alt: '' } }),
+      node('loose', 'image', null, { properties: { assetId: 'img-unused', alt: '' } }),
+    ]);
+    const doc = { ...base, assets: { 'img-hero': hero.ref, 'img-logo': logo.ref, 'img-unused': unused.ref } };
+    const result = publishSite(doc, { bundleAssets: true });
+    expect(result.ok).toBe(true);
+    expect(new Set(result.assets.map((a) => a.assetId))).toEqual(new Set(['img-hero']));
+  });
+
   it('puts the base path in front of bundled files', () => {
     const result = publishSite(docWith([hero.ref], ['img-hero']), { bundleAssets: true, basePath: '/site' });
     expect(result.files[0]!.content).toContain('src="/site/assets/hero-640w.');

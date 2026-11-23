@@ -73,15 +73,43 @@ function isoTime(value: unknown): string | undefined {
 /** The folder bundled asset files go in, at the site root. */
 export const ASSETS_DIR = 'assets';
 
-/** Assets that image nodes show, sorted by id. Assets nothing shows are not published. */
-function usedImageAssets(doc: SiteDocument): NonNullable<SiteDocument['assets']>[string][] {
+/**
+ * Assets that image nodes on the published pages show, sorted by id: the pages' node trees, plus the trees of the
+ * components their instances show. Assets only shown by detached nodes or unused components are not published.
+ */
+function usedImageAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<SiteDocument['assets']>[string][] {
   if (!isRecord(doc)) return [];
   const assets = isRecord(doc.assets) ? doc.assets : {};
+  const nodes = isRecord(doc.nodes) ? doc.nodes : {};
+  const children = new Map<string, Record<string, unknown>[]>();
+  for (const node of Object.values(nodes)) {
+    if (!isRecord(node) || typeof node.parentId !== 'string') continue;
+    const siblings = children.get(node.parentId) ?? [];
+    siblings.push(node);
+    children.set(node.parentId, siblings);
+  }
   const ids = new Set<string>();
-  for (const node of Object.values(isRecord(doc.nodes) ? doc.nodes : {})) {
-    if (!isRecord(node) || node.type !== 'image' || !isRecord(node.properties)) continue;
-    const id = node.properties.assetId;
-    if (typeof id === 'string' && Object.hasOwn(assets, id)) ids.add(id);
+  const seen = new Set<string>();
+  const queue = [...pageIds];
+  while (queue.length > 0) {
+    const parent = queue.pop()!;
+    if (seen.has(parent)) continue;
+    seen.add(parent);
+    for (const node of children.get(parent) ?? []) {
+      if (typeof node.id !== 'string') continue;
+      queue.push(node.id);
+      const props = isRecord(node.properties) ? node.properties : {};
+      if (node.type === 'image' && typeof props.assetId === 'string' && Object.hasOwn(assets, props.assetId)) ids.add(props.assetId);
+      if (node.type === 'component' && typeof props.component === 'string' && Object.hasOwn(nodes, props.component)) {
+        const component = nodes[props.component];
+        // The component node itself renders in place, so it counts too, then its subtree.
+        if (isRecord(component) && component.parentId === null) {
+          const cprops = isRecord(component.properties) ? component.properties : {};
+          if (component.type === 'image' && typeof cprops.assetId === 'string' && Object.hasOwn(assets, cprops.assetId)) ids.add(cprops.assetId);
+          queue.push(props.component);
+        }
+      }
+    }
   }
   return [...ids].sort().map((id) => assets[id]!).filter(isRecord) as NonNullable<SiteDocument['assets']>[string][];
 }
@@ -267,7 +295,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
   }
 
-  const imageAssets = usedImageAssets(doc);
+  const imageAssets = usedImageAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])));
   const assets = options.bundleAssets === true ? bundledAssets(imageAssets) : [];
   // A page whose folder is named like an asset file would turn that file into a folder.
   const assetPaths = new Set(assets.map((asset) => asset.path.toLowerCase()));
