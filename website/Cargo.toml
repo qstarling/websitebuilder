@@ -1,0 +1,19 @@
+# Rust crates of the monorepo. Each one is built to WebAssembly and wrapped by a
+# TypeScript package under packages/ (see crates/layout-solver/README.md).
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2021"
+license = "UNLICENSED"
+publish = false
+
+# Small, fast Wasm: one codegen unit, full LTO, abort on panic (the TypeScript
+# wrapper turns a trap into an error and starts a fresh instance).
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -5,8 +5,9 @@
  * contain its laid-out children. Mobile-first: a rect applies from its
  * breakpoint's minimum width upwards until another rect replaces it.
  *
- * This is the simple, CSS-only reading of the model. A layout solver (flow,
- * constraints, stacking) will replace it later without changing the document.
+ * Children of a flow container are the exception: they are laid out by its flow
+ * rules instead (see flow.ts). The layout solver in crates/layout-solver computes the
+ * same boxes from the same rules, so the editor knows where everything lands.
  */
 
 import { formatNumber } from './css.js';
@@ -87,14 +88,17 @@ export function resolveRects(
   return [...byWidth.values()].sort((a, b) => a.minWidth - b.minWidth);
 }
 
-/** CSS declarations that place a node at `rect` within its parent. */
-export function rectDeclarations(rect: ResolvedRect): string[] {
+/**
+ * CSS declarations that place a node at `rect` within its parent. A flow container grows to
+ * fit its children, so for one the rect height is a minimum.
+ */
+export function rectDeclarations(rect: ResolvedRect, isFlowContainer = false): string[] {
   return [
     'position: absolute',
     `left: ${formatNumber(rect.x)}px`,
     `top: ${formatNumber(rect.y)}px`,
     `width: ${formatNumber(rect.width)}px`,
-    `height: ${formatNumber(rect.height)}px`,
+    isFlowContainer ? `min-height: ${formatNumber(rect.height)}px` : `height: ${formatNumber(rect.height)}px`,
   ];
 }
 

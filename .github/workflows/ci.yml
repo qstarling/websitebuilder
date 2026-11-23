@@ -16,7 +16,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: website
@@ -38,6 +38,29 @@ jobs:
 
       - name: Install
         run: pnpm install --frozen-lockfile
+
+      # Installs the toolchain, components and wasm32 target pinned in website/rust-toolchain.toml.
+      - name: Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: website
+
+      - name: Rust format
+        run: cargo fmt --all --check
+
+      - name: Rust lint
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --locked
+
+      # For the layout package's check that the solver matches Chromium's layout.
+      - name: Chromium for the layout parity test
+        run: pnpm --filter @portfolio-blog/layout exec playwright install --with-deps chromium
 
       # Fails if src/generated/* differs from what website/schema/*.json produces.
       - name: Generated files are up to date

@@ -94,4 +94,20 @@ describe('Document Validation Tests', () => {
     const isValid = validateSchema(doc);
     expect(isValid).toBe(false);
   });
+  it('should accept flow rules on a node and reject malformed ones', () => {
+    const doc = createEmptyDocument();
+    doc.nodes['row'] = {
+      id: 'row',
+      type: 'container',
+      parentId: null,
+      flow: [
+        { breakpoint: 'base', direction: 'column' },
+        { breakpoint: 'md', direction: 'row', gap: 16, padding: 8, align: 'center', justify: 'space-between', wrap: true },
+      ],
+    };
+    expect(validateSchema(doc)).toBe(true);
+    for (const bad of [{ breakpoint: 'base' }, { breakpoint: 'base', direction: 'diagonal' }, { breakpoint: 'base', direction: 'row', gap: -1 }]) {
+      expect(validateSchema({ ...doc, nodes: { row: { ...doc.nodes['row'], flow: [bad] } } } as never)).toBe(false);
+    }
+  });
 });

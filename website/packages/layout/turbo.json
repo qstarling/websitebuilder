@@ -1,0 +1,41 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": [
+    "//"
+  ],
+  "tasks": {
+    "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../crates/**",
+        "../../Cargo.toml",
+        "../../Cargo.lock",
+        "../../rust-toolchain.toml"
+      ],
+      "outputs": [
+        "dist/**",
+        "src/generated/**"
+      ]
+    },
+    "test": {
+      "dependsOn": [
+        "^build",
+        "build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../crates/**"
+      ],
+      "passThroughEnv": [
+        "CI",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ]
+    },
+    "lint": {
+      "dependsOn": [
+        "^build",
+        "build"
+      ]
+    }
+  }
+}

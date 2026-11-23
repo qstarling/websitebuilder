@@ -238,6 +238,10 @@ export interface Node {
    * Responsive geometry keyed by breakpoint name.
    */
   layout?: LayoutRect[];
+  /**
+   * Makes the node a flow container: its children are laid out one after another by these rules, keyed by breakpoint. Ignored on leaf types (text, heading, image, button, vector, model3d).
+   */
+  flow?: FlowRule[];
   style?: StyleRefs;
   /**
    * Free-form, node-type-specific payload (text, label, shapes, hotspot config, etc.).
@@ -259,6 +263,39 @@ export interface LayoutRect {
   y: number;
   width: number;
   height: number;
+}
+/**
+ * How a flow container arranges its children from a breakpoint upwards (mobile-first, like `LayoutRect`). Children are placed one after another instead of at their rects' x/y; a child's rect still sets its size. Each rule replaces the previous one whole, and a field left out takes its default. Below the first rule's breakpoint the container uses the defaults: a column with no gap or padding.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "FlowRule".
+ */
+export interface FlowRule {
+  breakpoint: string;
+  /**
+   * Main axis: children side by side (`row`) or stacked (`column`).
+   */
+  direction: "row" | "column";
+  /**
+   * Space between children in px. Default 0.
+   */
+  gap?: number;
+  /**
+   * Space inside the container's edges in px. Default 0.
+   */
+  padding?: number;
+  /**
+   * Cross-axis alignment. `stretch` (the default) fills the cross axis for children without a rect.
+   */
+  align?: "start" | "center" | "end" | "stretch";
+  /**
+   * Main-axis distribution. Default `start`.
+   */
+  justify?: "start" | "center" | "end" | "space-between";
+  /**
+   * Start a new line when children run out of room. Default false.
+   */
+  wrap?: boolean;
 }
 /**
  * Token references or raw CSS values applied to a node. Keys are CSS property names (or semantic names); values reference a design token (e.g. `primary`, `md`) or a literal (e.g. `16`, `#fff`).
