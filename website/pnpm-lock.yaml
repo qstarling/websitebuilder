@@ -67,6 +67,9 @@ importers:
         specifier: ^1.9.4
         version: 1.9.20
     devDependencies:
+      '@portfolio-blog/host':
+        specifier: workspace:*
+        version: link:../host
       '@types/node':
         specifier: ^20.14.10
         version: 20.19.43

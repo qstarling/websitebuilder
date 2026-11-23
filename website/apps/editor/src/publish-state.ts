@@ -1,12 +1,23 @@
 /**
  * Publishing from the editor: the last publish report, the project's site address, whether images
- * are bundled, and the site.zip download. The dialog that shows it is `PublishDialog.tsx`.
+ * are bundled, the site.zip download, and deploying to a host (see `hosting.ts`). The dialog that
+ * shows it is `PublishDialog.tsx`.
  */
 
 import { createSignal, type Accessor } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
-import { createZip, fetchAsset, loadAssets, publishSite, type PublishResult } from '@portfolio-blog/publisher';
+import { createZip, fetchAsset, loadAssets, publishSite, type DeployInfo, type Fetcher, type PublishResult } from '@portfolio-blog/publisher';
 import { hasBundlableImages } from './assets.js';
+import {
+  deployDocument,
+  forgetSiteName,
+  promoteDeploy,
+  readHostSettings,
+  readSiteName,
+  writeHostSettings,
+  writeSiteName,
+  type HostSettings,
+} from './hosting.js';
 import { slugify, type StorageLike } from './projects';
 
 /** Where each project's site address (used for the sitemap and RSS feed) is remembered, by project id. */
@@ -21,6 +32,16 @@ export function downloadBlob(blob: Blob, filename: string) {
   anchor.click();
   // Revoking right after click() can cancel the download in some browsers; give it time to start.
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// Skip the HTTP cache: the canvas loaded these same URLs as plain images, and a cached copy saved without
+// CORS headers would make this cross-origin fetch fail.
+const fetchUncached: Fetcher = (url) => fetch(url, { cache: 'no-store' });
+
+/** The last deploy of the open project, and the site's own address. */
+export interface LastDeploy {
+  deploy: DeployInfo;
+  productionUrl: string;
 }
 
 export interface PublishDeps {
@@ -49,8 +70,16 @@ export function createPublishState(deps: PublishDeps) {
   const [bundleImages, setBundleImages] = createSignal(true);
   const [downloading, setDownloading] = createSignal(false);
   const [downloadError, setDownloadError] = createSignal<string | null>(null);
+  const [host, setHost] = createSignal(readHostSettings(storage));
+  const [siteName, setSiteName] = createSignal(readSiteName(storage, deps.project().id, deps.project().name));
+  /** What is being deployed right now, if anything. */
+  const [deploying, setDeploying] = createSignal<'preview' | 'production' | 'promote' | null>(null);
+  const [deployStatus, setDeployStatus] = createSignal<string | null>(null);
+  const [deployError, setDeployError] = createSignal<string | null>(null);
+  const [lastDeploy, setLastDeploy] = createSignal<LastDeploy | null>(null);
 
   function publish() {
+    setDeployError(null);
     const doc = deps.document();
     const address = siteUrl().trim();
     const bundleAssets = bundleImages() && hasBundlableImages(doc);
@@ -84,9 +113,7 @@ export function createPublishState(deps: PublishDeps) {
     setDownloadError(null);
     setDownloading(true);
     try {
-      // Skip the HTTP cache: the canvas loaded these same URLs as plain images, and a cached copy saved without
-      // CORS headers would make this cross-origin fetch fail.
-      const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, (url) => fetch(url, { cache: 'no-store' })));
+      const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, fetchUncached));
       if (images.failures.length > 0) {
         const first = images.failures[0]!;
         setDownloadError(
@@ -102,19 +129,83 @@ export function createPublishState(deps: PublishDeps) {
     }
   }
 
-  /** Called when another project opens: its own site address, and no report from the last one. */
+  function changeHost(patch: Partial<HostSettings>) {
+    const next = { ...host(), ...patch };
+    setHost(next);
+    writeHostSettings(storage, next);
+  }
+
+  function changeSiteName(value: string) {
+    const name = value.trim().toLowerCase();
+    setSiteName(name);
+    writeSiteName(storage, deps.project().id, name);
+    setLastDeploy(null);
+  }
+
+  /** Deploys the site to the host, as a preview or live. */
+  async function deploy(production: boolean) {
+    if (!report()?.ok || deploying() !== null) return;
+    setDeployError(null);
+    setDeploying(production ? 'production' : 'preview');
+    try {
+      const outcome = await deployDocument(deps.document(), {
+        settings: host(),
+        site: siteName(),
+        siteUrl: siteUrl(),
+        bundleImages: bundleImages(),
+        production,
+        assetFetcher: fetchUncached,
+        onStatus: setDeployStatus,
+      });
+      if (!outcome.ok) {
+        setDeployError(outcome.message);
+        deps.setStatus('Deploy failed');
+        return;
+      }
+      setLastDeploy({ deploy: outcome.deploy, productionUrl: outcome.productionUrl });
+      deps.setStatus(outcome.deploy.production ? `Deployed live to ${outcome.productionUrl}` : 'Deployed a preview');
+    } finally {
+      setDeploying(null);
+      setDeployStatus(null);
+    }
+  }
+
+  /** Makes the last preview live. */
+  async function promote() {
+    const last = lastDeploy();
+    if (!last || last.deploy.production || deploying() !== null) return;
+    setDeployError(null);
+    setDeploying('promote');
+    try {
+      const outcome = await promoteDeploy(host(), last.deploy.site, last.deploy.id);
+      if (!outcome.ok) {
+        setDeployError(outcome.message);
+        return;
+      }
+      setLastDeploy({ deploy: { ...last.deploy, production: true }, productionUrl: outcome.productionUrl });
+      deps.setStatus(`The preview is live at ${outcome.productionUrl}`);
+    } finally {
+      setDeploying(null);
+    }
+  }
+
+  /** Called when another project opens: its own site address and site name, and no report or deploy from the last one. */
   function openProject(id: string) {
     setReport(null);
     setSiteUrl(readSiteUrl(id));
+    setSiteName(readSiteName(storage, id, deps.project().name));
+    setLastDeploy(null);
+    setDeployError(null);
   }
 
-  /** Forgets a deleted project's site address. */
+  /** Forgets a deleted project's site address and site name. */
   function forgetProject(id: string) {
     try {
       storage.removeItem(SITE_URL_KEY_PREFIX + id);
     } catch {
       // Only a convenience; nothing to do.
     }
+    forgetSiteName(storage, id);
   }
 
   return {
@@ -128,6 +219,16 @@ export function createPublishState(deps: PublishDeps) {
     changeSiteUrl,
     changeBundleImages,
     downloadSite,
+    host,
+    changeHost,
+    siteName,
+    changeSiteName,
+    deploying,
+    deployStatus,
+    deployError,
+    lastDeploy,
+    deploy,
+    promote,
     openProject,
     forgetProject,
   };

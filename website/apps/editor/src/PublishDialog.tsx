@@ -1,9 +1,13 @@
-/** The publish report: what would be published or why it cannot be, the site address, and the download. */
+/** The publish report: what would be published or why it cannot be, the site address, the download, and deploying to a host. */
 
-import { For, Show, type Accessor } from 'solid-js';
+import { For, Show, untrack, type Accessor } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
+import { isSiteName, normalizeHostUrl } from '@portfolio-blog/publisher';
 import { hasBundlableImages } from './assets.js';
 import type { PublishState } from './publish-state';
+
+/** Scrolls a message that just appeared into view, since the dialog's body scrolls. */
+const revealSoon = (element: HTMLElement) => queueMicrotask(() => element.scrollIntoView?.({ block: 'nearest' }));
 
 export function PublishDialog(props: { publish: PublishState; document: Accessor<SiteDocument> }) {
   const state = props.publish;
@@ -52,6 +56,62 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                   </Show>
                 </ul>
               </Show>
+              <Show when={state.deployStatus()}>{(status) => <p class="publish-note" role="status">{status()}</p>}</Show>
+              <Show when={state.deployError()}>{(message) => <p class="import-error" role="alert" data-testid="deploy-error" ref={revealSoon}>{message()}</p>}</Show>
+              <Show when={state.lastDeploy()}>
+                {(last) => (
+                  <p class="deploy-result" data-testid="deploy-result" ref={revealSoon}>
+                    <Show
+                      when={last().deploy.production}
+                      fallback={<>Preview ready: <a href={last().deploy.previewUrl} target="_blank" rel="noopener noreferrer">{last().deploy.previewUrl}</a></>}
+                    >
+                      Live at <a href={last().productionUrl} target="_blank" rel="noopener noreferrer">{last().productionUrl}</a>
+                      {' '}(this deploy: <a href={last().deploy.previewUrl} target="_blank" rel="noopener noreferrer">{last().deploy.id}</a>)
+                    </Show>
+                    <Show when={!last().deploy.production}>
+                      {' '}<button class="button ghost" disabled={state.deploying() !== null} onClick={() => void state.promote()}>
+                        {state.deploying() === 'promote' ? 'Making it live…' : 'Make it live'}
+                      </button>
+                    </Show>
+                  </p>
+                )}
+              </Show>
+              <Show when={report().ok}>
+                <details class="hosting" open={untrack(() => state.lastDeploy() !== null)}>
+                  <summary>Host</summary>
+                  <label>Site name
+                    <input
+                      name="site-name"
+                      value={state.siteName()}
+                      aria-invalid={!isSiteName(state.siteName())}
+                      onChange={(event) => state.changeSiteName(event.currentTarget.value)}
+                    />
+                  </label>
+                  <label>Host address
+                    <input
+                      name="host-url"
+                      type="url"
+                      value={state.host().url}
+                      aria-invalid={normalizeHostUrl(state.host().url) === null}
+                      onChange={(event) => state.changeHost({ url: event.currentTarget.value.trim() })}
+                    />
+                  </label>
+                  <label>Deploy token
+                    <input
+                      name="host-token"
+                      type="password"
+                      autocomplete="off"
+                      value={state.host().token}
+                      placeholder="Only if the host has one"
+                      onChange={(event) => state.changeHost({ token: event.currentTarget.value.trim() })}
+                    />
+                  </label>
+                  <small>
+                    Run it with <code>pb-host serve</code> (in <code>website/apps/host</code>). Every deploy gets a preview address of its own;
+                    "Deploy live" also makes it the site.
+                  </small>
+                </details>
+              </Show>
               <Show when={state.downloadError()}>{(message) => <p class="import-error" role="alert" data-testid="download-error">{message()}</p>}</Show>
               <Show when={report().warnings.length > 0}>
                 <ul class="issues warnings" data-testid="publish-warnings">
@@ -62,6 +122,12 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
             <div class="modal-actions">
               <button class="button ghost" onClick={state.close}>Close</button>
               <Show when={report().ok}>
+                <button class="button ghost" disabled={state.deploying() !== null} onClick={() => void state.deploy(false)}>
+                  {state.deploying() === 'preview' ? 'Deploying…' : 'Deploy preview'}
+                </button>
+                <button class="button ghost" disabled={state.deploying() !== null} onClick={() => void state.deploy(true)}>
+                  {state.deploying() === 'production' ? 'Deploying…' : 'Deploy live'}
+                </button>
                 <button class="button primary" disabled={state.downloading()} onClick={() => void state.downloadSite()}>
                   {state.downloading() ? 'Fetching images…' : 'Download site.zip'}
                 </button>

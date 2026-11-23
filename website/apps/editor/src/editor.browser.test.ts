@@ -717,6 +717,61 @@ describe('editor: posts', () => {
     await page.locator('.modal [name="bundle-images"]').uncheck();
     await expect.poll(() => page.getByTestId('publish-warnings').textContent()).toContain('is served from this computer');
   });
+
+  it('deploys a preview to the host, then makes it live', async () => {
+    const { createServer: createHttpServer, request } = await import('node:http');
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { HostStore, createHost } = await import('@portfolio-blog/host');
+    const root = await mkdtemp(join(tmpdir(), 'pb-editor-deploy-'));
+    const hostServer = createHttpServer();
+    await new Promise<void>((resolve) => hostServer.listen(0, '127.0.0.1', resolve));
+    const port = (hostServer.address() as { port: number }).port;
+    const token = 'browser-test-token';
+    // A real pb-host that allows only the editor's origin, so this checks the CORS preflight too.
+    const host = createHost({ store: await HostStore.open(root), sitesUrl: `http://localhost:${port}`, allowedOrigins: [new URL(url).origin], token });
+    hostServer.on('request', host.handle);
+    const visit = (hostName: string) => new Promise<string>((resolve, reject) => {
+      const req = request({ host: '127.0.0.1', port, path: '/', headers: { host: hostName } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    const setField = async (name: string, value: string) => {
+      await page.locator(`.modal [name="${name}"]`).fill(value);
+      await page.locator(`.modal [name="${name}"]`).dispatchEvent('change');
+    };
+    try {
+      await page.getByRole('button', { name: 'Publish', exact: true }).click();
+      await page.locator('.modal details.hosting summary').click();
+      await setField('site-name', 'avery');
+      await setField('host-url', `http://127.0.0.1:${port}`);
+
+      // Without the token, the host says what is missing.
+      await page.getByRole('button', { name: 'Deploy preview' }).click();
+      await expect.poll(() => page.getByTestId('deploy-error').textContent()).toContain('needs its deploy token');
+
+      await setField('host-token', token);
+      await page.getByRole('button', { name: 'Deploy preview' }).click();
+      await expect.poll(() => page.getByTestId('deploy-result').textContent()).toContain('Preview ready');
+      const previewUrl = await page.getByTestId('deploy-result').locator('a').first().getAttribute('href');
+      expect(previewUrl).toMatch(new RegExp(`^http://[a-z2-7]{12}--avery\\.localhost:${port}$`));
+      expect(await visit(new URL(previewUrl!).host)).toContain('Avery Stone');
+      expect(await visit('avery.localhost')).toContain('Nothing has been published');
+
+      await page.getByRole('button', { name: 'Make it live' }).click();
+      await expect.poll(() => page.getByTestId('deploy-result').textContent()).toContain(`Live at http://avery.localhost:${port}`);
+      expect(await visit('avery.localhost')).toContain('Avery Stone');
+    } finally {
+      hostServer.closeAllConnections();
+      await new Promise((resolve) => hostServer.close(resolve));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
 
 /** Another tab on the same storage as `page`, open on the same project. */
