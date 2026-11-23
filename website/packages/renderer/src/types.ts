@@ -39,6 +39,12 @@ export interface RenderOptions {
    * rendered page. Must be a simple selector (no commas, braces or comments).
    */
   rootSelector?: string;
+  /**
+   * Path the site is served under, e.g. `/blog` for a site at `https://example.com/blog/`. It is put in
+   * front of every root-relative URL (`/about` becomes `/blog/about`); other URLs are left alone.
+   * `''` or `/` (the default) means the domain root. Throws a `TypeError` if it is not a plain path.
+   */
+  basePath?: string;
 }
 
 export interface RenderResult {

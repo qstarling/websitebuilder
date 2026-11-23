@@ -1,5 +1,5 @@
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
-import { escapeHtml, renderHtmlDocument } from '@portfolio-blog/renderer';
+import { escapeHtml, normalizeBasePath, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { findPathConflicts, routeToPath } from './routes.js';
 import type { PublishIssue, PublishOptions, PublishResult, PublishedFile, PublishedPage } from './types.js';
 
@@ -9,10 +9,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** `https://host[/path]`, no credentials, query or fragment. Returns it without a trailing slash, or null. */
-function parseSiteUrl(value: string): string | null {
+/** `https://host[/path]`, no credentials, query or fragment. Returns the origin and the path, or null. */
+function parseSiteUrl(value: string): { origin: string; path: string } | null {
   const match = /^(https?:\/\/[^\s/?#@]+)((?:\/[^\s?#]*)?)$/i.exec(value.trim());
-  return match ? `${match[1]}${(match[2] ?? '').replace(/\/+$/, '')}` : null;
+  return match ? { origin: match[1] ?? '', path: match[2] ?? '' } : null;
 }
 
 function sitemap(base: string, pages: readonly PublishedPage[]): string {
@@ -44,11 +44,38 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
   const pages: PublishedPage[] = [];
   const files: PublishedFile[] = [];
 
+  // The base path comes from `basePath`, or else from the path of `siteUrl`; when both are given they must agree.
+  let basePath: string | null = '';
+  if (options.basePath !== undefined) {
+    basePath = normalizeBasePath(options.basePath);
+    if (basePath === null) {
+      errors.push({
+        code: 'invalid-base-path',
+        message: `"${options.basePath}" is not a base path like /blog (letters, digits, "-", ".", "_" and "~" in each part).`,
+      });
+    }
+  }
   let siteBase: string | null = null;
   if (options.siteUrl !== undefined && options.siteUrl !== '') {
-    siteBase = parseSiteUrl(options.siteUrl);
-    if (siteBase === null) {
+    const site = parseSiteUrl(options.siteUrl);
+    if (site === null) {
       errors.push({ code: 'invalid-site-url', message: `"${options.siteUrl}" is not an http(s) address like https://example.com.` });
+    } else {
+      const sitePath = normalizeBasePath(site.path);
+      if (sitePath === null) {
+        errors.push({
+          code: 'invalid-site-url',
+          message: `The path of "${options.siteUrl}" cannot be used as a base path; use letters, digits, "-", ".", "_" and "~" in each part.`,
+        });
+      } else if (options.basePath === undefined) {
+        basePath = sitePath;
+      } else if (basePath !== null && sitePath !== '' && sitePath !== basePath) {
+        errors.push({
+          code: 'base-path-mismatch',
+          message: `The site address ends in "${sitePath}" but the base path is "${basePath}"; they must match (or leave the path off the address).`,
+        });
+      }
+      if (basePath !== null) siteBase = `${site.origin}${basePath}`;
     }
   }
 
@@ -104,6 +131,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     const rendered = renderHtmlDocument(doc, page.pageId, {
       ...(options.lang !== undefined ? { lang: options.lang } : {}),
       ...(options.breakpoints !== undefined ? { breakpoints: options.breakpoints } : {}),
+      basePath: basePath ?? '',
     });
     for (const warning of rendered.warnings) {
       warnings.push({ ...warning, pageId: page.pageId });
@@ -127,11 +155,19 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
 
   if (siteBase !== null) {
     files.push({ path: 'sitemap.xml', content: sitemap(siteBase, pages), contentType: 'application/xml; charset=utf-8' });
-    files.push({
-      path: 'robots.txt',
-      content: `User-agent: *\nAllow: /\n\nSitemap: ${siteBase}/sitemap.xml\n`,
-      contentType: 'text/plain; charset=utf-8',
-    });
+    if (basePath === '') {
+      files.push({
+        path: 'robots.txt',
+        content: `User-agent: *\nAllow: /\n\nSitemap: ${siteBase}/sitemap.xml\n`,
+        contentType: 'text/plain; charset=utf-8',
+      });
+    } else {
+      // Crawlers only read robots.txt at the domain root, so one under a subpath would be ignored.
+      warnings.push({
+        code: 'no-robots-txt',
+        message: `robots.txt was not written: crawlers only read it at the domain root, not under ${basePath}. Submit ${siteBase}/sitemap.xml to search engines directly.`,
+      });
+    }
   }
 
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

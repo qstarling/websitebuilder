@@ -49,3 +49,33 @@ export function sanitizeUrl(raw: unknown): string | null {
   if (scheme && !ALLOWED_URL_SCHEMES.has((scheme[1] ?? '').toLowerCase())) return null;
   return url;
 }
+
+const BASE_SEGMENT = /^(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+$/;
+
+/**
+ * Normalises a base path such as `/blog` or `blog/` to `/blog`, or `''` for the domain root (`''` or `/`).
+ * Each segment may use letters, digits, `-`, `.`, `_`, `~` and percent-escapes; `.` and `..` are not allowed.
+ * Returns `null` for anything else, including full URLs, queries and fragments.
+ */
+export function normalizeBasePath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed === '/') return '';
+  const segments = trimmed.replace(/^\/+/, '').replace(/\/+$/, '').split('/');
+  for (const segment of segments) {
+    if (!BASE_SEGMENT.test(segment) || segment === '.' || segment === '..') return null;
+  }
+  return `/${segments.join('/')}`;
+}
+
+/**
+ * Puts `basePath` in front of a root-relative URL (`/about` -> `/blog/about`), so a site hosted under a
+ * subpath still links to its own pages and assets. Absolute URLs, protocol-relative URLs (`//cdn...`),
+ * relative URLs, and fragment or query-only URLs are returned unchanged.
+ */
+export function withBasePath(url: string, basePath: string): string {
+  if (basePath === '' || !url.startsWith('/')) return url;
+  // Browsers read "//host" and "/\\host" as another host, so those are not paths on this site.
+  if (url[1] === '/' || url[1] === '\\') return url;
+  return `${basePath}${url}`;
+}

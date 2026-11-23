@@ -1,6 +1,6 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex, resolveDeclaration, type TokenIndex } from './css.js';
-import { escapeCssString, escapeHtml } from './escape.js';
+import { escapeCssString, escapeHtml, normalizeBasePath } from './escape.js';
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
 import { LEAF_TYPES, renderElement, tag, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
@@ -152,6 +152,10 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   if (!SAFE_ROOT_SELECTOR.test(root) || root.includes('*/')) {
     throw new TypeError(`rootSelector must be a simple selector (got ${JSON.stringify(root)}).`);
   }
+  const basePath = options.basePath === undefined ? '' : normalizeBasePath(options.basePath);
+  if (basePath === null) {
+    throw new TypeError(`basePath must be a path like "/blog" (got ${JSON.stringify(options.basePath)}).`);
+  }
   const mode = options.responsive ?? 'media';
   const breakpoints = buildBreakpoints(options.breakpoints);
 
@@ -168,6 +172,7 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   const run: Run = {
     doc,
     warn,
+    basePath,
     tokens,
     breakpoints,
     children: indexChildren(doc, warn),

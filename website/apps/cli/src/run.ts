@@ -16,6 +16,7 @@ Publishes a site document as static files.
 Options:
   -o, --out <dir>        Folder to write the site to (required)
       --site-url <url>   Public address, e.g. https://example.com; adds sitemap.xml and robots.txt
+      --base-path <path> Serve the site under a subpath, e.g. /blog (default: the path of --site-url)
       --lang <code>      Language of the pages (default: en)
   -h, --help             Show this help
 
@@ -34,6 +35,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
       options: {
         out: { type: 'string', short: 'o' },
         'site-url': { type: 'string' },
+        'base-path': { type: 'string' },
         lang: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -85,6 +87,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
   const result = publishSite(doc, {
     ...(values.lang !== undefined ? { lang: values.lang } : {}),
     ...(values['site-url'] !== undefined ? { siteUrl: values['site-url'] } : {}),
+    ...(values['base-path'] !== undefined ? { basePath: values['base-path'] } : {}),
   });
   for (const warning of result.warnings) io.stderr(issueLine('warning', warning));
   if (!result.ok) {

@@ -103,7 +103,6 @@ describe('publishSite: sitemap and robots', () => {
   it('keeps a base path and drops trailing slashes', () => {
     const result = publishSite(doc(), { siteUrl: 'https://me.github.io/site///' });
     expect(result.files.find((file) => file.path === 'sitemap.xml')?.content).toContain('<loc>https://me.github.io/site/about</loc>');
-    expect(result.files.find((file) => file.path === 'robots.txt')?.content).toContain('Sitemap: https://me.github.io/site/sitemap.xml');
   });
 
   it.each(['ftp://example.com', 'javascript:alert(1)', 'example.com', 'https://user:pw@example.com', 'https://example.com?x=1', 'https://example.com#x', 'https://', 'https://a b.com'])(
@@ -117,6 +116,88 @@ describe('publishSite: sitemap and robots', () => {
 
   it('treats an empty siteUrl as not set', () => {
     expect(publishSite(doc(), { siteUrl: '' }).ok).toBe(true);
+  });
+});
+
+describe('publishSite: base path', () => {
+  const linkDoc = () =>
+    makeDoc({ home: '/', about: '/about', notFound: '/404' }, [
+      node('to-about', 'button', 'home', { properties: { label: 'About', href: '/about' } }),
+      node('to-home', 'button', 'notFound', { properties: { label: 'Home', href: '/' } }),
+      node('photo', 'image', 'about', { properties: { src: '/img/me.jpg', alt: '' } }),
+      node('out', 'button', 'about', { properties: { label: 'Out', href: 'https://example.org/' } }),
+    ]);
+  const content = (result: ReturnType<typeof publishSite>, path: string) =>
+    result.files.find((file) => file.path === path)?.content ?? '';
+
+  it('prefixes root-relative links and images on every page, 404 included', () => {
+    const result = publishSite(linkDoc(), { basePath: '/blog' });
+    expect(result.ok).toBe(true);
+    expect(content(result, 'index.html')).toContain('href="/blog/about"');
+    expect(content(result, '404.html')).toContain('href="/blog/"');
+    expect(content(result, 'about/index.html')).toContain('src="/blog/img/me.jpg"');
+    expect(content(result, 'about/index.html')).toContain('href="https://example.org/"');
+  });
+
+  it('still writes the files at the root of the output', () => {
+    expect(pathsOf(linkDoc(), { basePath: '/blog' })).toEqual(['404.html', 'about/index.html', 'index.html']);
+  });
+
+  it('keeps routes as written in the page list', () => {
+    expect(publishSite(linkDoc(), { basePath: '/blog' }).pages.map((page) => page.route)).toEqual(['/', '/404', '/about']);
+  });
+
+  it('leaves links alone without a base path', () => {
+    expect(content(publishSite(linkDoc()), 'index.html')).toContain('href="/about"');
+    expect(content(publishSite(linkDoc(), { basePath: '/' }), 'index.html')).toContain('href="/about"');
+  });
+
+  it('takes the base path from the path of siteUrl', () => {
+    const result = publishSite(linkDoc(), { siteUrl: 'https://me.github.io/site/' });
+    expect(result.ok).toBe(true);
+    expect(content(result, 'index.html')).toContain('href="/site/about"');
+    expect(content(result, 'sitemap.xml')).toContain('<loc>https://me.github.io/site/about</loc>');
+  });
+
+  it('adds an explicit base path to a siteUrl without one', () => {
+    const result = publishSite(linkDoc(), { siteUrl: 'https://me.github.io', basePath: 'site' });
+    expect(content(result, 'index.html')).toContain('href="/site/about"');
+    expect(content(result, 'sitemap.xml')).toContain('<loc>https://me.github.io/site/</loc>');
+    expect(content(result, 'sitemap.xml')).toContain('<loc>https://me.github.io/site/about</loc>');
+  });
+
+  it('accepts a base path that matches the siteUrl path', () => {
+    expect(publishSite(linkDoc(), { siteUrl: 'https://me.github.io/site', basePath: '/site/' }).ok).toBe(true);
+  });
+
+  it.each([
+    ['/other', 'https://me.github.io/site'],
+    ['/', 'https://me.github.io/site'],
+  ])('fails when the base path %j does not match the siteUrl %j', (basePath, siteUrl) => {
+    const result = publishSite(linkDoc(), { siteUrl, basePath });
+    expect(result.ok).toBe(false);
+    expect(result.files).toEqual([]);
+    expect(codes(result.errors)).toEqual(['base-path-mismatch']);
+  });
+
+  it.each(['/a/../b', '/a b', 'https://example.com/blog', '/blog?x=1', '/"><script>'])('fails for the base path %j', (basePath) => {
+    const result = publishSite(linkDoc(), { basePath });
+    expect(result.ok).toBe(false);
+    expect(result.files).toEqual([]);
+    expect(codes(result.errors)).toEqual(['invalid-base-path']);
+  });
+
+  it('fails when the siteUrl path cannot be a base path', () => {
+    const result = publishSite(linkDoc(), { siteUrl: 'https://example.com/a/../b' });
+    expect(result.ok).toBe(false);
+    expect(codes(result.errors)).toEqual(['invalid-site-url']);
+  });
+
+  it('skips robots.txt under a base path, with a warning, but keeps the sitemap', () => {
+    const result = publishSite(linkDoc(), { siteUrl: 'https://me.github.io/site' });
+    expect(pathsOf(linkDoc(), { siteUrl: 'https://me.github.io/site' })).toEqual(['404.html', 'about/index.html', 'index.html', 'sitemap.xml']);
+    expect(codes(result.warnings)).toEqual(['no-robots-txt']);
+    expect(result.warnings[0]?.message).toContain('https://me.github.io/site/sitemap.xml');
   });
 });
 

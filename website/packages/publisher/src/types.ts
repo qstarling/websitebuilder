@@ -5,9 +5,17 @@ export interface PublishOptions {
   lang?: string;
   /**
    * Public address of the site, e.g. `https://example.com` (a path is allowed: `https://me.github.io/site`).
-   * When set, `sitemap.xml` and `robots.txt` are generated. Only `http` and `https` are accepted.
+   * When set, `sitemap.xml` is generated, and `robots.txt` too when the site is at the domain root.
+   * Only `http` and `https` are accepted. A path in it is also the base path, unless `basePath` is given.
    */
   siteUrl?: string;
+  /**
+   * Path the site is served under, e.g. `/blog` for `https://example.com/blog/`. Every root-relative link
+   * and asset URL in the pages gets it in front (`/about` becomes `/blog/about`); the files themselves are
+   * still written at the root of the output. Defaults to the path of `siteUrl`, or the domain root.
+   * If both are given and `siteUrl` has a path, the two must match.
+   */
+  basePath?: string;
   /** Breakpoint name -> minimum width in px, as for the renderer. */
   breakpoints?: RenderOptions['breakpoints'];
 }
@@ -34,6 +42,9 @@ export type PublishIssueCode =
   | 'duplicate-route'
   | 'path-conflict'
   | 'invalid-site-url'
+  | 'invalid-base-path'
+  | 'base-path-mismatch'
+  | 'no-robots-txt'
   | 'no-home-page'
   | 'needs-runtime';
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeCssString, escapeHtml, sanitizeUrl } from './escape.js';
+import { escapeCssString, escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
 
 describe('escapeHtml', () => {
   it('escapes the five characters that matter in content and quoted attributes', () => {
@@ -72,5 +72,49 @@ describe('sanitizeUrl', () => {
 
   it('trims surrounding whitespace from a good URL', () => {
     expect(sanitizeUrl('  https://example.com  ')).toBe('https://example.com');
+  });
+});
+
+describe('normalizeBasePath', () => {
+  it.each([
+    ['', ''],
+    ['/', ''],
+    ['  /  ', ''],
+    ['/blog', '/blog'],
+    ['blog', '/blog'],
+    ['/blog/', '/blog'],
+    ['//blog//', '/blog'],
+    ['/a/b-c/d_e.f~g', '/a/b-c/d_e.f~g'],
+    ['/caf%C3%A9', '/caf%C3%A9'],
+  ])('normalises %j to %j', (raw, expected) => {
+    expect(normalizeBasePath(raw)).toBe(expected);
+  });
+
+  it.each([
+    '/a/../b', '/..', '/.', '/a//b', '/a b', '/a?x=1', '/a#x', 'https://example.com/a', '/a\\b',
+    '/a"b', '/<script>', '/%zz', '/caf\u00e9', 7, null, undefined,
+  ])('rejects %j', (raw) => {
+    expect(normalizeBasePath(raw)).toBeNull();
+  });
+});
+
+describe('withBasePath', () => {
+  it.each([
+    ['/', '/blog/'],
+    ['/about', '/blog/about'],
+    ['/img/a.png?v=2#top', '/blog/img/a.png?v=2#top'],
+  ])('prefixes the root-relative URL %j', (url, expected) => {
+    expect(withBasePath(url, '/blog')).toBe(expected);
+  });
+
+  it.each(['https://example.com/about', 'mailto:a@b.c', '//cdn.example.com/a.png', '/\\evil.example', 'about', './about', '../x', '#top', '?q=1'])(
+    'leaves %j alone',
+    (url) => {
+      expect(withBasePath(url, '/blog')).toBe(url);
+    },
+  );
+
+  it('changes nothing at the domain root', () => {
+    expect(withBasePath('/about', '')).toBe('/about');
   });
 });
