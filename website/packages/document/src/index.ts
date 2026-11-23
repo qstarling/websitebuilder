@@ -12,7 +12,7 @@
 import { SCHEMA_VERSION } from '@portfolio-blog/schema-ts';
 import type { Node, NodeType, SiteDocument, ThemeTokens } from '@portfolio-blog/schema-ts';
 import { MIGRATIONS, runMigrations, type MigrationRegistry } from './migrations.js';
-import { validateSchema } from './schema-validators.js';
+import { getNodeSchemaErrors, getSchemaErrors, type ValidationError } from './schema-validators.js';
 
 export { MIGRATIONS, runMigrations } from './migrations.js';
 export type { Migration, MigrationRegistry, RawDocument } from './migrations.js';
@@ -124,24 +124,52 @@ export function createNode(
   return { id, type, parentId, order, properties };
 }
 
+/** Each parent id (a node or page) mapped to its direct children, ordered by `order`. */
+export type ChildrenIndex = ReadonlyMap<string, readonly Node[]>;
+
+const byOrder = (a: Node, b: Node): number => (a.order ?? 0) - (b.order ?? 0);
+
+/**
+ * Builds a parent → children index in one pass over the nodes. Build it once and
+ * pass it to `getChildren` / `getDescendantIds` when walking many nodes, instead
+ * of rescanning the whole document for every parent.
+ */
+export function buildChildrenIndex(doc: SiteDocument): ChildrenIndex {
+  const index = new Map<string, Node[]>();
+  for (const node of Object.values(doc.nodes)) {
+    if (node.parentId === null || node.parentId === undefined) continue;
+    const siblings = index.get(node.parentId);
+    if (siblings) siblings.push(node);
+    else index.set(node.parentId, [node]);
+  }
+  for (const siblings of index.values()) siblings.sort(byOrder);
+  return index;
+}
+
 /**
  * Returns the direct children of a node/page, ordered by `order`.
  */
-export function getChildren(doc: SiteDocument, parentId: string): Node[] {
+export function getChildren(doc: SiteDocument, parentId: string, index?: ChildrenIndex): Node[] {
+  if (index) return [...(index.get(parentId) ?? [])];
   return Object.values(doc.nodes)
     .filter((node) => node.parentId === parentId)
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    .sort(byOrder);
 }
 
 /**
  * Returns the set of IDs for every descendant of a node/page (excluding itself).
+ * Runs in time linear in the number of nodes.
  */
-export function getDescendantIds(doc: SiteDocument, parentId: string): Set<string> {
+export function getDescendantIds(
+  doc: SiteDocument,
+  parentId: string,
+  index: ChildrenIndex = buildChildrenIndex(doc),
+): Set<string> {
   const ids = new Set<string>();
   const stack: string[] = [parentId];
   while (stack.length > 0) {
     const current = stack.pop() as string;
-    for (const child of getChildren(doc, current)) {
+    for (const child of index.get(current) ?? []) {
       if (!ids.has(child.id)) {
         ids.add(child.id);
         stack.push(child.id);
@@ -152,22 +180,38 @@ export function getDescendantIds(doc: SiteDocument, parentId: string): Set<strin
 }
 
 /**
- * Returns the top-level nodes for a given page: nodes whose `parentId` either
- * points at the page or is not another node in the graph.
+ * Returns the top-level nodes of a page: the nodes whose `parentId` is the page,
+ * ordered by `order`. Nodes on other pages and detached nodes are not included.
  */
-export function getRootNodesForPage(doc: SiteDocument, pageId: string): Node[] {
-  const nodeIds = new Set(Object.keys(doc.nodes));
-  return Object.values(doc.nodes)
-    .filter(
-      (node) =>
-        node.parentId === pageId || node.parentId === null || !nodeIds.has(node.parentId ?? ''),
-    )
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+export function getRootNodesForPage(doc: SiteDocument, pageId: string, index?: ChildrenIndex): Node[] {
+  return getChildren(doc, pageId, index);
+}
+
+/**
+ * Returns an id of the form `<prefix>-<6 random base-36 characters>` for which
+ * `isTaken` is false. Draws again on a collision, so an existing node or page is
+ * never overwritten.
+ */
+export function createUniqueId(prefix: string, isTaken: (id: string) => boolean): string {
+  for (;;) {
+    let suffix = '';
+    while (suffix.length < 6) suffix += Math.random().toString(36).slice(2);
+    const id = `${prefix}-${suffix.slice(0, 6)}`;
+    if (!isTaken(id)) return id;
+  }
+}
+
+/** True when `id` is already a node id or page id (as a key or an `id` field). */
+function isIdInUse(doc: SiteDocument, id: string): boolean {
+  const has = (map: Record<string, { id?: string }>): boolean =>
+    Object.hasOwn(map, id) || Object.values(map).some((entry) => entry.id === id);
+  return has(doc.nodes) || has(doc.pages);
 }
 
 /**
  * Adds a node to a document under a parent (typically a page). Returns the new
- * document and the created node.
+ * document and the created node. The new id never collides with an existing
+ * node or page.
  */
 export function addNodeToParent(
   doc: SiteDocument,
@@ -175,7 +219,7 @@ export function addNodeToParent(
   type: NodeType,
   properties: Record<string, unknown> = {},
 ): { document: SiteDocument; node: Node } {
-  const id = `${type}-${Math.random().toString(36).slice(2, 8)}`;
+  const id = createUniqueId(type, (candidate) => isIdInUse(doc, candidate));
   // Order is the position among the parent's siblings, not the document-wide node count.
   const order = getChildren(doc, parentId).length;
   const node = createNode(id, type, parentId, order, properties);
@@ -202,74 +246,135 @@ export function removeNodeWithDescendants(doc: SiteDocument, id: string): SiteDo
 // =============================================================================
 
 /**
- * Creates a SiteDocument from raw data and validates it against the schema.
+ * One reason a document or node is invalid. `path` is a JSON pointer to the
+ * offending value (`''` for the root), relative to whatever was validated.
  */
-export function createAndValidateDocument(data: unknown): SiteDocument | null {
-  try {
-    if (!data || typeof data !== 'object' || Array.isArray(data)) {
-      return null;
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
+/** The id-keyed maps of a document whose entries carry their own `id`. */
+const ID_KEYED_MAPS = ['pages', 'nodes', 'animations', 'scenes', 'assets'] as const;
+
+const pointer = (...segments: string[]): string =>
+  segments.map((segment) => '/' + segment.replace(/~/g, '~0').replace(/\//g, '~1')).join('');
+
+function fromSchemaErrors(errors: readonly ValidationError[], prefix = ''): ValidationIssue[] {
+  return errors.map((error) => ({
+    path: prefix + error.instancePath,
+    message: error.message ?? `failed ${error.keyword}`,
+  }));
+}
+
+/** Entries of the id-keyed maps whose key differs from their `id` field. */
+function keyIdMismatches(doc: Record<string, unknown>): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  for (const mapName of ID_KEYED_MAPS) {
+    const map = doc[mapName];
+    if (!map || typeof map !== 'object') continue;
+    for (const [key, entry] of Object.entries(map as Record<string, unknown>)) {
+      const id = entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined;
+      if (typeof id === 'string' && id !== key) {
+        issues.push({
+          path: pointer(mapName, key, 'id'),
+          message: `id "${id}" does not match its key "${key}"`,
+        });
+      }
     }
-
-    const document = data as Partial<SiteDocument>;
-    if (
-      document.schemaVersion !== SCHEMA_VERSION ||
-      !document.tokens ||
-      !document.pages ||
-      !document.nodes ||
-      !document.animations
-    ) {
-      return null;
-    }
-
-    const result: SiteDocument = {
-      schemaVersion: document.schemaVersion,
-      tokens: document.tokens,
-      pages: document.pages,
-      nodes: document.nodes,
-      animations: document.animations,
-      scenes: document.scenes ?? {},
-      assets: document.assets ?? {},
-      ...(document.content === undefined ? {} : { content: document.content }),
-    };
-
-    if (!validateSchema(result)) {
-      return null;
-    }
-
-    return result;
-  } catch (error) {
-    console.error('Error creating document:', error);
-    return null;
   }
+  return issues;
+}
+
+/** Schema errors plus key/id mismatches, without filling in any defaults. */
+function collectIssues(doc: unknown): ValidationIssue[] {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
+    return [{ path: '', message: 'must be an object' }];
+  }
+  return [...fromSchemaErrors(getSchemaErrors(doc)), ...keyIdMismatches(doc as Record<string, unknown>)];
+}
+
+/** Normalizes raw data the way `createAndValidateDocument` does, and checks it. */
+function checkDocument(data: unknown): { document: SiteDocument | null; issues: ValidationIssue[] } {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { document: null, issues: [{ path: '', message: 'must be an object' }] };
+  }
+
+  const document = data as Partial<SiteDocument>;
+  const issues: ValidationIssue[] = [];
+  if (document.schemaVersion !== SCHEMA_VERSION) {
+    issues.push({ path: '/schemaVersion', message: `must be ${SCHEMA_VERSION}` });
+  }
+  for (const field of ['tokens', 'pages', 'nodes', 'animations'] as const) {
+    if (!document[field]) issues.push({ path: pointer(field), message: 'is required' });
+  }
+
+  const result = {
+    schemaVersion: document.schemaVersion,
+    tokens: document.tokens,
+    pages: document.pages,
+    nodes: document.nodes,
+    animations: document.animations,
+    scenes: document.scenes ?? {},
+    assets: document.assets ?? {},
+    ...(document.content === undefined ? {} : { content: document.content }),
+  } as SiteDocument;
+
+  // Report schema problems alongside the checks above, except ones that repeat them
+  // (the schema's own version and required-field errors).
+  const reported = new Set(issues.map((issue) => issue.path));
+  for (const issue of collectIssues(result)) {
+    const repeatsMissingField =
+      issue.path === '' && [...reported].some((path) => issue.message.endsWith(`'${path.slice(1)}'`));
+    if (!reported.has(issue.path) && !repeatsMissingField) issues.push(issue);
+  }
+  return issues.length > 0 ? { document: null, issues } : { document: result, issues: [] };
 }
 
 /**
- * Validates a SiteDocument against the schema.
+ * Creates a SiteDocument from raw data and validates it against the schema.
+ * Also rejects documents whose map keys disagree with the entries' `id`
+ * fields. Returns `null` when invalid; `getDocumentErrors` says why.
+ */
+export function createAndValidateDocument(data: unknown): SiteDocument | null {
+  return checkDocument(data).document;
+}
+
+/**
+ * Returns every reason `createAndValidateDocument` would reject `data` (an
+ * empty array when it would accept it). Nothing is logged.
+ */
+export function getDocumentErrors(data: unknown): ValidationIssue[] {
+  return checkDocument(data).issues;
+}
+
+/**
+ * Validates a SiteDocument against the schema, including that map keys match
+ * the entries' `id` fields. Unlike `createAndValidateDocument`, no defaults
+ * are filled in first.
  */
 export function validateDocument(doc: unknown): boolean {
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
-    return false;
-  }
+  return collectIssues(doc).length === 0;
+}
 
-  if (!validateSchema(doc as SiteDocument)) {
-    return false;
+/**
+ * Returns the reasons a single node is invalid (empty when it is valid), so a
+ * caller can check one edited node without validating the whole document.
+ * Paths are relative to the node, e.g. `/properties`. When `key` is given, the
+ * node's `id` must also equal it.
+ */
+export function getNodeErrors(node: unknown, key?: string): ValidationIssue[] {
+  const issues = fromSchemaErrors(getNodeSchemaErrors(node));
+  const id = node && typeof node === 'object' ? (node as { id?: unknown }).id : undefined;
+  if (key !== undefined && typeof id === 'string' && id !== key) {
+    issues.push({ path: '/id', message: `id "${id}" does not match its key "${key}"` });
   }
+  return issues;
+}
 
-  // Ensure required properties are present.
-  const docObj = doc as SiteDocument;
-  if (!docObj.tokens || typeof docObj.tokens !== 'object') {
-    return false;
-  }
-
-  if (
-    !('colors' in docObj.tokens) ||
-    !('spacing' in docObj.tokens) ||
-    !('typography' in docObj.tokens)
-  ) {
-    return false;
-  }
-
-  return true;
+/** True when a single node is valid; see `getNodeErrors`. */
+export function validateNode(node: unknown, key?: string): boolean {
+  return getNodeErrors(node, key).length === 0;
 }
 
 /**
