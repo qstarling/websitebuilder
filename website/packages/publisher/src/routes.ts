@@ -7,7 +7,7 @@
 const SEGMENT = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$/;
 const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 /** Files the publisher writes itself, so a page may not claim them as its first path segment. */
-const GENERATED_NAMES = new Set(['sitemap.xml', 'robots.txt']);
+const GENERATED_NAMES = new Set(['sitemap.xml', 'robots.txt', 'feed.xml']);
 
 const MAX_SEGMENTS = 10;
 const MAX_SEGMENT_LENGTH = 100;

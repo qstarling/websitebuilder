@@ -114,3 +114,127 @@ describe('publishSite: posts and projects', () => {
     expect(codes(result.warnings)).toEqual([]);
   });
 });
+
+describe('publishSite: tag pages', () => {
+  const tagged = () => blogDoc({
+    posts: [
+      item('first', { publishedAt: '2024-01-01T00:00:00Z', tags: ['Rust'] }),
+      item('second', { tags: ['rust', 'Web Dev'] }),
+      item('draft', { publishedAt: null, tags: ['Secret'] }),
+    ],
+    projects: [item('brand', { route: '/work/brand', tags: ['Design'] })],
+  });
+
+  it('writes a tag index and a page per tag for a collection with a listing, leaving draft-only tags out', () => {
+    const result = publishSite(tagged());
+    expect(result.ok).toBe(true);
+    expect(result.files.map((file) => file.path).filter((path) => path.includes('tags'))).toEqual([
+      'blog/tags/index.html',
+      'blog/tags/rust/index.html',
+      'blog/tags/web-dev/index.html',
+    ]);
+    expect(result.pages.filter((page) => page.kind === 'tag' || page.kind === 'tag-index')).toEqual([
+      { kind: 'tag-index', collection: 'posts', lastModified: '2024-05-01T10:00:00.000Z', route: '/blog/tags', path: 'blog/tags/index.html' },
+      { kind: 'tag', collection: 'posts', tag: 'rust', lastModified: '2024-05-01T10:00:00.000Z', route: '/blog/tags/rust', path: 'blog/tags/rust/index.html' },
+      { kind: 'tag', collection: 'posts', tag: 'web-dev', lastModified: '2024-05-01T10:00:00.000Z', route: '/blog/tags/web-dev', path: 'blog/tags/web-dev/index.html' },
+    ]);
+  });
+
+  it('renders the tag page with both posts, and links tags from posts under the base path', () => {
+    const result = publishSite(tagged(), { basePath: '/site' });
+    const rust = result.files.find((file) => file.path === 'blog/tags/rust/index.html')!.content;
+    expect(rust).toContain('<title>Posts tagged “rust”</title>');
+    expect(rust).toContain('href="/site/blog/second"');
+    expect(rust).toContain('href="/site/blog/first"');
+    const post = result.files.find((file) => file.path === 'blog/first/index.html')!.content;
+    expect(post).toContain('<a class="pb-tag" href="/site/blog/tags/rust" rel="tag">Rust</a>');
+  });
+
+  it('adds tag pages to the sitemap', () => {
+    const sitemap = publishSite(tagged(), { siteUrl: 'https://me.example' }).files.find((file) => file.path === 'sitemap.xml')!.content;
+    expect(sitemap).toContain('<loc>https://me.example/blog/tags</loc>');
+    expect(sitemap).toContain('<loc>https://me.example/blog/tags/web-dev</loc>');
+    expect(sitemap).not.toContain('secret');
+  });
+
+  it('writes no tag pages when nothing published has tags', () => {
+    const result = publishSite(blogDoc());
+    expect(result.pages.some((page) => page.kind === 'tag-index')).toBe(false);
+  });
+
+  it('blames the tag page when it clashes with a post', () => {
+    const doc = tagged();
+    doc.content!.posts!.push(item('tags', { route: '/blog/tags' }));
+    const result = publishSite(doc);
+    expect(result.ok).toBe(false);
+    expect(result.errors).toEqual([expect.objectContaining({ code: 'duplicate-route', collection: 'posts' })]);
+    expect(result.errors[0]?.message).toMatch(/^Post "tags" and the posts tag index both publish to blog\/tags\/index.html/);
+  });
+
+  it('does not repeat the error of a listing with an unusable route', () => {
+    const doc = tagged();
+    doc.content!.postsListing = { route: '/bad route', title: 'Blog' };
+    expect(codes(publishSite(doc).errors)).toEqual(['invalid-route']);
+  });
+});
+
+describe('publishSite: RSS feed', () => {
+  const feedDoc = () => blogDoc({
+    posts: [
+      item('first', { publishedAt: '2024-01-01T00:00:00Z', excerpt: 'Fish & chips', tags: ['Food', 'food', 'Travel'] }),
+      item('second', { title: 'Second <post>', coverImage: { url: 'https://img.test/cover.png', alt: '' } }),
+      item('draft', { publishedAt: null }),
+    ],
+    postsListing: { route: '/blog', title: 'Blog', description: 'Notes' },
+  });
+  const feedOf = (result: ReturnType<typeof publishSite>) => result.files.find((file) => file.path === 'feed.xml')?.content;
+
+  it('lists published posts newest first with absolute links, dates, excerpts and tags', () => {
+    const feed = feedOf(publishSite(feedDoc(), { siteUrl: 'https://me.example/site' }))!;
+    expect(feed).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<rss version="2.0"/);
+    expect(feed).toContain('<title>Blog</title>');
+    expect(feed).toContain('<link>https://me.example/site/blog</link>');
+    expect(feed).toContain('<description>Notes</description>');
+    expect(feed).toContain('<atom:link href="https://me.example/site/feed.xml" rel="self" type="application/rss+xml"/>');
+    expect(feed).toContain('<lastBuildDate>Wed, 01 May 2024 10:00:00 GMT</lastBuildDate>');
+    expect(feed.indexOf('/blog/second')).toBeLessThan(feed.indexOf('/blog/first'));
+    expect(feed).toContain('<title>Second &lt;post&gt;</title>');
+    expect(feed).toContain('<guid isPermaLink="true">https://me.example/site/blog/first</guid>');
+    expect(feed).toContain('<pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>');
+    expect(feed).toContain('<description>Fish &amp; chips</description>');
+    expect(feed).toContain('<category>Food</category>\n    <category>food</category>\n    <category>Travel</category>');
+    expect(feed).toContain('<enclosure url="https://img.test/cover.png" length="0" type="image/png"/>');
+    expect(feed).not.toContain('draft');
+  });
+
+  it('is linked from the head of every page', () => {
+    const result = publishSite(feedDoc(), { siteUrl: 'https://me.example' });
+    const link = '<link rel="alternate" type="application/rss+xml" title="Blog" href="https://me.example/feed.xml">';
+    for (const path of ['index.html', 'about/index.html', 'blog/index.html', 'blog/first/index.html', 'work/brand/index.html']) {
+      expect(result.files.find((file) => file.path === path)!.content).toContain(link);
+    }
+  });
+
+  it('is not written without a site address or a posts listing', () => {
+    const noSite = publishSite(feedDoc());
+    expect(feedOf(noSite)).toBeUndefined();
+    expect(noSite.files.find((file) => file.path === 'index.html')!.content).not.toContain('rss+xml');
+    const doc = feedDoc();
+    delete doc.content!.postsListing;
+    expect(feedOf(publishSite(doc, { siteUrl: 'https://me.example' }))).toBeUndefined();
+  });
+
+  it('keeps only the newest 20 posts', () => {
+    const posts = Array.from({ length: 25 }, (_, index) =>
+      item(`p${String(index).padStart(2, '0')}`, { publishedAt: new Date(Date.UTC(2024, 0, index + 1)).toISOString() }));
+    const feed = feedOf(publishSite(blogDoc({ posts }), { siteUrl: 'https://me.example' }))!;
+    expect(feed.split('<item>').length - 1).toBe(20);
+    expect(feed).toContain('/blog/p24');
+    expect(feed).not.toContain('/blog/p04<');
+  });
+
+  it('strips characters XML cannot hold', () => {
+    const feed = feedOf(publishSite(blogDoc({ posts: [item('ctl', { title: 'Bell\u0007 here' })] }), { siteUrl: 'https://me.example' }))!;
+    expect(feed).toContain('<title>Bell here</title>');
+  });
+});

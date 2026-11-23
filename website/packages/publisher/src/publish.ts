@@ -1,5 +1,6 @@
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
+  collectTags,
   escapeHtml,
   getListing,
   normalizeBasePath,
@@ -7,10 +8,15 @@ import {
   renderContentItemDocument,
   renderContentListingDocument,
   renderHtmlDocument,
+  renderTagIndexDocument,
+  renderTagPageDocument,
+  tagIndexRoute,
+  tagRoute,
   type ContentKind,
   type HtmlDocumentOptions,
   type RenderResult,
 } from '@portfolio-blog/renderer';
+import { FEED_PATH, rssFeed, type FeedEntry } from './feed.js';
 import { findPathConflicts, routeToPath } from './routes.js';
 import type { PublishIssue, PublishOptions, PublishResult, PublishedFile, PublishedPage } from './types.js';
 
@@ -70,8 +76,10 @@ const RUNTIME_NOTES: readonly { type: string; note: string }[] = [
 
 /**
  * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript),
- * one per published post and project, one per collection listing, plus `sitemap.xml` and `robots.txt` when
- * `siteUrl` is given. Draft posts and projects (no `publishedAt`) are left out.
+ * one per published post and project, one per collection listing, and for a collection with a listing one per
+ * tag plus a tag index. When `siteUrl` is given it also writes `sitemap.xml`, `robots.txt`, and (when the posts
+ * have a listing) an RSS feed of the newest posts at `feed.xml`, which every page links to.
+ * Draft posts and projects (no `publishedAt`) are left out, and so are tags only drafts use.
  *
  * Pure: it only builds strings, so it runs in the editor, in Node, and in tests. It is all-or-nothing: if any
  * page cannot be published (bad or clashing route), `ok` is false and `files` is empty, so a site is never
@@ -158,6 +166,30 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     }
   }
 
+  // Tag pages last: they are generated from the tags, so a clash is blamed on them.
+  for (const collection of COLLECTIONS) {
+    const listing = doc && isRecord(doc) ? getListing(doc, collection) : undefined;
+    // A listing whose route is unusable is already reported; its tag pages would only repeat that.
+    if (!listing || !routeToPath(listing.route).ok) continue;
+    const tags = collectTags(doc, collection);
+    if (tags.length === 0) continue;
+    const newestOf = (items: readonly { publishedAt?: unknown }[]) => (items[0] === undefined ? undefined : isoTime(items[0].publishedAt));
+    const newest = newestOf(publishedItems(doc, collection));
+    targets.push({
+      entry: { kind: 'tag-index', collection, ...(newest === undefined ? {} : { lastModified: newest }) },
+      route: tagIndexRoute(listing.route),
+      label: `the ${collection} tag index`,
+    });
+    for (const entry of tags) {
+      const lastModified = newestOf(entry.items);
+      targets.push({
+        entry: { kind: 'tag', collection, tag: entry.slug, ...(lastModified === undefined ? {} : { lastModified }) },
+        route: tagRoute(listing.route, entry.slug),
+        label: `the ${collection} tag "${entry.name}"`,
+      });
+    }
+  }
+
   if (targets.length === 0) errors.push({ code: 'no-pages', message: 'The document has no pages to publish.' });
 
   const claimed = new Map<string, Target>(); // lowercased file path -> what publishes there
@@ -206,10 +238,17 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
 
   if (errors.length > 0) return { ok: false, files: [], pages, errors, warnings };
 
+  // The feed needs absolute links, so it is only written when the site's address is known.
+  const postsListing = getListing(doc, 'posts');
+  const postsListingPage = pages.find((page) => page.kind === 'listing' && page.collection === 'posts');
+  const feedTitle = postsListing === undefined ? '' : String(postsListing.title ?? '') || 'Posts';
+  const writeFeed = siteBase !== null && postsListing !== undefined && postsListingPage !== undefined;
+
   const renderOptions: HtmlDocumentOptions = {
     ...(options.lang !== undefined ? { lang: options.lang } : {}),
     ...(options.breakpoints !== undefined ? { breakpoints: options.breakpoints } : {}),
     basePath: basePath ?? '',
+    ...(writeFeed ? { feed: { href: `${siteBase}/${FEED_PATH}`, title: feedTitle } } : {}),
   };
   for (const page of pages) {
     let rendered: RenderResult;
@@ -217,6 +256,10 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
       rendered = renderHtmlDocument(doc, page.pageId!, renderOptions);
     } else if (page.kind === 'listing') {
       rendered = renderContentListingDocument(doc, page.collection!, renderOptions);
+    } else if (page.kind === 'tag-index') {
+      rendered = renderTagIndexDocument(doc, page.collection!, renderOptions);
+    } else if (page.kind === 'tag') {
+      rendered = renderTagPageDocument(doc, page.collection!, page.tag!, renderOptions);
     } else {
       rendered = renderContentItemDocument(doc, page.collection!, page.contentId!, renderOptions);
     }
@@ -244,6 +287,19 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
 
   if (!pages.some((page) => page.path === 'index.html')) {
     warnings.push({ code: 'no-home-page', message: 'No page has the route "/", so the site root will show nothing.' });
+  }
+
+  if (writeFeed) {
+    const routes = new Map(pages.filter((page) => page.kind === 'post').map((page) => [page.contentId!, page.route]));
+    const entries: FeedEntry[] = publishedItems(doc, 'posts').flatMap((item) => {
+      const route = routes.get(item.id);
+      return route === undefined ? [] : [{ item, route }];
+    });
+    files.push({
+      path: FEED_PATH,
+      content: rssFeed({ siteBase: siteBase!, listing: postsListing!, listingRoute: postsListingPage!.route, entries, lang: options.lang ?? 'en' }),
+      contentType: 'application/rss+xml; charset=utf-8',
+    });
   }
 
   if (siteBase !== null) {

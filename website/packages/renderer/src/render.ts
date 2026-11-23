@@ -1,6 +1,6 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex, resolveDeclaration, type TokenIndex } from './css.js';
-import { escapeCssString, escapeHtml, normalizeBasePath } from './escape.js';
+import { escapeCssString, escapeHtml, normalizeBasePath, sanitizeUrl } from './escape.js';
 import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } from './flow.js';
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
 import { LEAF_TYPES, isLinkBlock, renderElement, tag, type NodeContext } from './nodes.js';
@@ -274,9 +274,19 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   return { html, css, warnings };
 }
 
+/** A feed a page advertises in its head, so browsers and feed readers can find it. */
+export interface FeedLink {
+  /** The feed's absolute address, e.g. `https://example.com/feed.xml`. */
+  href: string;
+  /** The feed's name, e.g. the blog's title. */
+  title: string;
+}
+
 export interface HtmlDocumentOptions extends RenderOptions {
   /** `lang` attribute for the `<html>` element. Defaults to `en`. */
   lang?: string;
+  /** An RSS feed to link from the head (`<link rel="alternate" type="application/rss+xml">`). */
+  feed?: FeedLink;
 }
 
 /**
@@ -284,7 +294,7 @@ export interface HtmlDocumentOptions extends RenderOptions {
  * Uses the page's `title` and `description`, and the viewport meta that makes breakpoints meaningful on phones.
  */
 export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', ...renderOptions } = options;
+  const { lang = 'en', feed, ...renderOptions } = options;
   const result = renderPage(doc, pageId, renderOptions);
   if (result.html === '') return result;
 
@@ -293,21 +303,26 @@ export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: H
     lang,
     title: typeof page?.title === 'string' ? page.title : '',
     description: typeof page?.description === 'string' ? page.description : '',
+    feed,
   });
 }
 
 /** Puts a rendered fragment and its CSS into a complete HTML document with a title and meta description. */
 export function wrapHtmlDocument(
   result: RenderResult,
-  meta: { lang: string; title: string; description?: string | null },
+  meta: { lang: string; title: string; description?: string | null; feed?: FeedLink | undefined },
 ): RenderResult {
   const description = typeof meta.description === 'string' && meta.description !== ''
     ? `\n<meta name="description" content="${escapeHtml(meta.description)}">`
     : '';
+  const feedHref = meta.feed === undefined ? null : sanitizeUrl(meta.feed.href);
+  const feed = meta.feed !== undefined && feedHref !== null && /^https?:\/\//i.test(feedHref)
+    ? `\n<link rel="alternate" type="application/rss+xml" title="${escapeHtml(meta.feed.title)}" href="${escapeHtml(feedHref)}">`
+    : '';
   const html =
     `<!doctype html>\n<html lang="${escapeHtml(meta.lang)}">\n<head>\n<meta charset="utf-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +
-    `<title>${escapeHtml(meta.title)}</title>${description}\n` +
+    `<title>${escapeHtml(meta.title)}</title>${description}${feed}\n` +
     `<style>\n${result.css}\n</style>\n</head>\n<body>\n${result.html}\n</body>\n</html>\n`;
   return { ...result, html };
 }

@@ -13,10 +13,10 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/schema/` | | JSON Schemas for the site document, posts and projects, and theme tokens. The single source of truth for the data model. |
 | `website/packages/schema-ts/` | `@portfolio-blog/schema-ts` | Generates TypeScript types and runtime validators from the schemas (`pnpm run generate`). |
 | `website/packages/document/` | `@portfolio-blog/document` | The `SiteDocument` model: factories, node and post/project helpers, validation, (de)serialization and migrations. |
-| `website/packages/renderer/` | `@portfolio-blog/renderer` | Renders a page to HTML and CSS: design tokens as custom properties, per-breakpoint layout as media queries. Also renders post and project pages (Markdown bodies) and their listing pages. |
+| `website/packages/renderer/` | `@portfolio-blog/renderer` | Renders a page to HTML and CSS: design tokens as custom properties, per-breakpoint layout as media queries. Also renders post and project pages (Markdown bodies), their listing pages, and a page per tag. |
 | `website/crates/layout-solver/` | (Rust crate) | Computes where every node's box lands at any width, using the same rules the renderer writes as CSS. |
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping. |
-| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing pages, sitemap, robots.txt) and packs them into a zip. |
+| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. |
 | `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout and reusable components, write blog posts and portfolio projects, preview, and download the published site. |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk. |
 
@@ -66,6 +66,14 @@ and fails (writing nothing) if an item's route clashes with a page or another it
 renderer's own small, safe renderer: raw HTML in a body is shown as text, links go through the same URL checks as
 the rest of the site, and images (in the body or as a cover) must be absolute `https://` addresses, because the
 publisher does not copy image files.
+
+A collection with a listing page also gets tag pages: `<listing>/tags` lists every tag of its published items, and
+`<listing>/tags/<slug>` lists the items with that tag (`Web Dev` becomes `/blog/tags/web-dev`; tags that differ only
+in case or punctuation share a page). Tags on posts link to their pages. Tags used only on drafts get no page.
+
+When the site's address is known (`--site-url` on the CLI, or "Site address" in the editor's publish dialog) and the
+posts have a listing page, the publisher also writes `feed.xml`, an RSS 2.0 feed of the 20 newest posts with their
+excerpts and tags, and every page links to it from its `<head>`.
 
 ## Working on it
 

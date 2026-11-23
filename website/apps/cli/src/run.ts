@@ -15,7 +15,7 @@ Publishes a site document as static files.
 
 Options:
   -o, --out <dir>        Folder to write the site to (required)
-      --site-url <url>   Public address, e.g. https://example.com; adds sitemap.xml and robots.txt
+      --site-url <url>   Public address, e.g. https://example.com; adds sitemap.xml, robots.txt and feed.xml
       --base-path <path> Serve the site under a subpath, e.g. /blog (default: the path of --site-url)
       --lang <code>      Language of the pages (default: en)
   -h, --help             Show this help

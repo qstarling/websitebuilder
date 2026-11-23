@@ -56,6 +56,7 @@ describe('routeToPath', () => {
     ['Windows reserved name, mixed case', '/Com1/x'],
     ['generated file', '/sitemap.xml'],
     ['generated file, mixed case', '/Robots.txt/anything'],
+    ['generated feed', '/feed.xml'],
   ])('rejects %s: %j', (_label, route) => {
     expect(routeToPath(route).ok).toBe(false);
   });

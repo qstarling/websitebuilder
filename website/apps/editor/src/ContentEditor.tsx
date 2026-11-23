@@ -17,7 +17,7 @@ import {
   type ContentListing,
   type SiteDocument,
 } from '@portfolio-blog/document';
-import { renderContentItem, renderContentListing } from '@portfolio-blog/renderer';
+import { renderContentItem, renderContentListing, tagIndexRoute } from '@portfolio-blog/renderer';
 import {
   dateInputValue,
   formatTags,
@@ -413,6 +413,9 @@ function ListingProperties(props: { api: ContentEditorApi; kind: ContentKind }) 
                 />
               </label>
               <p class="layout-note">Changing this route does not move existing {noun.many}; each keeps its own route.</p>
+              <p class="layout-note" data-testid="tag-pages-note">
+                Each tag on a published {noun.one} gets its own page, listed at {tagIndexRoute(current().route)}.
+              </p>
             </>
           )}
         </Show>
