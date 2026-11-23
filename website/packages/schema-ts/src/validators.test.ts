@@ -41,7 +41,7 @@ describe('SchemaValidator', () => {
   });
 
   it('follows the cross-file $ref into the content index', () => {
-    const doc = { ...validDocument(), content: { posts: [{ id: 'a', route: 'no-slash', title: 'A' }], projects: [] } };
+    const doc = { ...validDocument(), content: { posts: [{ id: 'a', route: 'no-slash', title: 'A', body: '' }], projects: [] } };
     expect(validator.validate(doc, 'SiteDocument')).toBe(false);
     doc.content.posts[0].route = '/a';
     expect(validator.validate(doc, 'SiteDocument')).toBe(true);

@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addContentItem,
+  createEmptyDocument,
+  getContentItem,
+  getContentItemErrors,
+  getContentListingErrors,
+  getDocumentErrors,
+  isPublished,
+  removeContentItem,
+  setContentListing,
+  slugify,
+  uniqueRoute,
+  updateContentItem,
+  validateDocument,
+  type SiteDocument,
+} from '../index';
+
+const withHome = (): SiteDocument => ({
+  ...createEmptyDocument(),
+  pages: { home: { id: 'home', route: '/', title: 'Home' } },
+});
+
+describe('slugify', () => {
+  it.each([
+    ['Hello, World!', 'hello-world'],
+    ['  Café crème  ', 'cafe-creme'],
+    ['---', 'untitled'],
+    ['日本語', 'untitled'],
+    ['Version 2.0 release', 'version-2-0-release'],
+  ])('%s -> %s', (input, slug) => {
+    expect(slugify(input)).toBe(slug);
+  });
+
+  it('keeps slugs to 60 characters without a trailing dash', () => {
+    const slug = slugify('word '.repeat(40));
+    expect(slug.length).toBeLessThanOrEqual(60);
+    expect(slug.endsWith('-')).toBe(false);
+  });
+});
+
+describe('addContentItem', () => {
+  it('adds a valid draft and creates the listing page the first time', () => {
+    const { document, item } = addContentItem(withHome(), 'posts', { title: 'First post' });
+    expect(item).toMatchObject({ title: 'First post', route: '/blog/first-post', publishedAt: null, body: '' });
+    expect(item.id).toMatch(/^post-/);
+    expect(document.content?.postsListing).toEqual({ route: '/blog', title: 'Blog' });
+    expect(document.content?.projects).toEqual([]);
+    expect(validateDocument(document)).toBe(true);
+    expect(isPublished(item)).toBe(false);
+  });
+
+  it('never reuses a route, including a page route or the listing route', () => {
+    let doc = withHome();
+    doc.pages.taken = { id: 'taken', route: '/blog/same', title: 'Taken' };
+    doc = addContentItem(doc, 'posts', { title: 'Same' }).document;
+    const second = addContentItem(doc, 'posts', { title: 'Same' });
+    expect(getContentItem(doc, 'posts', doc.content!.posts[0]!.id)?.route).toBe('/blog/same-2');
+    expect(second.item.route).toBe('/blog/same-3');
+    expect(uniqueRoute(doc, '/', 'blog')).toBe('/blog-2');
+  });
+
+  it('keeps an existing listing route', () => {
+    const doc = setContentListing(withHome(), 'projects', { route: '/work', title: 'Work' });
+    const { item, document } = addContentItem(doc, 'projects', { title: 'Brand system' });
+    expect(item.route).toBe('/work/brand-system');
+    expect(document.content?.projectsListing?.route).toBe('/work');
+  });
+});
+
+describe('updateContentItem and removeContentItem', () => {
+  it('patches one item, removes fields set to undefined, and leaves others alone', () => {
+    const first = addContentItem(withHome(), 'posts', { title: 'A', coverImage: { url: 'https://x.test/a.png', alt: '' } });
+    const second = addContentItem(first.document, 'posts', { title: 'B' });
+    const updated = updateContentItem(second.document, 'posts', first.item.id, { title: 'A2', coverImage: undefined });
+    expect(getContentItem(updated, 'posts', first.item.id)).not.toHaveProperty('coverImage');
+    expect(getContentItem(updated, 'posts', first.item.id)?.title).toBe('A2');
+    expect(getContentItem(updated, 'posts', second.item.id)).toEqual(second.item);
+    expect(updateContentItem(updated, 'posts', 'missing', { title: 'x' })).toBe(updated);
+
+    const removed = removeContentItem(updated, 'posts', first.item.id);
+    expect(removed.content?.posts.map((item) => item.id)).toEqual([second.item.id]);
+  });
+});
+
+describe('content validation', () => {
+  const item = { id: 'a', route: '/blog/a', title: 'A', body: '' };
+
+  it('reports problems in one item relative to the item', () => {
+    expect(getContentItemErrors(item)).toEqual([]);
+    expect(getContentItemErrors({ ...item, publishedAt: 'yesterday' }).map((issue) => issue.path)).toEqual(['/publishedAt']);
+    expect(getContentItemErrors({ ...item, coverImage: { url: '/local.png', alt: '' } }).map((issue) => issue.path)).toContain('/coverImage/url');
+    expect(getContentItemErrors({ ...item, coverImage: { url: 'javascript:alert(1)//', alt: '' } })).not.toEqual([]);
+    expect(getContentItemErrors({ id: 'a', route: '/a', title: 'A' })[0]?.message).toContain('body');
+  });
+
+  it('checks listing settings', () => {
+    expect(getContentListingErrors({ route: '/blog', title: 'Blog' })).toEqual([]);
+    expect(getContentListingErrors({ route: 'blog', title: 'Blog' })).not.toEqual([]);
+  });
+
+  it('rejects two items with the same id in one collection, but not across collections', () => {
+    const doc = { ...withHome(), content: { posts: [item, { ...item, route: '/blog/b' }], projects: [item] } };
+    expect(getDocumentErrors(doc)).toEqual([{ path: '/content/posts/1/id', message: 'id "a" is used by another item' }]);
+    expect(validateDocument({ ...doc, content: { posts: [item], projects: [item] } })).toBe(true);
+  });
+});

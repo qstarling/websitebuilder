@@ -77,8 +77,32 @@ describe('migrateDocument', () => {
     expect(migrateDocument(old, breaking)).toBeNull();
   });
 
-  it('has no registered migrations yet, so older versions are rejected by default', () => {
-    expect(migrateDocument({ ...createEmptyDocument(), schemaVersion: SCHEMA_VERSION - 1 })).toBeNull();
+  it('rejects versions with no chain to the current one', () => {
+    expect(migrateDocument({ ...createEmptyDocument(), schemaVersion: 2 })).toBeNull();
     expect(parseDocument(JSON.stringify({ ...createEmptyDocument(), schemaVersion: SCHEMA_VERSION + 1 }))).toBeNull();
+  });
+});
+
+describe('version 3 to 4: posts and projects hold their own text', () => {
+  const v3 = (content?: unknown) => ({ ...createEmptyDocument(), schemaVersion: 3, ...(content === undefined ? {} : { content }) });
+
+  it('upgrades a version 3 document without content unchanged', () => {
+    const migrated = migrateDocument(v3());
+    expect(migrated).toEqual(createEmptyDocument());
+  });
+
+  it('gives every post and project an empty body and keeps the rest', () => {
+    const migrated = migrateDocument(v3({
+      posts: [{ id: 'hello', route: '/blog/hello', title: 'Hello', excerpt: 'Hi', tags: ['a'], publishedAt: '2024-05-01T10:00:00Z' }],
+      projects: [{ id: 'p', route: '/work/p', title: 'P' }],
+    }));
+    expect(migrated?.content).toEqual({
+      posts: [{ id: 'hello', route: '/blog/hello', title: 'Hello', excerpt: 'Hi', tags: ['a'], publishedAt: '2024-05-01T10:00:00Z', body: '' }],
+      projects: [{ id: 'p', route: '/work/p', title: 'P', body: '' }],
+    });
+  });
+
+  it('still rejects a version 3 document whose content was invalid', () => {
+    expect(migrateDocument(v3({ posts: [{ id: 'x', route: 'no-slash', title: 'X' }], projects: [] }))).toBeNull();
   });
 });

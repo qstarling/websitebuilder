@@ -12,9 +12,35 @@
 import { SCHEMA_VERSION } from '@portfolio-blog/schema-ts';
 import type { Node, NodeType, SiteDocument, ThemeTokens } from '@portfolio-blog/schema-ts';
 import { MIGRATIONS, runMigrations, type MigrationRegistry } from './migrations.js';
-import { getNodeSchemaErrors, getSchemaErrors, type ValidationError } from './schema-validators.js';
+import { createUniqueId } from './ids.js';
+import {
+  getContentItemSchemaErrors,
+  getContentListingSchemaErrors,
+  getNodeSchemaErrors,
+  getSchemaErrors,
+  type ValidationError,
+} from './schema-validators.js';
 
 export { MIGRATIONS, runMigrations } from './migrations.js';
+export { createUniqueId } from './ids.js';
+export {
+  CONTENT_DEFAULTS,
+  CONTENT_KINDS,
+  LISTING_FIELD,
+  addContentItem,
+  emptyContent,
+  getContent,
+  getContentItem,
+  getContentItems,
+  isPublished,
+  removeContentItem,
+  setContentListing,
+  slugify,
+  uniqueRoute,
+  updateContentItem,
+  usedRoutes,
+} from './content.js';
+export type { ContentKind } from './content.js';
 export type { Migration, MigrationRegistry, RawDocument } from './migrations.js';
 
 export type {
@@ -22,8 +48,10 @@ export type {
   AssetRef,
   CameraSettings,
   ColorMap,
+  ContentImage,
   ContentIndex,
-  ContentRef,
+  ContentItem,
+  ContentListing,
   DirectionalLight,
   EasingFunction,
   Hotspot,
@@ -187,20 +215,6 @@ export function getRootNodesForPage(doc: SiteDocument, pageId: string, index?: C
   return getChildren(doc, pageId, index);
 }
 
-/**
- * Returns an id of the form `<prefix>-<6 random base-36 characters>` for which
- * `isTaken` is false. Draws again on a collision, so an existing node or page is
- * never overwritten.
- */
-export function createUniqueId(prefix: string, isTaken: (id: string) => boolean): string {
-  for (;;) {
-    let suffix = '';
-    while (suffix.length < 6) suffix += Math.random().toString(36).slice(2);
-    const id = `${prefix}-${suffix.slice(0, 6)}`;
-    if (!isTaken(id)) return id;
-  }
-}
-
 /** True when `id` is already a node id or page id (as a key or an `id` field). */
 function isIdInUse(doc: SiteDocument, id: string): boolean {
   const has = (map: Record<string, { id?: string }>): boolean =>
@@ -286,12 +300,32 @@ function keyIdMismatches(doc: Record<string, unknown>): ValidationIssue[] {
   return issues;
 }
 
+/** Posts or projects that reuse an id already taken earlier in the same collection. */
+function duplicateContentIds(doc: Record<string, unknown>): ValidationIssue[] {
+  const content = doc.content;
+  if (!content || typeof content !== 'object') return [];
+  const issues: ValidationIssue[] = [];
+  for (const kind of ['posts', 'projects'] as const) {
+    const items = (content as Record<string, unknown>)[kind];
+    if (!Array.isArray(items)) continue;
+    const seen = new Set<string>();
+    items.forEach((item: unknown, index) => {
+      const id = item && typeof item === 'object' ? (item as { id?: unknown }).id : undefined;
+      if (typeof id !== 'string') return;
+      if (seen.has(id)) issues.push({ path: pointer('content', kind, String(index), 'id'), message: `id "${id}" is used by another item` });
+      seen.add(id);
+    });
+  }
+  return issues;
+}
+
 /** Schema errors plus key/id mismatches, without filling in any defaults. */
 function collectIssues(doc: unknown): ValidationIssue[] {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
     return [{ path: '', message: 'must be an object' }];
   }
-  return [...fromSchemaErrors(getSchemaErrors(doc)), ...keyIdMismatches(doc as Record<string, unknown>)];
+  const record = doc as Record<string, unknown>;
+  return [...fromSchemaErrors(getSchemaErrors(doc)), ...keyIdMismatches(record), ...duplicateContentIds(record)];
 }
 
 /** Normalizes raw data the way `createAndValidateDocument` does, and checks it. */
@@ -370,6 +404,20 @@ export function getNodeErrors(node: unknown, key?: string): ValidationIssue[] {
     issues.push({ path: '/id', message: `id "${id}" does not match its key "${key}"` });
   }
   return issues;
+}
+
+/**
+ * Returns the reasons a single post or project is invalid (empty when it is valid), so an
+ * edit to one item can be checked without validating the whole document. Paths are relative
+ * to the item, e.g. `/coverImage/url`. Whether its id is unique is not checked here.
+ */
+export function getContentItemErrors(item: unknown): ValidationIssue[] {
+  return fromSchemaErrors(getContentItemSchemaErrors(item));
+}
+
+/** The reasons a collection's listing settings are invalid (empty when they are valid). */
+export function getContentListingErrors(listing: unknown): ValidationIssue[] {
+  return fromSchemaErrors(getContentListingSchemaErrors(listing));
 }
 
 /** True when a single node is valid; see `getNodeErrors`. */

@@ -156,7 +156,8 @@ export function layerOrder(doc: SiteDocument, rootId: string): Node[] {
 
 /** Whether a document holds anything a user would mind losing. */
 export function hasContent(doc: SiteDocument): boolean {
-  return Object.keys(doc.nodes).length > 0 || Object.keys(doc.pages).length > 1;
+  const items = (doc.content?.posts.length ?? 0) + (doc.content?.projects.length ?? 0);
+  return Object.keys(doc.nodes).length > 0 || Object.keys(doc.pages).length > 1 || items > 0;
 }
 
 // =============================================================================

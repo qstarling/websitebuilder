@@ -31,7 +31,7 @@ export const SCHEMA_REGISTRY: readonly SchemaEntry[] = [
   {
     name: 'ContentIndex',
     file: 'content.schema.json',
-    description: 'Index for posts and projects (stored as MDX files separately).',
+    description: 'Blog posts and projects, stored in the document, with optional listing pages.',
   },
 ];
 

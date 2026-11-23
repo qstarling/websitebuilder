@@ -343,3 +343,22 @@ button { cursor: pointer; }
 .danger-note { margin: -8px 16px 12px; }
 .layer-item { padding-right: 6px; }
 .layer-item .layer-icon { margin-left: 4px; }
+
+/* Posts and projects: the sidebar lists, the writing pane beside a live preview, and their settings. */
+.content-heading { border-top: 1px solid #e6e6df; }
+.content-list .listing-item small { font-style: italic; }
+.page-item.draft span::after { content: " · draft"; color: #b0a58a; font-weight: 600; }
+.page-item small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace.hidden { display: none; }
+.toolbar-title { color: #55554e; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+.content-stage { min-height: 0; display: grid; grid-template-columns: minmax(260px, 0.9fr) minmax(0, 1.1fr); }
+.content-stage.listing-only { grid-template-columns: minmax(0, 1fr); }
+.writing-pane { min-height: 0; display: grid; grid-template-rows: auto 1fr; gap: 8px; padding: 16px; border-right: 1px solid #d1d2cd; background: #f7f7f3; }
+.writing-pane label { color: #55554e; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+.writing-pane label small { display: block; margin-top: 4px; color: #96968d; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.writing-pane textarea { width: 100%; min-height: 0; resize: none; padding: 14px; border: 1px solid #d9d9d2; border-radius: 6px; background: white; color: #222; font-family: "SFMono-Regular", Consolas, monospace; font-size: 13px; line-height: 1.6; }
+.preview-pane { align-content: start; }
+.content-preview { min-height: 0; touch-action: auto; }
+.preview-warnings { width: 100%; max-width: 1100px; margin: 12px auto 0; padding: 10px 12px 10px 28px; border: 1px solid #eadfb8; border-radius: 6px; background: #fffbea; color: #6b5a17; font-size: 12px; }
+.property-section textarea { width: 100%; padding: 8px 9px; resize: vertical; border: 1px solid #ddddd6; border-radius: 5px; background: white; color: #30302c; font-size: 12px; line-height: 1.45; text-transform: none; letter-spacing: 0; }
+.property-section input:disabled { background: #f3f3ef; }

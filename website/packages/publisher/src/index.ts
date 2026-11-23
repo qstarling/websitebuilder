@@ -21,5 +21,6 @@ export type {
   PublishOptions,
   PublishResult,
   PublishedFile,
+  PublishedKind,
   PublishedPage,
 } from './types.js';
