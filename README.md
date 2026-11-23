@@ -19,10 +19,11 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. |
 | `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout and reusable components, write blog posts and portfolio projects, preview, and download the published site. |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk. |
+| `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.
-Parts of it are not built yet: the 3D and interaction layer, the Go asset pipeline, the Go security and infrastructure
-layer, and a hosted publisher API (publishing today is the `publisher` library plus the CLI and the editor's download).
+Parts of it are not built yet: the 3D and interaction layer, the Go security and infrastructure layer, and a hosted
+publisher API (publishing today is the `publisher` library plus the CLI and the editor's download).
 
 ## Getting started
 
@@ -64,8 +65,8 @@ draft: it stays in the document but is not published. Each collection can have a
 The publisher writes one page per published item and one per listing, adds them to `sitemap.xml` with their dates,
 and fails (writing nothing) if an item's route clashes with a page or another item. Markdown is rendered by the
 renderer's own small, safe renderer: raw HTML in a body is shown as text, links go through the same URL checks as
-the rest of the site, and images (in the body or as a cover) must be absolute `https://` addresses, because the
-publisher does not copy image files.
+the rest of the site, and images (in the body or as a cover) must be absolute `https://` addresses; only image
+elements on pages go through the asset pipeline so far.
 
 A collection with a listing page also gets tag pages: `<listing>/tags` lists every tag of its published items, and
 `<listing>/tags/<slug>` lists the items with that tag (`Web Dev` becomes `/blog/tags/web-dev`; tags that differ only
@@ -74,6 +75,31 @@ in case or punctuation share a page). Tags on posts link to their pages. Tags us
 When the site's address is known (`--site-url` on the CLI, or "Site address" in the editor's publish dialog) and the
 posts have a listing page, the publisher also writes `feed.xml`, an RSS 2.0 feed of the 20 newest posts with their
 excerpts and tags, and every page links to it from its `<head>`.
+
+## Images
+
+Image elements get their pictures from the asset pipeline (`website/services/asset-pipeline`, in Go):
+
+```sh
+cd website/services/asset-pipeline
+go run ./cmd/pb-assets serve      # http://127.0.0.1:8787, keeping files in ./asset-store
+```
+
+In the editor, select an image element and use **Upload image…**. The pipeline makes AVIF, WebP and JPEG (or PNG)
+copies at up to six widths and returns an asset that lists them; the element then shows it from the document's
+`assets`. The renderer writes such an image as a `<picture>` with a `srcset` per format and a `sizes` taken from the
+element's width at each breakpoint, so a browser fetches the smallest file that is sharp at the size it is shown.
+The `<img>` gets `width` and `height`, so the page does not jump when it loads.
+
+When publishing, the images can be copied into the site (`assets/<file>`) or left on the asset server:
+
+- In the editor's publish dialog, **Include images in the site** (on by default) fetches them from the asset server
+  into the zip.
+- `pb publish doc.json --out site --asset-store website/services/asset-pipeline/asset-store` copies them from the
+  store; `--bundle-assets` downloads them instead.
+
+Every copied file is checked against the hash in its name, and if any is missing or wrong nothing is written. Without
+bundling, pages link to the asset server, and publishing warns when that is `localhost`, which visitors cannot reach.
 
 ## Working on it
 
@@ -84,4 +110,6 @@ excerpts and tags, and every page links to it from its `<head>`.
   install chromium` once.
 - Rust checks: `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`,
   run from `website/`.
+- Go checks for the asset pipeline: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, run from
+  `website/services/asset-pipeline/`.
 - CI (`.github/workflows/ci.yml`) runs all of the above on every pull request.

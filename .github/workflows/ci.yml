@@ -74,3 +74,27 @@ jobs:
 
       - name: Test
         run: pnpm run test
+
+  asset-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: website/services/asset-pipeline
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Go version comes from the module's go.mod.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: website/services/asset-pipeline/go.mod
+          cache-dependency-path: website/services/asset-pipeline/go.sum
+
+      - name: Go format
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go tests
+        run: go test -race ./...

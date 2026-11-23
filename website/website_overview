@@ -2,9 +2,10 @@ Project Overview: Portfolio Blog Web Builder Platform
 
 Status: TARGET ARCHITECTURE. This document describes where the platform is headed, not what is built today.
 Built so far: the shared JSON schema and document model, the SolidJS editor shell, the TypeScript renderer and theme
-tokens, the Rust/Wasm layout solver, and the TypeScript publisher (as a library, a CLI and the editor's download).
-Not built yet: the 3D and interaction layer, the Go asset pipeline, the Go security and infrastructure layer, and a
-hosted publisher API. See README.md at the repository root for the current state.
+tokens, the Rust/Wasm layout solver, the TypeScript publisher (as a library, a CLI and the editor's download), and the
+Go asset pipeline for images (website/services/asset-pipeline).
+Not built yet: the 3D and interaction layer, 3D model optimization in the asset pipeline, the Go security and
+infrastructure layer, and a hosted publisher API. See README.md at the repository root for the current state.
 
 User Goal
 The objective is to build a high-performance, "Product-grade" Web Builder Platform for a portfolio blog. The platform must allow for a high degree of customization, including a custom vector-based UI editor, interactive 3D models with hotspots, and a data architecture that can be modified outside of the source code. It must support responsive layouts, complex animations, multi-configuration saves, and a robust publishing pipeline.
