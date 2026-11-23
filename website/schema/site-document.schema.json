@@ -1,0 +1,261 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "SiteDocument",
+  "description": "The normalized, flat-map document model used across all toolchains. This is the single source of truth for state.",
+  "type": "object",
+  "required": ["schemaVersion", "tokens", "pages", "nodes", "animations"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "description": "The version of the site document format. Increment on structural changes.",
+      "default": 3
+    },
+    "tokens": {
+      "$ref": "#/$defs/ThemeTokens",
+      "description": "Design tokens referencing color, spacing, and other styling values."
+    },
+    "pages": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Page"
+      },
+      "description": "Record of page-level metadata and routing information."
+    },
+    "nodes": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Node"
+      },
+      "description": "Flat map of all nodes in the document. Parent-child relationships are tracked via IDs."
+    },
+    "animations": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Timeline"
+      },
+      "description": "Timeline definitions for keyframe-based animations."
+    },
+    "scenes": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Scene3D"
+      },
+      "description": "3D scene configurations with hotspots and camera settings."
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/AssetRef"
+      },
+      "description": "Asset references (images, 3D models) with hashes and sources."
+    },
+    "content": {
+      "$ref": "#/$defs/ContentIndex",
+      "description": "Index for posts and projects (stored as MDX files separately)."
+    }
+  },
+  "$defs": {
+    "ThemeTokens": {
+      "type": "object",
+      "properties": {
+        "colors": {"$ref": "#/$defs/ColorMap"},
+        "spacing": {"$ref": "#/$defs/SpacingMap"},
+        "typography": {"$ref": "#/$defs/TypographySpec"}
+      }
+    },
+    "ColorMap": {
+      "type": "object",
+      "additionalProperties": {"type": "string"},
+      "description": "Named colors (e.g., 'primary', 'background', 'text')"
+    },
+    "SpacingMap": {
+      "type": "object",
+      "properties": {
+        "xs": {"type": "number"},
+        "sm": {"type": "number"},
+        "md": {"type": "number"},
+        "lg": {"type": "number"}
+      }
+    },
+    "TypographySpec": {
+      "type": "object",
+      "properties": {
+        "fontFamily": {"type": "string"},
+        "fontSizeScale": {"$ref": "#/$defs/FontSizeScale"}
+      }
+    },
+    "FontSizeScale": {
+      "type": "object",
+      "additionalProperties": {"type": "number"}
+    },
+    "Page": {
+      "type": "object",
+      "required": ["id", "route", "title"],
+      "properties": {
+        "id": {"type": "string"},
+        "route": {"type": "string"},
+        "title": {"type": "string"}
+      }
+    },
+    "Node": {
+      "type": "object",
+      "required": ["id", "type", "parent"],
+      "properties": {
+        "id": {"type": "string"},
+        "type": {"type": "string", "enum": ["root", "frame", "text", "vector", "model3d", "button", "container"]},
+        "parent": {"type": ["string", "null"]},
+        "children": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "layout": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LayoutSpec"
+          }
+        },
+        "style": {
+          "type": "object",
+          "description": "References to tokens (e.g., color: 'primary', spacing: 'md')"
+        },
+        "props": {"type": "unknown"}
+      }
+    },
+    "LayoutSpec": {
+      "type": "object",
+      "properties": {
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "width": {"type": "number"},
+        "height": {"type": "number"},
+        "breakpoint": {"type": ["string", "null"]}
+      }
+    },
+    "Timeline": {
+      "type": "object",
+      "required": ["id", "keyframes"],
+      "properties": {
+        "id": {"type": "string"},
+        "duration": {"type": "number"},
+        "easing": {"type": "string"},
+        "keyframes": {"type": "array"}
+      }
+    },
+    "Keyframe": {
+      "type": "object",
+      "required": ["time", "values"],
+      "properties": {
+        "time": {"type": "number"},
+        "values": {
+          "additionalProperties": {
+            "oneOf": [
+              {"type": "number"},
+              {"type": "string"}
+            ]
+          }
+        }
+      }
+    },
+    "Scene3D": {
+      "type": "object",
+      "required": ["id", "model"],
+      "properties": {
+        "id": {"type": "string"},
+        "model": {"type": "string"},
+        "camera": {"$ref": "#/$defs/CameraSpec"},
+        "hotspots": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/Hotspot"}
+        },
+        "keybindings": {
+          "type": "object",
+          "additionalProperties": {"type": "string"}
+        }
+      }
+    },
+    "CameraSpec": {
+      "type": "object",
+      "properties": {
+        "position": {"$ref": "#/$defs/Vector3"},
+        "lookAt": {"$ref": "#/$defs/Vector3"},
+        "up": {"$ref": "#/$defs/Vector3"}
+      }
+    },
+    "Hotspot": {
+      "type": "object",
+      "required": ["id", "label"],
+      "properties": {
+        "id": {"type": "string"},
+        "label": {"type": "string"},
+        "action": {"$ref": "#/$defs/ActionSpec"},
+        "bounds": {"$ref": "#/$defs/HotspotBounds"}
+      }
+    },
+    "Vector3": {
+      "type": "object",
+      "properties": {
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "z": {"type": "number"}
+      }
+    },
+    "ActionSpec": {
+      "oneOf": [
+        {"type": "null"},
+        {"type": "string"},
+        {"type": "object", "additionalProperties": {"type": "string"}}
+      ]
+    },
+    "HotspotBounds": {
+      "type": "object",
+      "properties": {
+        "centerX": {"type": "number"},
+        "centerY": {"type": "number"}
+      }
+    },
+    "AssetRef": {
+      "type": "object",
+      "required": ["id", "hash"],
+      "properties": {
+        "id": {"type": "string"},
+        "hash": {"type": "string"},
+        "src": {"$ref": "#/$defs/AssetSourceSpec"},
+        "metadata": {"$ref": "#/$defs/AssetMetadata"}
+      }
+    },
+    "AssetSourceSpec": {
+      "oneOf": [
+        {"type": "string"},
+        {"type": "object", "additionalProperties": {"type": "string"}}
+      ]
+    },
+    "AssetMetadata": {
+      "type": "object",
+      "additionalProperties": {"type": ["string", "number"]}
+    },
+    "ContentIndex": {
+      "type": "object",
+      "properties": {
+        "posts": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/ContentRef"}
+        },
+        "projects": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/ContentRef"}
+        }
+      }
+    },
+    "ContentRef": {
+      "type": "object",
+      "required": ["id", "route", "title"],
+      "properties": {
+        "id": {"type": "string"},
+        "route": {"type": "string"},
+        "title": {"type": "string"},
+        "excerpt": {"type": ["string", "null"]},
+        "tags": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "portfolio-builder-monorepo",
+  "private": true,
+  "description": "A high-performance web builder platform for a portfolio blog.",
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "lint": "turbo run lint",
+    "test": "turbo run test"
+  },
+  "devDependencies": {
+    "turbo": "latest",
+    "typescript": "latest"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ]
+}

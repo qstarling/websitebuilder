@@ -1,0 +1,37 @@
+Project Overview: Portfolio Blog Web Builder Platform
+
+User Goal
+The objective is to build a high-performance, "Product-grade" Web Builder Platform for a portfolio blog. The platform must allow for a high degree of customization, including a custom vector-based UI editor, interactive 3D models with hotspots, and a data architecture that can be modified outside of the source code. It must support responsive layouts, complex animations, multi-configuration saves, and a robust publishing pipeline.
+
+Flowdown: From User Needs to Architecture
+- Requirement: 3D models with interactive hotspots and keyboard controls.
+  - Architectural Response: Dedicated 3D & Interaction Layer using high-performance compiled code (Rust/Wasm) to handle complex 3D math and interactions smoothly.
+- Requirement: Vector editor for UI elements and custom shapes.
+  - Architectural Response: Visual Editor & Layout Engine utilizing a Rust-based "Solver" for geometry and layout math, paired with a reactive frontend shell for the editor interface.
+- Requirement: Responsive layout editing and animation interfaces.
+  - Architectural Response: A Layout & Animation Solver (Rust/Wasm) to handle real-time calculations of element positions across window sizes, coupled with a TypeScript-based Theme & Rendering Engine.
+- Requirement: Data architecture editable outside of code and blog post storage.
+  - Architectural Response: A decoupled Data & Content Architecture driven by a Shared JSON Schema to ensure consistency between the Editor UI, the Publisher API, and the live website.
+- Requirement: Publishing to the internet and previewing on different platforms.
+  - Architectural Response: A Publishing & Preview Infrastructure consisting of a TypeScript Publisher API and a Go-based Asset Pipeline for heavy-duty processing (image/3D model optimization).
+- Requirement: Security, error handling, and scalability.
+  - Architectural Response: A dedicated Security & Infrastructure Layer built on Go to provide a hardened, concurrent, and memory-safe foundation for the entire platform.
+
+Architectural Layers
+1. Data and Content Architecture: Manages the core data structures, blog posts, projects, and tags via a shared schema.
+2. Visual Editor & Layout Engine: Provides the interface for building the site (Editor Shell) and the math for positions/geometry (Canvas/Solver).
+3. 3D and Interaction Layer: Handles the rendering and interaction logic for 3D models.
+4. Theme and Rendering Engine Layer: Manages global styling, design tokens, and high-frequency UI animation/layout solving.
+5. Publishing and Preview Infrastructure: Handles the transformation of editor state into live assets, including preview generation and asset optimization.
+6. Security & Infrastructure: The foundational layer for authentication, database management, and cloud infrastructure.
+
+Final Tech Stackup
+- Data & Content Architecture: TypeScript + Shared JSON Schema
+- Visual Editor Shell: TypeScript + SolidJS
+- Visual Editor Canvas/Solver: Rust + WebAssembly
+- 3D and Interaction Layer: Rust + WebAssembly
+- Style & Theme Registry: TypeScript
+- Layout & Animation Solver: Rust + WebAssembly
+- Publisher API: TypeScript
+- Asset Pipeline: Go
+- Security & Infrastructure: Go

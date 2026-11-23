@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ContentIndex",
+  "description": "Index for blog posts, projects, and other content items. Each entry points to an MDX file stored separately.",
+  "type": "object",
+  "required": ["posts", "projects"],
+  "properties": {
+    "posts": {
+      "type": "array",
+      "description": "Blog posts (articles, updates)",
+      "items": {"$ref": "#/$defs/ContentRef"}
+    },
+    "projects": {
+      "type": "array",
+      "description": "Project showcases and case studies",
+      "items": {"$ref": "#/$defs/ContentRef"}
+    }
+  },
+  "$defs": {
+    "ContentRef": {
+      "type": "object",
+      "required": ["id", "route", "title"],
+      "description": "Reference to a content item (MDX file)",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the content"
+        },
+        "route": {
+          "type": "string",
+          "description": "URL path (e.g., '/blog/hello-world')",
+          "pattern": "^(/[^/]*)(/|$)"
+        },
+        "title": {
+          "type": "string",
+          "description": "Title shown in listings"
+        },
+        "excerpt": {
+          "type": ["string", "null"],
+          "description": "Brief description or pull from MDX frontmatter"
+        },
+        "tags": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Tag identifiers for filtering/categorization"
+        },
+        "publishedAt": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "Publication timestamp (optional for drafts)"
+        }
+      }
+    }
+  }
+}

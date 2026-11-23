@@ -1,0 +1,91 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ThemeTokens",
+  "description": "Design tokens that define the visual language of the site. These are referenced in nodes rather than duplicated.",
+  "type": "object",
+  "required": ["colors", "spacing", "typography"],
+  "properties": {
+    "colors": {
+      "$ref": "#/$defs/ColorMap",
+      "description": "Named color palette with semantic names"
+    },
+    "spacing": {
+      "$ref": "#/$defs/SpacingMap",
+      "description": "Consistent spacing scale (8px, 12px, 16px, etc.)"
+    },
+    "typography": {
+      "$ref": "#/$defs/TypographySpec",
+      "description": "Font families and sizing system"
+    }
+  },
+  "$defs": {
+    "ColorMap": {
+      "type": "object",
+      "additionalProperties": {"type": "string"},
+      "description": "Named colors that map to CSS custom properties.\n\nExamples: `primary`, `background`, `text-primary`, `border`.",
+      "properties": {
+        "primary": {"description": "Brand/primary color"},
+        "secondary": {"description": "Secondary accent color"},
+        "background": {"description": "Default background (often transparent)"},
+        "surface": {"description": "Cards, modals, panels"},
+        "text-primary": {"description": "Primary text color"},
+        "text-secondary": {"description": "Muted text"},
+        "border": {"description": "Border colors"},
+        "success": {"description": "Success states"},
+        "error": {"description": "Error/danger states"},
+        "warning": {"description": "Warning/attention states"}
+      },
+      "minProperties": 1
+    },
+    "SpacingMap": {
+      "type": "object",
+      "description": "Consistent spacing scale in pixels. Used for margins, padding, gaps.\n\nExample: `xs=4`, `sm=8`, `md=16`, `lg=24`.",
+      "properties": {
+        "0": {"type": "number", "minimum": 0},
+        "xs": {"type": "number", "minimum": 0},
+        "sm": {"type": "number", "minimum": 0},
+        "md": {"type": "number", "minimum": 0},
+        "lg": {"type": "number", "minimum": 0},
+        "xl": {"type": "number", "minimum": 0}
+      },
+      "additionalProperties": false,
+      "required": ["xs", "md"]
+    },
+    "TypographySpec": {
+      "type": "object",
+      "description": "Font family and sizing system. Each size has a name for reuse.",
+      "properties": {
+        "fontFamily": {
+          "type": "string",
+          "description": "Primary font stack (e.g., 'system-ui, -apple-system, sans-serif')"
+        },
+        "fontSizeScale": {"$ref": "#/$defs/FontSizeScale"},
+        "lineHeightScale": {"$ref": "#/$defs/LineHeightScale"}
+      }
+    },
+    "FontSizeScale": {
+      "type": "object",
+      "description": "Font size scale keyed by semantic names.",
+      "properties": {
+        "xs": {"type": "number"},
+        "sm": {"type": "number"},
+        "base": {"type": "number"},
+        "lg": {"type": "number"},
+        "xl": {"type": "number"},
+        "2xl": {"type": "number"},
+        "3xl": {"type": "number"}
+      },
+      "required": ["base"]
+    },
+    "LineHeightScale": {
+      "type": "object",
+      "description": "Line height scale keyed by text size.",
+      "properties": {
+        "tight": {"type": "number"},
+        "normal": {"type": "number"},
+        "relaxed": {"type": "number"}
+      },
+      "required": ["normal"]
+    }
+  }
+}
