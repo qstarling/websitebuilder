@@ -72,6 +72,7 @@ import {
   type ContentEditorApi,
   type ContentSelection,
 } from './ContentEditor';
+import { StylePanel } from './StylePanel';
 import {
   COMPONENT_VIEW_PAGE,
   componentName,
@@ -1655,6 +1656,12 @@ export default function App() {
                 </Show>
               </div>
               </Show>
+              <StylePanel
+                api={contentApi}
+                node={node()}
+                width={frameWidth()}
+                flowContainer={!LEAF_TYPES.has(node().type) && (node().flow ?? []).length > 0}
+              />
               <Show when={node().type === 'image'}>
                 <div class="property-section image-section">
                   <h3>Image</h3>

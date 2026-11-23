@@ -1,10 +1,11 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
-import { buildTokenIndex, resolveDeclaration, type TokenIndex } from './css.js';
+import { buildTokenIndex, type TokenIndex } from './css.js';
 import { escapeCssString, escapeHtml, normalizeBasePath, sanitizeUrl } from './escape.js';
 import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } from './flow.js';
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
 import { LEAF_TYPES, isLinkBlock, renderElement, tag, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
+import { resolveStyles } from './style.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
 /** Deepest nesting rendered. Guards the call stack against pathological or hostile documents. */
@@ -139,6 +140,13 @@ function renderInstance(node: Node, depth: number, run: Run): string {
   return renderNode({ ...component, layout: undefined }, depth + 1, inner, false).html;
 }
 
+/** The last of `items` (sorted by `minWidth`) that applies at `width`. */
+function inEffectAt<T extends { minWidth: number }>(items: readonly T[], width: number): T | undefined {
+  let effective: T | undefined;
+  for (const item of items) if (item.minWidth <= width) effective = item;
+  return effective;
+}
+
 function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { html: string; rects: ResolvedRect[] } {
   const isLeaf = LEAF_TYPES.has(node.type);
   // Leaves have no children to arrange, so their `flow` is not read.
@@ -155,20 +163,26 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
   // A flow container's children are in flow and size it themselves; only other containers need containment.
   const base: string[] = isLeaf || isFlow ? [] : containChildren(selector, rendered.laidOut, run.sheet);
 
-  if (isRecord(node.style)) {
-    for (const [property, value] of Object.entries(node.style)) {
-      const result = resolveDeclaration(property, value, run.tokens);
-      if (result.ok) base.push(result.css);
-      else run.warn({ code: 'invalid-style', message: `Style skipped: ${result.reason}.`, nodeId: node.id });
-    }
+  // Style first, so that at each width the rect and flow rules written after it win.
+  const styles = resolveStyles(node, run.breakpoints, run.tokens, run.warn);
+  for (const style of styles) {
+    if (style.minWidth === 0) base.push(...style.declarations);
+    else run.sheet.add(style.minWidth, selector, style.declarations);
   }
+  // Widths where a responsive style starts: the rect and flow in effect there are written again
+  // after it, so a style for a wider breakpoint cannot override a narrower rect or flow rule.
+  const styleWidths = styles.map((style) => style.minWidth).filter((width) => width > 0);
 
   // The rect wins over any style, and a wider breakpoint's rect over a narrower one's. In a flow
   // container the rect only sizes the child; the flow places it.
+  const rectCss = (rect: ResolvedRect) => (inFlow ? flowItemDeclarations(rect, isFlow) : rectDeclarations(rect, isFlow));
   for (const rect of rects) {
-    const declarations = inFlow ? flowItemDeclarations(rect, isFlow) : rectDeclarations(rect, isFlow);
-    if (rect.minWidth === 0) base.push(...declarations);
-    else run.sheet.add(rect.minWidth, selector, declarations);
+    if (rect.minWidth === 0) base.push(...rectCss(rect));
+    else run.sheet.add(rect.minWidth, selector, rectCss(rect));
+  }
+  for (const width of styleWidths) {
+    const effective = inEffectAt(rects, width);
+    if (effective && effective.minWidth !== width) run.sheet.add(width, selector, rectCss(effective));
   }
   // Flow rules win over style too. Below the first rule the container uses the defaults.
   if (isFlow) {
@@ -176,6 +190,10 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
     for (const rule of flow) {
       if (rule.minWidth === 0) base.push(...flowDeclarations(rule));
       else run.sheet.add(rule.minWidth, selector, flowDeclarations(rule));
+    }
+    for (const width of styleWidths) {
+      const effective = inEffectAt(flow, width);
+      if (effective?.minWidth !== width) run.sheet.add(width, selector, flowDeclarations(effective ?? DEFAULT_FLOW));
     }
   }
   run.sheet.add(0, selector, base);

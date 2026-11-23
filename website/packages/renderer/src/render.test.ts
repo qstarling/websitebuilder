@@ -369,6 +369,63 @@ describe('renderPage: tokens and styles', () => {
   });
 });
 
+describe('renderPage: responsive style', () => {
+  it('writes each breakpoint style in its own media rule, after the base style', () => {
+    const doc = makeDoc([
+      node('t', 'heading', 'home', {
+        properties: { text: 'T' },
+        style: { fontSize: 'md', color: 'primary' },
+        responsiveStyle: [
+          { breakpoint: 'lg', style: { fontSize: 40 } },
+          { breakpoint: 'md', style: { fontSize: 'xl', paddingTop: 'lg' } },
+        ],
+      }),
+    ]);
+    const { css, warnings } = renderPage(doc, 'home');
+    expect(warnings).toEqual([]);
+    expect(css).toContain('[data-node-id="t"] { font-size: var(--font-size-md); color: var(--color-primary); }');
+    expect(css).toContain('@media (min-width: 768px) {\n  [data-node-id="t"] { font-size: var(--font-size-xl); padding-top: var(--space-lg); }\n}');
+    expect(css).toContain('@media (min-width: 1024px) {\n  [data-node-id="t"] { font-size: 40px; }\n}');
+  });
+
+  it('adds an entry for the narrowest breakpoint to the base rule', () => {
+    const doc = makeDoc([node('t', 'text', 'home', { style: { color: 'red' }, responsiveStyle: [{ breakpoint: 'base', style: { color: 'blue' } }] })]);
+    expect(renderPage(doc, 'home').css).toContain('[data-node-id="t"] { color: red; color: blue; }');
+  });
+
+  it('skips unknown breakpoints, malformed entries and unsafe values, with warnings', () => {
+    const doc = makeDoc([
+      node('t', 'text', 'home', {
+        responsiveStyle: [
+          { breakpoint: 'huge', style: { color: 'red' } },
+          { breakpoint: 'md' } as never,
+          { breakpoint: 'md', style: { color: 'red;} body{display:none', margin: 4 } },
+        ],
+      }),
+    ]);
+    const { css, warnings } = renderPage(doc, 'home');
+    expect(codes(warnings)).toEqual(['unknown-breakpoint', 'invalid-style', 'invalid-style']);
+    expect(css).toContain('[data-node-id="t"] { margin: 4px; }');
+    expect(css).not.toContain('display:none');
+  });
+
+  it('keeps a narrower rect and flow rule winning over a wider style', () => {
+    const doc = makeDoc([
+      node('box', 'container', 'home', {
+        layout: [rect('base', 0, 0, 200, 100)],
+        flow: [{ breakpoint: 'base', direction: 'row', padding: 8 }],
+        responsiveStyle: [{ breakpoint: 'md', style: { width: 999, padding: 30, background: 'surface' } }],
+      }),
+    ]);
+    const { css } = renderPage(doc, 'home');
+    const md = css.slice(css.indexOf('@media (min-width: 768px)'));
+    const rules = md.split('\n').filter((line) => line.includes('[data-node-id="box"]'));
+    expect(rules[0]).toContain('width: 999px; padding: 30px; background: var(--color-surface)');
+    expect(rules[1]).toContain('width: 200px');
+    expect(rules[2]).toContain('padding: 8px');
+  });
+});
+
 describe('renderPage: responsive layout', () => {
   const layoutDoc = () =>
     makeDoc([
