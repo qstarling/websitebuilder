@@ -45,8 +45,17 @@ import {
   undo,
   type History,
 } from './editor-state';
+import {
+  INDEX_KEY,
+  ProjectStore,
+  describeAge,
+  memoryStorage,
+  openInitialProject,
+  slugify,
+  type ProjectMeta,
+  type StorageLike,
+} from './projects';
 
-const STORAGE_KEY = 'portfolio-builder-document';
 /** How long typing must pause before the document is written to localStorage. */
 const SAVE_DELAY_MS = 400;
 /** Shown beside a number field holding text that is not a number. */
@@ -54,7 +63,8 @@ const NOT_A_NUMBER_MESSAGE = 'Not saved: enter a number.';
 const REVERTED_MESSAGE = 'That value was not valid, so the field is back to its last saved value.';
 const nodeTypes: NodeType[] = ['heading', 'text', 'section', 'container', 'component', 'image', 'interactive'];
 
-function makeStarterDocument(): SiteDocument {
+/** A document with the editor's palette and one empty Home page. */
+function makeBlankDocument(): SiteDocument {
   const document = createEmptyDocument();
   document.tokens.colors = {
     ...document.tokens.colors,
@@ -68,6 +78,12 @@ function makeStarterDocument(): SiteDocument {
     route: '/',
     title: 'Home',
   };
+  return document;
+}
+
+/** The sample portfolio a first visit opens with. */
+function makeStarterDocument(): SiteDocument {
+  const document = makeBlankDocument();
   // The look lives in each node's `style` (token names like "serif" or "xxl", or literals), so the
   // canvas and a published page are rendered from the same data by the same renderer.
   const nodes: Node[] = [
@@ -97,17 +113,20 @@ function makeStarterDocument(): SiteDocument {
   return document;
 }
 
-function loadDocument(): SiteDocument {
+/**
+ * localStorage, or a stand-in that lasts until the tab closes when the browser refuses storage
+ * (some private modes, or blocked site data). `persistent` says which one it is.
+ */
+function openStorage(): { storage: StorageLike; persistent: boolean } {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      const parsed = parseDocument(stored);
-      if (parsed) return parsed;
-    }
+    const storage = window.localStorage;
+    const probe = 'portfolio-builder-probe';
+    storage.setItem(probe, '1');
+    storage.removeItem(probe);
+    return { storage, persistent: true };
   } catch {
-    // A browser without storage access should still get a usable starter.
+    return { storage: memoryStorage(), persistent: false };
   }
-  return makeStarterDocument();
 }
 
 type Sizes = Record<string, { width: number; height: number }>;
@@ -144,7 +163,17 @@ interface Drag {
 }
 
 export default function App() {
-  const [document, setDocument] = createSignal<SiteDocument>(loadDocument());
+  const { storage, persistent } = openStorage();
+  const store = new ProjectStore(storage);
+  const initial = openInitialProject(store, () => ({ name: 'My site', doc: makeStarterDocument() }));
+  const [project, setProject] = createSignal<ProjectMeta>(initial.meta);
+  const [projects, setProjects] = createSignal<ProjectMeta[]>(store.list());
+  const [projectsOpen, setProjectsOpen] = createSignal(false);
+  const [projectsError, setProjectsError] = createSignal<string | null>(null);
+  /** The project whose name is being edited in the Projects dialog, and the one waiting for a second Delete press. */
+  const [renaming, setRenaming] = createSignal<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = createSignal<string | null>(null);
+  const [document, setDocument] = createSignal<SiteDocument>(initial.doc);
   const [activePageId, setActivePageId] = createSignal(Object.keys(document().pages)[0] ?? '');
   const [selectedNodeId, setSelectedNodeId] = createSignal<string | null>(null);
   const [status, setStatus] = createSignal('All changes saved');
@@ -373,16 +402,131 @@ export default function App() {
     return input.trim() === '' || !Number.isFinite(value) || value < min ? undefined : value;
   }
 
-  /** Writes the current document to localStorage. Called through `saver`, not on every keystroke. */
+  /** Writes the open project to storage. Called through `saver`, not on every keystroke. */
   function save() {
     try {
-      localStorage.setItem(STORAGE_KEY, serializeDocument(document()) ?? '');
-      setStatus('All changes saved');
+      store.save(project().id, document());
+      setStatus(persistent ? 'All changes saved' : 'Saved until this tab closes');
+      refreshProjects();
     } catch {
-      setStatus('Saved in this session');
+      setStatus('Not saved: the browser’s storage is full or unavailable');
     }
   }
   const saver = debounce(save, SAVE_DELAY_MS);
+
+  function refreshProjects() {
+    setProjects(store.list());
+    const current = store.get(project().id);
+    if (current && current.name !== project().name) setProject(current);
+  }
+
+  createEffect(() => { globalThis.document.title = `${project().name} · Portfolio Builder`; });
+
+  /** Shows `doc` as the open project, starting with a clean slate: no undo history, selection or drag. */
+  function openInEditor(meta: ProjectMeta, doc: SiteDocument) {
+    drag = null;
+    setDraft(null);
+    setGuides([]);
+    setProject(meta);
+    setDocument(doc);
+    setHistory(emptyHistory<SiteDocument>());
+    setActivePageId(Object.keys(doc.pages)[0] ?? '');
+    setSelectedNodeId(null);
+    setFieldError(null);
+    setPublishReport(null);
+    setRenaming(null);
+    setConfirmDelete(null);
+    setProjectsError(null);
+    store.setLastOpened(meta.id);
+    setStatus(persistent ? 'All changes saved' : 'Saved until this tab closes');
+    refreshProjects();
+  }
+
+  function openProject(id: string) {
+    if (id === project().id) {
+      setProjectsOpen(false);
+      return;
+    }
+    saver.flush();
+    const meta = store.get(id);
+    const doc = meta ? store.load(id) : null;
+    if (!meta || !doc) {
+      setProjectsError('That project could not be opened: its saved data is missing or damaged.');
+      refreshProjects();
+      return;
+    }
+    openInEditor(meta, doc);
+    setProjectsOpen(false);
+  }
+
+  /** Creates a project, saves it, and opens it. Returns false (and says why) when it cannot be saved. */
+  function createProject(name: string, doc: SiteDocument): boolean {
+    saver.flush();
+    try {
+      openInEditor(store.create(name, doc), doc);
+      return true;
+    } catch {
+      setProjectsError('The new project could not be saved: the browser’s storage is full or unavailable.');
+      return false;
+    }
+  }
+
+  function newProject(kind: 'blank' | 'sample') {
+    if (createProject(kind === 'blank' ? 'Untitled project' : 'Sample portfolio', kind === 'blank' ? makeBlankDocument() : makeStarterDocument())) {
+      setProjectsOpen(false);
+    }
+  }
+
+  function renameProject(id: string, name: string) {
+    setRenaming(null);
+    try {
+      store.rename(id, name);
+    } catch {
+      setProjectsError('The name could not be saved: the browser’s storage is full or unavailable.');
+    }
+    refreshProjects();
+  }
+
+  function duplicateProject(id: string) {
+    // The copy should include edits still waiting to be saved.
+    if (id === project().id) saver.flush();
+    try {
+      if (!store.duplicate(id)) setProjectsError('That project could not be copied: its saved data is missing or damaged.');
+    } catch {
+      setProjectsError('The copy could not be saved: the browser’s storage is full or unavailable.');
+    }
+    refreshProjects();
+  }
+
+  /** Deletes a project after a second, confirming press. Deleting the open one opens the next. */
+  function deleteProject(id: string) {
+    if (confirmDelete() !== id) {
+      setConfirmDelete(id);
+      return;
+    }
+    setConfirmDelete(null);
+    const wasOpen = id === project().id;
+    if (wasOpen) saver.cancel();
+    store.remove(id);
+    refreshProjects();
+    if (!wasOpen) return;
+    for (const meta of store.list()) {
+      const doc = store.load(meta.id);
+      if (doc) {
+        openInEditor(meta, doc);
+        return;
+      }
+    }
+    createProject('Untitled project', makeBlankDocument());
+  }
+
+  onMount(() => {
+    // Another tab added, renamed or deleted a project.
+    const onStorage = (event: StorageEvent) => { if (event.key === INDEX_KEY) refreshProjects(); };
+    window.addEventListener('storage', onStorage);
+    onCleanup(() => window.removeEventListener('storage', onStorage));
+  });
+
   onMount(() => {
     // Nothing typed is lost when the tab closes or goes to the background before the delay ends.
     const flush = () => saver.flush();
@@ -613,7 +757,7 @@ export default function App() {
   function exportDocument() {
     const json = serializeDocument(document());
     if (!json) return;
-    download(new Blob([json], { type: 'application/json' }), 'portfolio-document.json');
+    download(new Blob([json], { type: 'application/json' }), `${slugify(project().name)}.json`);
   }
 
   function publish() {
@@ -625,7 +769,7 @@ export default function App() {
   function downloadSite() {
     const result = publishReport();
     if (!result?.ok) return;
-    download(new Blob([new Uint8Array(createZip(result.files, { folder: 'site' }))], { type: 'application/zip' }), 'site.zip');
+    download(new Blob([new Uint8Array(createZip(result.files, { folder: 'site' }))], { type: 'application/zip' }), `${slugify(project().name)}-site.zip`);
   }
 
   /** Why pasted text is not an importable document, in a sentence. */
@@ -672,13 +816,41 @@ export default function App() {
     closeImport();
   }
 
+  /** Imports the pasted document as a project of its own, leaving the open one as it is. */
+  function importAsProject() {
+    const parsed = parseDocument(importJson());
+    if (!parsed) {
+      setImportConfirm(false);
+      setImportError(`Nothing was imported: ${importProblem(importJson())}`);
+      setStatus('Import failed');
+      return;
+    }
+    const home = Object.values(parsed.pages).find((page) => page.route === '/') ?? Object.values(parsed.pages)[0];
+    if (!createProject(home?.title ? `${home.title} (imported)` : 'Imported project', parsed)) {
+      setImportError(`Nothing was imported: ${projectsError() ?? 'it could not be saved.'}`);
+      return;
+    }
+    setImportJson('');
+    closeImport();
+  }
+
   const pageCount = () => Object.keys(document().pages).length;
   const nodeCount = () => Object.keys(document().nodes).length;
 
   return (
     <main class="app-shell">
       <header class="topbar">
-        <div class="brand"><span class="brand-mark">P</span><span>Portfolio Builder</span></div>
+        <div class="brand">
+          <span class="brand-mark">P</span>
+          <button
+            class="project-switcher"
+            aria-label={`Projects (open: ${project().name})`}
+            title="Open, create, rename or delete projects"
+            onClick={() => { refreshProjects(); setProjectsError(null); setProjectsOpen(true); }}
+          >
+            <span class="project-name">{project().name}</span><span aria-hidden="true">▾</span>
+          </button>
+        </div>
         <div class="status"><span class="status-dot" />{status()}</div>
         <div class="top-actions">
           <button class="button ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={history().past.length === 0} onClick={undoEdit}>Undo</button>
@@ -955,10 +1127,69 @@ export default function App() {
             </Show>
             <div class="modal-actions">
               <button class="button ghost" onClick={closeImport}>Cancel</button>
+              <button class="button ghost" onClick={importAsProject}>Import as new project</button>
               <button class="button primary" classList={{ confirm: importConfirm() }} onClick={importDocument}>
                 {importConfirm() ? 'Replace document' : 'Import'}
               </button>
             </div>
+          </div>
+        </div>
+      </Show>
+      <Show when={projectsOpen()}>
+        <div class="modal-backdrop" onMouseDown={() => setProjectsOpen(false)}>
+          <div class="modal projects-modal" role="dialog" aria-label="Projects" onMouseDown={(event) => event.stopPropagation()}>
+            <div class="modal-heading">
+              <h2>Projects</h2>
+              <button class="icon-button" aria-label="Close" onClick={() => setProjectsOpen(false)}>×</button>
+            </div>
+            <div class="projects-actions">
+              <button class="button primary" onClick={() => newProject('blank')}>New blank project</button>
+              <button class="button ghost" onClick={() => newProject('sample')}>New from sample</button>
+            </div>
+            <Show when={projectsError()}>{(message) => <p class="import-error" role="alert">{message()}</p>}</Show>
+            <Show when={!persistent}>
+              <p class="import-warning">This browser is not letting the editor use storage, so projects last only until this tab closes. Export anything you want to keep.</p>
+            </Show>
+            <ul class="project-list">
+              <For each={projects()}>
+                {(meta) => (
+                  <li class="project-row" classList={{ current: meta.id === project().id }} data-project-id={meta.id}>
+                    <Show when={renaming() === meta.id} fallback={
+                      <div class="project-info">
+                        <strong>{meta.name}</strong>
+                        <small>{meta.id === project().id ? 'Open now · ' : ''}Edited {describeAge(meta.updatedAt)}</small>
+                      </div>
+                    }>
+                      <input
+                        class="project-rename"
+                        aria-label="Project name"
+                        value={meta.name}
+                        ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') renameProject(meta.id, event.currentTarget.value);
+                          else if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null); }
+                        }}
+                        onBlur={(event) => { if (renaming() === meta.id) renameProject(meta.id, event.currentTarget.value); }}
+                      />
+                    </Show>
+                    <Show when={confirmDelete() === meta.id} fallback={
+                      <div class="project-buttons">
+                        <button class="button small" onClick={() => openProject(meta.id)} disabled={meta.id === project().id}>Open</button>
+                        <button class="button small ghost" onClick={() => setRenaming(meta.id)}>Rename</button>
+                        <button class="button small ghost" onClick={() => duplicateProject(meta.id)}>Duplicate</button>
+                        <button class="button small ghost danger-text" onClick={() => deleteProject(meta.id)}>Delete</button>
+                      </div>
+                    }>
+                      <div class="project-buttons confirm-delete" role="alert">
+                        <span>Delete for good?</span>
+                        <button class="button small ghost" onClick={() => setConfirmDelete(null)}>Keep</button>
+                        <button class="button small primary confirm" onClick={() => deleteProject(meta.id)}>Delete project</button>
+                      </div>
+                    </Show>
+                  </li>
+                )}
+              </For>
+            </ul>
           </div>
         </div>
       </Show>
