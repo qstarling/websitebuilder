@@ -11,6 +11,14 @@ import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 /** Deepest nesting rendered. Guards the call stack against pathological or hostile documents. */
 const MAX_DEPTH = 200;
 
+/**
+ * Most nodes one page renders, counting each component instance's copy of the component. Components
+ * can hold instances of other components, so a small document can expand exponentially (47 nodes, four
+ * instances per level, nine levels deep, made 47 MB of HTML). Past this budget the rest is skipped with a
+ * `node-budget` warning. Real pages render a few hundred nodes.
+ */
+export const MAX_RENDERED_NODES = 10_000;
+
 // Simple selectors only: it is placed in front of other selectors, so no commas, braces, or comments.
 const SAFE_ROOT_SELECTOR = /^[A-Za-z0-9_\s.#:[\]="'>~+*-]+$/;
 
@@ -61,6 +69,33 @@ interface Run extends NodeContext {
   styledComponents: Set<string>;
   /** The components being rendered, outermost first, to stop one that contains itself. */
   expanding: readonly string[];
+  /** Shared by the whole render, component instances included. */
+  budget: { left: number; warned: boolean; warn: (warning: RenderWarning) => void };
+}
+
+/** Takes one node from the budget, or warns (once) that it is spent. */
+function spend(budget: Run['budget'], nodeId: string): boolean {
+  if (budget.left > 0) {
+    budget.left -= 1;
+    return true;
+  }
+  if (!budget.warned) {
+    budget.warned = true;
+    budget.warn({
+      code: 'node-budget',
+      message: `The page would render more than ${MAX_RENDERED_NODES} nodes (components inside components multiply); the rest was skipped.`,
+      nodeId,
+    });
+  }
+  return false;
+}
+
+/** The component a `component` node shows: a detached node (`parentId: null`), or undefined. */
+function componentOf(doc: SiteDocument, node: Node): { id: string; component: Node | undefined } {
+  const props = isRecord(node.properties) ? node.properties : {};
+  const id = typeof props.component === 'string' ? props.component : '';
+  const component = id !== '' && isRecord(doc.nodes) && Object.hasOwn(doc.nodes, id) ? doc.nodes[id] : undefined;
+  return { id, component: isRecord(component) && component.parentId === null ? component : undefined };
 }
 
 /** A sheet that keeps nothing, for repeat renders of a component whose rules are already written. */
@@ -87,6 +122,7 @@ function renderChildren(parentId: string, depth: number, run: Run, inFlow = fals
       run.warn({ code: 'depth-limit', message: `Nesting deeper than ${MAX_DEPTH} levels was skipped.`, nodeId: child.id });
       continue;
     }
+    if (!spend(run.budget, child.id)) break;
     run.visited.add(child.id);
     const { html, rects } = renderNode(child, depth, run, inFlow);
     out.html += html;
@@ -112,10 +148,8 @@ function containChildren(selector: string, laidOut: ResolvedRect[][], sheet: Sty
  * which is written once. The component's own `layout` is ignored; the instance is what is placed.
  */
 function renderInstance(node: Node, depth: number, run: Run): string {
-  const props = isRecord(node.properties) ? node.properties : {};
-  const id = typeof props.component === 'string' ? props.component : '';
-  const component = id !== '' && Object.hasOwn(run.doc.nodes, id) ? run.doc.nodes[id] : undefined;
-  if (!component || component.parentId !== null) {
+  const { id, component } = componentOf(run.doc, node);
+  if (!component) {
     run.warn({
       code: 'missing-component',
       message: id === '' ? 'A component instance does not say which component it shows.' : `Component "${id}" does not exist; the instance is empty.`,
@@ -127,6 +161,7 @@ function renderInstance(node: Node, depth: number, run: Run): string {
     run.warn({ code: 'cycle', message: `Component "${id}" contains an instance of itself; the repeat was skipped.`, nodeId: node.id });
     return '';
   }
+  if (!spend(run.budget, id)) return '';
   const first = !run.styledComponents.has(id);
   run.styledComponents.add(id);
   const inner: Run = {
@@ -202,6 +237,43 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
   return { html: renderElement(node, inner, run, rects), rects };
 }
 
+/**
+ * How many nodes `renderPage` renders for `pageId`, counting each component instance's copy of the
+ * component, and stopping once the count passes `limit`. The editor can check an edit with it before
+ * applying it: a result over {@link MAX_RENDERED_NODES} means part of the page would be skipped.
+ */
+export function renderedNodeCount(doc: SiteDocument, pageId: string, limit = MAX_RENDERED_NODES): number {
+  if (!isRecord(doc) || !isRecord(doc.pages) || !Object.hasOwn(doc.pages, pageId)) return 0;
+  const children = indexChildren(doc, () => {});
+  let count = 0;
+  // The same walk as `renderChildren` and `renderInstance`, without the output.
+  const walk = (parentId: string, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
+    for (const child of children.get(parentId) ?? []) {
+      if (count > limit) return;
+      if (visited.has(child.id) || depth >= MAX_DEPTH) continue;
+      visited.add(child.id);
+      count += 1;
+      walkNode(child, depth, visited, expanding);
+    }
+  };
+  const walkNode = (node: Node, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
+    walk(node.id, depth + 1, visited, expanding);
+    if (node.type !== 'component' || count > limit) return;
+    const { id, component } = componentOf(doc, node);
+    if (!component || expanding.includes(id)) return;
+    count += 1;
+    walkNode(component, depth + 1, new Set([id]), [...expanding, id]);
+  };
+  walk(pageId, 0, new Set([pageId]), []);
+  return count;
+}
+
+/** The pages of `doc` that render more than {@link MAX_RENDERED_NODES} nodes, so are cut short. */
+export function pagesOverNodeBudget(doc: SiteDocument): string[] {
+  const pages = isRecord(doc) && isRecord(doc.pages) ? Object.keys(doc.pages).sort() : [];
+  return pages.filter((pageId) => renderedNodeCount(doc, pageId) > MAX_RENDERED_NODES);
+}
+
 export function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'container'): string {
   const lines = [...tokens.declarations];
   const has = (category: keyof TokenIndex['refs'], key: string) => tokens.refs[category].get(key);
@@ -219,10 +291,18 @@ export function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'cont
   return `${root} {\n${lines.map((line) => `  ${line};`).join('\n')}\n}`;
 }
 
+/** `RenderOptions.now` in ms, or undefined when it is left out. Throws a `TypeError` for an invalid time. */
+export function parseNow(now: number | string | undefined): number | undefined {
+  if (now === undefined) return undefined;
+  const time = typeof now === 'number' ? now : typeof now === 'string' ? Date.parse(now) : Number.NaN;
+  if (!Number.isFinite(time)) throw new TypeError(`now must be a time in ms or an ISO timestamp (got ${JSON.stringify(now)}).`);
+  return time;
+}
+
 /** Validates the options every render function shares. Throws a `TypeError` for invalid ones. */
 export function checkOptions(
   options: RenderOptions,
-): { root: string; basePath: string; mode: 'media' | 'container'; assetPath: string | undefined } {
+): { root: string; basePath: string; mode: 'media' | 'container'; assetPath: string | undefined; now: number | undefined } {
   const root = options.rootSelector ?? ':root';
   if (!SAFE_ROOT_SELECTOR.test(root) || root.includes('*/')) {
     throw new TypeError(`rootSelector must be a simple selector (got ${JSON.stringify(root)}).`);
@@ -239,7 +319,7 @@ export function checkOptions(
     }
     assetPath = normalized;
   }
-  return { root, basePath, mode: options.responsive ?? 'media', assetPath };
+  return { root, basePath, mode: options.responsive ?? 'media', assetPath, now: parseNow(options.now) };
 }
 
 /**
@@ -294,6 +374,7 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
     visited: new Set([pageId]),
     styledComponents: new Set(),
     expanding: [],
+    budget: { left: MAX_RENDERED_NODES, warned: false, warn },
   };
 
   const body = renderChildren(pageId, 0, run);

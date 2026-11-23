@@ -24,7 +24,8 @@ export interface MarkdownContext {
 const MAX_NESTING = 20;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)[^`]*$/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+// The optional closing `#`s are removed by `headingText`: a regex for them backtracks on long lines.
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?(.*)$/;
 const BULLET = /^( {0,3})([-*+])[ \t]+(.*)$/;
@@ -40,6 +41,21 @@ const PUNCTUATION = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 
 function startsBlock(line: string): boolean {
   return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line) || BULLET.test(line) || NUMBERED.test(line);
+}
+
+const isSpaceOrTab = (char: string | undefined) => char === ' ' || char === '\t';
+
+/** A heading's text without trailing spaces and the optional closing run of `#` (`## Title ##`). */
+function headingText(raw: string): string {
+  let end = raw.length;
+  while (end > 0 && isSpaceOrTab(raw[end - 1])) end -= 1;
+  let hashes = end;
+  while (hashes > 0 && raw[hashes - 1] === '#') hashes -= 1;
+  if (hashes < end && (hashes === 0 || isSpaceOrTab(raw[hashes - 1]))) {
+    end = hashes;
+    while (end > 0 && isSpaceOrTab(raw[end - 1])) end -= 1;
+  }
+  return raw.slice(0, end);
 }
 
 /** Removes up to `width` columns of leading spaces (a tab counts as four). */
@@ -128,7 +144,7 @@ function renderBlocks(lines: readonly string[], depth: number, ctx: MarkdownCont
     const heading = HEADING.exec(line);
     if (heading) {
       const level = heading[1]!.length;
-      out.push(`<h${level}>${renderInline(heading[2] ?? '', ctx)}</h${level}>`);
+      out.push(`<h${level}>${renderInline(headingText(heading[2] ?? ''), ctx)}</h${level}>`);
       i += 1;
       continue;
     }
@@ -222,21 +238,121 @@ function renderBlocks(lines: readonly string[], depth: number, ctx: MarkdownCont
 // =============================================================================
 // Inline
 // =============================================================================
+//
+// One pass over the text builds a linked list of pieces: text, finished HTML, and runs of `*`,
+// `_` or `~` that may become emphasis. `[` and `![` go on a bracket stack; a `]` followed by a
+// `(destination)` closes the nearest one. Emphasis is matched afterwards with a delimiter stack,
+// as CommonMark describes, so no character is scanned more than a few times and the time is
+// linear in the length of the text. (Searching ahead for each closer made a long paragraph of
+// unmatched `[` or `*` quadratic, which froze the editor's preview.)
 
-/** Finds the `]` that closes the `[` at `open`, skipping code spans and escapes. */
-function closingBracket(text: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < text.length; i += 1) {
-    const char = text[i];
-    if (char === '\\') i += 1;
-    else if (char === '`') {
-      const run = /^`+/.exec(text.slice(i))![0];
-      const end = text.indexOf(run, i + run.length);
-      if (end !== -1) i = end + run.length - 1;
-    } else if (char === '[') depth += 1;
-    else if (char === ']' && --depth === 0) return i;
+const WHITESPACE = /\s/;
+const UNICODE_PUNCTUATION = /[\p{P}\p{S}]/u;
+const AUTOLINK = /<((?:https?:\/\/|mailto:)[^\s<>]+)>/iy;
+/** Parentheses nested deeper than this end a link destination, so a run of `(` is not rescanned. */
+const MAX_URL_PARENS = 32;
+
+interface Piece {
+  prev: Piece | null;
+  next: Piece | null;
+  /**
+   * `text` and `delimiter` are written escaped, `html` as it is. An `autolink` is written as a link,
+   * or as its escaped text when it ends up inside another link's text.
+   */
+  kind: 'text' | 'html' | 'delimiter' | 'autolink';
+  /** The text, the HTML, or what is left of a delimiter run. */
+  value: string;
+  /** For `html`: its text in an image's alt (a code span's code, an image's own alt). */
+  alt: string;
+  /** For `autolink`: the link. */
+  link?: string;
+}
+
+/** A run of `*`, `_` or `~` that can open or close emphasis, in the delimiter stack. */
+interface Delimiter {
+  piece: Piece;
+  char: string;
+  /** Characters still unused. */
+  length: number;
+  /** Characters in the run as written, for the "multiple of 3" rule. */
+  original: number;
+  canOpen: boolean;
+  canClose: boolean;
+  prev: Delimiter | null;
+  next: Delimiter | null;
+}
+
+/** A `[` or `![` waiting for its `]`. */
+interface Bracket {
+  piece: Piece;
+  image: boolean;
+  /** Push order: a link opener pushed before the last link closed is inactive (links do not nest). */
+  seq: number;
+  /** The top of the delimiter stack when it was pushed: emphasis inside the brackets stays inside. */
+  delimiters: Delimiter | null;
+  prev: Bracket | null;
+}
+
+function isWhitespace(char: string): boolean {
+  return WHITESPACE.test(char);
+}
+
+function isPunctuation(char: string): boolean {
+  return UNICODE_PUNCTUATION.test(char);
+}
+
+/** The character (a whole code point) before `index`, or a newline at the start. */
+function charBefore(text: string, index: number): string {
+  if (index <= 0) return '\n';
+  const code = text.charCodeAt(index - 1);
+  return code >= 0xdc00 && code <= 0xdfff && index >= 2 ? text.slice(index - 2, index) : text[index - 1]!;
+}
+
+/** The character (a whole code point) at `index`, or a newline at the end. */
+function charAt(text: string, index: number): string {
+  if (index >= text.length) return '\n';
+  return String.fromCodePoint(text.codePointAt(index)!);
+}
+
+/** Whether the run `text[start, end)` can open and close emphasis (CommonMark's flanking rules). */
+function delimiterSides(text: string, start: number, end: number, char: string): { canOpen: boolean; canClose: boolean } {
+  const before = charBefore(text, start);
+  const after = charAt(text, end);
+  const spaceBefore = isWhitespace(before);
+  const spaceAfter = isWhitespace(after);
+  const punctBefore = isPunctuation(before);
+  const punctAfter = isPunctuation(after);
+  const left = !spaceAfter && (!punctAfter || spaceBefore || punctBefore);
+  const right = !spaceBefore && (!punctBefore || spaceAfter || punctAfter);
+  if (char === '_') return { canOpen: left && (!right || punctBefore), canClose: right && (!left || punctAfter) };
+  return { canOpen: left, canClose: right };
+}
+
+/** Start positions of every run of backticks, by run length. */
+function backtickRuns(text: string): Map<number, number[]> {
+  const runs = new Map<number, number[]>();
+  for (let start = text.indexOf('`'); start !== -1; ) {
+    let end = start;
+    while (text[end] === '`') end += 1;
+    const length = end - start;
+    const list = runs.get(length);
+    if (list) list.push(start);
+    else runs.set(length, [start]);
+    start = text.indexOf('`', end);
   }
-  return -1;
+  return runs;
+}
+
+/** The first value in sorted `list` that is at least `min`, or -1. */
+function firstAtLeast(list: readonly number[], min: number): number {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (list[mid]! < min) low = mid + 1;
+    else high = mid;
+  }
+  return low < list.length ? list[low]! : -1;
 }
 
 /** Parses `(url "title")` at `open`. Returns the destination, title and the index after `)`. */
@@ -246,10 +362,13 @@ function linkDestination(text: string, open: number): { url: string; title: stri
   while (text[i] === ' ' || text[i] === '\t') i += 1;
   let url = '';
   if (text[i] === '<') {
-    const close = text.indexOf('>', i);
-    if (close === -1) return null;
-    url = text.slice(i + 1, close);
-    i = close + 1;
+    // `<…>` ends at the first `>`, and cannot hold a line break or another `<`.
+    const start = i + 1;
+    i = start;
+    while (i < text.length && text[i] !== '>' && text[i] !== '<' && text[i] !== '\n') i += text[i] === '\\' ? 2 : 1;
+    if (text[i] !== '>') return null;
+    url = text.slice(start, i);
+    i += 1;
   } else {
     let depth = 0;
     const start = i;
@@ -259,9 +378,11 @@ function linkDestination(text: string, open: number): { url: string; title: stri
         i += 1;
         continue;
       }
-      if (/\s/.test(char)) break;
-      if (char === '(') depth += 1;
-      else if (char === ')') {
+      if (isWhitespace(char)) break;
+      if (char === '(') {
+        depth += 1;
+        if (depth > MAX_URL_PARENS) return null;
+      } else if (char === ')') {
         if (depth === 0) break;
         depth -= 1;
       }
@@ -280,46 +401,6 @@ function linkDestination(text: string, open: number): { url: string; title: stri
   }
   if (text[i] !== ')') return null;
   return { url, title, end: i + 1 };
-}
-
-/** Text of an image's alt attribute: the label with Markdown punctuation removed. */
-function plainText(label: string): string {
-  return label.replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/[*_~`]/g, '').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1');
-}
-
-/** Whether a `*`/`_`/`~` run at `index` can open (`side = 'open'`) or close emphasis. */
-function flanking(text: string, index: number, length: number, side: 'open' | 'close'): boolean {
-  const before = text[index - 1] ?? ' ';
-  const after = text[index + length] ?? ' ';
-  const char = text[index]!;
-  if (side === 'open') {
-    if (/\s/.test(after)) return false;
-    return char !== '_' || !/[\p{L}\p{N}]/u.test(before);
-  }
-  if (/\s/.test(before)) return false;
-  return char !== '_' || !/[\p{L}\p{N}]/u.test(after);
-}
-
-/** Finds the run that closes emphasis opened by `length` `char`s, or -1. */
-function closingRun(text: string, from: number, char: string, length: number): number {
-  for (let i = from; i < text.length; i += 1) {
-    const current = text[i];
-    if (current === '\\') {
-      i += 1;
-      continue;
-    }
-    if (current === '`') {
-      const run = /^`+/.exec(text.slice(i))![0];
-      const end = text.indexOf(run, i + run.length);
-      if (end !== -1) i = end + run.length - 1;
-      continue;
-    }
-    if (current !== char) continue;
-    const run = new RegExp(`^\\${char}+`).exec(text.slice(i))![0].length;
-    if (run === length && flanking(text, i, run, 'close')) return i;
-    i += run - 1;
-  }
-  return -1;
 }
 
 function link(url: string, ctx: MarkdownContext): string | null {
@@ -344,23 +425,108 @@ function image(url: string, alt: string, title: string | null, ctx: MarkdownCont
   return `<img src="${escapeHtml(trimmed)}" alt="${escapeHtml(alt)}"${titleAttribute} loading="lazy" decoding="async">`;
 }
 
-/** Renders inline Markdown. `inLink` stops links from nesting inside link text. */
-function renderInline(text: string, ctx: MarkdownContext, inLink = false): string {
-  let out = '';
+/** Renders inline Markdown in time linear in the length of `text`. */
+function renderInline(text: string, ctx: MarkdownContext): string {
+  const head: Piece = { prev: null, next: null, kind: 'html', value: '', alt: '' };
+  let tail = head;
+  const append = (kind: Piece['kind'], value: string, alt = ''): Piece => {
+    const piece: Piece = { prev: tail, next: null, kind, value, alt };
+    tail.next = piece;
+    tail = piece;
+    return piece;
+  };
+  const insertAfter = (at: Piece, value: string) => {
+    const piece: Piece = { prev: at, next: at.next, kind: 'html', value, alt: '' };
+    if (at.next) at.next.prev = piece;
+    else tail = piece;
+    at.next = piece;
+  };
+  const insertBefore = (at: Piece, value: string) => insertAfter(at.prev!, value);
+
   let plain = '';
   const flush = () => {
-    out += escapeHtml(plain);
+    if (plain !== '') append('text', plain);
     plain = '';
   };
 
-  for (let i = 0; i < text.length; ) {
+  let delimiters: Delimiter | null = null; // the top of the stack
+  const removeDelimiter = (delimiter: Delimiter) => {
+    if (delimiter.prev) delimiter.prev.next = delimiter.next;
+    if (delimiter.next) delimiter.next.prev = delimiter.prev;
+    if (delimiters === delimiter) delimiters = delimiter.prev;
+  };
+
+  /** Matches emphasis among the delimiters above `bottom`, then removes them from the stack. */
+  const processEmphasis = (bottom: Delimiter | null) => {
+    let closer: Delimiter | null = null;
+    for (let delimiter = delimiters; delimiter !== bottom && delimiter !== null; delimiter = delimiter.prev) closer = delimiter;
+    // Where the search for an opener stopped last time, per kind of closer, so it is not repeated.
+    const openersBottom = new Map<string, Delimiter | null>();
+    while (closer !== null) {
+      if (!closer.canClose) {
+        closer = closer.next;
+        continue;
+      }
+      const key = `${closer.char}${closer.canOpen ? 1 : 0}${closer.original % 3}`;
+      const floor = openersBottom.has(key) ? openersBottom.get(key)! : bottom;
+      let opener = closer.prev;
+      while (opener !== null && opener !== bottom && opener !== floor) {
+        const multipleOfThree =
+          closer.char !== '~' &&
+          (opener.canClose || closer.canOpen) &&
+          (opener.original + closer.original) % 3 === 0 &&
+          !(opener.original % 3 === 0 && closer.original % 3 === 0);
+        if (opener.char === closer.char && opener.canOpen && !multipleOfThree) break;
+        opener = opener.prev;
+      }
+      if (opener !== null && opener !== bottom && opener !== floor) {
+        const use = closer.char === '~' || (closer.length >= 2 && opener.length >= 2) ? 2 : 1;
+        const name = closer.char === '~' ? 'del' : use === 2 ? 'strong' : 'em';
+        opener.length -= use;
+        closer.length -= use;
+        opener.piece.value = opener.piece.value.slice(use);
+        closer.piece.value = closer.piece.value.slice(use);
+        insertAfter(opener.piece, `<${name}>`);
+        insertBefore(closer.piece, `</${name}>`);
+        // Runs between the two stay as text.
+        opener.next = closer;
+        closer.prev = opener;
+        if (opener.length === 0) removeDelimiter(opener);
+        if (closer.length === 0) {
+          const next: Delimiter | null = closer.next;
+          removeDelimiter(closer);
+          closer = next;
+        }
+      } else {
+        openersBottom.set(key, closer.prev);
+        const next: Delimiter | null = closer.next;
+        if (!closer.canOpen) removeDelimiter(closer);
+        closer = next;
+      }
+    }
+    if (bottom !== null) bottom.next = null;
+    delimiters = bottom;
+  };
+
+  let brackets: Bracket | null = null;
+  let bracketCount = 0;
+  let linksClosedAt = 0;
+  const pushBracket = (value: string, imageOpener: boolean) => {
+    flush();
+    brackets = { piece: append('text', value), image: imageOpener, seq: bracketCount++, delimiters, prev: brackets };
+  };
+
+  let backticks: Map<number, number[]> | null = null;
+
+  let i = 0;
+  while (i < text.length) {
     const char = text[i]!;
 
     if (char === '\\') {
       const next = text[i + 1];
       if (next === '\n') {
         flush();
-        out += '<br>\n';
+        append('html', '<br>\n', '\n');
         i += 2;
         continue;
       }
@@ -369,86 +535,133 @@ function renderInline(text: string, ctx: MarkdownContext, inLink = false): strin
         i += 2;
         continue;
       }
+      plain += char;
+      i += 1;
+      continue;
     }
 
     if (char === '\n') {
       // Two or more trailing spaces before a newline make a hard break.
-      const hard = / {2,}$/.test(plain);
-      plain = plain.replace(/ +$/, '');
+      let spaces = 0;
+      while (spaces < plain.length && plain[plain.length - 1 - spaces] === ' ') spaces += 1;
+      plain = plain.slice(0, plain.length - spaces);
       flush();
-      out += hard ? '<br>\n' : '\n';
+      append('html', spaces >= 2 ? '<br>\n' : '\n', '\n');
       i += 1;
       continue;
     }
 
     if (char === '`') {
-      const run = /^`+/.exec(text.slice(i))![0];
-      const end = text.indexOf(run, i + run.length);
-      if (end !== -1 && text[end + run.length] !== '`') {
+      let end = i;
+      while (text[end] === '`') end += 1;
+      const length = end - i;
+      backticks ??= backtickRuns(text);
+      // The closer is the next run of exactly as many backticks.
+      const close = firstAtLeast(backticks.get(length) ?? [], end);
+      if (close !== -1) {
         flush();
-        let code = text.slice(i + run.length, end).replace(/\n/g, ' ');
+        let code = text.slice(end, close).replace(/\n/g, ' ');
         if (code.startsWith(' ') && code.endsWith(' ') && code.trim() !== '') code = code.slice(1, -1);
-        out += `<code>${escapeHtml(code)}</code>`;
-        i = end + run.length;
+        append('html', `<code>${escapeHtml(code)}</code>`, code);
+        i = close + length;
         continue;
       }
-      plain += run;
-      i += run.length;
+      plain += text.slice(i, end);
+      i = end;
       continue;
     }
 
-    if ((char === '!' && text[i + 1] === '[') || (char === '[' && !inLink)) {
-      const open = char === '!' ? i + 1 : i;
-      const close = closingBracket(text, open);
-      const destination = close === -1 ? null : linkDestination(text, close + 1);
-      if (destination) {
-        flush();
-        const label = text.slice(open + 1, close);
-        if (char === '!') {
-          out += image(destination.url, plainText(label), destination.title, ctx);
-        } else {
-          const href = link(destination.url, ctx);
-          const inner = renderInline(label, ctx, true);
-          const titleAttribute = destination.title === null ? '' : ` title="${escapeHtml(destination.title)}"`;
-          out += href === null ? inner : `<a href="${escapeHtml(href)}"${titleAttribute}>${inner}</a>`;
-        }
-        i = destination.end;
-        continue;
-      }
+    if (char === '!' && text[i + 1] === '[') {
+      pushBracket('![', true);
+      i += 2;
+      continue;
     }
 
-    if (char === '<' && !inLink) {
-      const auto = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i.exec(text.slice(i));
+    if (char === '[') {
+      pushBracket('[', false);
+      i += 1;
+      continue;
+    }
+
+    if (char === ']') {
+      // `brackets` is set inside `pushBracket`, which narrowing does not see.
+      const opener = brackets as Bracket | null;
+      const active = opener !== null && (opener.image || opener.seq >= linksClosedAt);
+      const destination = active ? linkDestination(text, i + 1) : null;
+      if (opener === null || destination === null) {
+        // Not a link: the `[` and `]` are text.
+        if (opener !== null) brackets = opener.prev;
+        plain += ']';
+        i += 1;
+        continue;
+      }
+      flush();
+      processEmphasis(opener.delimiters);
+      brackets = opener.prev;
+      const start = opener.piece;
+      if (opener.image) {
+        let alt = '';
+        for (let piece = start.next; piece !== null; piece = piece.next) alt += piece.kind === 'html' ? piece.alt : piece.value;
+        start.kind = 'html';
+        start.value = image(destination.url, alt, destination.title, ctx);
+        start.alt = alt;
+        start.next = null;
+        tail = start;
+      } else {
+        // A link's text cannot hold another link.
+        for (let piece = start.next; piece !== null; piece = piece.next) if (piece.kind === 'autolink') piece.kind = 'text';
+        const href = link(destination.url, ctx);
+        start.kind = 'html';
+        if (href === null) {
+          start.value = '';
+        } else {
+          const titleAttribute = destination.title === null ? '' : ` title="${escapeHtml(destination.title)}"`;
+          start.value = `<a href="${escapeHtml(href)}"${titleAttribute}>`;
+          append('html', '</a>');
+        }
+        linksClosedAt = bracketCount;
+      }
+      i = destination.end;
+      continue;
+    }
+
+    if (char === '<') {
+      AUTOLINK.lastIndex = i;
+      const auto = AUTOLINK.exec(text);
       if (auto) {
         flush();
         const href = link(auto[1]!, ctx);
-        out += href === null ? escapeHtml(auto[1]!) : `<a href="${escapeHtml(href)}">${escapeHtml(auto[1]!)}</a>`;
+        const piece = append(href === null ? 'text' : 'autolink', auto[1]!);
+        if (href !== null) piece.link = `<a href="${escapeHtml(href)}">${escapeHtml(auto[1]!)}</a>`;
         i += auto[0].length;
         continue;
       }
     }
 
     if (char === '*' || char === '_' || char === '~') {
-      const length = new RegExp(`^\\${char}+`).exec(text.slice(i))![0].length;
-      const usable = char === '~' ? length === 2 : length <= 3;
-      if (usable && flanking(text, i, length, 'open')) {
-        const end = closingRun(text, i + length, char, length);
-        if (end !== -1) {
-          flush();
-          const inner = renderInline(text.slice(i + length, end), ctx, inLink);
-          out += char === '~'
-            ? `<del>${inner}</del>`
-            : length === 1
-              ? `<em>${inner}</em>`
-              : length === 2
-                ? `<strong>${inner}</strong>`
-                : `<em><strong>${inner}</strong></em>`;
-          i = end + length;
-          continue;
-        }
+      let end = i;
+      while (text[end] === char) end += 1;
+      const length = end - i;
+      const { canOpen, canClose } = delimiterSides(text, i, end, char);
+      // Strikethrough is exactly two tildes.
+      if ((canOpen || canClose) && (char !== '~' || length === 2)) {
+        flush();
+        const delimiter: Delimiter = {
+          piece: append('delimiter', text.slice(i, end)),
+          char,
+          length,
+          original: length,
+          canOpen,
+          canClose,
+          prev: delimiters,
+          next: null,
+        };
+        if (delimiters) delimiters.next = delimiter;
+        delimiters = delimiter;
+      } else {
+        plain += text.slice(i, end);
       }
-      plain += text.slice(i, i + length);
-      i += length;
+      i = end;
       continue;
     }
 
@@ -456,6 +669,12 @@ function renderInline(text: string, ctx: MarkdownContext, inLink = false): strin
     i += 1;
   }
   flush();
+  processEmphasis(null);
+
+  let out = '';
+  for (let piece = head.next; piece !== null; piece = piece.next) {
+    out += piece.kind === 'html' ? piece.value : piece.kind === 'autolink' ? piece.link! : escapeHtml(piece.value);
+  }
   return out;
 }
 

@@ -94,6 +94,11 @@ describe('content validation', () => {
     expect(getContentItemErrors({ id: 'a', route: '/a', title: 'A' })[0]?.message).toContain('body');
   });
 
+  it('limits a body to 200,000 characters, so the live preview stays fast (M3)', () => {
+    expect(getContentItemErrors({ ...item, body: 'a'.repeat(200_000) })).toEqual([]);
+    expect(getContentItemErrors({ ...item, body: 'a'.repeat(200_001) }).map((issue) => issue.path)).toEqual(['/body']);
+  });
+
   it('checks listing settings', () => {
     expect(getContentListingErrors({ route: '/blog', title: 'Blog' })).toEqual([]);
     expect(getContentListingErrors({ route: 'blog', title: 'Blog' })).not.toEqual([]);

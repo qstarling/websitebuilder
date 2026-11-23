@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Node } from '@portfolio-blog/schema-ts';
-import { renderHtmlDocument, renderPage } from './index.js';
+import { MAX_RENDERED_NODES, pagesOverNodeBudget, renderHtmlDocument, renderPage, renderedNodeCount } from './index.js';
 import { count, makeDoc, node } from './test/fixtures.js';
 
 const codes = (warnings: { code: string }[]) => warnings.map((w) => w.code);
@@ -261,6 +261,47 @@ describe('renderPage: node types', () => {
     );
     expect(codes(loop.warnings)).toEqual(['cycle']);
     expect(count(loop.html, 'data-node-id="box"')).toBe(1);
+  });
+
+  it('stops exponential component nesting at the node budget, with one warning (M4)', () => {
+    // Nine levels of components, each holding four instances of the next: 42 nodes that would
+    // expand to about 87,000 (47 MB of HTML before the budget).
+    const nodes: Node[] = [node('c8', 'text', null, { properties: { text: 'leaf' } })];
+    for (let level = 0; level < 8; level += 1) {
+      nodes.push(node(`c${level}`, 'container', null));
+      for (let i = 0; i < 4; i += 1) nodes.push(node(`c${level}-${i}`, 'component', `c${level}`, { order: i, properties: { component: `c${level + 1}` } }));
+    }
+    nodes.push(node('top', 'component', 'home', { properties: { component: 'c0' } }));
+    const doc = makeDoc(nodes);
+
+    const start = performance.now();
+    const result = renderPage(doc, 'home');
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(codes(result.warnings)).toEqual(['node-budget']);
+    expect(count(result.html, 'data-node-id=')).toBe(MAX_RENDERED_NODES);
+    expect(result.html.length).toBeLessThan(2_000_000);
+
+    expect(renderedNodeCount(doc, 'home')).toBe(MAX_RENDERED_NODES + 1);
+    expect(pagesOverNodeBudget(doc)).toEqual(['home']);
+  });
+
+  it('counts the nodes a page renders, instances included, as the renderer does', () => {
+    const doc = makeDoc([
+      node('card', 'container', null),
+      node('title', 'heading', 'card'),
+      node('self', 'component', 'card', { properties: { component: 'card' } }),
+      node('a', 'component', 'home', { properties: { component: 'card' } }),
+      node('b', 'component', 'home', { properties: { component: 'card' } }),
+      node('ghost', 'component', 'home', { properties: { component: 'missing' } }),
+      node('section', 'section', 'home'),
+      node('copy', 'text', 'section'),
+    ]);
+    const { html } = renderPage(doc, 'home');
+    expect(renderedNodeCount(doc, 'home')).toBe(count(html, 'data-node-id='));
+    expect(renderedNodeCount(doc, 'home')).toBe(11);
+    expect(renderedNodeCount(doc, 'nowhere')).toBe(0);
+    expect(renderedNodeCount(doc, 'home', 3)).toBe(4);
+    expect(pagesOverNodeBudget(doc)).toEqual([]);
   });
 
   it('renders a link block as one link around its children', () => {

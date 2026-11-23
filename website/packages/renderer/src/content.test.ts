@@ -3,6 +3,7 @@ import type { ContentItem } from '@portfolio-blog/schema-ts';
 import {
   collectTags,
   formatDate,
+  isPublishedItem,
   publishedItems,
   renderContentItem,
   renderContentItemDocument,
@@ -47,6 +48,35 @@ describe('publishedItems', () => {
 
   it('copes with a document without content', () => {
     expect(publishedItems(makeDoc(), 'projects')).toEqual([]);
+  });
+});
+
+describe('scheduled items (L7)', () => {
+  const doc = () => blog([
+    post('now', { publishedAt: '2024-06-01T00:00:00Z', tags: ['Live'] }),
+    post('later', { publishedAt: '2024-06-02T00:00:00Z', tags: ['Soon'] }),
+  ]);
+  const NOW = Date.parse('2024-06-01T00:00:00Z');
+
+  it('counts every dated item as published unless a time is given', () => {
+    expect(publishedItems(doc(), 'posts').map((item) => item.id)).toEqual(['later', 'now']);
+    expect(publishedItems(doc(), 'posts', NOW).map((item) => item.id)).toEqual(['now']);
+    expect(isPublishedItem({ publishedAt: '2024-06-02T00:00:00Z' }, NOW)).toBe(false);
+    expect(isPublishedItem({ publishedAt: '2024-06-01T00:00:00Z' }, NOW)).toBe(true);
+    expect(collectTags(doc(), 'posts', NOW).map((entry) => entry.slug)).toEqual(['live']);
+  });
+
+  it('leaves items dated after `now` out of listings, tag pages and the tag index', () => {
+    for (const now of [NOW, '2024-06-01T00:00:00Z']) {
+      expect(renderContentListing(doc(), 'posts', { now }).html).not.toContain('/blog/later');
+      expect(renderTagIndex(doc(), 'posts', { now }).html).not.toContain('Soon');
+      expect(renderTagPage(doc(), 'posts', 'soon', { now }).warnings.map((warning) => warning.code)).toEqual(['missing-page']);
+    }
+    expect(renderContentListing(doc(), 'posts').html).toContain('/blog/later');
+  });
+
+  it('throws for a time it cannot read', () => {
+    expect(() => renderContentListing(doc(), 'posts', { now: 'tomorrow' })).toThrow(TypeError);
   });
 });
 

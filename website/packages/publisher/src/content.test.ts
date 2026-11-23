@@ -115,6 +115,56 @@ describe('publishSite: posts and projects', () => {
   });
 });
 
+describe('publishSite: scheduled posts (L7)', () => {
+  const NOW = '2024-06-01T00:00:00Z';
+  const scheduledDoc = () => blogDoc({
+    posts: [
+      item('first', { publishedAt: '2024-01-01T00:00:00Z', tags: ['Rust'] }),
+      item('later', { title: 'Later', publishedAt: '2024-07-01T09:00:00Z', tags: ['Rust', 'Soon'] }),
+      item('exact', { publishedAt: NOW }),
+    ],
+  });
+
+  it('leaves out posts dated after now, everywhere, and says when they will appear', () => {
+    const result = publishSite(scheduledDoc(), { now: NOW, siteUrl: 'https://me.example' });
+    expect(result.ok).toBe(true);
+    const paths = result.files.map((file) => file.path);
+    expect(paths).toContain('blog/first/index.html');
+    // Dated exactly now counts as published.
+    expect(paths).toContain('blog/exact/index.html');
+    expect(paths).not.toContain('blog/later/index.html');
+    // A tag only the scheduled post uses has no page yet.
+    expect(paths).not.toContain('blog/tags/soon/index.html');
+    expect(paths).toContain('blog/tags/rust/index.html');
+    for (const file of result.files) {
+      expect(file.content).not.toContain('/blog/later');
+      expect(file.content).not.toContain('Soon');
+    }
+    expect(result.pages.some((page) => page.contentId === 'later')).toBe(false);
+    expect(result.warnings.filter((warning) => warning.code === 'scheduled')).toEqual([
+      expect.objectContaining({ collection: 'posts', contentId: 'later', message: expect.stringContaining('2024-07-01T09:00:00.000Z') }),
+    ]);
+  });
+
+  it('publishes the post once its date has come', () => {
+    const result = publishSite(scheduledDoc(), { now: new Date('2024-07-01T09:00:00Z') });
+    expect(result.files.map((file) => file.path)).toContain('blog/later/index.html');
+    expect(codes(result.warnings)).not.toContain('scheduled');
+  });
+
+  it('uses the current time when now is left out', () => {
+    const result = publishSite(blogDoc({ posts: [item('far', { publishedAt: '2999-01-01T00:00:00Z' }), item('past')] }));
+    expect(result.files.map((file) => file.path)).not.toContain('blog/far/index.html');
+    expect(result.files.map((file) => file.path)).toContain('blog/past/index.html');
+  });
+
+  it('refuses a time it cannot read', () => {
+    const result = publishSite(scheduledDoc(), { now: 'soon' });
+    expect(result.ok).toBe(false);
+    expect(codes(result.errors)).toEqual(['invalid-now']);
+  });
+});
+
 describe('publishSite: tag pages', () => {
   const tagged = () => blogDoc({
     posts: [
