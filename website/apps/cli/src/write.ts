@@ -13,7 +13,7 @@ export interface WriteSummary {
 /** True only for a relative path that stays inside `root` once resolved. */
 function isInside(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) && rel.split(sep)[0] !== '..';
+  return rel !== '' && !isAbsolute(rel) && rel.split(sep)[0] !== '..';
 }
 
 /**
@@ -29,6 +29,47 @@ async function isReallyInside(root: string, abs: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** The nearest folder at or above `dir` that already exists. */
+async function nearestExisting(dir: string): Promise<string> {
+  let current = dir;
+  for (;;) {
+    try {
+      await lstat(current);
+      return current;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return current;
+      current = parent;
+    }
+  }
+}
+
+/**
+ * Throws unless writing `abs` stays inside `root` on disk. The folders it would be written into (the ones that exist
+ * so far) must resolve inside the output folder after following symlinks, and the file itself must not be a symlink,
+ * since writing to a link writes to whatever it points at. This is the write-side twin of `isReallyInside`.
+ */
+async function assertSafeWrite(root: string, abs: string, label: string): Promise<void> {
+  const realRoot = await realpath(root);
+  const existing = await nearestExisting(dirname(abs));
+  let realExisting: string;
+  try {
+    realExisting = await realpath(existing);
+  } catch {
+    throw new Error(`Refusing to write through a broken symlink: ${label}`);
+  }
+  if (realExisting !== realRoot && !isInside(realRoot, realExisting)) {
+    throw new Error(`Refusing to write through a symlink that leads outside the output folder: ${label}`);
+  }
+  let isLink = false;
+  try {
+    isLink = (await lstat(abs)).isSymbolicLink();
+  } catch {
+    // Does not exist yet: nothing to follow.
+  }
+  if (isLink) throw new Error(`Refusing to write to a symlink: ${label}`);
 }
 
 /** Reads the manifest; anything unexpected (missing, corrupt, wrong shape) means "no previous publish". */
@@ -62,6 +103,9 @@ async function pruneEmptyDirs(root: string, dir: string): Promise<void> {
  * Files that an earlier publish wrote (per the manifest) but this one did not produce are removed, so renamed or
  * deleted pages do not linger. Only files named in the manifest are ever removed, and only if they resolve inside
  * `outDir`, so a hand-edited manifest cannot make the CLI delete anything else.
+ *
+ * Every write is checked the same way: nothing is written if any target (or the manifest) would land outside `outDir`
+ * by following a symlink, so a planted `link -> /elsewhere` cannot redirect a publish.
  */
 export async function writeSite(outDir: string, files: readonly PublishedFile[]): Promise<WriteSummary> {
   const root = resolve(outDir);
@@ -71,8 +115,14 @@ export async function writeSite(outDir: string, files: readonly PublishedFile[])
   }
 
   await mkdir(root, { recursive: true });
+  const manifestPath = join(root, MANIFEST);
+  // Check everything before writing anything, so an unsafe path leaves the folder untouched.
+  for (const { file, abs } of targets) await assertSafeWrite(root, abs, file.path);
+  await assertSafeWrite(root, manifestPath, MANIFEST);
   for (const { file, abs } of targets) {
     await mkdir(dirname(abs), { recursive: true });
+    // Re-check now that the folders exist, in case one was swapped for a symlink in between.
+    await assertSafeWrite(root, abs, file.path);
     await writeFile(abs, file.content, 'utf8');
   }
 
@@ -92,6 +142,7 @@ export async function writeSite(outDir: string, files: readonly PublishedFile[])
     }
   }
 
-  await writeFile(join(root, MANIFEST), `${JSON.stringify({ files: [...current].sort() }, null, 2)}\n`, 'utf8');
+  await assertSafeWrite(root, manifestPath, MANIFEST);
+  await writeFile(manifestPath, `${JSON.stringify({ files: [...current].sort() }, null, 2)}\n`, 'utf8');
   return { written: files.length, removed };
 }

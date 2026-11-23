@@ -20,6 +20,24 @@ describe('createZip', () => {
     }
   });
 
+  it('allows nested folders and collapses repeated slashes', () => {
+    expect(Object.keys(unzipSync(createZip(files, { folder: 'site//v2/' }))).sort()).toEqual([
+      'site/v2/about/index.html',
+      'site/v2/index.html',
+    ]);
+  });
+
+  it('treats an empty folder as no folder', () => {
+    expect(Object.keys(unzipSync(createZip(files, { folder: '' }))).sort()).toEqual(['about/index.html', 'index.html']);
+  });
+
+  it.each(['/', '//', '..', '../site', 'site/..', 'a/../../b', '.', './site', 'C:', 'C:/site', 'site\\x', '..\\evil', 'a\u0000b', 'a\nb'])(
+    'rejects the unsafe folder %j',
+    (folder) => {
+      expect(() => createZip(files, { folder })).toThrow(/Invalid zip folder/);
+    },
+  );
+
   it('round-trips non-ASCII content', () => {
     const text = '<p>café — 日本語 — 🎨</p>';
     expect(strFromU8(unzipSync(createZip([file('a.html', text)]))['a.html'] as Uint8Array)).toBe(text);
