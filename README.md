@@ -18,12 +18,13 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping. |
 | `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. |
 | `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders; per breakpoint) and reusable components, write blog posts and portfolio projects, preview, and download the published site. |
-| `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk. |
+| `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host. |
+| `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.
-Parts of it are not built yet: the 3D and interaction layer, the Go security and infrastructure layer, and a hosted
-publisher API (publishing today is the `publisher` library plus the CLI and the editor's download).
+Parts of it are not built yet: the 3D and interaction layer, and the Go security and infrastructure layer (the host
+has a single deploy token, not accounts).
 
 ## Getting started
 
@@ -54,6 +55,26 @@ node apps/cli/dist/bin.js publish my-site.json --out dist-site --site-url https:
 
 The CLI only writes inside `--out`, refuses to follow symlinks that lead outside it, and removes files an earlier
 publish wrote that are no longer produced.
+
+## Hosting and previews
+
+`pb-host` ([`website/apps/host`](website/apps/host/README.md)) serves published sites. Every deploy gets a preview
+address of its own, and production is whichever deploy you make live, so promoting a preview and rolling back are the
+same step:
+
+```sh
+pnpm --filter @portfolio-blog/host build
+node apps/host/dist/bin.js serve                                  # sites at http://<site>.localhost:8790
+
+node apps/cli/dist/bin.js deploy my-site.json --site blog         # prints the preview's address
+node apps/cli/dist/bin.js promote <deploy-id> --site blog         # makes it live at http://blog.localhost:8790
+node apps/cli/dist/bin.js deploy my-site.json --site blog --prod  # deploy straight to production
+```
+
+In the editor, the publish dialog's **Host** section takes the site name, the host's address and its deploy token;
+**Deploy preview** and **Deploy live** send the site there, and **Make it live** promotes the preview it shows. Images
+are copied into the deploy. To run the host on a server, set `$PB_HOST_TOKEN` and point a wildcard DNS name at it;
+its README lists the options.
 
 ## Posts and projects
 
