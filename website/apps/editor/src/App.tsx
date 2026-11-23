@@ -1,9 +1,10 @@
-import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from 'solid-js';
 import {
   addNodeToParent,
   createEmptyDocument,
   createAndValidateDocument,
   parseDocument,
+  removeNodeWithDescendants,
   serializeDocument,
   type Node,
   type Page,
@@ -26,8 +27,27 @@ import {
   type FlowRule,
   type Rect,
 } from './layout-editing';
+import {
+  debounce,
+  editablePropertyKeys,
+  emptyHistory,
+  hasContent,
+  idInUse,
+  layerOrder,
+  parsePropertyInput,
+  record,
+  redo,
+  undo,
+  uniqueId,
+  type History,
+} from './editor-state';
 
 const STORAGE_KEY = 'portfolio-builder-document';
+/** How long typing must pause before the document is written to localStorage. */
+const SAVE_DELAY_MS = 400;
+/** Shown beside a field whose edit was rejected. Generic until validation can say what is wrong. */
+const INVALID_MESSAGE = 'Not saved: this value is not valid.';
+const REVERTED_MESSAGE = 'That value was not valid, so the field is back to its last saved value.';
 const nodeTypes: NodeType[] = ['heading', 'text', 'section', 'container', 'component', 'image', 'interactive'];
 
 function makeStarterDocument(): SiteDocument {
@@ -119,10 +139,6 @@ interface Drag {
   moved: boolean;
 }
 
-function uid(prefix: string): string {
-  return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 export default function App() {
   const [document, setDocument] = createSignal<SiteDocument>(loadDocument());
   const [activePageId, setActivePageId] = createSignal(Object.keys(document().pages)[0] ?? '');
@@ -131,29 +147,20 @@ export default function App() {
   const [previewWidth, setPreviewWidth] = createSignal<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [importOpen, setImportOpen] = createSignal(false);
   const [importJson, setImportJson] = createSignal('');
+  const [importConfirm, setImportConfirm] = createSignal(false);
+  const [importError, setImportError] = createSignal<string | null>(null);
   const [publishReport, setPublishReport] = createSignal<PublishResult | null>(null);
+  const [history, setHistory] = createSignal<History<SiteDocument>>(emptyHistory());
+  /** The field whose last edit was rejected, and what to tell the user about it. */
+  const [fieldError, setFieldError] = createSignal<{ field: string; message: string } | null>(null);
 
   const activePage = createMemo(() => document().pages[activePageId()]);
   const selectedNode = createMemo(() =>
     selectedNodeId() ? document().nodes[selectedNodeId()!] ?? null : null,
   );
-  const visibleNodes = createMemo(() => {
-    const nodes = document().nodes;
-    const included = new Set<string>();
-    function includeChildren(parentId: string) {
-      Object.values(nodes)
-        .filter((node) => node.parentId === parentId)
-        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-        .forEach((node) => {
-          included.add(node.id);
-          includeChildren(node.id);
-        });
-    }
-    includeChildren(activePageId());
-    return Array.from(included)
-      .map((id) => nodes[id])
-      .filter((node): node is Node => Boolean(node));
-  });
+  const visibleNodes = createMemo(() => layerOrder(document(), activePageId()));
+  // An error belongs to the field it was shown beside; moving elsewhere clears it.
+  createEffect(on([selectedNodeId, activePageId], () => setFieldError(null), { defer: true }));
 
   // While an element is dragged, the canvas shows this unsaved copy; it is committed on release.
   const [draft, setDraft] = createSignal<SiteDocument | null>(null);
@@ -261,7 +268,7 @@ export default function App() {
   });
 
   // One handler on the frame: a press selects the innermost node under it, or clears the selection
-  // when it lands on the frame itself (the editor's own header, or empty space). Pressing on an
+  // when it lands on the frame itself (empty space around the page). Pressing on an
   // element placed by its rect also starts dragging it.
   let drag: Drag | null = null;
 
@@ -319,9 +326,9 @@ export default function App() {
     if (finished?.moved && next) commit(next);
   }
 
-  function editRect(patch: Partial<Rect>) {
+  function rectEdit(patch: Partial<Rect>): SiteDocument | null {
     const id = selectedNodeId();
-    if (id) commit(patchRect(document(), id, frameWidth(), patch));
+    return id ? patchRect(document(), id, frameWidth(), patch) : null;
   }
 
   /** Pins the selected element where it is now, so it can be dragged. */
@@ -345,9 +352,14 @@ export default function App() {
     }));
   }
 
-  function editFlow(patch: Partial<Omit<FlowRule, 'breakpoint'>>) {
+  function flowEdit(patch: Partial<Omit<FlowRule, 'breakpoint'>>): SiteDocument | null {
     const id = selectedNodeId();
-    if (id) commit(patchFlow(document(), id, frameWidth(), patch));
+    return id ? patchFlow(document(), id, frameWidth(), patch) : null;
+  }
+
+  function editFlow(patch: Partial<Omit<FlowRule, 'breakpoint'>>) {
+    const next = flowEdit(patch);
+    if (next) commit(next);
   }
 
   /** A number from an input, or undefined while it is not one yet. */
@@ -356,39 +368,149 @@ export default function App() {
     return input.trim() === '' || !Number.isFinite(value) || value < min ? undefined : value;
   }
 
-  function commit(next: SiteDocument) {
-    const valid = createAndValidateDocument(next);
-    if (!valid) {
-      setStatus('Invalid document');
-      return;
-    }
-    setDocument(valid);
+  /** Writes the current document to localStorage. Called through `saver`, not on every keystroke. */
+  function save() {
     try {
-      localStorage.setItem(STORAGE_KEY, serializeDocument(valid) ?? '');
+      localStorage.setItem(STORAGE_KEY, serializeDocument(document()) ?? '');
       setStatus('All changes saved');
     } catch {
       setStatus('Saved in this session');
     }
   }
+  const saver = debounce(save, SAVE_DELAY_MS);
+  onMount(() => {
+    // Nothing typed is lost when the tab closes or goes to the background before the delay ends.
+    const flush = () => saver.flush();
+    const flushIfHidden = () => { if (globalThis.document.visibilityState === 'hidden') saver.flush(); };
+    window.addEventListener('pagehide', flush);
+    globalThis.document.addEventListener('visibilitychange', flushIfHidden);
+    onCleanup(() => {
+      window.removeEventListener('pagehide', flush);
+      globalThis.document.removeEventListener('visibilitychange', flushIfHidden);
+      saver.flush();
+    });
+  });
 
-  function updatePage(patch: Partial<Page>) {
+  /**
+   * Validates and applies `next`, records the previous document for undo, and schedules a save.
+   * Returns false, changing nothing, when `next` is not a valid document. Edits sharing a `group`
+   * (keystrokes in one field) are undone as one step.
+   */
+  function commit(next: SiteDocument, options: { group?: string } = {}): boolean {
+    const valid = createAndValidateDocument(next);
+    if (!valid) {
+      setStatus('Change not saved: invalid document');
+      return false;
+    }
+    setHistory(record(history(), document(), { group: options.group }));
+    setDocument(valid);
+    setStatus('Saving…');
+    saver.schedule();
+    return true;
+  }
+
+  /** Shows a document from the undo history, keeping the active page and selection where they still exist. */
+  function restore(doc: SiteDocument) {
+    setDocument(doc);
+    if (!doc.pages[activePageId()]) setActivePageId(Object.keys(doc.pages)[0] ?? '');
+    const selected = selectedNodeId();
+    if (selected && !doc.nodes[selected]) setSelectedNodeId(null);
+    setFieldError(null);
+    setStatus('Saving…');
+    saver.schedule();
+  }
+
+  function undoEdit() {
+    if (drag) return;
+    const step = undo(history(), document());
+    if (!step) return;
+    setHistory(step.history);
+    restore(step.value);
+  }
+
+  function redoEdit() {
+    if (drag) return;
+    const step = redo(history(), document());
+    if (!step) return;
+    setHistory(step.history);
+    restore(step.value);
+  }
+
+  onMount(() => {
+    // Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z (or Ctrl+Y). Inside a text field the browser's own undo applies.
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable]')) return;
+      const key = event.key.toLowerCase();
+      if (key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redoEdit();
+        else undoEdit();
+      } else if (key === 'y') {
+        event.preventDefault();
+        redoEdit();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    onCleanup(() => window.removeEventListener('keydown', onKey));
+  });
+
+  /**
+   * Commits an edit typed into `field`. A rejected edit (or `null`, for input that cannot be turned
+   * into a value) leaves the document alone and marks the field.
+   */
+  function editField(field: string, next: SiteDocument | null): boolean {
+    const ok = next !== null && commit(next, { group: field });
+    if (ok) {
+      if (fieldError()?.field === field) setFieldError(null);
+    } else {
+      setFieldError({ field, message: INVALID_MESSAGE });
+    }
+    return ok;
+  }
+
+  /** When a field is left holding a rejected value, puts back what is saved and says so. */
+  function revertIfInvalid(field: string, input: HTMLInputElement, saved: string) {
+    if (fieldError()?.field !== field) return;
+    input.value = saved;
+    setFieldError({ field, message: REVERTED_MESSAGE });
+  }
+
+  /** onChange for a number field: commits a valid number, otherwise puts the saved one back. */
+  function numberChange(field: string, saved: () => number, min: number, apply: (value: number) => SiteDocument | null) {
+    return (event: Event & { currentTarget: HTMLInputElement }) => {
+      const input = event.currentTarget;
+      const value = numberFrom(input.value, min);
+      if (value !== undefined && editField(field, apply(value))) return;
+      input.value = String(saved());
+      setFieldError({ field, message: REVERTED_MESSAGE });
+    };
+  }
+
+  function FieldError(props: { field: string; prefix?: boolean }) {
+    const error = () => {
+      const current = fieldError();
+      if (!current) return null;
+      return (props.prefix ? current.field.startsWith(props.field) : current.field === props.field) ? current.message : null;
+    };
+    return <Show when={error()}>{(message) => <small class="field-error" role="alert">{message()}</small>}</Show>;
+  }
+
+  function updatePage(field: 'title' | 'route', value: string) {
     const page = activePage();
     if (!page) return;
-    commit({
+    editField(`page:${page.id}:${field}`, {
       ...document(),
-      pages: { ...document().pages, [page.id]: { ...page, ...patch } },
+      pages: { ...document().pages, [page.id]: { ...page, [field]: value } },
     });
   }
 
   function addPage() {
-    const id = uid('page');
-    commit({
-      ...document(),
-      pages: {
-        ...document().pages,
-        [id]: { id, route: `/${id}`, title: 'Untitled page' },
-      },
-    });
+    const doc = document();
+    const id = uniqueId('page', (candidate) => idInUse(doc, candidate));
+    const page: Page = { id, route: `/${id}`, title: 'Untitled page' };
+    if (!commit({ ...doc, pages: { ...doc.pages, [id]: page } })) return;
     setActivePageId(id);
     setSelectedNodeId(null);
   }
@@ -396,23 +518,12 @@ export default function App() {
   function deleteActivePage() {
     if (Object.keys(document().pages).length === 1) return;
     const id = activePageId();
-    const pages = { ...document().pages };
+    // The page's id is the parent id of its top-level nodes, so this removes everything on it.
+    const next = removeNodeWithDescendants(document(), id);
+    const pages = { ...next.pages };
     delete pages[id];
-    const descendants = new Set<string>();
-    function collectDescendants(parentId: string) {
-      Object.values(document().nodes).forEach((node) => {
-        if (node.parentId === parentId) {
-          descendants.add(node.id);
-          collectDescendants(node.id);
-        }
-      });
-    }
-    collectDescendants(id);
-    const nodes = Object.fromEntries(
-      Object.entries(document().nodes).filter(([nodeId]) => nodeId !== id && !descendants.has(nodeId)),
-    );
-    commit({ ...document(), pages, nodes });
-    setActivePageId(Object.keys(pages)[0]);
+    if (!commit({ ...next, pages })) return;
+    setActivePageId(Object.keys(pages)[0] ?? '');
     setSelectedNodeId(null);
   }
 
@@ -424,52 +535,38 @@ export default function App() {
         : { label: `New ${type}` };
     // The helper orders the node among its siblings under the active page.
     const { document: next, node } = addNodeToParent(document(), activePageId(), type, properties);
-    commit(next);
-    setSelectedNodeId(node.id);
+    if (commit(next)) setSelectedNodeId(node.id);
   }
 
   function deleteSelectedNode() {
     const id = selectedNodeId();
     if (!id) return;
-    const nodes = { ...document().nodes };
-    const descendants = new Set<string>();
-    function collectDescendants(parentId: string) {
-      Object.values(document().nodes).forEach((node) => {
-        if (node.parentId === parentId) {
-          descendants.add(node.id);
-          collectDescendants(node.id);
-        }
-      });
-    }
-    collectDescendants(id);
-    descendants.forEach((nodeId) => delete nodes[nodeId]);
-    delete nodes[id];
-    commit({ ...document(), nodes });
-    setSelectedNodeId(null);
+    if (commit(removeNodeWithDescendants(document(), id))) setSelectedNodeId(null);
+  }
+
+  function propertyField(nodeId: string, key: string): string {
+    return `prop:${nodeId}:${key}`;
   }
 
   function updateNodeProperty(key: string, input: string) {
     const node = selectedNode();
     if (!node) return;
     // Every input here produces a string, but the renderer reads some properties as numbers (a
-    // heading's `level`). Keep a numeric property numeric, and ignore text that is not a number yet.
-    let value: unknown = input;
-    if (typeof node.properties?.[key] === 'number') {
-      const parsed = Number(input);
-      if (input.trim() === '' || !Number.isFinite(parsed)) return;
-      value = parsed;
-    }
-    commit({
-      ...document(),
-      nodes: {
-        ...document().nodes,
-        [node.id]: { ...node, properties: { ...node.properties, [key]: value } },
-      },
-    });
+    // heading's `level`): a numeric property stays numeric, and text that is not a number is rejected.
+    const parsed = parsePropertyInput(node.properties?.[key], input);
+    editField(propertyField(node.id, key), parsed.ok
+      ? {
+        ...document(),
+        nodes: {
+          ...document().nodes,
+          [node.id]: { ...node, properties: { ...node.properties, [key]: parsed.value } },
+        },
+      }
+      : null);
   }
 
   function updatePrimaryColor(value: string) {
-    commit({
+    editField('theme:primary', {
       ...document(),
       tokens: {
         ...document().tokens,
@@ -485,7 +582,8 @@ export default function App() {
     anchor.href = url;
     anchor.download = filename;
     anchor.click();
-    URL.revokeObjectURL(url);
+    // Revoking right after click() can cancel the download in some browsers; give it time to start.
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
 
   function exportDocument() {
@@ -506,18 +604,39 @@ export default function App() {
     download(new Blob([new Uint8Array(createZip(result.files, { folder: 'site' }))], { type: 'application/zip' }), 'site.zip');
   }
 
+  function closeImport() {
+    setImportOpen(false);
+    setImportConfirm(false);
+    setImportError(null);
+  }
+
+  /** Imports the pasted document. Replacing one with content takes a second, confirming press. */
   function importDocument() {
     const parsed = parseDocument(importJson());
     if (!parsed) {
+      setImportConfirm(false);
+      setImportError('This is not a valid portfolio document, so nothing was imported.');
       setStatus('Import failed');
       return;
     }
-    commit(parsed);
+    if (hasContent(document()) && !importConfirm()) {
+      setImportError(null);
+      setImportConfirm(true);
+      return;
+    }
+    if (!commit(parsed)) {
+      setImportConfirm(false);
+      setImportError('This document did not pass validation, so nothing was imported.');
+      return;
+    }
     setActivePageId(Object.keys(parsed.pages)[0] ?? '');
     setSelectedNodeId(null);
-    setImportOpen(false);
     setImportJson('');
+    closeImport();
   }
+
+  const pageCount = () => Object.keys(document().pages).length;
+  const nodeCount = () => Object.keys(document().nodes).length;
 
   return (
     <main class="app-shell">
@@ -525,6 +644,9 @@ export default function App() {
         <div class="brand"><span class="brand-mark">P</span><span>Portfolio Builder</span></div>
         <div class="status"><span class="status-dot" />{status()}</div>
         <div class="top-actions">
+          <button class="button ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={history().past.length === 0} onClick={undoEdit}>Undo</button>
+          <button class="button ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={history().future.length === 0} onClick={redoEdit}>Redo</button>
+          <span class="top-divider" aria-hidden="true" />
           <button class="button ghost" onClick={() => setImportOpen(true)}>Import</button>
           <button class="button ghost" onClick={exportDocument}>Export</button>
           <button class="button primary" onClick={publish}>Publish</button>
@@ -598,10 +720,6 @@ export default function App() {
             <style>{rendered().css}</style>
             <style>{selectionCss()}</style>
             <Show when={activePage()} fallback={<div class="empty-copy">Create a page to begin.</div>}>
-              <header class="preview-nav">
-                <strong>{activePage()?.title}</strong>
-                <nav><span>Work</span><span>About</span><span>Contact</span></nav>
-              </header>
               {/* The renderer escapes everything it takes from the document, so its HTML is safe to insert. */}
               <div class="page-content" ref={(el) => { contentEl = el; }}>
                 <div class="page-html" innerHTML={rendered().html} />
@@ -635,13 +753,30 @@ export default function App() {
         <Show when={selectedNode()} fallback={
           <>
             <div class="property-section">
-              <label>Page title<input value={activePage()?.title ?? ''} onInput={(event) => updatePage({ title: event.currentTarget.value })} /></label>
-              <label>Route<input value={activePage()?.route ?? ''} onInput={(event) => updatePage({ route: event.currentTarget.value })} /></label>
+              <label>Page title
+                <input
+                  value={activePage()?.title ?? ''}
+                  aria-invalid={fieldError()?.field === `page:${activePageId()}:title`}
+                  onInput={(event) => updatePage('title', event.currentTarget.value)}
+                  onChange={(event) => revertIfInvalid(`page:${activePageId()}:title`, event.currentTarget, activePage()?.title ?? '')}
+                />
+                <FieldError field={`page:${activePageId()}:title`} />
+              </label>
+              <label>Route
+                <input
+                  value={activePage()?.route ?? ''}
+                  aria-invalid={fieldError()?.field === `page:${activePageId()}:route`}
+                  onInput={(event) => updatePage('route', event.currentTarget.value)}
+                  onChange={(event) => revertIfInvalid(`page:${activePageId()}:route`, event.currentTarget, activePage()?.route ?? '')}
+                />
+                <FieldError field={`page:${activePageId()}:route`} />
+              </label>
             </div>
             <div class="property-section">
               <h3>Theme</h3>
               <label>Primary color
                 <span class="color-input"><input type="color" value={document().tokens.colors.primary} onInput={(event) => updatePrimaryColor(event.currentTarget.value)} /><code>{document().tokens.colors.primary}</code></span>
+                <FieldError field="theme:primary" />
               </label>
             </div>
             <button class="button danger" onClick={deleteActivePage}>Delete page</button>
@@ -678,12 +813,13 @@ export default function App() {
                             <>
                               <div class="field-grid">
                                 <Show when={frame().placement !== 'flow'}>
-                                  <label>X<input type="number" value={r().x} onChange={(e) => { const v = numberFrom(e.currentTarget.value); if (v !== undefined) editRect({ x: v }); }} /></label>
-                                  <label>Y<input type="number" value={r().y} onChange={(e) => { const v = numberFrom(e.currentTarget.value); if (v !== undefined) editRect({ y: v }); }} /></label>
+                                  <label>X<input type="number" value={r().x} onChange={numberChange('layout:x', () => r().x, -Infinity, (x) => rectEdit({ x }))} /></label>
+                                  <label>Y<input type="number" value={r().y} onChange={numberChange('layout:y', () => r().y, -Infinity, (y) => rectEdit({ y }))} /></label>
                                 </Show>
-                                <label>W<input type="number" min="0" value={r().width} onChange={(e) => { const v = numberFrom(e.currentTarget.value, 0); if (v !== undefined) editRect({ width: v }); }} /></label>
-                                <label>H<input type="number" min="0" value={r().height} onChange={(e) => { const v = numberFrom(e.currentTarget.value, 0); if (v !== undefined) editRect({ height: v }); }} /></label>
+                                <label>W<input type="number" min="0" value={r().width} onChange={numberChange('layout:width', () => r().width, 0, (width) => rectEdit({ width }))} /></label>
+                                <label>H<input type="number" min="0" value={r().height} onChange={numberChange('layout:height', () => r().height, 0, (height) => rectEdit({ height }))} /></label>
                               </div>
+                              <FieldError field="layout:" prefix />
                               <button class="button small ghost" onClick={() => commit(clearRects(document(), node().id))}>Clear position</button>
                             </>
                           )}
@@ -708,8 +844,8 @@ export default function App() {
                                     <option value="wrap">Wrap</option>
                                   </select>
                                 </label>
-                                <label>Gap<input type="number" min="0" value={rule().gap ?? 0} onChange={(e) => { const v = numberFrom(e.currentTarget.value, 0); if (v !== undefined) editFlow({ gap: v }); }} /></label>
-                                <label>Padding<input type="number" min="0" value={rule().padding ?? 0} onChange={(e) => { const v = numberFrom(e.currentTarget.value, 0); if (v !== undefined) editFlow({ padding: v }); }} /></label>
+                                <label>Gap<input type="number" min="0" value={rule().gap ?? 0} onChange={numberChange('flow:gap', () => rule().gap ?? 0, 0, (gap) => flowEdit({ gap }))} /></label>
+                                <label>Padding<input type="number" min="0" value={rule().padding ?? 0} onChange={numberChange('flow:padding', () => rule().padding ?? 0, 0, (padding) => flowEdit({ padding }))} /></label>
                                 <label>Align
                                   <select value={rule().align ?? 'stretch'} onChange={(e) => editFlow({ align: e.currentTarget.value as FlowRule['align'] })}>
                                     <option value="stretch">Stretch</option>
@@ -729,6 +865,7 @@ export default function App() {
                               </div>
                             )}
                           </Show>
+                          <FieldError field="flow:" prefix />
                         </Show>
                       </>
                     );
@@ -737,15 +874,25 @@ export default function App() {
               </div>
               <div class="property-section">
                 <h3>Content</h3>
-                <For each={Object.entries(node().properties ?? {})}>
-                  {([key, value]) => (
-                    <label>{key}
-                      <input
-                        value={typeof value === 'string' ? value : String(value)}
-                        onInput={(event) => updateNodeProperty(key, event.currentTarget.value)}
-                      />
-                    </label>
-                  )}
+                {/* Keyed by property name (a string compares by value), so typing re-renders the value
+                    but keeps the same input, and focus, in place. */}
+                <For each={editablePropertyKeys(node().properties)} fallback={<p class="layout-note">No text properties to edit.</p>}>
+                  {(key) => {
+                    const field = () => propertyField(node().id, key);
+                    const saved = () => String(node().properties?.[key] ?? '');
+                    return (
+                      <label>{key}
+                        <input
+                          name={key}
+                          value={saved()}
+                          aria-invalid={fieldError()?.field === field()}
+                          onInput={(event) => updateNodeProperty(key, event.currentTarget.value)}
+                          onChange={(event) => revertIfInvalid(field(), event.currentTarget, saved())}
+                        />
+                        <FieldError field={field()} />
+                      </label>
+                    );
+                  }}
                 </For>
               </div>
               <button class="button danger" onClick={deleteSelectedNode}>Delete element</button>
@@ -755,11 +902,26 @@ export default function App() {
       </aside>
 
       <Show when={importOpen()}>
-        <div class="modal-backdrop" onMouseDown={() => setImportOpen(false)}>
-          <div class="modal" onMouseDown={(event) => event.stopPropagation()}>
-            <div class="modal-heading"><h2>Import document</h2><button class="icon-button" onClick={() => setImportOpen(false)}>×</button></div>
-            <textarea value={importJson()} onInput={(event) => setImportJson(event.currentTarget.value)} placeholder="Paste a validated portfolio document JSON..." />
-            <div class="modal-actions"><button class="button ghost" onClick={() => setImportOpen(false)}>Cancel</button><button class="button primary" onClick={importDocument}>Import</button></div>
+        <div class="modal-backdrop" onMouseDown={closeImport}>
+          <div class="modal" role="dialog" aria-label="Import document" onMouseDown={(event) => event.stopPropagation()}>
+            <div class="modal-heading"><h2>Import document</h2><button class="icon-button" aria-label="Close" onClick={closeImport}>×</button></div>
+            <textarea
+              value={importJson()}
+              onInput={(event) => { setImportJson(event.currentTarget.value); setImportConfirm(false); setImportError(null); }}
+              placeholder="Paste a validated portfolio document JSON..."
+            />
+            <Show when={importError()}>{(message) => <p class="import-error" role="alert">{message()}</p>}</Show>
+            <Show when={importConfirm()}>
+              <p class="import-warning" role="alert">
+                This replaces the current document ({pageCount()} {pageCount() === 1 ? 'page' : 'pages'}, {nodeCount()} {nodeCount() === 1 ? 'element' : 'elements'}). You can get it back with Undo.
+              </p>
+            </Show>
+            <div class="modal-actions">
+              <button class="button ghost" onClick={closeImport}>Cancel</button>
+              <button class="button primary" classList={{ confirm: importConfirm() }} onClick={importDocument}>
+                {importConfirm() ? 'Replace document' : 'Import'}
+              </button>
+            </div>
           </div>
         </div>
       </Show>
