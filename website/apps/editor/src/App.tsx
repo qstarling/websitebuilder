@@ -97,10 +97,13 @@ import {
 } from './tree-editing';
 import {
   INDEX_KEY,
+  PROJECT_KEY_PREFIX,
   ProjectStore,
+  UNSAVED_PROJECT_ID,
   describeAge,
   memoryStorage,
   openInitialProject,
+  revisionOf,
   slugify,
   type ProjectMeta,
   type StorageLike,
@@ -115,6 +118,9 @@ const ASSET_SERVER_KEY = 'portfolio-builder-asset-server';
 const SAVE_DELAY_MS = 400;
 /** Shown beside a number field holding text that is not a number. */
 const NOT_A_NUMBER_MESSAGE = 'Not saved: enter a number.';
+const STORAGE_FULL_MESSAGE = 'Not saved: the browser’s storage is full or unavailable';
+const DELETED_ELSEWHERE_MESSAGE = 'Not saved: this project was deleted in another tab';
+const NEWER_ELSEWHERE_MESSAGE = 'Not saved: another tab saved newer changes to this project';
 const REVERTED_MESSAGE = 'That value was not valid, so the field is back to its last saved value.';
 /** What the Add buttons create, in toolbar order. Components are added from the Components list. */
 const ADDABLE: { type: NodeType; label: string; properties: Record<string, unknown> }[] = [
@@ -277,6 +283,13 @@ export default function App() {
   /** The post, project or listing open in the workspace instead of the active page, if any. */
   const [contentSelection, setContentSelection] = createSignal<ContentSelection | null>(null);
   const [status, setStatus] = createSignal('All changes saved');
+  /**
+   * Set when the open project changed under this tab: another tab deleted it, or saved newer work.
+   * Saves are refused until the person picks what to keep, so neither tab's work is lost silently.
+   */
+  const [saveConflict, setSaveConflict] = createSignal<'deleted' | 'newer' | null>(null);
+  /** The open project's revision as this tab last read or wrote it. */
+  let savedRevision = revisionOf(initial.meta);
   const [previewWidth, setPreviewWidth] = createSignal<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [importOpen, setImportOpen] = createSignal(false);
   const [importJson, setImportJson] = createSignal('');
@@ -561,17 +574,76 @@ export default function App() {
     return input.trim() === '' || !Number.isFinite(value) || value < min ? undefined : value;
   }
 
-  /** Writes the open project to storage. Called through `saver`, not on every keystroke. */
-  function save() {
+  /**
+   * Writes the open project to storage. Called through `saver`, not on every keystroke. Refuses
+   * (and says why) when another tab deleted the project or saved newer work, unless `overwrite`.
+   */
+  function save(overwrite = false) {
     try {
-      store.save(project().id, document());
-      setStatus(persistent ? 'All changes saved' : 'Saved until this tab closes');
-      refreshProjects();
+      const result = store.save(project().id, document(), overwrite ? undefined : savedRevision);
+      if (result.status === 'saved') {
+        savedRevision = result.revision;
+        setSaveConflict(null);
+        setStatus(persistent ? 'All changes saved' : 'Saved until this tab closes');
+        refreshProjects();
+      } else if (project().id === UNSAVED_PROJECT_ID) {
+        setStatus(STORAGE_FULL_MESSAGE);
+      } else {
+        markConflict(result.status === 'deleted' ? 'deleted' : 'newer');
+      }
     } catch {
-      setStatus('Not saved: the browser’s storage is full or unavailable');
+      setStatus(STORAGE_FULL_MESSAGE);
     }
   }
-  const saver = debounce(save, SAVE_DELAY_MS);
+  const saver = debounce(() => save(), SAVE_DELAY_MS);
+
+  function markConflict(kind: 'deleted' | 'newer') {
+    setSaveConflict(kind);
+    setStatus(kind === 'deleted' ? DELETED_ELSEWHERE_MESSAGE : NEWER_ELSEWHERE_MESSAGE);
+  }
+
+  /**
+   * After another tab wrote to storage: notices when the open project was deleted there or saved
+   * with newer work. Newer work replaces this tab's view when this tab has nothing unsaved;
+   * otherwise saving stops and the person chooses which version to keep.
+   */
+  function checkOpenProject() {
+    const id = project().id;
+    if (id === UNSAVED_PROJECT_ID) return;
+    const meta = store.get(id);
+    if (!meta) {
+      markConflict('deleted');
+      return;
+    }
+    if (revisionOf(meta) === savedRevision) return;
+    if (!saver.pending() && !drag && saveConflict() === null && loadNewerVersion()) return;
+    markConflict('newer');
+  }
+
+  /**
+   * Shows what another tab saved to the open project. The version it replaces stays one Undo away.
+   * Returns false when the stored project is missing or does not load.
+   */
+  function loadNewerVersion(): boolean {
+    const meta = store.get(project().id);
+    const doc = meta ? store.load(meta.id) : null;
+    if (!meta || !doc) return false;
+    saver.cancel();
+    savedRevision = revisionOf(meta);
+    setHistory(record(history(), document()));
+    showDocument(doc);
+    setSaveConflict(null);
+    setStatus(persistent ? 'All changes saved' : 'Saved until this tab closes');
+    refreshProjects();
+    return true;
+  }
+
+  /** "Keep this tab's version" after a conflict: saves it over what the other tab wrote. */
+  function keepThisVersion() {
+    saver.cancel();
+    if (saveConflict() === 'deleted') createProject(project().name, document());
+    else save(true);
+  }
 
   function refreshProjects() {
     setProjects(store.list());
@@ -588,6 +660,8 @@ export default function App() {
     setGuides([]);
     setProject(meta);
     setDocument(doc);
+    savedRevision = revisionOf(meta);
+    setSaveConflict(null);
     setHistory(emptyHistory<SiteDocument>());
     setActivePageId(Object.keys(doc.pages)[0] ?? '');
     setSelectedNodeId(null);
@@ -688,8 +762,11 @@ export default function App() {
   }
 
   onMount(() => {
-    // Another tab added, renamed or deleted a project.
-    const onStorage = (event: StorageEvent) => { if (event.key === INDEX_KEY) refreshProjects(); };
+    // Another tab added, renamed, deleted or saved a project. A null key means storage was cleared.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === INDEX_KEY || event.key === null) refreshProjects();
+      if (event.key === INDEX_KEY || event.key === null || event.key === PROJECT_KEY_PREFIX + project().id) checkOpenProject();
+    };
     window.addEventListener('storage', onStorage);
     onCleanup(() => window.removeEventListener('storage', onStorage));
   });
@@ -754,6 +831,13 @@ export default function App() {
 
   /** Shows a document from the undo history, keeping the active page and selection where they still exist. */
   function restore(doc: SiteDocument) {
+    showDocument(doc);
+    setStatus('Saving…');
+    saver.schedule();
+  }
+
+  /** Shows `doc` in place of the open document, keeping the active page and selection where they still exist. */
+  function showDocument(doc: SiteDocument) {
     setDocument(doc);
     if (!doc.pages[activePageId()]) setActivePageId(Object.keys(doc.pages)[0] ?? '');
     const selected = selectedNodeId();
@@ -763,8 +847,6 @@ export default function App() {
     const editing = editingComponent();
     if (editing && !isComponent(doc.nodes[editing])) setEditingComponent(null);
     setFieldError(null);
-    setStatus('Saving…');
-    saver.schedule();
   }
 
   function undoEdit() {
@@ -1285,7 +1367,7 @@ export default function App() {
             <span class="project-name">{project().name}</span><span aria-hidden="true">▾</span>
           </button>
         </div>
-        <div class="status"><span class="status-dot" />{status()}</div>
+        <div class="status" classList={{ warning: saveConflict() !== null }}><span class="status-dot" />{status()}</div>
         <div class="top-actions">
           <button class="button ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={history().past.length === 0} onClick={undoEdit}>Undo</button>
           <button class="button ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={history().future.length === 0} onClick={redoEdit}>Redo</button>
@@ -1386,6 +1468,21 @@ export default function App() {
           </div>
           <ViewportControls />
         </div>
+        <Show when={saveConflict()}>
+          {(kind) => (
+            <div class="save-conflict" role="alert">
+              <span>
+                {kind() === 'deleted'
+                  ? 'This project was deleted in another tab, so changes here are not being saved.'
+                  : 'Another tab saved newer changes to this project, so changes here are not being saved.'}
+              </span>
+              <Show when={kind() === 'newer'}>
+                <button class="button small" onClick={() => { if (!loadNewerVersion()) markConflict('deleted'); }}>Load newer version</button>
+              </Show>
+              <button class="button small" onClick={keepThisVersion}>{kind() === 'deleted' ? 'Keep as new project' : 'Keep this tab’s version'}</button>
+            </div>
+          )}
+        </Show>
         <Show when={editingComponent()}>
           {(id) => (
             <div class="component-banner" role="status">

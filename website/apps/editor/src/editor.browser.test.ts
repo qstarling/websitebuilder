@@ -1,7 +1,7 @@
 /**
  * The editor in a real browser: starts Vite on this app and drives it with Playwright's Chromium.
- * Needs Chromium: in CI that is required; locally the tests are skipped if it is not installed
- * (`pnpm exec playwright install chromium`).
+ * Needs Chromium (`pnpm exec playwright install chromium`). Without it every test fails, saying how
+ * to install it, unless SKIP_BROWSER=1 is set: then they are skipped, with a notice saying so.
  */
 import { fileURLToPath } from 'node:url';
 import { createEmptyDocument } from '@portfolio-blog/document';
@@ -15,11 +15,19 @@ let launchError: unknown;
 let url = '';
 let page: Page;
 
+const skipBrowser = process.env.SKIP_BROWSER === '1';
+
 beforeAll(async () => {
   try {
     browser = await chromium.launch();
   } catch (error) {
     launchError = error;
+    if (skipBrowser) {
+      console.warn(
+        '\n[editor.browser.test] SKIPPED: Chromium could not be launched and SKIP_BROWSER=1 is set, so the '
+        + 'editor browser tests did not run.\n  Install it with `pnpm exec playwright install chromium`.\n',
+      );
+    }
     return;
   }
   server = await createServer({
@@ -39,17 +47,25 @@ afterAll(async () => {
 
 beforeEach(async (context) => {
   if (!browser) {
-    if (process.env.CI) throw launchError;
-    context.skip();
-    return;
+    if (skipBrowser) {
+      context.skip();
+      return;
+    }
+    // A skip that prints nothing reads as a pass, so a missing browser fails unless asked otherwise.
+    throw new Error(
+      'Chromium could not be launched, so the editor browser tests cannot run. Install it with '
+      + '`pnpm exec playwright install chromium`, or set SKIP_BROWSER=1 to skip them.\n'
+      + `Launch error: ${launchError instanceof Error ? launchError.message : String(launchError)}`,
+    );
   }
-  page = await browser.newPage();
+  // A context of its own per test, so a test can open a second tab on the same storage.
+  page = await (await browser.newContext()).newPage();
   await page.goto(url);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
 });
 
 afterEach(async () => {
-  await page?.close();
+  await page?.context().close();
 });
 
 /** The Content panel's input for property `key` of the selected element. */
@@ -249,6 +265,80 @@ describe('editor', () => {
     expect(await dialog.locator('.project-row').count()).toBe(2);
     await blogRow.getByRole('button', { name: 'Delete project' }).click();
     await expect.poll(() => dialog.locator('.project-row').count()).toBe(1);
+  });
+
+  it('stops saving when another tab deletes the open project, and keeps the work as a new project (M2)', async () => {
+    const other = await openSecondTab();
+    // The other tab deletes the only project, which opens a new blank one there.
+    await other.getByRole('button', { name: /^Projects/ }).click();
+    const row = other.locator('.project-row', { hasText: 'My site' });
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await row.getByRole('button', { name: 'Delete project' }).click();
+    await expect.poll(() => other.title()).toBe('Untitled project · Portfolio Builder');
+
+    // This tab says so at once, and an edit here is not reported as saved.
+    await expect.poll(() => page.locator('.status').textContent()).toBe('Not saved: this project was deleted in another tab');
+    expect(await page.getByRole('alert').textContent()).toMatch(/deleted in another tab/);
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    await contentInput('text').fill('Kept');
+    await page.waitForTimeout(1000);
+    expect(await page.locator('.status').textContent()).toBe('Not saved: this project was deleted in another tab');
+    expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('portfolio-builder-project:')).length)).toBe(1);
+
+    // Keeping the work saves it as a project again.
+    await page.getByRole('button', { name: 'Keep as new project' }).click();
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    expect(await page.getByRole('alert').count()).toBe(0);
+    expect(await page.title()).toBe('My site · Portfolio Builder');
+    expect(await storedText(page)).toBe('Kept');
+  });
+
+  it('shows what another tab saved when this tab has no unsaved edits (M2)', async () => {
+    const other = await openSecondTab();
+    await other.getByRole('button', { name: 'Avery Stone' }).click();
+    await other.locator('.property-section input[name="text"]').fill('From the other tab');
+    await expect.poll(() => other.locator('.status').textContent()).toMatch(/all changes saved/i);
+
+    await expect.poll(() => page.locator('.page-preview [data-node-id="name"]').textContent()).toBe('From the other tab');
+    expect(await page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    expect(await page.getByRole('alert').count()).toBe(0);
+    // The version it replaced is one Undo away.
+    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(false);
+  });
+
+  it('refuses to save over newer work from another tab until told which to keep (M2)', async () => {
+    // Hold this tab's save timer so its edit is still unsaved when the other tab saves.
+    await page.clock.install();
+    await page.reload();
+    const other = await openSecondTab();
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    await page.clock.pauseAt(Date.now() + 60_000);
+    await contentInput('text').fill('From this tab');
+    expect(await page.locator('.status').textContent()).toMatch(/saving/i);
+
+    // The clock is paused in both tabs, so the other tab's save is made the way its store makes one.
+    await other.evaluate(() => {
+      const id = localStorage.getItem('portfolio-builder-last-project')!;
+      const key = `portfolio-builder-project:${id}`;
+      const doc = JSON.parse(localStorage.getItem(key)!);
+      doc.nodes.name.properties.text = 'From the other tab';
+      localStorage.setItem(key, JSON.stringify(doc));
+      const index = JSON.parse(localStorage.getItem('portfolio-builder-projects')!);
+      for (const meta of index.projects) if (meta.id === id) meta.revision += 1;
+      localStorage.setItem('portfolio-builder-projects', JSON.stringify(index));
+    });
+
+    await expect.poll(() => page.locator('.status').textContent()).toBe('Not saved: another tab saved newer changes to this project');
+    expect(await page.getByRole('alert').textContent()).toMatch(/Another tab saved newer changes/);
+    // Letting the save timer run writes nothing over the other tab's work.
+    await page.clock.runFor(1000);
+    expect(await page.locator('.status').textContent()).toBe('Not saved: another tab saved newer changes to this project');
+    expect(await storedText(page)).toBe('From the other tab');
+
+    await page.getByRole('button', { name: 'Keep this tab’s version' }).click();
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    expect(await storedText(page)).toBe('From this tab');
+    expect(await page.getByRole('alert').count()).toBe(0);
   });
 
   it('moves a document from the old single save slot into a project', async () => {
@@ -527,6 +617,23 @@ describe('editor: posts', () => {
     await expect.poll(() => page.getByTestId('publish-warnings').textContent()).toContain('is served from this computer');
   });
 });
+
+/** Another tab on the same storage as `page`, open on the same project. */
+async function openSecondTab(): Promise<Page> {
+  const other = await page.context().newPage();
+  await other.goto(url);
+  await other.getByRole('button', { name: 'Avery Stone' }).waitFor();
+  return other;
+}
+
+/** The saved text of the sample's name heading in the last project opened in `tab`'s storage. */
+function storedText(tab: Page): Promise<string | undefined> {
+  return tab.evaluate(() => {
+    const id = localStorage.getItem('portfolio-builder-last-project');
+    const stored = localStorage.getItem(`portfolio-builder-project:${id}`);
+    return stored ? JSON.parse(stored).nodes.name?.properties?.text : undefined;
+  });
+}
 
 /** A valid document with one empty page. */
 function emptySiteJson(): string {

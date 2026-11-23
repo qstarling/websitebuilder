@@ -6,6 +6,7 @@ import {
   LEGACY_KEY,
   PROJECT_KEY_PREFIX,
   ProjectStore,
+  UNSAVED_PROJECT_ID,
   cleanName,
   describeAge,
   memoryStorage,
@@ -85,6 +86,51 @@ describe('ProjectStore', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('counts a revision up on each save, not on a rename', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'));
+    expect(a.revision).toBe(1);
+    expect(store.save(a.id, site('A2'), 1)).toEqual({ status: 'saved', revision: 2 });
+    store.rename(a.id, 'Renamed');
+    expect(store.get(a.id)?.revision).toBe(2);
+  });
+
+  it('refuses to save a project another tab deleted, writing nothing', () => {
+    const { storage, store } = setup();
+    const a = store.create('Alpha', site('A'));
+    // The other tab: same storage, its own store.
+    new ProjectStore(storage).remove(a.id);
+    expect(store.save(a.id, site('A2'), 1)).toEqual({ status: 'deleted' });
+    expect(store.save(a.id, site('A2'))).toEqual({ status: 'deleted' });
+    expect(storage.getItem(PROJECT_KEY_PREFIX + a.id)).toBeNull();
+    expect(store.list()).toEqual([]);
+  });
+
+  it('refuses to replace newer work another tab saved, unless told to overwrite', () => {
+    const { storage, store } = setup();
+    const a = store.create('Alpha', site('A'));
+    const other = new ProjectStore(storage);
+    expect(other.save(a.id, site('From the other tab'), 1)).toEqual({ status: 'saved', revision: 2 });
+
+    // This tab still thinks the project is at revision 1.
+    expect(store.save(a.id, site('From this tab'), 1)).toEqual({ status: 'conflict', revision: 2 });
+    expect(store.load(a.id)?.pages.home?.title).toBe('From the other tab');
+
+    // Choosing to keep this tab's version overwrites, and moves the revision on.
+    expect(store.save(a.id, site('From this tab'))).toEqual({ status: 'saved', revision: 3 });
+    expect(store.load(a.id)?.pages.home?.title).toBe('From this tab');
+    expect(other.save(a.id, site('Stale'), 2)).toEqual({ status: 'conflict', revision: 3 });
+  });
+
+  it('reads a project from before revisions existed as revision 0', () => {
+    const { storage, store } = setup();
+    storage.setItem(PROJECT_KEY_PREFIX + 'old', serializeDocument(site('Old'))!);
+    storage.setItem(INDEX_KEY, JSON.stringify({ version: 1, projects: [{ id: 'old', name: 'Old', createdAt: 1, updatedAt: 1 }] }));
+    expect(store.get('old')?.revision).toBeUndefined();
+    expect(store.save('old', site('New'), 1)).toEqual({ status: 'conflict', revision: 0 });
+    expect(store.save('old', site('New'), 0)).toEqual({ status: 'saved', revision: 1 });
+  });
+
   it('lets a failed write throw so the editor can say so', () => {
     const { storage, store } = setup();
     const a = store.create('Alpha', site('A'));
@@ -120,6 +166,14 @@ describe('openInitialProject', () => {
     const opened = openInitialProject(store, () => ({ name: 'Sample', doc: site('S') }));
     expect(opened.meta.name).toBe('Sample');
     expect(store.list().map((p) => p.id)).toEqual([opened.meta.id]);
+  });
+
+  it('opens an unsaved project when nothing can be written', () => {
+    const { storage, store } = setup();
+    storage.setItem = () => { throw new Error('QuotaExceededError'); };
+    const opened = openInitialProject(store, () => ({ name: 'Sample', doc: site('S') }));
+    expect(opened.meta.id).toBe(UNSAVED_PROJECT_ID);
+    expect(store.save(opened.meta.id, site('S2'))).toEqual({ status: 'deleted' });
   });
 });
 
