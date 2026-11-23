@@ -19,6 +19,7 @@ import {
   getDescendantIds,
   getDocumentErrors,
   getNodeErrors,
+  getTokenErrors,
   getRootNodesForPage,
   removeNodeWithDescendants,
   validateNode,
@@ -29,7 +30,7 @@ import { SCHEMA_VERSION } from './index';
 describe('SiteDocument', () => {
   describe('SCHEMA_VERSION', () => {
     test('should have the correct version number', () => {
-      expect(SCHEMA_VERSION).toBe(5);
+      expect(SCHEMA_VERSION).toBe(6);
     });
   });
 
@@ -37,7 +38,7 @@ describe('SiteDocument', () => {
     test('should create a document with default tokens', () => {
       const doc = createEmptyDocument();
       
-      expect(doc.schemaVersion).toBe(5);
+      expect(doc.schemaVersion).toBe(6);
       expect(doc.pages).toEqual({});
       expect(doc.nodes).toEqual({});
       expect(doc.animations).toEqual({});
@@ -335,6 +336,16 @@ describe('SiteDocument', () => {
       const node = createNode('n', 'text', 'home');
       expect(getNodeErrors(node, 'm')).toEqual([{ path: '/id', message: 'id "n" does not match its key "m"' }]);
       expect(validateNode(node)).toBe(true);
+    });
+  });
+
+  describe('getTokenErrors', () => {
+    test('accepts the default tokens and points at a bad value', () => {
+      const tokens = createEmptyDocument().tokens;
+      expect(getTokenErrors(tokens)).toEqual([]);
+      const issues = getTokenErrors({ ...tokens, colors: { ...tokens.colors, primary: 'not a color' } });
+      expect(issues.map((issue) => issue.path)).toEqual(['/colors/primary']);
+      expect(getTokenErrors({ ...tokens, spacing: { ...tokens.spacing, md: -4 } }).map((issue) => issue.path)).toEqual(['/spacing/md']);
     });
   });
 });

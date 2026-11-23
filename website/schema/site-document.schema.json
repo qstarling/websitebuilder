@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 5,
+      "const": 6,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": { "$ref": "theme-tokens.schema.json" },

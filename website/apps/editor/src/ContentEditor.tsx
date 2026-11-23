@@ -39,7 +39,9 @@ export interface ContentSelection {
 export type CommitCheck =
   | { node: string }
   | { content: { kind: ContentKind; id: string } }
-  | { listing: ContentKind };
+  | { listing: ContentKind }
+  /** Only the theme tokens changed. */
+  | { tokens: true };
 
 export interface ContentEditorApi {
   document(): SiteDocument;

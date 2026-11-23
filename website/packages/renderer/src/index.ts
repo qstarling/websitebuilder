@@ -5,7 +5,7 @@
  *
  * - Design tokens become CSS custom properties (`--color-primary`, `--space-md`, ...).
  * - Per-breakpoint layout rects become mobile-first `@media` (or `@container`) rules.
- * - Node `style` entries may name tokens (`color: "primary"`) or give literals.
+ * - Node `style` entries may name tokens (`color: "primary"`, `borderRadius: "md"`, `boxShadow: "sm"`) or give literals.
  * - Every element carries `data-node-id`, so hosts can map clicks back to nodes.
  *
  * - Posts and projects (`doc.content`) render as article pages and listing pages, their bodies from Markdown,
@@ -40,7 +40,8 @@ export type { FeedLink, HtmlDocumentOptions } from './render.js';
 export { ASSET_FILE_PATTERN, assetFiles, imageVariants, pictureSources } from './assets.js';
 export type { ImageVariant, PictureSources } from './assets.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
-export { styleValueProblem } from './style.js';
+export { styleValueProblem, tokenValueProblem } from './style.js';
+export { TOKEN_CATEGORIES, tokenCategoryFor, tokenGroup, type TokenCategory } from './css.js';
 export { INTERACTIVE_KINDS, LEAF_TYPES, isLinkBlock, type InteractiveKind } from './nodes.js';
 export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
 export type { RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';

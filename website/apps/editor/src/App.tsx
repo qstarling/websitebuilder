@@ -9,6 +9,7 @@ import {
   getContentListingErrors,
   getDocumentErrors,
   getNodeErrors,
+  getTokenErrors,
   parseDocument,
   removeContentItem,
   removeNodeWithDescendants,
@@ -83,6 +84,7 @@ import { PreviewFrame, isElement } from './PreviewFrame';
 import { ProjectSwitcher, ProjectsDialog } from './ProjectsMenu';
 import { createProjectsMenu } from './projects-menu';
 import { PublishDialog } from './PublishDialog';
+import { ThemeEditor } from './ThemeEditor';
 import { createPublishState, downloadBlob } from './publish-state';
 import { makeStarterDocument } from './starter-documents';
 
@@ -196,6 +198,8 @@ export default function App() {
   const [importConfirm, setImportConfirm] = createSignal(false);
   const [importError, setImportError] = createSignal<string | null>(null);
   const [history, setHistory] = createSignal<History<SiteDocument>>(emptyHistory());
+  /** Which panel the right side shows: the selection's properties, or the theme. */
+  const [rightPanel, setRightPanel] = createSignal<'properties' | 'theme'>('properties');
   const fields = createFieldErrors();
 
   /** The component open for editing; while set, the canvas shows it instead of the active page. */
@@ -212,6 +216,10 @@ export default function App() {
   const selectedNode = createMemo(() =>
     selectedNodeId() ? document().nodes[selectedNodeId()!] ?? null : null,
   );
+  // Selecting an element or opening a post is asking to see its properties.
+  createEffect(on([selectedNodeId, contentSelection], ([id, content]) => {
+    if (id !== null || content !== null) setRightPanel('properties');
+  }, { defer: true }));
   const visibleNodes = createMemo(() => {
     const doc = viewOf(document());
     return layerOrder(doc, viewRoot()).map((node) => ({ node, depth: depthBelow(doc, node.id, viewRoot()) }));
@@ -592,7 +600,7 @@ export default function App() {
    * Validates and applies `next`, records the previous document for undo, and schedules a save.
    * Returns why `next` was rejected (changing nothing), or an empty list when it was applied.
    *
-   * `check` says the edit changed only one node, post, project or listing of the current (already
+   * `check` says the edit changed only one node, post, project, listing or the theme tokens of the current (already
    * valid) document, so only that part is validated: typing into a field does not re-check the
    * whole document each keystroke. Edits sharing a `group` (keystrokes in one field) are undone as
    * one step.
@@ -603,6 +611,7 @@ export default function App() {
     const check = options.check;
     if (check !== undefined) {
       if ('node' in check) issues = getNodeErrors(next.nodes[check.node], check.node);
+      else if ('tokens' in check) issues = getTokenErrors(next.tokens).map((issue) => ({ ...issue, path: `/tokens${issue.path}` }));
       else if ('content' in check) {
         const item = getContentItem(next, check.content.kind, check.content.id);
         issues = item ? getContentItemErrors(item) : [{ path: '', message: 'that item no longer exists' }];
@@ -1006,6 +1015,7 @@ export default function App() {
     makeSelectedComponent,
     detachSelected,
     deleteSelectedNode,
+    openTheme: () => setRightPanel('theme'),
   };
 
   const hasCanvasPage = () => Boolean(editingComponent() || activePage());
@@ -1185,7 +1195,16 @@ export default function App() {
       </section>
 
       <aside class="right-panel">
-        <div class="panel-heading"><span>Properties</span></div>
+        <div class="panel-heading panel-tabs" role="tablist" aria-label="Right panel">
+          <button role="tab" id="tab-properties" aria-selected={rightPanel() === 'properties'} aria-controls="panel-properties" classList={{ active: rightPanel() === 'properties' }} onClick={() => setRightPanel('properties')}>Properties</button>
+          <button role="tab" id="tab-theme" aria-selected={rightPanel() === 'theme'} aria-controls="panel-theme" classList={{ active: rightPanel() === 'theme' }} onClick={() => setRightPanel('theme')}>Theme</button>
+        </div>
+        <Show when={rightPanel() === 'theme'}>
+          <div id="panel-theme" role="tabpanel" aria-labelledby="tab-theme">
+            <ThemeEditor api={contentApi} />
+          </div>
+        </Show>
+        <div id="panel-properties" role="tabpanel" aria-labelledby="tab-properties" hidden={rightPanel() !== 'properties'}>
         <Show when={contentSelection()}>
           {(selection) => <ContentProperties api={contentApi} selection={selection()} onDelete={deleteContent} />}
         </Show>
@@ -1198,6 +1217,7 @@ export default function App() {
         }>
           {(node) => <ElementProperties api={inspector} node={node()} />}
         </Show>
+        </div>
       </aside>
 
       <Show when={importOpen()}>

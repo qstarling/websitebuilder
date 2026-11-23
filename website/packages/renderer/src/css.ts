@@ -4,7 +4,8 @@
  * Node `style` values may be literals (`16`, `#fff`) or token names (`primary`,
  * `md`). Token names resolve to `var(--...)` according to the property they are
  * used on, so `color: primary` finds a color token and `padding: md` a spacing
- * token. Anything that could escape the declaration is rejected, never repaired.
+ * token, `border-radius: md` a radius token and `box-shadow: md` a shadow token. Anything that could
+ * escape the declaration is rejected, never repaired.
  */
 
 import type { ThemeTokens } from '@portfolio-blog/schema-ts';
@@ -16,7 +17,21 @@ export type TokenCategory =
   | 'fontSize'
   | 'fontWeight'
   | 'lineHeight'
-  | 'fontFamily';
+  | 'fontFamily'
+  | 'radius'
+  | 'shadow';
+
+/** Every token category, in the order the theme lists its groups. */
+export const TOKEN_CATEGORIES: readonly TokenCategory[] = [
+  'color',
+  'spacing',
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'lineHeight',
+  'radius',
+  'shadow',
+];
 
 export interface TokenIndex {
   /** `--name: value` declarations for every valid token, ready for a rule body. */
@@ -32,7 +47,12 @@ const VAR_PREFIX: Record<TokenCategory, string> = {
   fontWeight: '--font-weight-',
   lineHeight: '--line-height-',
   fontFamily: '--font-family-',
+  radius: '--radius-',
+  shadow: '--shadow-',
 };
+
+/** Categories whose numbers are pixels. */
+const PIXEL_CATEGORIES = new Set<TokenCategory>(['spacing', 'fontSize', 'radius']);
 
 /** Properties whose numeric values are plain numbers rather than pixels. */
 const UNITLESS_PROPERTIES = new Set([
@@ -68,6 +88,8 @@ const COLOR_PROPERTIES = new Set([
 
 const SPACING_PROPERTY =
   /^(?:(?:margin|padding)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?|gap|row-gap|column-gap)$/;
+
+const RADIUS_PROPERTY = /^border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius$/;
 
 const PROPERTY_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const TOKEN_SEGMENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -123,6 +145,29 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * The custom property a token becomes, or why the renderer skips it: a name that is not letters,
+ * digits and dashes once kebab-cased, or a value that is not a non-negative number or safe CSS.
+ */
+export function tokenDeclaration(
+  category: TokenCategory,
+  key: string,
+  value: unknown,
+): { ok: true; name: string; value: string } | { ok: false; reason: string } {
+  const segment = toKebab(key);
+  if (!TOKEN_SEGMENT.test(segment)) {
+    return { ok: false, reason: 'a token name must be letters and digits, like brandBlue or brand-blue' };
+  }
+  let text: string | null = null;
+  if (typeof value === 'string') text = value.trim();
+  else if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    text = PIXEL_CATEGORIES.has(category) ? `${formatNumber(value)}px` : formatNumber(value);
+  }
+  if (text === null) return { ok: false, reason: 'the value must be a number of at least 0' };
+  if (!isSafeCssValue(text)) return { ok: false, reason: 'the value is not a safe CSS value' };
+  return { ok: true, name: `${VAR_PREFIX[category]}${segment}`, value: text };
+}
+
 /** Builds the token variables and the lookup used to resolve token names in node styles. */
 export function buildTokenIndex(
   tokens: ThemeTokens | undefined,
@@ -137,48 +182,53 @@ export function buildTokenIndex(
       fontWeight: new Map(),
       lineHeight: new Map(),
       fontFamily: new Map(),
+      radius: new Map(),
+      shadow: new Map(),
     },
   };
 
   const add = (category: TokenCategory, key: string, value: unknown) => {
-    const segment = toKebab(key);
-    let text: string | null = null;
-    if (typeof value === 'string') text = value.trim();
-    else if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-      text = category === 'spacing' || category === 'fontSize' ? `${formatNumber(value)}px` : formatNumber(value);
-    }
-    if (!TOKEN_SEGMENT.test(segment) || text === null || !isSafeCssValue(text)) {
+    const result = tokenDeclaration(category, key, value);
+    if (!result.ok) {
       warn({ code: 'invalid-token', message: `Token ${category}.${key} is not a valid name/value and was skipped.` });
       return;
     }
-    const name = `${VAR_PREFIX[category]}${segment}`;
-    const ref = `var(${name})`;
-    index.declarations.push(`${name}: ${text}`);
+    const ref = `var(${result.name})`;
+    index.declarations.push(`${result.name}: ${result.value}`);
     index.refs[category].set(key, ref);
-    index.refs[category].set(segment, ref);
+    index.refs[category].set(toKebab(key), ref);
   };
 
-  const group = (category: TokenCategory, source: unknown) => {
-    if (!isRecord(source)) return;
+  for (const category of TOKEN_CATEGORIES) {
+    const source = tokenGroup(tokens, category);
+    if (!source) continue;
     for (const [key, value] of Object.entries(source)) add(category, key, value);
-  };
-
-  const typography: Record<string, unknown> = isRecord(tokens?.typography) ? tokens.typography : {};
-  group('color', tokens?.colors);
-  group('spacing', tokens?.spacing);
-  group('fontFamily', typography.fontFamily);
-  group('fontSize', typography.fontSize);
-  group('fontWeight', typography.fontWeight);
-  group('lineHeight', typography.lineHeight);
+  }
   return index;
+}
+
+/** The tokens of one category, as the document stores them, or undefined when the theme has none. */
+export function tokenGroup(tokens: ThemeTokens | undefined, category: TokenCategory): Record<string, unknown> | undefined {
+  const typography: Record<string, unknown> = isRecord(tokens?.typography) ? tokens.typography : {};
+  const source: unknown =
+    category === 'color' ? tokens?.colors
+      : category === 'spacing' ? tokens?.spacing
+        : category === 'radius' ? tokens?.radii
+          : category === 'shadow' ? tokens?.shadows
+            : typography[category];
+  return isRecord(source) ? source : undefined;
 }
 
 export type DeclarationResult = { ok: true; css: string } | { ok: false; reason: string };
 
-function categoryFor(property: string): TokenCategory | null {
+/** The token category a CSS property (kebab-case) takes its token names from, if any. */
+export function tokenCategoryFor(property: string): TokenCategory | null {
   if (COLOR_PROPERTIES.has(property)) return 'color';
   if (SPACING_PROPERTY.test(property)) return 'spacing';
+  if (RADIUS_PROPERTY.test(property)) return 'radius';
   switch (property) {
+    case 'box-shadow':
+      return 'shadow';
     case 'font-size':
       return 'fontSize';
     case 'font-weight':
@@ -193,14 +243,14 @@ function categoryFor(property: string): TokenCategory | null {
 }
 
 function resolveValue(property: string, value: string, tokens: TokenIndex): string {
-  const category = categoryFor(property);
+  const category = tokenCategoryFor(property);
   if (!category) return value;
-  if (category !== 'spacing') return tokens.refs[category].get(value) ?? value;
-  // Spacing is often a shorthand ("md lg"): resolve each part; bare numbers are pixels.
+  if (category !== 'spacing' && category !== 'radius') return tokens.refs[category].get(value) ?? value;
+  // Spacing and radius are often shorthands ("md lg"): resolve each part; bare numbers are pixels.
   return value
     .split(/\s+/)
     .map((part) => {
-      const ref = tokens.refs.spacing.get(part);
+      const ref = tokens.refs[category].get(part);
       if (ref) return ref;
       return /^-?\d+(?:\.\d+)?$/.test(part) && Number(part) !== 0 ? `${part}px` : part;
     })
