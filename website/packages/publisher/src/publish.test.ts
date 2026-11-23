@@ -286,15 +286,14 @@ describe('publishSite: warnings do not stop publishing', () => {
     const result = publishSite(makeDoc({ home: '/' }, [
       node('m1', 'model3d', 'home'),
       node('m2', 'model3d', 'home'),
-      node('i', 'interactive', 'home'),
-      node('c', 'component', 'home'),
+      node('i', 'interactive', 'home', { properties: { kind: 'link', href: '/' } }),
+      node('c', 'component', 'home', { properties: { component: 'card' } }),
+      node('card', 'container', null),
     ]));
     expect(result.ok).toBe(true);
     const messages = result.warnings.filter((warning) => warning.code === 'needs-runtime').map((warning) => warning.message);
-    expect(messages).toHaveLength(3);
-    expect(messages.join('\n')).toContain('model3d nodes (2) render as empty placeholders');
-    expect(messages.join('\n')).toContain('interactive nodes (1) render as empty containers');
-    expect(messages.join('\n')).toContain('component nodes (1) render as plain containers');
+    // Interactive nodes (links, disclosures) and components are plain HTML, so only 3D needs a runtime.
+    expect(messages).toEqual([expect.stringContaining('model3d nodes (2) render as empty placeholders')]);
   });
 
   it('does not warn about nodes that are not on any page', () => {

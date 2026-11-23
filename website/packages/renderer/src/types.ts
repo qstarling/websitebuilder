@@ -12,7 +12,9 @@ export type RenderWarningCode =
   | 'duplicate-breakpoint'
   | 'ignored-children'
   | 'cycle'
-  | 'depth-limit';
+  | 'depth-limit'
+  | 'missing-component'
+  | 'nested-link';
 
 /** Something in the document that was skipped or degraded instead of rendered as written. */
 export interface RenderWarning {

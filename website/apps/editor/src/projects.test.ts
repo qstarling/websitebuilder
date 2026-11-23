@@ -1,0 +1,150 @@
+import { createEmptyDocument, serializeDocument, type SiteDocument } from '@portfolio-blog/document';
+import { describe, expect, it } from 'vitest';
+import {
+  INDEX_KEY,
+  LAST_PROJECT_KEY,
+  LEGACY_KEY,
+  PROJECT_KEY_PREFIX,
+  ProjectStore,
+  cleanName,
+  describeAge,
+  memoryStorage,
+  openInitialProject,
+  slugify,
+  uniqueName,
+} from './projects';
+
+function site(title: string): SiteDocument {
+  const doc = createEmptyDocument();
+  doc.pages.home = { id: 'home', route: '/', title };
+  return doc;
+}
+
+/** A store on a fresh storage whose clock moves forward one second per read. */
+function setup() {
+  const storage = memoryStorage();
+  let time = 1_000_000;
+  const store = new ProjectStore(storage, () => (time += 1000));
+  return { storage, store };
+}
+
+describe('ProjectStore', () => {
+  it('creates, lists (newest edit first), loads and saves projects', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'));
+    const b = store.create('Beta', site('B'));
+    expect(store.list().map((p) => p.name)).toEqual(['Beta', 'Alpha']);
+    expect(store.load(a.id)?.pages.home?.title).toBe('A');
+
+    store.save(a.id, site('A2'));
+    expect(store.load(a.id)?.pages.home?.title).toBe('A2');
+    expect(store.list().map((p) => p.id)).toEqual([a.id, b.id]);
+  });
+
+  it('keeps names unique, ignoring case', () => {
+    const { store } = setup();
+    store.create('Site', site('1'));
+    expect(store.create('site', site('2')).name).toBe('site 2');
+    expect(store.create('Site', site('3')).name).toBe('Site 3');
+  });
+
+  it('renames, keeping the old name for a blank one', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'));
+    store.create('Beta', site('B'));
+    expect(store.rename(a.id, '  New   name ')).toBe('New name');
+    expect(store.rename(a.id, '   ')).toBe('New name');
+    expect(store.rename(a.id, 'beta')).toBe('beta 2');
+    expect(store.rename('missing', 'x')).toBeNull();
+  });
+
+  it('duplicates a project as a separate copy', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'));
+    const copy = store.duplicate(a.id)!;
+    expect(copy.name).toBe('Alpha copy');
+    store.save(copy.id, site('changed'));
+    expect(store.load(a.id)?.pages.home?.title).toBe('A');
+  });
+
+  it('removes a project, its document, and the last-opened mark', () => {
+    const { storage, store } = setup();
+    const a = store.create('Alpha', site('A'));
+    store.setLastOpened(a.id);
+    store.remove(a.id);
+    expect(store.list()).toEqual([]);
+    expect(storage.getItem(PROJECT_KEY_PREFIX + a.id)).toBeNull();
+    expect(storage.getItem(LAST_PROJECT_KEY)).toBeNull();
+  });
+
+  it('reads a damaged index as empty instead of throwing', () => {
+    const { storage, store } = setup();
+    storage.setItem(INDEX_KEY, '{ nope');
+    expect(store.list()).toEqual([]);
+    storage.setItem(INDEX_KEY, JSON.stringify({ version: 1, projects: [{ id: 'x' }, 7, null] }));
+    expect(store.list()).toEqual([]);
+  });
+
+  it('lets a failed write throw so the editor can say so', () => {
+    const { storage, store } = setup();
+    const a = store.create('Alpha', site('A'));
+    storage.setItem = () => { throw new Error('QuotaExceededError'); };
+    expect(() => store.save(a.id, site('B'))).toThrow();
+  });
+});
+
+describe('openInitialProject', () => {
+  it('moves the old single save slot into a project once', () => {
+    const { storage, store } = setup();
+    storage.setItem(LEGACY_KEY, serializeDocument(site('Old'))!);
+    const opened = openInitialProject(store, () => ({ name: 'Fallback', doc: site('F') }));
+    expect(opened.meta.name).toBe('My site');
+    expect(opened.doc.pages.home?.title).toBe('Old');
+    expect(storage.getItem(LEGACY_KEY)).toBeNull();
+    expect(openInitialProject(store, () => ({ name: 'Fallback', doc: site('F') })).meta.id).toBe(opened.meta.id);
+    expect(store.list()).toHaveLength(1);
+  });
+
+  it('reopens the last project, skipping ones that no longer load', () => {
+    const { storage, store } = setup();
+    const a = store.create('Alpha', site('A'));
+    const b = store.create('Beta', site('B'));
+    store.setLastOpened(a.id);
+    expect(openInitialProject(store, () => ({ name: 'F', doc: site('F') })).meta.id).toBe(a.id);
+    storage.setItem(PROJECT_KEY_PREFIX + a.id, 'garbage');
+    expect(openInitialProject(store, () => ({ name: 'F', doc: site('F') })).meta.id).toBe(b.id);
+  });
+
+  it('creates the fallback when there are no projects', () => {
+    const { store } = setup();
+    const opened = openInitialProject(store, () => ({ name: 'Sample', doc: site('S') }));
+    expect(opened.meta.name).toBe('Sample');
+    expect(store.list().map((p) => p.id)).toEqual([opened.meta.id]);
+  });
+});
+
+describe('helpers', () => {
+  it('cleans names', () => {
+    expect(cleanName('  a  b ')).toBe('a b');
+    expect(cleanName('')).toBe('Untitled project');
+    expect(cleanName('x'.repeat(100))).toHaveLength(80);
+  });
+
+  it('numbers clashing names from the base', () => {
+    expect(uniqueName('Site 2', ['Site', 'Site 2'])).toBe('Site 3');
+  });
+
+  it('slugs file names', () => {
+    expect(slugify('My Site!')).toBe('my-site');
+    expect(slugify('Café déjà vu')).toBe('cafe-deja-vu');
+    expect(slugify('***')).toBe('project');
+  });
+
+  it('describes ages', () => {
+    const now = 10_000_000_000;
+    expect(describeAge(now - 10_000, now)).toBe('just now');
+    expect(describeAge(now - 60_000, now)).toBe('1 minute ago');
+    expect(describeAge(now - 3 * 3_600_000, now)).toBe('3 hours ago');
+    expect(describeAge(now - 2 * 86_400_000, now)).toBe('2 days ago');
+  });
+});

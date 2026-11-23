@@ -3,7 +3,7 @@ import { buildTokenIndex, resolveDeclaration, type TokenIndex } from './css.js';
 import { escapeCssString, escapeHtml, normalizeBasePath } from './escape.js';
 import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } from './flow.js';
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
-import { LEAF_TYPES, renderElement, tag, type NodeContext } from './nodes.js';
+import { LEAF_TYPES, isLinkBlock, renderElement, tag, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
@@ -56,7 +56,14 @@ interface Run extends NodeContext {
   children: Map<string, Node[]>;
   sheet: Stylesheet;
   visited: Set<string>;
+  /** Components already rendered once: their CSS is in the sheet, so later instances add none. */
+  styledComponents: Set<string>;
+  /** The components being rendered, outermost first, to stop one that contains itself. */
+  expanding: readonly string[];
 }
+
+/** A sheet that keeps nothing, for repeat renders of a component whose rules are already written. */
+const DISCARD = { add() {} } as unknown as Stylesheet;
 
 interface Rendered {
   html: string;
@@ -98,12 +105,47 @@ function containChildren(selector: string, laidOut: ResolvedRect[][], sheet: Sty
   return ['position: relative', ...(base === undefined ? [] : [`min-height: ${base}px`])];
 }
 
+/**
+ * The content of a component instance: the component it names (a detached node, `parentId: null`,
+ * and its subtree), rendered in place. Every instance shares the component's ids and so its CSS,
+ * which is written once. The component's own `layout` is ignored; the instance is what is placed.
+ */
+function renderInstance(node: Node, depth: number, run: Run): string {
+  const props = isRecord(node.properties) ? node.properties : {};
+  const id = typeof props.component === 'string' ? props.component : '';
+  const component = id !== '' && Object.hasOwn(run.doc.nodes, id) ? run.doc.nodes[id] : undefined;
+  if (!component || component.parentId !== null) {
+    run.warn({
+      code: 'missing-component',
+      message: id === '' ? 'A component instance does not say which component it shows.' : `Component "${id}" does not exist; the instance is empty.`,
+      nodeId: node.id,
+    });
+    return '';
+  }
+  if (run.expanding.includes(id)) {
+    run.warn({ code: 'cycle', message: `Component "${id}" contains an instance of itself; the repeat was skipped.`, nodeId: node.id });
+    return '';
+  }
+  const first = !run.styledComponents.has(id);
+  run.styledComponents.add(id);
+  const inner: Run = {
+    ...run,
+    // A repeat adds no CSS and repeats no warnings: both were produced by the first instance.
+    sheet: first ? run.sheet : DISCARD,
+    warn: first ? run.warn : () => {},
+    visited: new Set([id]),
+    expanding: [...run.expanding, id],
+  };
+  return renderNode({ ...component, layout: undefined }, depth + 1, inner, false).html;
+}
+
 function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { html: string; rects: ResolvedRect[] } {
   const isLeaf = LEAF_TYPES.has(node.type);
   // Leaves have no children to arrange, so their `flow` is not read.
   const flow = isLeaf ? [] : resolveFlow(node.flow, run.breakpoints, node.id, run.warn);
   const isFlow = flow.length > 0;
-  const rendered = renderChildren(node.id, depth + 1, run, isFlow);
+  const childRun = isLinkBlock(node) ? { ...run, insideLink: true } : run;
+  const rendered = renderChildren(node.id, depth + 1, childRun, isFlow);
   if (isLeaf && rendered.html !== '') {
     run.warn({ code: 'ignored-children', message: `A "${node.type}" node cannot contain children; they were not rendered.`, nodeId: node.id });
   }
@@ -138,7 +180,8 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
   }
   run.sheet.add(0, selector, base);
 
-  return { html: renderElement(node, isLeaf ? '' : rendered.html, run), rects };
+  const inner = node.type === 'component' ? renderInstance(node, depth, run) : isLeaf ? '' : rendered.html;
+  return { html: renderElement(node, inner, run), rects };
 }
 
 export function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'container'): string {
@@ -180,7 +223,10 @@ export function baseCss(root: string, tokens: TokenIndex, mode: 'media' | 'conta
   const scope = `:where(${root})`;
   const reset =
     `${scope} *, ${scope} *::before, ${scope} *::after { box-sizing: border-box; }\n` +
-    `${scope} :where(p, h1, h2, h3, h4, h5, h6) { margin: 0; }`;
+    `${scope} :where(p, h1, h2, h3, h4, h5, h6) { margin: 0; }\n` +
+    // A link block is a block that happens to be a link: it keeps the look of what is inside it.
+    `${scope} :where(a.pb-interactive) { display: block; color: inherit; text-decoration: none; }\n` +
+    `${scope} :where(.pb-summary) { cursor: pointer; }`;
   return `${rootRule(root, tokens, mode)}\n${reset}`;
 }
 
@@ -215,6 +261,8 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
     children: indexChildren(doc, warn),
     sheet: new Stylesheet(),
     visited: new Set([pageId]),
+    styledComponents: new Set(),
+    expanding: [],
   };
 
   const body = renderChildren(pageId, 0, run);
