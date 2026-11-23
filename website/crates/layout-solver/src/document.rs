@@ -7,7 +7,7 @@
 //! (`packages/renderer/src/layout.ts` and `flow.ts`).
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -18,7 +18,8 @@ pub const MAX_DEPTH: usize = 200;
 /// `Number.MAX_SAFE_INTEGER`, the sort key of a node without a usable `order`.
 const UNORDERED: f64 = 9_007_199_254_740_991.0;
 
-/// Node types that render their own content and cannot hold children.
+/// Node types that render their own content and cannot hold children. Must match
+/// `LEAF_TYPES` in `packages/renderer/src/nodes.ts` (a test below checks).
 pub const LEAF_TYPES: [&str; 6] = ["text", "heading", "image", "button", "vector", "model3d"];
 
 pub const DEFAULT_BREAKPOINTS: [(&str, f64); 5] = [
@@ -186,7 +187,7 @@ pub fn read_page(doc: &Value, page_id: &str, breakpoints: &Breakpoints) -> Resul
     let mut walk = Walk {
         index: &index,
         breakpoints,
-        visited: vec![page_id.to_owned()],
+        visited: HashSet::from([page_id.to_owned()]),
         warnings,
     };
     let children = walk.children(page_id, 0);
@@ -258,7 +259,7 @@ fn index_children<'a>(doc: &'a Value, warnings: &mut Vec<Warning>) -> HashMap<&'
 struct Walk<'a> {
     index: &'a HashMap<&'a str, Vec<&'a Map<String, Value>>>,
     breakpoints: &'a Breakpoints,
-    visited: Vec<String>,
+    visited: HashSet<String>,
     warnings: Vec<Warning>,
 }
 
@@ -270,7 +271,7 @@ impl Walk<'_> {
         };
         for node in siblings {
             let id = node.get("id").and_then(Value::as_str).unwrap_or_default();
-            if self.visited.iter().any(|seen| seen == id) {
+            if self.visited.contains(id) {
                 self.warnings.push(Warning::new(
                     "cycle",
                     format!("Node \"{id}\" appears more than once in the tree; the repeat was skipped."),
@@ -286,7 +287,7 @@ impl Walk<'_> {
                 ));
                 continue;
             }
-            self.visited.push(id.to_owned());
+            self.visited.insert(id.to_owned());
             out.push(self.node(node, id, depth));
         }
         out
@@ -660,6 +661,32 @@ mod tests {
         assert_eq!(ids, ["z", "b", "u"]);
         let codes: Vec<_> = tree.warnings.iter().map(|w| w.code).collect();
         assert!(codes.contains(&"cycle"));
+    }
+
+    /// The solver and the renderer must agree on which nodes are leaves, or the parity
+    /// between solved frames and rendered CSS breaks. Reads the renderer's list from source.
+    #[test]
+    fn leaf_types_match_the_renderer() {
+        let source = include_str!("../../../packages/renderer/src/nodes.ts");
+        let start = source
+            .find("const LEAF_TYPES")
+            .expect("packages/renderer/src/nodes.ts no longer defines LEAF_TYPES; update this test");
+        // The first `[...]` after the `=`, whether the list is `new Set([...])` or an array.
+        let rest = &source[start..];
+        let rest = &rest[rest.find('=').unwrap()..];
+        let list = &rest[rest.find('[').unwrap() + 1..rest.find(']').unwrap()];
+        let mut renderer: Vec<&str> = list
+            .split(',')
+            .map(|item| item.trim().trim_matches(|c| c == '\'' || c == '"'))
+            .filter(|item| !item.is_empty())
+            .collect();
+        let mut solver = LEAF_TYPES.to_vec();
+        renderer.sort_unstable();
+        solver.sort_unstable();
+        assert_eq!(
+            solver, renderer,
+            "LEAF_TYPES differs from packages/renderer/src/nodes.ts"
+        );
     }
 
     #[test]

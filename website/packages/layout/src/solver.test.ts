@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { LayoutSolverError, loadLayoutSolver, loadLayoutSolverSync, snapTargets, type LayoutSolver } from './index.js';
+import { LayoutSolver, LayoutSolverError, loadLayoutSolver, loadLayoutSolverSync, snapTargets } from './index.js';
 import { makeDoc, node, rect } from './test/fixtures.js';
 
 let solver: LayoutSolver;
@@ -87,5 +87,39 @@ describe('geometry', () => {
     const result = solver.snap(page, 'side', { x: 2, y: 2, width: 10, height: 10 }, { targets: [{ x: 0, y: 0, width: 1, height: 1 }], threshold: 1 });
     expect(result.dx).toBe(-1);
     expect(() => solver.snap(page, 'side', { x: 0, y: 0, width: 1, height: 1 }, { threshold: -1 })).toThrow(LayoutSolverError);
+  });
+});
+
+describe('malformed responses', () => {
+  /** An instance with the solver's exports that answers every call with `reply`. */
+  function fakeInstance(reply: string): WebAssembly.Instance {
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    const bytes = new TextEncoder().encode(reply);
+    const exports = {
+      memory,
+      pb_alloc: () => 0,
+      pb_invoke: () => {
+        new Uint8Array(memory.buffer, 4096, bytes.length).set(bytes);
+        return bytes.length;
+      },
+      pb_output_ptr: () => 4096,
+    };
+    return { exports } as unknown as WebAssembly.Instance;
+  }
+
+  it.each([
+    ['not JSON', 'not json'],
+    ['truncated JSON', '{"ok": true, "value": {'],
+    ['a bare value', '42'],
+    ['null', 'null'],
+    ['no ok field', '{"value": {"protocol": 1}}'],
+    ['ok without a value', '{"ok": true}'],
+    ['an error that is not a string', '{"ok": false, "error": 7}'],
+  ])('throws LayoutSolverError for %s', (_label, reply) => {
+    expect(() => new LayoutSolver(fakeInstance(reply))).toThrow(LayoutSolverError);
+  });
+
+  it('still accepts a well-formed reply', () => {
+    expect(() => new LayoutSolver(fakeInstance('{"ok": true, "value": {"protocol": 1}}'))).not.toThrow();
   });
 });

@@ -14,7 +14,7 @@
       ],
       "outputs": [
         "dist/**",
-        "src/generated/**"
+        "src/generated/solver-wasm.ts"
       ]
     },
     "test": {
@@ -29,12 +29,6 @@
       "passThroughEnv": [
         "CI",
         "PLAYWRIGHT_BROWSERS_PATH"
-      ]
-    },
-    "lint": {
-      "dependsOn": [
-        "^build",
-        "build"
       ]
     }
   }
