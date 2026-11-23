@@ -542,7 +542,7 @@ export interface ContentItem {
    */
   publishedAt?: string | null;
   /**
-   * The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses.
+   * The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses. At most 200,000 characters (about 30,000 words), so the editor's live preview stays fast.
    */
   body: string;
   coverImage?: ContentImage;

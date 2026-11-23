@@ -101,3 +101,69 @@ describe('renderMarkdown safety', () => {
     expect(warnings[0]?.code).toBe('invalid-url');
   });
 });
+
+describe('renderMarkdown inline nesting', () => {
+  it('matches emphasis like CommonMark, nested and partly used runs included', () => {
+    expect(md('*a **b** c* **a *b*** ***a** b*').html).toBe(
+      '<p><em>a <strong>b</strong> c</em> <strong>a <em>b</em></strong> <em><strong>a</strong> b</em></p>',
+    );
+    expect(md('**a**b x ~~y~~ ~z~ ~~~w~~~ é*a*é').html).toBe('<p><strong>a</strong>b x <del>y</del> ~z~ ~~~w~~~ é<em>a</em>é</p>');
+  });
+
+  it('keeps emphasis inside a link from matching a marker outside it', () => {
+    expect(md('[x *y](/z) w*').html).toBe('<p><a href="/z">x *y</a> w*</p>');
+    expect(md('*[a*](/b)').html).toBe('<p>*<a href="/b">a*</a></p>');
+  });
+
+  it('lets the inner link win and never nests links', () => {
+    expect(md('[a [b](/c) d](/e)').html).toBe('<p>[a <a href="/c">b</a> d](/e)</p>');
+    expect(md('[a <https://x.test> b](/c)').html).toBe('<p><a href="/c">a https://x.test b</a></p>');
+  });
+
+  it('allows an image inside a link, and takes alt text from nested images', () => {
+    expect(md('[![badge](https://i.test/b.svg)](/x)').html).toBe(
+      '<p><a href="/x"><img src="https://i.test/b.svg" alt="badge" loading="lazy" decoding="async"></a></p>',
+    );
+    expect(md('![a ![b](https://i.test/b.png)](https://i.test/a.png)').html).toBe(
+      '<p><img src="https://i.test/a.png" alt="a b" loading="lazy" decoding="async"></p>',
+    );
+  });
+
+  it('closes a code span only with a run of the same length', () => {
+    expect(md('``a ` b`` [`]`](/x)').html).toBe('<p><code>a ` b</code> <a href="/x"><code>]</code></a></p>');
+    expect(md('a `` b').html).toBe('<p>a `` b</p>');
+    expect(md('\\``x`').html).toBe('<p>`<code>x</code></p>');
+  });
+
+  it('strips optional closing hashes from headings', () => {
+    expect(md('# a #\n\n## #\n\n#5').html).toBe('<h1>a</h1>\n<h2></h2>\n<p>#5</p>');
+  });
+});
+
+describe('renderMarkdown performance (M3)', () => {
+  // Each of these took seconds or more when every unmatched marker scanned to the end of the
+  // paragraph (60 KB of `*a ` took 30 s). Now each is linear: well under the budget below.
+  const SIZE = 100_000;
+  const inputs: Record<string, string> = {
+    'unmatched [': '['.repeat(SIZE),
+    'unmatched *': '*a '.repeat(SIZE / 3),
+    'unmatched _': '_a '.repeat(SIZE / 3),
+    'closers only': 'a* '.repeat(SIZE / 3),
+    'nested (': '[](' .repeat(SIZE / 3),
+    'unclosed <': '[](<'.repeat(SIZE / 4),
+    'backtick runs': '`` ` '.repeat(SIZE / 5),
+    'autolink starts': '<https://a'.repeat(SIZE / 10),
+    'links after openers': '['.repeat(SIZE / 2) + '[a](/b)'.repeat(SIZE / 14),
+    'links after image openers': '!['.repeat(SIZE / 4) + '[a](/b)'.repeat(SIZE / 14),
+    'unclosed titles': '[](x "'.repeat(SIZE / 6),
+    'heading of spaces': `# a${' '.repeat(SIZE)}b`,
+    'trailing spaces': `a${' '.repeat(SIZE)}b\nc`,
+  };
+
+  it.each(Object.entries(inputs))('renders 100 KB of %s quickly', (_name, source) => {
+    const start = performance.now();
+    md(source);
+    // Generous for slow CI machines: these take a few tens of milliseconds.
+    expect(performance.now() - start).toBeLessThan(1500);
+  });
+});

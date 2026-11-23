@@ -1034,7 +1034,8 @@ export const contentIndexSchema = {
         },
         "body": {
           "type": "string",
-          "description": "The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses."
+          "maxLength": 200000,
+          "description": "The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses. At most 200,000 characters (about 30,000 words), so the editor's live preview stays fast."
         },
         "coverImage": {
           "$ref": "#/$defs/ContentImage"

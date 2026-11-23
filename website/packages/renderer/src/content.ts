@@ -10,7 +10,7 @@ import { buildTokenIndex } from './css.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import { renderMarkdown } from './markdown.js';
 import { tag } from './nodes.js';
-import { baseCss, checkOptions, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
+import { baseCss, checkOptions, parseNow, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
 /** The two collections of `SiteDocument.content`. */
@@ -42,15 +42,22 @@ function publishedTime(item: ContentItem): number | null {
   return Number.isFinite(time) ? time : null;
 }
 
-/** True when the item has a publication time. Items without one are drafts and are not published. */
-export function isPublishedItem(item: Pick<ContentItem, 'publishedAt'>): boolean {
-  return publishedTime(item as ContentItem) !== null;
+/**
+ * True when the item has a publication time, and it is not after `now` (ms) when that is given.
+ * Items without one are drafts and are not published; items dated after `now` are scheduled.
+ */
+export function isPublishedItem(item: Pick<ContentItem, 'publishedAt'>, now?: number): boolean {
+  const time = publishedTime(item as ContentItem);
+  return time !== null && (now === undefined || time <= now);
 }
 
-/** A collection's published items, newest first, then by title and id so the order never depends on the array. */
-export function publishedItems(doc: SiteDocument, kind: ContentKind): ContentItem[] {
+/**
+ * A collection's published items, newest first, then by title and id so the order never depends on the array.
+ * With `now` (ms), items dated after it are scheduled and left out.
+ */
+export function publishedItems(doc: SiteDocument, kind: ContentKind, now?: number): ContentItem[] {
   return items(doc, kind)
-    .filter((item) => publishedTime(item) !== null)
+    .filter((item) => isPublishedItem(item, now))
     .sort((a, b) => {
       const byTime = (publishedTime(b) ?? 0) - (publishedTime(a) ?? 0);
       if (byTime !== 0) return byTime;
@@ -136,12 +143,12 @@ export interface ContentTag {
 }
 
 /**
- * The tags of a collection's published items, sorted by name. Drafts do not count, so a tag
- * only used on drafts has no page. Tags with an empty slug are left out.
+ * The tags of a collection's published items, sorted by name. Drafts (and, with `now`, scheduled
+ * items) do not count, so a tag only used on them has no page. Tags with an empty slug are left out.
  */
-export function collectTags(doc: SiteDocument, kind: ContentKind): ContentTag[] {
+export function collectTags(doc: SiteDocument, kind: ContentKind, now?: number): ContentTag[] {
   const bySlug = new Map<string, ContentTag>();
-  for (const item of publishedItems(doc, kind)) {
+  for (const item of publishedItems(doc, kind, now)) {
     const slugs = new Set<string>();
     for (const name of itemTags(item)) {
       const slug = tagSlug(name);
@@ -231,13 +238,13 @@ function contentCss(root: string): string {
 function finish(
   doc: SiteDocument,
   options: RenderOptions,
-  build: (ctx: { basePath: string; root: string; warn: (warning: RenderWarning) => void }) => string,
+  build: (ctx: { basePath: string; root: string; now: number | undefined; warn: (warning: RenderWarning) => void }) => string,
 ): RenderResult {
-  const { root, basePath, mode } = checkOptions(options);
+  const { root, basePath, mode, now } = checkOptions(options);
   const warnings: RenderWarning[] = [];
   const warn = (warning: RenderWarning) => warnings.push(warning);
   const tokens = buildTokenIndex(doc.tokens, warn);
-  const html = build({ basePath, root, warn });
+  const html = build({ basePath, root, now, warn });
   if (html === '') return { html: '', css: '', warnings };
   return { html, css: `${baseCss(root, tokens, mode)}\n${contentCss(root)}`, warnings };
 }
@@ -295,17 +302,17 @@ function noListing(kind: ContentKind, warn: (warning: RenderWarning) => void): s
  * when any published item has tags, then every published item, newest first.
  */
 export function renderContentListing(doc: SiteDocument, kind: ContentKind, options: RenderOptions = {}): RenderResult {
-  return finish(doc, options, ({ basePath, warn }) => {
+  return finish(doc, options, ({ basePath, now, warn }) => {
     const listing = getListing(doc, kind);
     if (!listing) return noListing(kind, warn);
     const intro = typeof listing.description === 'string' && listing.description !== ''
       ? tag('p', { class: 'pb-intro' }, escapeHtml(listing.description))
       : '';
-    const browse = collectTags(doc, kind).length > 0
+    const browse = collectTags(doc, kind, now).length > 0
       ? tag('p', { class: 'pb-browse' }, tag('a', { href: siteLink(tagIndexRoute(listing.route), basePath) }, 'Browse by tag'))
       : '';
     const header = tag('header', {}, tag('h1', {}, escapeHtml(String(listing.title ?? ''))) + intro + browse);
-    const list = itemList(publishedItems(doc, kind), listing, basePath, warn);
+    const list = itemList(publishedItems(doc, kind, now), listing, basePath, warn);
     return tag('main', { class: 'pb-page', 'data-listing': kind }, tag('div', { class: 'pb-content pb-listing' }, header + list));
   });
 }
@@ -317,10 +324,10 @@ function tagPageTitle(kind: ContentKind, name: string): string {
 
 /** Renders the page of one tag: a link back to the listing, then the published items with that tag, newest first. */
 export function renderTagPage(doc: SiteDocument, kind: ContentKind, slug: string, options: RenderOptions = {}): RenderResult {
-  return finish(doc, options, ({ basePath, warn }) => {
+  return finish(doc, options, ({ basePath, now, warn }) => {
     const listing = getListing(doc, kind);
     if (!listing) return noListing(kind, warn);
-    const entry = collectTags(doc, kind).find((candidate) => candidate.slug === slug);
+    const entry = collectTags(doc, kind, now).find((candidate) => candidate.slug === slug);
     if (!entry) {
       warn({ code: 'missing-page', message: `No published ${kind === 'posts' ? 'post' : 'project'} has the tag "${slug}".` });
       return '';
@@ -337,10 +344,10 @@ export function renderTagPage(doc: SiteDocument, kind: ContentKind, slug: string
 
 /** Renders a collection's tag index: every tag of its published items, with how many items carry it. */
 export function renderTagIndex(doc: SiteDocument, kind: ContentKind, options: RenderOptions = {}): RenderResult {
-  return finish(doc, options, ({ basePath, warn }) => {
+  return finish(doc, options, ({ basePath, now, warn }) => {
     const listing = getListing(doc, kind);
     if (!listing) return noListing(kind, warn);
-    const tags = collectTags(doc, kind);
+    const tags = collectTags(doc, kind, now);
     const back = tag('p', { class: 'pb-back' }, tag('a', { href: siteLink(listing.route, basePath) }, `← ${escapeHtml(String(listing.title ?? ''))}`));
     const header = tag('header', {}, tag('h1', {}, 'Tags'));
     const list = tags.length > 0
@@ -381,7 +388,7 @@ export function renderTagPageDocument(doc: SiteDocument, kind: ContentKind, slug
   const { lang = 'en', feed, ...renderOptions } = options;
   const result = renderTagPage(doc, kind, slug, renderOptions);
   if (result.html === '') return result;
-  const entry = collectTags(doc, kind).find((candidate) => candidate.slug === slug)!;
+  const entry = collectTags(doc, kind, parseNow(renderOptions.now)).find((candidate) => candidate.slug === slug)!;
   return wrapHtmlDocument(result, { lang, title: tagPageTitle(kind, entry.name), feed });
 }
 

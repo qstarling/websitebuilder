@@ -4,6 +4,7 @@ import {
   collectTags,
   escapeHtml,
   getListing,
+  isPublishedItem,
   normalizeBasePath,
   publishedItems,
   renderContentItemDocument,
@@ -138,9 +139,11 @@ const RUNTIME_NOTES: readonly { type: string; note: string }[] = [
  * one per published post and project, one per collection listing, and for a collection with a listing one per
  * tag plus a tag index. When `siteUrl` is given it also writes `sitemap.xml`, `robots.txt`, and (when the posts
  * have a listing) an RSS feed of the newest posts at `feed.xml`, which every page links to.
- * Draft posts and projects (no `publishedAt`) are left out, and so are tags only drafts use.
+ * Draft posts and projects (no `publishedAt`) are left out, and so are scheduled ones (dated after `options.now`,
+ * which defaults to the current time) and tags only drafts and scheduled items use.
  *
- * Pure: it only builds strings, so it runs in the editor, in Node, and in tests. It is all-or-nothing: if any
+ * Pure apart from reading the clock when `now` is left out: it only builds strings, so it runs in the editor,
+ * in Node, and in tests. It is all-or-nothing: if any
  * page cannot be published (bad or clashing route), `ok` is false and `files` is empty, so a site is never
  * published with pages silently missing. Anything merely degraded is reported in `warnings`.
  */
@@ -185,6 +188,14 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     }
   }
 
+  // Items dated after this are scheduled, not published yet.
+  const nowValue = options.now === undefined ? Date.now() : options.now instanceof Date ? options.now.getTime() : options.now;
+  const nowTime = typeof nowValue === 'number' ? nowValue : typeof nowValue === 'string' ? Date.parse(nowValue) : Number.NaN;
+  if (!Number.isFinite(nowTime)) {
+    errors.push({ code: 'invalid-now', message: `"${String(options.now)}" is not a time to publish as of; use a Date, ms since 1970, or an ISO timestamp.` });
+  }
+  const now = Number.isFinite(nowTime) ? nowTime : Date.now();
+
   const source = isRecord(doc?.pages) ? doc.pages : {};
   const routeOf = (id: string): string => {
     const page = source[id];
@@ -204,7 +215,19 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     label: `page "${pageId}"`,
   }));
   for (const collection of COLLECTIONS) {
-    const items = doc && isRecord(doc) ? publishedItems(doc, collection) : [];
+    const items = doc && isRecord(doc) ? publishedItems(doc, collection, now) : [];
+    if (doc && isRecord(doc)) {
+      const kind = collection === 'posts' ? 'Post' : 'Project';
+      const scheduled = publishedItems(doc, collection).filter((item) => !isPublishedItem(item, now));
+      for (const item of scheduled.reverse()) {
+        warnings.push({
+          code: 'scheduled',
+          message: `${kind} "${item.title}" is dated ${isoTime(item.publishedAt)}, which has not come yet, so it was left out. Publish again on or after that date to include it.`,
+          collection,
+          contentId: item.id,
+        });
+      }
+    }
     const listing = doc && isRecord(doc) ? getListing(doc, collection) : undefined;
     if (listing) {
       const newest = items[0] === undefined ? undefined : isoTime(items[0].publishedAt);
@@ -230,10 +253,10 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     const listing = doc && isRecord(doc) ? getListing(doc, collection) : undefined;
     // A listing whose route is unusable is already reported; its tag pages would only repeat that.
     if (!listing || !routeToPath(listing.route).ok) continue;
-    const tags = collectTags(doc, collection);
+    const tags = collectTags(doc, collection, now);
     if (tags.length === 0) continue;
     const newestOf = (items: readonly { publishedAt?: unknown }[]) => (items[0] === undefined ? undefined : isoTime(items[0].publishedAt));
-    const newest = newestOf(publishedItems(doc, collection));
+    const newest = newestOf(publishedItems(doc, collection, now));
     targets.push({
       entry: { kind: 'tag-index', collection, ...(newest === undefined ? {} : { lastModified: newest }) },
       route: tagIndexRoute(listing.route),
@@ -340,6 +363,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     ...(options.breakpoints !== undefined ? { breakpoints: options.breakpoints } : {}),
     basePath: basePath ?? '',
     ...(options.bundleAssets === true ? { assetPath: `/${ASSETS_DIR}` } : {}),
+    now,
     ...(writeFeed ? { feed: { href: `${siteBase}/${FEED_PATH}`, title: feedTitle } } : {}),
   };
   for (const page of pages) {
@@ -383,7 +407,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
 
   if (writeFeed) {
     const routes = new Map(pages.filter((page) => page.kind === 'post').map((page) => [page.contentId!, page.route]));
-    const entries: FeedEntry[] = publishedItems(doc, 'posts').flatMap((item) => {
+    const entries: FeedEntry[] = publishedItems(doc, 'posts', now).flatMap((item) => {
       const route = routes.get(item.id);
       return route === undefined ? [] : [{ item, route }];
     });

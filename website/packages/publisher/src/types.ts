@@ -26,6 +26,12 @@ export interface PublishOptions {
    * pipeline's store or downloads them, and the editor downloads them into the zip.
    */
   bundleAssets?: boolean;
+  /**
+   * The time to publish as of (a `Date`, ms since 1970, or an ISO timestamp). Defaults to the current time.
+   * Posts and projects dated after it are scheduled: they are left out, with a `scheduled` warning, until a
+   * publish at or after their date. Pass a fixed time for output that does not depend on the clock.
+   */
+  now?: Date | number | string;
 }
 
 /** An asset pipeline file the site needs at `path`, when publishing with `bundleAssets`. */
@@ -90,7 +96,9 @@ export type PublishIssueCode =
   | 'no-robots-txt'
   | 'no-home-page'
   | 'needs-runtime'
-  | 'local-asset';
+  | 'local-asset'
+  | 'invalid-now'
+  | 'scheduled';
 
 export interface PublishIssue {
   code: PublishIssueCode;
@@ -111,7 +119,7 @@ export interface PublishResult {
   files: PublishedFile[];
   /**
    * Pages, published posts and projects, and listing pages that map to a file, whether or not the site as
-   * a whole published. Drafts (items without `publishedAt`) are not included.
+   * a whole published. Drafts (items without `publishedAt`) and scheduled items (dated after `now`) are not included.
    */
   pages: PublishedPage[];
   /** With `bundleAssets`, the asset files the pages link to, sorted by path; otherwise empty. */

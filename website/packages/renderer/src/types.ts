@@ -13,6 +13,7 @@ export type RenderWarningCode =
   | 'ignored-children'
   | 'cycle'
   | 'depth-limit'
+  | 'node-budget'
   | 'missing-component'
   | 'nested-link';
 
@@ -55,6 +56,13 @@ export interface RenderOptions {
    * the URLs the asset pipeline gave them. Throws a `TypeError` if it is not a plain path.
    */
   assetPath?: string;
+  /**
+   * The time to publish as of, in ms since 1970 or as an ISO timestamp. Posts and projects dated after it are
+   * scheduled: they are left out of listings, tag pages and the tag index, as drafts are. Left out, every dated
+   * item counts as published, as in the editor's previews. The publisher passes the time it publishes at.
+   * Throws a `TypeError` if it is not a valid time.
+   */
+  now?: number | string;
 }
 
 export interface RenderResult {

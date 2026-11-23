@@ -14,7 +14,7 @@
  * No DOM or Node APIs are used, and everything taken from the document is escaped.
  */
 
-export { renderPage, renderHtmlDocument } from './render.js';
+export { MAX_RENDERED_NODES, pagesOverNodeBudget, renderPage, renderHtmlDocument, renderedNodeCount } from './render.js';
 export {
   collectTags,
   formatDate,
