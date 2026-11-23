@@ -715,6 +715,11 @@ export const siteDocumentSchema = {
           "type": "integer",
           "minimum": 0,
           "description": "Size of the file."
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The file's full SHA-256, as 64 lowercase hex digits; its first 12 are the hash in `file`. Publishing checks a bundled file against it. Documents from before the pipeline wrote it lack it, and only the 12 digits in the name are checked."
         }
       }
     }

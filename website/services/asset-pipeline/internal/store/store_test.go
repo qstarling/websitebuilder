@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,5 +135,43 @@ func TestLockSerialisesOneID(t *testing.T) {
 	}
 	if len(s.locks) != 0 {
 		t.Fatalf("%d locks left", len(s.locks))
+	}
+}
+
+// A record written before variants carried their full SHA-256 gets it from the
+// file when read. A file whose bytes do not match its name gets none.
+func TestGetFillsMissingHashes(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := []byte("webp bytes")
+	sum := pipeline.FileHash(good)
+	goodFile := pipeline.File{Name: "pic-100w." + sum[:12] + ".webp", MimeType: "image/webp", Data: good}
+	asset, files := sample() // its file's name does not match its bytes
+	asset.Variants = append(asset.Variants, pipeline.Variant{
+		File: goodFile.Name, MimeType: "image/webp", Width: 100, Height: 50, Bytes: len(good),
+	})
+	if err := s.Put(asset, append(files, goodFile)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(asset.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Variants[0].SHA256 != "" {
+		t.Errorf("a file that does not match its name got hash %q", got.Variants[0].SHA256)
+	}
+	if got.Variants[1].SHA256 != sum {
+		t.Errorf("hash %q, want %q", got.Variants[1].SHA256, sum)
+	}
+
+	// A hash already in the record is kept as it is.
+	asset.Variants[1].SHA256 = strings.Repeat("a", 64)
+	if err := s.Put(asset, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(asset.ID); got.Variants[1].SHA256 != asset.Variants[1].SHA256 {
+		t.Errorf("stored hash replaced with %q", got.Variants[1].SHA256)
 	}
 }

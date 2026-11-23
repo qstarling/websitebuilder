@@ -18,6 +18,11 @@ export interface ImageVariant {
   url: string;
   /** The file's name in the pipeline's store, when it has a valid one. */
   file?: string;
+  /**
+   * The file's full SHA-256 (64 lowercase hex digits), when the variant has a well-formed one that agrees with the
+   * hash in `file`. Documents from before the pipeline wrote it have none.
+   */
+  sha256?: string;
   mimeType: string;
   width: number;
   height: number;
@@ -36,6 +41,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+
 const isSize = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
 
 /** An asset's well-formed variants. Anything malformed is left out rather than rendered. */
@@ -44,9 +51,15 @@ export function imageVariants(asset: AssetRef): ImageVariant[] {
   const out: ImageVariant[] = [];
   for (const entry of asset.variants as unknown[]) {
     if (!isRecord(entry)) continue;
-    const { url, file, mimeType, width, height } = entry;
+    const { url, file, mimeType, width, height, sha256 } = entry;
     if (typeof url !== 'string' || typeof mimeType !== 'string' || !isSize(width) || !isSize(height)) continue;
-    out.push({ url, mimeType, width, height, ...(typeof file === 'string' && ASSET_FILE_PATTERN.test(file) ? { file } : {}) });
+    const variant: ImageVariant = { url, mimeType, width, height };
+    if (typeof file === 'string' && ASSET_FILE_PATTERN.test(file)) {
+      variant.file = file;
+      // A hash that contradicts the name vouches for nothing; the name's own 12 digits are then all there is.
+      if (typeof sha256 === 'string' && SHA256_PATTERN.test(sha256) && file.includes(`w.${sha256.slice(0, 12)}.`)) variant.sha256 = sha256;
+    }
+    out.push(variant);
   }
   return out;
 }

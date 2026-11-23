@@ -126,6 +126,23 @@ describe('responsive images', () => {
     ]);
   });
 
+  it('keeps a variant\'s full SHA-256 only when it is well formed and agrees with its file name', () => {
+    const sha256 = 'abcdef012345' + '6'.repeat(52);
+    const files = assetFiles({
+      ...hero,
+      variants: [
+        { ...variant(320, 'avif'), sha256 },
+        { ...variant(640, 'avif'), sha256: '0'.repeat(64) },
+        { ...variant(320, 'webp'), sha256: sha256.toUpperCase() },
+        { ...variant(640, 'webp'), sha256: 42 } as unknown as AssetVariant,
+        variant(320, 'jpg'),
+      ],
+    });
+    expect(files.map((file) => file.sha256)).toEqual([sha256, undefined, undefined, undefined, undefined]);
+    // A bad hash costs only the hash: the variant is still rendered and bundled.
+    expect(files).toHaveLength(5);
+  });
+
   it('rejects an asset path that is not a folder path', () => {
     expect(() => page(hero, {}, { assetPath: 'https://x.example' })).toThrow(TypeError);
     expect(() => page(hero, {}, { assetPath: '/' })).toThrow(TypeError);

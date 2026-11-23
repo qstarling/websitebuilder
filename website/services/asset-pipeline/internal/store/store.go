@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
@@ -88,7 +89,33 @@ func (s *Store) Get(id string) (pipeline.Asset, error) {
 	if err := json.Unmarshal(data, &asset); err != nil {
 		return pipeline.Asset{}, fmt.Errorf("asset record %s is corrupt: %w", id, err)
 	}
+	s.fillHashes(&asset)
 	return asset, nil
+}
+
+// fillHashes gives each variant of a record written before variants carried
+// their full SHA-256 the hash of its file. The record is not rewritten; it is
+// cheap to hash again, and Get stays a read. A file that is missing, or whose
+// bytes no longer match its name, is left without a hash, so nothing vouches
+// for it (Complete then reports the asset incomplete if the file is missing).
+func (s *Store) fillHashes(asset *pipeline.Asset) {
+	for i := range asset.Variants {
+		v := &asset.Variants[i]
+		if v.SHA256 != "" {
+			continue
+		}
+		p, err := s.FilePath(v.File)
+		if err != nil {
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if sum := pipeline.FileHash(data); strings.HasPrefix(sum, pipeline.NameHash(v.File)) {
+			v.SHA256 = sum
+		}
+	}
 }
 
 // Complete reports whether every file the asset names is in the store.

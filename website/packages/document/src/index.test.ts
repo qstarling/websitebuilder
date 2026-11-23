@@ -287,6 +287,27 @@ describe('SiteDocument', () => {
       ]);
     });
 
+    test('accepts image variants with or without their full SHA-256, and rejects a malformed one', () => {
+      const file = 'hero-320w.abcdef012345.avif';
+      const withVariant = (extra: Record<string, unknown>): SiteDocument => ({
+        ...createEmptyDocument(),
+        assets: {
+          'img-0123456789abcdef': {
+            id: 'img-0123456789abcdef',
+            type: 'image',
+            url: `https://assets.example.com/files/${file}`,
+            variants: [{ url: `https://assets.example.com/files/${file}`, file, mimeType: 'image/avif', width: 320, height: 160, ...extra }],
+          },
+        },
+      });
+      // Documents written before the pipeline stored the field stay valid, at the same schema version.
+      expect(getDocumentErrors(withVariant({}))).toEqual([]);
+      expect(getDocumentErrors(withVariant({ sha256: 'abcdef012345'.padEnd(64, '0') }))).toEqual([]);
+      expect(getDocumentErrors(withVariant({ sha256: 'ABCDEF012345'.padEnd(64, '0') })).map((e) => e.path)).toEqual([
+        '/assets/img-0123456789abcdef/variants/0/sha256',
+      ]);
+    });
+
     test('reports missing fields and wrong versions', () => {
       expect(getDocumentErrors(null)).toEqual([{ path: '', message: 'must be an object' }]);
       expect(getDocumentErrors({ ...createEmptyDocument(), schemaVersion: 2 })).toEqual([

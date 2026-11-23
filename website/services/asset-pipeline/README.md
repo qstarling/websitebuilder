@@ -96,6 +96,9 @@ the address the server is reached at when it runs behind a proxy or on a host of
 What the API returns is an `AssetRef` from `website/schema/site-document.schema.json`, ready to go in a document's
 `assets`. A test (`internal/pipeline/schema_test.go`) fails if it stops fitting the schema.
 
+Each variant's `sha256` is its file's full SHA-256 (the name carries only the first 12 hex digits), which publishing
+checks a bundled copy against. Asset records stored before the field existed get it from their files when read.
+
 ```json
 {
   "id": "img-630b6c43f279a001",
@@ -107,7 +110,7 @@ What the API returns is an `AssetRef` from `website/schema/site-document.schema.
   "height": 2000,
   "variants": [
     { "url": "http://127.0.0.1:8787/files/hero-320w.72cf508c0384.avif", "file": "hero-320w.72cf508c0384.avif",
-      "mimeType": "image/avif", "width": 320, "height": 213, "bytes": 12133 }
+      "mimeType": "image/avif", "width": 320, "height": 213, "bytes": 12133, "sha256": "72cf508c0384…" }
   ],
   "metadata": { "originalName": "hero.jpg", "originalFormat": "jpeg", "originalBytes": 533284 }
 }

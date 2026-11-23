@@ -121,7 +121,20 @@ function bundledAssets(assets: readonly NonNullable<SiteDocument['assets']>[stri
   for (const asset of assets) {
     for (const variant of assetFiles(asset)) {
       const path = `${ASSETS_DIR}/${variant.file!}`;
-      if (!byPath.has(path)) byPath.set(path, { path, file: variant.file!, url: variant.url, mimeType: variant.mimeType, assetId: asset.id });
+      const existing = byPath.get(path);
+      if (existing === undefined) {
+        byPath.set(path, {
+          path,
+          file: variant.file!,
+          url: variant.url,
+          ...(variant.sha256 !== undefined ? { sha256: variant.sha256 } : {}),
+          mimeType: variant.mimeType,
+          assetId: asset.id,
+        });
+      } else if (existing.sha256 === undefined && variant.sha256 !== undefined) {
+        // The same file listed by another asset that knows its full hash: check against that.
+        existing.sha256 = variant.sha256;
+      }
     }
   }
   return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : 1));

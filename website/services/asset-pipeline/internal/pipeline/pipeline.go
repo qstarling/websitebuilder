@@ -111,6 +111,24 @@ type Variant struct {
 	Width    int    `json:"width"`
 	Height   int    `json:"height"`
 	Bytes    int    `json:"bytes"`
+	// SHA256 is the file's full SHA-256, as 64 lowercase hex digits. The name
+	// carries only its first 12, which is enough to bust caches but not to prove
+	// a copy is the file. Records written before this field existed lack it; the
+	// store fills it in from the file when it reads them (see store.Get).
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// FileHash is the hex SHA-256 of a variant file.
+func FileHash(data []byte) string { return SourceHash(data) }
+
+// NameHash is the 12 hex digits a variant file name carries, or "" when name
+// is not a variant file name.
+func NameHash(name string) string {
+	if !FilePattern.MatchString(name) {
+		return ""
+	}
+	parts := strings.Split(name, ".")
+	return parts[len(parts)-2]
 }
 
 // Asset is a processed image as the store keeps it. URLs are not stored: they
@@ -304,11 +322,11 @@ func Process(data []byte, name string, opts Options) (Asset, []File, error) {
 		}
 		out := outputs[j.format]
 		b := sized[j.width].Bounds()
-		sum := sha256.Sum256(results[i])
-		fileName := fmt.Sprintf("%s-%dw.%s.%s", slug, b.Dx(), hex.EncodeToString(sum[:])[:12], out.Ext())
+		sum := FileHash(results[i])
+		fileName := fmt.Sprintf("%s-%dw.%s.%s", slug, b.Dx(), sum[:12], out.Ext())
 		files = append(files, File{Name: fileName, MimeType: out.MimeType(), Data: results[i]})
 		asset.Variants = append(asset.Variants, Variant{
-			File: fileName, MimeType: out.MimeType(), Width: b.Dx(), Height: b.Dy(), Bytes: len(results[i]),
+			File: fileName, MimeType: out.MimeType(), Width: b.Dx(), Height: b.Dy(), Bytes: len(results[i]), SHA256: sum,
 		})
 		if out == fallback && j.width == len(widths)-1 {
 			asset.File = fileName
