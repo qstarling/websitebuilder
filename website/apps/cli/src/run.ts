@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import { migrateDocument } from '@portfolio-blog/document';
-import { publishSite, type PublishIssue } from '@portfolio-blog/publisher';
+import { bundleAssets, publishSite, type PublishIssue } from '@portfolio-blog/publisher';
+import { fileAssetLoader } from './assets.js';
 import { writeSite } from './write.js';
 
 export interface Io {
@@ -17,6 +19,8 @@ Options:
   -o, --out <dir>        Folder to write the site to (required)
       --site-url <url>   Public address, e.g. https://example.com; adds sitemap.xml and robots.txt
       --lang <code>      Language of the pages (default: en)
+      --assets <dir>     Folder that local image and model URLs are relative to
+                         (default: the document's folder); they are copied to assets/
   -h, --help             Show this help
 
 Exit codes: 0 published, 1 the document could not be published (nothing is written), 2 bad usage.
@@ -35,6 +39,7 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
         out: { type: 'string', short: 'o' },
         'site-url': { type: 'string' },
         lang: { type: 'string' },
+        assets: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -82,10 +87,12 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     return 1;
   }
 
-  const result = publishSite(doc, {
+  const pages = publishSite(doc, {
     ...(values.lang !== undefined ? { lang: values.lang } : {}),
     ...(values['site-url'] !== undefined ? { siteUrl: values['site-url'] } : {}),
   });
+  const assetDir = values.assets !== undefined && values.assets !== '' ? values.assets : dirname(input);
+  const result = await bundleAssets(pages, fileAssetLoader(assetDir));
   for (const warning of result.warnings) io.stderr(issueLine('warning', warning));
   if (!result.ok) {
     for (const error of result.errors) io.stderr(issueLine('error', error));
@@ -96,7 +103,8 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
   try {
     const summary = await writeSite(values.out, result.files);
     const removed = summary.removed > 0 ? `, removed ${summary.removed} stale` : '';
-    io.stdout(`Published ${result.pages.length} page(s) to ${values.out} (${summary.written} files${removed}).\n`);
+    const assets = result.assets.length > 0 ? `, ${result.assets.length} asset(s)` : '';
+    io.stdout(`Published ${result.pages.length} page(s)${assets} to ${values.out} (${summary.written} files${removed}).\n`);
     return 0;
   } catch (error) {
     io.stderr(`Cannot write to ${values.out}: ${error instanceof Error ? error.message : String(error)}\n`);

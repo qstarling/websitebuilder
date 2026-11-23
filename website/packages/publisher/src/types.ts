@@ -15,7 +15,21 @@ export interface PublishOptions {
 export interface PublishedFile {
   /** Path relative to the site root, with `/` separators. Always safe to join onto an output directory. */
   path: string;
-  content: string;
+  /** Text for pages and generated files; bytes for copied assets. */
+  content: string | Uint8Array;
+  contentType: string;
+}
+
+/** A local asset that a published page references and that belongs in the site. */
+export interface PublishedAsset {
+  /**
+   * What to load: the URL from the document as a path relative to wherever its assets live, without query,
+   * fragment, percent-escapes, or a leading `/` (e.g. `img/hero photo.png`). May contain `..`, so a loader
+   * must decide for itself what it is willing to read.
+   */
+  source: string;
+  /** Where the copy goes in the site, e.g. `assets/hero-photo.png`. Pages already point here. */
+  path: string;
   contentType: string;
 }
 
@@ -35,7 +49,8 @@ export type PublishIssueCode =
   | 'path-conflict'
   | 'invalid-site-url'
   | 'no-home-page'
-  | 'needs-runtime';
+  | 'needs-runtime'
+  | 'missing-asset';
 
 export interface PublishIssue {
   code: PublishIssueCode;
@@ -49,6 +64,11 @@ export interface PublishResult {
   ok: boolean;
   /** The site's files, sorted by path. Empty unless `ok`. */
   files: PublishedFile[];
+  /**
+   * Local assets the pages reference, which must be loaded into `files` (see `bundleAssets`) before the site is
+   * complete. Empty unless `ok`.
+   */
+  assets: PublishedAsset[];
   /** Pages that map to a file, whether or not the site as a whole published. */
   pages: PublishedPage[];
   /** Problems that stop publishing. */

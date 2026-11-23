@@ -1,5 +1,6 @@
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import { escapeHtml, renderHtmlDocument } from '@portfolio-blog/renderer';
+import { AssetPlan, relativeHref } from './assets.js';
 import { findPathConflicts, routeToPath } from './routes.js';
 import type { PublishIssue, PublishOptions, PublishResult, PublishedFile, PublishedPage } from './types.js';
 
@@ -32,7 +33,8 @@ const RUNTIME_NOTES: readonly { type: string; note: string }[] = [
 
 /**
  * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript),
- * plus `sitemap.xml` and `robots.txt` when `siteUrl` is given.
+ * plus `sitemap.xml` and `robots.txt` when `siteUrl` is given. Images and models referenced by a local URL are
+ * listed in `assets` and the pages already point at their copies under `assets/`; load them with `bundleAssets`.
  *
  * Pure: it only builds strings, so it runs in the editor, in Node, and in tests. It is all-or-nothing: if any
  * page cannot be published (bad or clashing route), `ok` is false and `files` is empty, so a site is never
@@ -95,12 +97,22 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
   }
 
-  if (errors.length > 0) return { ok: false, files: [], pages, errors, warnings };
+  if (errors.length > 0) return { ok: false, files: [], assets: [], pages, errors, warnings };
 
+  const plan = new AssetPlan();
+  // The 404 page is served for any unknown URL, at any depth, so it cannot use relative links. It links from the
+  // site root instead: the path of `siteUrl` when given (for sites in a sub-folder), otherwise `/`.
+  const rootPath = siteBase === null ? '/' : `${siteBase.replace(/^https?:\/\/[^/]+/i, '')}/`;
   for (const page of pages) {
+    const assetUrl = (url: string) => {
+      const target = plan.claim(url);
+      if (target === null) return url;
+      return page.path === '404.html' ? `${rootPath}${target}` : relativeHref(page.path, target);
+    };
     const rendered = renderHtmlDocument(doc, page.pageId, {
       ...(options.lang !== undefined ? { lang: options.lang } : {}),
       ...(options.breakpoints !== undefined ? { breakpoints: options.breakpoints } : {}),
+      assetUrl,
     });
     for (const warning of rendered.warnings) {
       warnings.push({ ...warning, pageId: page.pageId });
@@ -132,5 +144,5 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
   }
 
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { ok: true, files, pages, errors, warnings };
+  return { ok: true, files, assets: plan.list(), pages, errors, warnings };
 }

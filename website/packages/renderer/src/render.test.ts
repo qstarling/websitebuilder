@@ -354,6 +354,28 @@ describe('renderPage: options', () => {
     expect(() => renderPage(makeDoc(), 'home', { rootSelector })).not.toThrow();
   });
 
+  it('passes image and model URLs through assetUrl, after the safety check, and escapes the result', () => {
+    const seen: [string, string][] = [];
+    const doc = makeDoc(
+      [
+        node('i', 'image', 'home', { properties: { src: 'img/a.png' }, order: 1 }),
+        node('bad', 'image', 'home', { properties: { src: 'javascript:alert(1)' }, order: 2 }),
+        node('m', 'model3d', 'home', { properties: { sceneId: 's' }, order: 3 }),
+      ],
+      { scenes: { s: { id: 's', modelUrl: 'models/a.glb', camera: { type: 'perspective' } } } },
+    );
+    const { html } = renderPage(doc, 'home', {
+      assetUrl: (url, use) => {
+        seen.push([url, use]);
+        return `copied/${url}?"`;
+      },
+    });
+    expect(seen).toEqual([['img/a.png', 'image'], ['models/a.glb', 'model']]);
+    expect(html).toContain('src="copied/img/a.png?&quot;"');
+    expect(html).toContain('data-model-url="copied/models/a.glb?&quot;"');
+    expect(html).not.toContain('javascript');
+  });
+
   it('throws for an invalid breakpoint option', () => {
     expect(() => renderPage(makeDoc(), 'home', { breakpoints: { bad: -1 } })).toThrow(RangeError);
   });

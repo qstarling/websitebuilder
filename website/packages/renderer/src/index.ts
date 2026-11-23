@@ -15,4 +15,4 @@ export { renderPage, renderHtmlDocument } from './render.js';
 export type { HtmlDocumentOptions } from './render.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
 export { escapeHtml, sanitizeUrl } from './escape.js';
-export type { RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';
+export type { AssetUse, RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';

@@ -6,8 +6,8 @@
 
 const SEGMENT = /^[A-Za-z0-9_~-][A-Za-z0-9._~-]*$/;
 const WINDOWS_RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
-/** Files the publisher writes itself, so a page may not claim them as its first path segment. */
-const GENERATED_NAMES = new Set(['sitemap.xml', 'robots.txt']);
+/** Files and folders the publisher writes itself, so a page may not claim them as its first path segment. */
+const GENERATED_NAMES = new Set(['sitemap.xml', 'robots.txt', 'assets']);
 
 const MAX_SEGMENTS = 10;
 const MAX_SEGMENT_LENGTH = 100;
@@ -37,7 +37,7 @@ export function routeToPath(route: unknown): RouteResult {
     if (WINDOWS_RESERVED.test(segment)) return { ok: false, reason: `"${segment}" is a reserved file name on Windows` };
   }
   if (segments.length > 0 && GENERATED_NAMES.has((segments[0] ?? '').toLowerCase())) {
-    return { ok: false, reason: `"${segments[0]}" is a file the publisher generates` };
+    return { ok: false, reason: `"${segments[0]}" is a name the publisher uses for its own files` };
   }
 
   const normalised = `/${segments.join('/')}`;

@@ -5,7 +5,8 @@ import { makeDoc, node } from './test/fixtures.js';
 
 const codes = (issues: { code: string }[]) => issues.map((issue) => issue.code);
 const pathsOf = (doc: SiteDocument, options = {}) => publishSite(doc, options).files.map((file) => file.path);
-const fileOf = (doc: SiteDocument, path: string, options = {}) => publishSite(doc, options).files.find((file) => file.path === path);
+const fileOf = (doc: SiteDocument, path: string, options = {}) =>
+  publishSite(doc, options).files.find((file) => file.path === path) as { path: string; content: string } | undefined;
 
 describe('publishSite: files', () => {
   const doc = () => makeDoc({ home: '/', about: '/about', post: '/blog/hello', notFound: '/404' });

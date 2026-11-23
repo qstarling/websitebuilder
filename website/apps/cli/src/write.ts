@@ -73,7 +73,7 @@ export async function writeSite(outDir: string, files: readonly PublishedFile[])
   await mkdir(root, { recursive: true });
   for (const { file, abs } of targets) {
     await mkdir(dirname(abs), { recursive: true });
-    await writeFile(abs, file.content, 'utf8');
+    await (typeof file.content === 'string' ? writeFile(abs, file.content, 'utf8') : writeFile(abs, file.content));
   }
 
   const current = new Set(files.map((file) => file.path));

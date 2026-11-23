@@ -6,11 +6,12 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { formatNumber, isSafeCssValue } from './css.js';
 import { escapeHtml, sanitizeUrl } from './escape.js';
-import type { RenderWarning } from './types.js';
+import type { RenderOptions, RenderWarning } from './types.js';
 
 export interface NodeContext {
   doc: SiteDocument;
   warn(warning: RenderWarning): void;
+  assetUrl?: RenderOptions['assetUrl'];
 }
 
 const KNOWN_TYPES = new Set<string>([
@@ -68,7 +69,7 @@ function imageSource(node: Node, props: Record<string, unknown>, ctx: NodeContex
     ctx.warn({ code: 'invalid-url', message: 'Image URL uses a disallowed scheme and was dropped.', nodeId: node.id });
     return undefined;
   }
-  return url;
+  return ctx.assetUrl ? ctx.assetUrl(url, 'image') : url;
 }
 
 const VIEWBOX = /^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}$/;
@@ -207,7 +208,8 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext): stri
       if (sceneId !== undefined && !scene) {
         ctx.warn({ code: 'invalid-node', message: `Model references missing scene "${sceneId}".`, nodeId: node.id });
       }
-      const modelUrl = scene ? sanitizeUrl(scene.modelUrl) : null;
+      const safeModelUrl = scene ? sanitizeUrl(scene.modelUrl) : null;
+      const modelUrl = safeModelUrl !== null && ctx.assetUrl ? ctx.assetUrl(safeModelUrl, 'model') : safeModelUrl;
       return tag('div', {
         ...common,
         'data-scene': scene ? sceneId : undefined,

@@ -168,6 +168,7 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   const run: Run = {
     doc,
     warn,
+    ...(options.assetUrl ? { assetUrl: options.assetUrl } : {}),
     tokens,
     breakpoints,
     children: indexChildren(doc, warn),

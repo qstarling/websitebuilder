@@ -39,7 +39,16 @@ export interface RenderOptions {
    * rendered page. Must be a simple selector (no commas, braces or comments).
    */
   rootSelector?: string;
+  /**
+   * Called with every asset URL that reaches the page (image sources, 3D model URLs) after it has passed the
+   * URL safety check; whatever it returns is used instead. The publisher uses it to point pages at the copies
+   * of assets it puts in the site. The return value is escaped like any other attribute.
+   */
+  assetUrl?: (url: string, use: AssetUse) => string;
 }
+
+/** What an asset URL is used for. */
+export type AssetUse = 'image' | 'model';
 
 export interface RenderResult {
   /** The page as an HTML fragment (a single `<main>` element). Safe to assign to `innerHTML`. */

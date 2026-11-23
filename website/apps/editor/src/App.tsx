@@ -10,7 +10,7 @@ import {
   type NodeType,
   type SiteDocument,
 } from '@portfolio-blog/document';
-import { createZip, publishSite, type PublishResult } from '@portfolio-blog/publisher';
+import { bundleAssets, createZip, fetchAssetLoader, publishSite, type PublishResult } from '@portfolio-blog/publisher';
 import { renderPage } from '@portfolio-blog/renderer';
 
 const STORAGE_KEY = 'portfolio-builder-document';
@@ -266,10 +266,24 @@ export default function App() {
     download(new Blob([json], { type: 'application/json' }), 'portfolio-document.json');
   }
 
-  function publish() {
-    const result = publishSite(document());
-    setPublishReport(result);
-    setStatus(result.ok ? `Published ${result.pages.length} page(s)` : 'Publish failed');
+  const [publishing, setPublishing] = createSignal(false);
+
+  /**
+   * Builds the site, then fetches the local images and models it uses, relative to the editor's own address
+   * (so `img/a.png` is served from `apps/editor/public/img/a.png`), so the zip is a complete site.
+   */
+  async function publish() {
+    if (publishing()) return;
+    setPublishing(true);
+    setStatus('Publishing…');
+    try {
+      const result = await bundleAssets(publishSite(document()), fetchAssetLoader((url) => fetch(url)));
+      setPublishReport(result);
+      const assets = result.assets.length > 0 ? ` and ${result.assets.length} asset(s)` : '';
+      setStatus(result.ok ? `Published ${result.pages.length} page(s)${assets}` : 'Publish failed');
+    } finally {
+      setPublishing(false);
+    }
   }
 
   function downloadSite() {
@@ -299,7 +313,7 @@ export default function App() {
         <div class="top-actions">
           <button class="button ghost" onClick={() => setImportOpen(true)}>Import</button>
           <button class="button ghost" onClick={exportDocument}>Export</button>
-          <button class="button primary" onClick={publish}>Publish</button>
+          <button class="button primary" onClick={() => void publish()} disabled={publishing()}>Publish</button>
         </div>
       </header>
 

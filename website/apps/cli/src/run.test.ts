@@ -187,3 +187,92 @@ describe('writeSite safety', () => {
     expect(await readFile(join(elsewhere, 'precious.txt'), 'utf8')).toBe('keep');
   });
 });
+
+describe('pb publish: assets', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]);
+
+  /** A document with one image per `src` on its home page, plus an `/about/team` page with the first image. */
+  async function writeImageDoc(srcs: string[], folder = dir): Promise<string> {
+    const doc = createEmptyDocument();
+    const [first] = Object.values(doc.pages);
+    doc.pages = {
+      home: { ...first!, id: 'home', route: '/', title: 'Home' },
+      team: { ...first!, id: 'team', route: '/about/team', title: 'Team' },
+    };
+    doc.nodes = {};
+    srcs.forEach((src, index) => {
+      doc.nodes[`img${index}`] = { id: `img${index}`, type: 'image', parentId: 'home', order: index, properties: { src, alt: '' } };
+    });
+    if (srcs[0] !== undefined) doc.nodes.teamImg = { id: 'teamImg', type: 'image', parentId: 'team', properties: { src: srcs[0] } };
+    await mkdir(folder, { recursive: true });
+    const path = join(folder, 'doc.json');
+    await writeFile(path, JSON.stringify(doc));
+    return path;
+  }
+
+  it("copies local images from the document's folder, byte for byte, and points the pages at them", async () => {
+    await mkdir(join(dir, 'img'));
+    await writeFile(join(dir, 'img', 'hero shot.png'), png);
+    const doc = await writeImageDoc(['img/hero%20shot.png', 'https://cdn.example.com/remote.png']);
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', doc, '--out', out], c.io)).toBe(0);
+    expect(c.out()).toContain('Published 2 page(s), 1 asset(s)');
+    expect(new Uint8Array(await readFile(join(out, 'assets', 'hero-shot.png')))).toEqual(png);
+    expect(await readFile(join(out, 'index.html'), 'utf8')).toContain('src="assets/hero-shot.png"');
+    expect(await readFile(join(out, 'index.html'), 'utf8')).toContain('src="https://cdn.example.com/remote.png"');
+    expect(await readFile(join(out, 'about/team/index.html'), 'utf8')).toContain('src="../../assets/hero-shot.png"');
+    expect(JSON.parse(await readFile(join(out, MANIFEST), 'utf8')).files).toContain('assets/hero-shot.png');
+  });
+
+  it('reads assets from --assets instead of the document folder', async () => {
+    const media = join(dir, 'media');
+    await mkdir(media);
+    await writeFile(join(media, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const doc = await writeImageDoc(['/logo.svg'], join(dir, 'docs'));
+    const out = join(dir, 'site');
+    expect(await run(['publish', doc, '--out', out, '--assets', media], capture().io)).toBe(0);
+    expect(await readFile(join(out, 'assets', 'logo.svg'), 'utf8')).toContain('<svg');
+  });
+
+  it('writes nothing and exits 1 when an asset is missing', async () => {
+    const doc = await writeImageDoc(['img/missing.png']);
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', doc, '--out', out], c.io)).toBe(1);
+    expect(c.err()).toContain('error: Asset "img/missing.png" could not be copied');
+    expect(c.err()).toContain('Nothing was written.');
+    expect(await exists(out)).toBe(false);
+  });
+
+  it('refuses assets outside the asset folder, by path or through a symlink', async () => {
+    const project = join(dir, 'project');
+    await mkdir(project);
+    await writeFile(join(dir, 'secret.txt'), 'top secret');
+    await symlink(join(dir, 'secret.txt'), join(project, 'innocent.png'));
+    await symlink(dir, join(project, 'up'));
+    const doc = await writeImageDoc(['../secret.txt', 'innocent.png', 'up/secret.txt'], project);
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', doc, '--out', out], c.io)).toBe(1);
+    expect(c.err().match(/outside the asset folder/g)).toHaveLength(3);
+    expect(await exists(out)).toBe(false);
+  });
+
+  it('refuses a folder named like an asset', async () => {
+    await mkdir(join(dir, 'pic.png'));
+    const c = capture();
+    expect(await run(['publish', await writeImageDoc(['pic.png']), '--out', join(dir, 'site')], c.io)).toBe(1);
+    expect(c.err()).toContain('is not a file');
+  });
+
+  it('removes an asset the next publish no longer uses', async () => {
+    await writeFile(join(dir, 'a.png'), png);
+    await writeFile(join(dir, 'b.png'), png);
+    const out = join(dir, 'site');
+    expect(await run(['publish', await writeImageDoc(['a.png']), '--out', out], capture().io)).toBe(0);
+    expect(await run(['publish', await writeImageDoc(['b.png']), '--out', out], capture().io)).toBe(0);
+    expect(await exists(join(out, 'assets', 'a.png'))).toBe(false);
+    expect(await exists(join(out, 'assets', 'b.png'))).toBe(true);
+  });
+});
