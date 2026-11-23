@@ -57,6 +57,9 @@ button { cursor: pointer; }
 .button { height: 34px; padding: 0 12px; font-size: 12px; font-weight: 700; }
 .button.primary { border-color: #171717; background: #171717; color: white; }
 .button.ghost { background: transparent; }
+.button:disabled { opacity: .4; cursor: default; }
+.button.primary.confirm { border-color: #a43e2d; background: #a43e2d; }
+.top-divider { width: 1px; margin: 6px 2px; background: #deded7; }
 .button.danger { width: calc(100% - 32px); margin: 16px; border-color: #ead0ca; color: #a43e2d; background: #fffaf8; }
 .icon-button { width: 26px; height: 26px; display: grid; place-items: center; padding: 0; font-size: 16px; }
 
@@ -174,10 +177,6 @@ button { cursor: pointer; }
 /* Frame widths are real viewport widths, so they land on the renderer's md (768) and base breakpoints. */
 .page-preview.tablet { width: 768px; max-width: none; }
 .page-preview.mobile { width: 390px; max-width: none; }
-.preview-nav { height: 48px; margin: 24px 48px 0; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(23,23,23,.12); }
-.preview-nav strong { font-family: Georgia, serif; font-size: 17px; }
-.preview-nav nav { display: flex; gap: 20px; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
-
 /* Editor overlays on the renderer's output. The page itself is styled only by the document. */
 .page-preview [data-node-id] { cursor: default; }
 .page-preview [data-node-id]:hover:not(:has([data-node-id]:hover)) { outline: 1px solid rgba(255,90,54,.45); outline-offset: 1px; }
@@ -248,3 +247,10 @@ button { cursor: pointer; }
 .property-section label.checkbox { display: flex; align-items: center; gap: 8px; margin: 4px 0 12px; color: #30302c; font-size: 11px; text-transform: none; letter-spacing: 0; }
 .property-section label.checkbox input { width: auto; height: auto; }
 .button.small { height: 28px; margin-bottom: 12px; font-size: 11px; }
+
+/* A rejected edit: the field is marked and says why until it is fixed or reverted. */
+.property-section input[aria-invalid="true"] { border-color: #c4553f; background: #fff6f3; }
+.field-error { display: block; color: #a43e2d; font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0; line-height: 1.4; }
+.import-error, .import-warning { margin: 0 16px 14px; padding: 9px 11px; border-radius: 6px; font-size: 12px; line-height: 1.45; }
+.import-error { border: 1px solid #ead0ca; background: #fffaf8; color: #a43e2d; }
+.import-warning { border: 1px solid #eadfb8; background: #fffbea; color: #6b5a17; }

@@ -1,0 +1,188 @@
+/**
+ * Small pure helpers behind the editor's state: undo history, ids, which properties the Content
+ * panel can edit, the layer order, and a debounce for saving. Kept out of App.tsx so they can be
+ * tested without a browser.
+ */
+
+import type { Node, SiteDocument } from '@portfolio-blog/document';
+
+// =============================================================================
+// Undo history
+// =============================================================================
+
+/** Documents before (`past`, oldest first) and after (`future`, next first) the current one. */
+export interface History<T> {
+  past: T[];
+  future: T[];
+  /** What the newest `past` entry was recorded for, so a run of keystrokes in one field is one step. */
+  lastGroup: string | null;
+  lastAt: number;
+}
+
+export const HISTORY_LIMIT = 100;
+/** Edits to the same field closer together than this are undone together. */
+export const GROUP_WINDOW_MS = 1000;
+
+export function emptyHistory<T>(): History<T> {
+  return { past: [], future: [], lastGroup: null, lastAt: 0 };
+}
+
+/**
+ * Records that `previous` was replaced by a new value. An edit with the same `group` as the last
+ * one, within the window, extends that step instead of adding one. Any new edit clears redo.
+ */
+export function record<T>(
+  history: History<T>,
+  previous: T,
+  options: { group?: string; now?: number; limit?: number } = {},
+): History<T> {
+  const now = options.now ?? Date.now();
+  const limit = options.limit ?? HISTORY_LIMIT;
+  const group = options.group ?? null;
+  const extends_ = group !== null && group === history.lastGroup && now - history.lastAt < GROUP_WINDOW_MS && history.past.length > 0;
+  const past = extends_ ? history.past : [...history.past, previous].slice(-limit);
+  return { past, future: [], lastGroup: group, lastAt: now };
+}
+
+/** Steps back: the value to show and the new history, or null when there is nothing to undo. */
+export function undo<T>(history: History<T>, current: T): { value: T; history: History<T> } | null {
+  const value = history.past[history.past.length - 1];
+  if (value === undefined) return null;
+  return {
+    value,
+    history: { past: history.past.slice(0, -1), future: [current, ...history.future], lastGroup: null, lastAt: 0 },
+  };
+}
+
+/** Steps forward again after an undo, or null when there is nothing to redo. */
+export function redo<T>(history: History<T>, current: T): { value: T; history: History<T> } | null {
+  const value = history.future[0];
+  if (value === undefined) return null;
+  return {
+    value,
+    history: { past: [...history.past, current], future: history.future.slice(1), lastGroup: null, lastAt: 0 },
+  };
+}
+
+// =============================================================================
+// Ids
+// =============================================================================
+
+function randomSuffix(): string {
+  const random = globalThis.crypto?.randomUUID?.().replace(/-/g, '') ?? Math.random().toString(36).slice(2);
+  return random.slice(0, 8);
+}
+
+/** A new id `${prefix}-xxxxxxxx` that `taken` does not already hold. */
+export function uniqueId(prefix: string, taken: (id: string) => boolean, suffix: () => string = randomSuffix): string {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const id = `${prefix}-${suffix()}`;
+    if (!taken(id)) return id;
+  }
+  // Only reachable with a broken random source; a counter still guarantees a free id.
+  for (let n = 1; ; n++) {
+    const id = `${prefix}-${n}`;
+    if (!taken(id)) return id;
+  }
+}
+
+/** Whether `id` is already a page or a node id (they share one namespace as parent ids). */
+export function idInUse(doc: SiteDocument, id: string): boolean {
+  return id in doc.pages || id in doc.nodes;
+}
+
+// =============================================================================
+// Content panel
+// =============================================================================
+
+/**
+ * The properties the Content panel can edit as text: strings and finite numbers. Arrays, objects
+ * and booleans would be flattened to "[object Object]" or "true" by a text field and are left alone.
+ */
+export function editablePropertyKeys(properties: Record<string, unknown> | undefined): string[] {
+  return Object.keys(properties ?? {}).filter((key) => {
+    const value = properties![key];
+    return typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
+  });
+}
+
+/**
+ * The value to store for `input` typed into property `key`: numbers stay numbers. Returns
+ * `{ ok: false }` for text that is not a number where a number is expected.
+ */
+export function parsePropertyInput(current: unknown, input: string): { ok: true; value: unknown } | { ok: false } {
+  if (typeof current !== 'number') return { ok: true, value: input };
+  const parsed = Number(input);
+  return input.trim() === '' || !Number.isFinite(parsed) ? { ok: false } : { ok: true, value: parsed };
+}
+
+// =============================================================================
+// Layers
+// =============================================================================
+
+/** Every node under `rootId`, parents before children, siblings by `order`. One pass over the nodes. */
+export function layerOrder(doc: SiteDocument, rootId: string): Node[] {
+  const children = new Map<string, Node[]>();
+  for (const node of Object.values(doc.nodes)) {
+    if (node.parentId == null) continue;
+    const list = children.get(node.parentId);
+    if (list) list.push(node);
+    else children.set(node.parentId, [node]);
+  }
+  for (const list of children.values()) list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const result: Node[] = [];
+  const seen = new Set<string>();
+  const stack = [...(children.get(rootId) ?? [])].reverse();
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    // A parent cycle in a hand-edited document must not loop forever.
+    if (seen.has(node.id)) continue;
+    seen.add(node.id);
+    result.push(node);
+    const kids = children.get(node.id);
+    if (kids) for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]!);
+  }
+  return result;
+}
+
+/** Whether a document holds anything a user would mind losing. */
+export function hasContent(doc: SiteDocument): boolean {
+  return Object.keys(doc.nodes).length > 0 || Object.keys(doc.pages).length > 1;
+}
+
+// =============================================================================
+// Debounce
+// =============================================================================
+
+export interface Debounced {
+  /** Runs the action `ms` after the last call. */
+  schedule(): void;
+  /** Runs a scheduled action now, if one is waiting. */
+  flush(): void;
+  cancel(): void;
+  pending(): boolean;
+}
+
+export function debounce(action: () => void, ms: number): Debounced {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const run = () => {
+    timer = null;
+    action();
+  };
+  return {
+    schedule() {
+      if (timer !== null) clearTimeout(timer);
+      timer = setTimeout(run, ms);
+    },
+    flush() {
+      if (timer === null) return;
+      clearTimeout(timer);
+      run();
+    },
+    cancel() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    },
+    pending: () => timer !== null,
+  };
+}
