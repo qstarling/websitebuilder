@@ -4,11 +4,11 @@
 
 import { describe, test, expect } from 'vitest';
 import {
+  addNodeToParent,
   createEmptyDocument,
   createAndValidateDocument,
   validateDocument,
   getDefaultTokens,
-  createWithTokens,
   serializeDocument,
   parseDocument,
   migrateDocument,
@@ -67,6 +67,31 @@ describe('SiteDocument', () => {
       delete (invalidDoc.tokens as any).colors;
       
       expect(validateDocument(invalidDoc)).toBe(false);
+    });
+  });
+
+  describe('addNodeToParent', () => {
+    test('orders a new node among its siblings, not by document-wide node count', () => {
+      let doc = createEmptyDocument();
+      doc.pages.home = { id: 'home', route: '/', title: 'Home' };
+      doc.pages.about = { id: 'about', route: '/about', title: 'About' };
+
+      const orders: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const result = addNodeToParent(doc, 'home', 'text');
+        doc = result.document;
+        orders.push(result.node.order ?? -1);
+      }
+      expect(orders).toEqual([0, 1, 2]);
+
+      // Three nodes already exist elsewhere, but this is the first child of "about".
+      expect(addNodeToParent(doc, 'about', 'text').node.order).toBe(0);
+    });
+
+    test('applies the initial properties it is given', () => {
+      const doc = createEmptyDocument();
+      const { node } = addNodeToParent(doc, 'home', 'heading', { text: 'New heading' });
+      expect(node.properties).toEqual({ text: 'New heading' });
     });
   });
 

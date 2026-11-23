@@ -1,20 +1,23 @@
 {
   "name": "portfolio-builder-monorepo",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@10.28.0",
   "description": "A high-performance web builder platform for a portfolio blog.",
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",
     "lint": "turbo run lint",
-    "test": "turbo run test"
+    "test": "turbo run test",
+    "generate": "pnpm --filter @portfolio-blog/schema-ts generate",
+    "generate:check": "pnpm --filter @portfolio-blog/schema-ts generate:check"
   },
   "devDependencies": {
-    "turbo": "latest",
-    "typescript": "latest"
-  },
-  "workspaces": [
-    "packages/*",
-    "apps/*"
-  ]
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "globals": "^17.14.0",
+    "turbo": "^2.11.13",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.73.0"
+  }
 }
