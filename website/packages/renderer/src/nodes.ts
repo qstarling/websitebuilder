@@ -98,9 +98,17 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   };
   if (!isRecord(shape)) return skip('it is not an object');
 
+  const shapePaint = (key: 'fill' | 'stroke') => {
+    const raw = shape[key];
+    const value = paint(raw);
+    if (value === undefined && raw !== undefined && raw !== null) {
+      ctx.warn({ code: 'invalid-shape', message: `A vector shape's ${key} was rejected and dropped.`, nodeId: node.id });
+    }
+    return value;
+  };
   const look = {
-    fill: paint(shape.fill),
-    stroke: paint(shape.stroke),
+    fill: shapePaint('fill'),
+    stroke: shapePaint('stroke'),
     'stroke-width': num(shape.strokeWidth),
   };
   switch (shape.type) {
