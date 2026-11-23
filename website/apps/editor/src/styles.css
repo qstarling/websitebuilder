@@ -231,3 +231,20 @@ button { cursor: pointer; }
 .publish-body .published-files { list-style: none; padding-left: 0; }
 .publish-body .published-files code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .publish-note { margin: 0 0 12px; color: #6b6b64; }
+
+/* Layout: the solver's view of the canvas, drawn over the rendered page. */
+.page-content { position: relative; }
+.layout-overlay { position: absolute; inset: 0; pointer-events: none; }
+.snap-guide { position: absolute; background: #ff3b8d; }
+.snap-guide.x { width: 1px; transform: translateX(-0.5px); }
+.snap-guide.y { height: 1px; transform: translateY(-0.5px); }
+.frame-badge { position: absolute; padding: 2px 6px; border-radius: 3px; background: #ff5a36; color: white; font: 700 10px/1.4 system-ui, sans-serif; white-space: nowrap; }
+.page-preview { touch-action: none; }
+.right-panel { overflow-y: auto; }
+.layout-section h3 small { margin-left: 6px; color: #9a9a92; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.layout-note { margin: 0 0 10px; color: #66665f; font-size: 11px; line-height: 1.4; }
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.property-section select { width: 100%; height: 34px; padding: 0 6px; border: 1px solid #ddddd6; border-radius: 5px; background: white; color: #30302c; font-size: 12px; text-transform: none; letter-spacing: 0; }
+.property-section label.checkbox { display: flex; align-items: center; gap: 8px; margin: 4px 0 12px; color: #30302c; font-size: 11px; text-transform: none; letter-spacing: 0; }
+.property-section label.checkbox input { width: auto; height: auto; }
+.button.small { height: 28px; margin-bottom: 12px; font-size: 11px; }

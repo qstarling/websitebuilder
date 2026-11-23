@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount } from 'solid-js';
 import {
   addNodeToParent,
   createEmptyDocument,
@@ -11,7 +11,21 @@ import {
   type SiteDocument,
 } from '@portfolio-blog/document';
 import { createZip, publishSite, type PublishResult } from '@portfolio-blog/publisher';
+import { loadLayoutSolver, type Frame, type Guide, type PageLayout } from '@portfolio-blog/layout';
 import { renderPage } from '@portfolio-blog/renderer';
+import {
+  LEAF_TYPES,
+  activeBreakpoint,
+  clearRects,
+  flowAt,
+  patchFlow,
+  patchRect,
+  rectAt,
+  setFlowEnabled,
+  setRect,
+  type FlowRule,
+  type Rect,
+} from './layout-editing';
 
 const STORAGE_KEY = 'portfolio-builder-document';
 const nodeTypes: NodeType[] = ['heading', 'text', 'section', 'container', 'component', 'image', 'interactive'];
@@ -72,6 +86,39 @@ function loadDocument(): SiteDocument {
   return makeStarterDocument();
 }
 
+type Sizes = Record<string, { width: number; height: number }>;
+
+function sameSizes(a: Sizes, b: Sizes): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => {
+    const x = a[key]!;
+    const y = b[key];
+    return y !== undefined && Math.abs(x.width - y.width) < 0.01 && Math.abs(x.height - y.height) < 0.01;
+  });
+}
+
+/** A number for display: whole pixels unless there is a fraction worth showing. */
+function px(value: number): string {
+  return String(Math.round(value * 10) / 10);
+}
+
+/**
+ * A drag in progress. Boxes are in the dragged element's parent's coordinates, where its rect
+ * lives; `origin` is where that parent's corner is on the canvas, for drawing guides.
+ */
+interface Drag {
+  id: string;
+  startX: number;
+  startY: number;
+  frame: Frame;
+  /** What the dragged box snaps to: its parent's box and its siblings, as they were at the start. */
+  targets: Rect[];
+  origin: { x: number; y: number };
+  breakpoint: string;
+  moved: boolean;
+}
+
 function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -108,12 +155,104 @@ export default function App() {
       .filter((node): node is Node => Boolean(node));
   });
 
+  // While an element is dragged, the canvas shows this unsaved copy; it is committed on release.
+  const [draft, setDraft] = createSignal<SiteDocument | null>(null);
+  const shown = () => draft() ?? document();
+
   // The canvas shows exactly what the shared renderer produces. Breakpoints are measured against the
   // preview frame (a container), not the browser window, so the Tablet and Mobile buttons really
   // exercise the responsive layout.
   const rendered = createMemo(() =>
-    renderPage(document(), activePageId(), { responsive: 'container', rootSelector: '.page-preview' }),
+    renderPage(shown(), activePageId(), { responsive: 'container', rootSelector: '.page-preview' }),
   );
+
+  // The layout solver knows where every element is at the frame's width, from the document alone:
+  // it drives dragging, snapping and the numbers in the Layout panel. Text sizes it cannot work out
+  // are read from the canvas and passed in.
+  const [solver] = createResource(() =>
+    loadLayoutSolver().catch((error: unknown) => {
+      console.error('The layout solver did not load; dragging is off.', error);
+      return null;
+    }),
+  );
+  let previewEl: HTMLElement | undefined;
+  let contentEl: HTMLDivElement | undefined;
+  const [frameWidth, setFrameWidth] = createSignal(0);
+  const [pageWidth, setPageWidth] = createSignal(0);
+  const [measured, setMeasured] = createSignal<Sizes>({}, { equals: sameSizes });
+  const [guides, setGuides] = createSignal<Guide[]>([]);
+  const [selectedBox, setSelectedBox] = createSignal<Rect | null>(null);
+  const pageElement = () => contentEl?.querySelector<HTMLElement>('main[data-page-id]') ?? null;
+  const nodeElement = (id: string) => pageElement()?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`) ?? null;
+
+  /** An element's border box relative to the page. */
+  function boxOf(element: Element): Rect {
+    const page = pageElement()!.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    return { x: box.x - page.x, y: box.y - page.y, width: box.width, height: box.height };
+  }
+
+  /**
+   * Where a node's rect is measured from: the padding-box corner of its parent element, relative to
+   * the page. Read from the canvas, because ancestors' own styles (padding, margins) move it in ways
+   * the solver does not model; the rect itself is relative to this corner either way.
+   */
+  function originOf(id: string): { x: number; y: number } {
+    const parent = nodeElement(id)?.parentElement?.closest<HTMLElement>('[data-node-id], main[data-page-id]');
+    if (!parent) return { x: 0, y: 0 };
+    const box = boxOf(parent);
+    return { x: box.x + parent.clientLeft, y: box.y + parent.clientTop };
+  }
+
+  function readWidths() {
+    if (!previewEl) return;
+    // The frame has no padding or border, so its client width is the width its container queries see.
+    setFrameWidth(previewEl.clientWidth);
+    setPageWidth(pageElement()?.getBoundingClientRect().width ?? previewEl.clientWidth);
+  }
+  onMount(() => {
+    readWidths();
+    const observer = new ResizeObserver(readWidths);
+    if (previewEl) observer.observe(previewEl);
+    onCleanup(() => observer.disconnect());
+  });
+
+  const layout = createMemo<PageLayout | null>(() => {
+    const instance = solver();
+    if (!instance || pageWidth() <= 0 || !activePage()) return null;
+    try {
+      return instance.solve(shown(), activePageId(), { width: pageWidth(), viewportWidth: frameWidth(), measured: measured() });
+    } catch (error) {
+      console.error(error);
+      return null;
+    }
+  });
+  const breakpoint = createMemo(() => activeBreakpoint(frameWidth()));
+  const selectedFrame = createMemo(() => layout()?.frames.find((frame) => frame.id === selectedNodeId()) ?? null);
+
+  // After each render, read the sizes of content-sized elements (text, headings...) from the canvas.
+  createEffect(() => {
+    rendered();
+    const current = layout();
+    if (!current) return;
+    const ids = current.frames.filter((frame) => frame.contentSized).map((frame) => frame.id);
+    const selected = selectedNodeId();
+    requestAnimationFrame(() => {
+      const main = pageElement();
+      if (!main) return;
+      readWidths();
+      const selectedElement = selected ? nodeElement(selected) : null;
+      setSelectedBox(selectedElement ? boxOf(selectedElement) : null);
+      const sizes: Sizes = {};
+      for (const id of ids) {
+        const element = main.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+        if (!element) continue;
+        const box = element.getBoundingClientRect();
+        sizes[id] = { width: box.width, height: box.height };
+      }
+      setMeasured(sizes);
+    });
+  });
   const selectionCss = createMemo(() => {
     const id = selectedNodeId();
     return id
@@ -121,11 +260,100 @@ export default function App() {
       : '';
   });
 
-  // One handler on the frame: a click selects the innermost node under it, or clears the selection
-  // when it lands on the frame itself (the editor's own header, or empty space).
-  function selectFromCanvas(event: MouseEvent) {
-    if (!(event.target instanceof Element)) return;
-    setSelectedNodeId(event.target.closest('[data-node-id]')?.getAttribute('data-node-id') ?? null);
+  // One handler on the frame: a press selects the innermost node under it, or clears the selection
+  // when it lands on the frame itself (the editor's own header, or empty space). Pressing on an
+  // element placed by its rect also starts dragging it.
+  let drag: Drag | null = null;
+
+  function pointerDown(event: PointerEvent) {
+    if (event.button !== 0 || !(event.target instanceof Element)) return;
+    const id = event.target.closest('[data-node-id]')?.getAttribute('data-node-id') ?? null;
+    setSelectedNodeId(id);
+    const current = layout();
+    const frame = id ? current?.frames.find((f) => f.id === id) : undefined;
+    if (!id || !current || !frame || frame.placement !== 'absolute') return;
+    event.preventDefault();
+    (event.currentTarget as Element).setPointerCapture(event.pointerId);
+    const parent = nodeElement(id)?.parentElement?.closest<HTMLElement>('[data-node-id], main[data-page-id]');
+    const siblings = current.frames
+      .filter((f) => f.parentId === frame.parentId && f.id !== id)
+      .map((f) => ({ x: f.localX, y: f.localY, width: f.width, height: f.height }));
+    const parentBox = { x: 0, y: 0, width: parent?.clientWidth ?? current.width, height: parent?.clientHeight ?? current.height };
+    drag = {
+      id,
+      startX: event.clientX,
+      startY: event.clientY,
+      frame,
+      targets: [parentBox, ...siblings],
+      origin: originOf(id),
+      breakpoint: breakpoint().name,
+      moved: false,
+    };
+  }
+
+  function pointerMove(event: PointerEvent) {
+    const instance = solver();
+    if (!drag || !instance) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    drag.moved = true;
+    const { frame, origin } = drag;
+    const moved = { x: frame.localX + dx, y: frame.localY + dy, width: frame.width, height: frame.height };
+    // Alt turns snapping off, as in most design tools.
+    const current = layout();
+    if (!current) return;
+    const snapped = event.altKey ? { box: moved, guides: [] } : instance.snap(current, drag.id, moved, { targets: drag.targets });
+    setGuides(snapped.guides.map((guide) => guide.axis === 'x'
+      ? { ...guide, at: guide.at + origin.x, from: guide.from + origin.y, to: guide.to + origin.y }
+      : { ...guide, at: guide.at + origin.y, from: guide.from + origin.x, to: guide.to + origin.x }));
+    setDraft(setRect(document(), drag.id, drag.breakpoint, { ...snapped.box }));
+  }
+
+  function pointerUp() {
+    const finished = drag;
+    drag = null;
+    const next = draft();
+    setDraft(null);
+    setGuides([]);
+    if (finished?.moved && next) commit(next);
+  }
+
+  function editRect(patch: Partial<Rect>) {
+    const id = selectedNodeId();
+    if (id) commit(patchRect(document(), id, frameWidth(), patch));
+  }
+
+  /** Pins the selected element where it is now, so it can be dragged. */
+  function positionFreely() {
+    const id = selectedNodeId();
+    const frame = selectedFrame();
+    const node = selectedNode();
+    const element = id ? nodeElement(id) : null;
+    if (!id || !frame || !node || !element) return;
+    // Pinned exactly where the canvas shows it now, relative to its parent.
+    const box = boxOf(element);
+    const origin = originOf(id);
+    // With no rects yet, the first one applies at every width; later edits override it per breakpoint.
+    const at = (node.layout ?? []).length === 0 ? 'base' : breakpoint().name;
+    const inFlow = frame.placement === 'flow';
+    commit(setRect(document(), id, at, {
+      x: inFlow ? 0 : box.x - origin.x,
+      y: inFlow ? 0 : box.y - origin.y,
+      width: box.width || 120,
+      height: box.height || 40,
+    }));
+  }
+
+  function editFlow(patch: Partial<Omit<FlowRule, 'breakpoint'>>) {
+    const id = selectedNodeId();
+    if (id) commit(patchFlow(document(), id, frameWidth(), patch));
+  }
+
+  /** A number from an input, or undefined while it is not one yet. */
+  function numberFrom(input: string, min = -Infinity): number | undefined {
+    const value = Number(input);
+    return input.trim() === '' || !Number.isFinite(value) || value < min ? undefined : value;
   }
 
   function commit(next: SiteDocument) {
@@ -361,7 +589,11 @@ export default function App() {
           <article
             class="page-preview"
             classList={{ tablet: previewWidth() === 'tablet', mobile: previewWidth() === 'mobile' }}
-            onClick={selectFromCanvas}
+            ref={(el) => { previewEl = el; }}
+            onPointerDown={pointerDown}
+            onPointerMove={pointerMove}
+            onPointerUp={pointerUp}
+            onPointerCancel={pointerUp}
           >
             <style>{rendered().css}</style>
             <style>{selectionCss()}</style>
@@ -371,7 +603,28 @@ export default function App() {
                 <nav><span>Work</span><span>About</span><span>Contact</span></nav>
               </header>
               {/* The renderer escapes everything it takes from the document, so its HTML is safe to insert. */}
-              <div class="page-content" innerHTML={rendered().html} />
+              <div class="page-content" ref={(el) => { contentEl = el; }}>
+                <div class="page-html" innerHTML={rendered().html} />
+                <div class="layout-overlay" aria-hidden="true">
+                  <For each={guides()}>
+                    {(guide) => (
+                      <div
+                        class={`snap-guide ${guide.axis}`}
+                        style={guide.axis === 'x'
+                          ? { left: `${guide.at}px`, top: `${guide.from}px`, height: `${guide.to - guide.from}px` }
+                          : { top: `${guide.at}px`, left: `${guide.from}px`, width: `${guide.to - guide.from}px` }}
+                      />
+                    )}
+                  </For>
+                  <Show when={selectedBox()}>
+                    {(box) => (
+                      <div class="frame-badge" style={{ left: `${box().x}px`, top: `${box().y + box().height + 6}px` }}>
+                        {px(box().width)} × {px(box().height)}
+                      </div>
+                    )}
+                  </Show>
+                </div>
+              </div>
             </Show>
           </article>
         </div>
@@ -399,6 +652,88 @@ export default function App() {
               <div class="selected-summary">
                 <span class="selected-icon">{node().type === 'heading' ? 'H' : node().type === 'text' ? 'T' : '□'}</span>
                 <div><strong>{node().type}</strong><small>{node().id}</small></div>
+              </div>
+              <div class="property-section layout-section">
+                <h3>Layout <small>Editing {breakpoint().name} · {frameWidth()}px</small></h3>
+                <Show when={selectedFrame()} fallback={<p class="layout-note">Not laid out on this page.</p>}>
+                  {(frame) => {
+                    const rect = () => rectAt(node(), frameWidth());
+                    const flow = () => flowAt(node(), frameWidth());
+                    const isLeaf = () => LEAF_TYPES.has(node().type);
+                    return (
+                      <>
+                        <p class="layout-note">
+                          {frame().placement === 'absolute'
+                            ? 'Positioned in its parent. Drag it on the canvas; hold Alt to turn off snapping.'
+                            : frame().placement === 'flow'
+                              ? 'Placed by its parent’s flow layout.'
+                              : 'In normal flow: placed by its style and content.'}
+                        </p>
+                        <Show when={rect()} fallback={
+                          <button class="button small" onClick={positionFreely}>
+                            {frame().placement === 'flow' ? 'Set a fixed size' : 'Position freely'}
+                          </button>
+                        }>
+                          {(r) => (
+                            <>
+                              <div class="field-grid">
+                                <Show when={frame().placement !== 'flow'}>
+                                  <label>X<input type="number" value={r().x} onChange={(e) => { const v = numberFrom(e.currentTarget.value); if (v !== undefined) editRect({ x: v }); }} /></label>
+                                  <label>Y<input type="number" value={r().y} onChange={(e) => { const v = numberFrom(e.currentTarget.value); if (v !== undefined) editRect({ y: v }); }} /></label>
+                                </Show>
+                                <label>W<input type="number" min="0" value={r().width} onChange={(e) => { const v = numberFrom(e.currentTarget.value, 0); if (v !== undefined) editRect({ width: v }); }} /></label>
+                                <label>H<input type="number" min="0" value={r().height} onChange={(e) => { const v = numberFrom(e.currentTarget.value, 0); if (v !== undefined) editRect({ height: v }); }} /></label>
+                              </div>
+                              <button class="button small ghost" onClick={() => commit(clearRects(document(), node().id))}>Clear position</button>
+                            </>
+                          )}
+                        </Show>
+                        <Show when={!isLeaf()}>
+                          <label class="checkbox">
+                            <input type="checkbox" checked={(node().flow ?? []).length > 0} onChange={(e) => commit(setFlowEnabled(document(), node().id, e.currentTarget.checked))} />
+                            Flow layout for children
+                          </label>
+                          <Show when={flow()}>
+                            {(rule) => (
+                              <div class="field-grid">
+                                <label>Direction
+                                  <select value={rule().direction} onChange={(e) => editFlow({ direction: e.currentTarget.value as FlowRule['direction'] })}>
+                                    <option value="column">Column</option>
+                                    <option value="row">Row</option>
+                                  </select>
+                                </label>
+                                <label>Wrap
+                                  <select value={rule().wrap ? 'wrap' : 'nowrap'} onChange={(e) => editFlow({ wrap: e.currentTarget.value === 'wrap' })}>
+                                    <option value="nowrap">No wrap</option>
+                                    <option value="wrap">Wrap</option>
+                                  </select>
+                                </label>
+                                <label>Gap<input type="number" min="0" value={rule().gap ?? 0} onChange={(e) => { const v = numberFrom(e.currentTarget.value, 0); if (v !== undefined) editFlow({ gap: v }); }} /></label>
+                                <label>Padding<input type="number" min="0" value={rule().padding ?? 0} onChange={(e) => { const v = numberFrom(e.currentTarget.value, 0); if (v !== undefined) editFlow({ padding: v }); }} /></label>
+                                <label>Align
+                                  <select value={rule().align ?? 'stretch'} onChange={(e) => editFlow({ align: e.currentTarget.value as FlowRule['align'] })}>
+                                    <option value="stretch">Stretch</option>
+                                    <option value="start">Start</option>
+                                    <option value="center">Center</option>
+                                    <option value="end">End</option>
+                                  </select>
+                                </label>
+                                <label>Justify
+                                  <select value={rule().justify ?? 'start'} onChange={(e) => editFlow({ justify: e.currentTarget.value as FlowRule['justify'] })}>
+                                    <option value="start">Start</option>
+                                    <option value="center">Center</option>
+                                    <option value="end">End</option>
+                                    <option value="space-between">Space between</option>
+                                  </select>
+                                </label>
+                              </div>
+                            )}
+                          </Show>
+                        </Show>
+                      </>
+                    );
+                  }}
+                </Show>
               </div>
               <div class="property-section">
                 <h3>Content</h3>
