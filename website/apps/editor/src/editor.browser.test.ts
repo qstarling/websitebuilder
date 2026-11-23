@@ -157,6 +157,97 @@ describe('editor', () => {
   });
 });
 
+describe('editor: posts', () => {
+  const field = (name: string) => page.locator(`.right-panel [name="${name}"]`);
+  const preview = () => page.locator('.content-preview');
+
+  async function newPost() {
+    await page.getByRole('button', { name: 'Add post' }).click();
+    await field('title').waitFor();
+  }
+
+  it('creates a post, writes it with a live preview, and publishes it with a listing page', async () => {
+    await newPost();
+    await field('title').fill('Hello, world');
+    expect(await field('route').inputValue()).toBe('/blog/hello-world');
+
+    const body = page.locator('#content-body');
+    await body.fill('Some **bold** text and a [link](/about).\n\n- one\n- two');
+    await expect.poll(() => preview().locator('.pb-body strong').textContent()).toBe('bold');
+    expect(await preview().locator('h1').textContent()).toBe('Hello, world');
+    expect(await preview().locator('.pb-draft').count()).toBe(1);
+    // The sidebar lists it as a draft.
+    expect(await page.locator('.content-list .page-item.draft').count()).toBe(1);
+
+    // A draft is not published...
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    let files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    expect(files).toContain('blog/index.html');
+    expect(files).not.toContain('blog/hello-world/index.html');
+    await page.getByRole('button', { name: 'Close' }).first().click();
+
+    // ...until it is marked published.
+    await field('published').check();
+    await expect.poll(() => preview().locator('time').count()).toBe(1);
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    expect(files).toEqual(expect.arrayContaining(['blog/index.html', 'blog/hello-world/index.html', 'index.html']));
+  });
+
+  it('previews the listing page and lets its route be changed', async () => {
+    await newPost();
+    await field('published').check();
+    await page.locator('.listing-item').first().click();
+    await expect.poll(() => preview().locator('.pb-listing h1').textContent()).toBe('Blog');
+    expect(await preview().locator('.pb-item').count()).toBe(1);
+    await field('listing-route').fill('writing');
+    await expect.poll(() => field('listing-route').getAttribute('aria-invalid')).toBe('true');
+    await field('listing-route').fill('/writing');
+    await expect.poll(() => preview().locator('.pb-listing h1').count()).toBe(1);
+    expect(await page.locator('.listing-item').first().textContent()).toContain('/writing');
+  });
+
+  it('rejects a cover image that is not a full address and says why', async () => {
+    await newPost();
+    await field('cover-url').fill('/images/cat.png');
+    await expect.poll(() => page.getByRole('alert').textContent()).toMatch(/full address starting with https/);
+    await field('cover-url').fill('https://images.example/cat.png');
+    await field('cover-alt').fill('A cat');
+    await expect.poll(() => preview().locator('img.pb-cover').getAttribute('alt')).toBe('A cat');
+  });
+
+  it('keeps tags as typed until the field is left, then saves them', async () => {
+    await newPost();
+    const tags = field('tags');
+    await tags.click();
+    await page.keyboard.type('design, process,');
+    expect(await tags.inputValue()).toBe('design, process,');
+    await tags.blur();
+    await expect.poll(() => tags.inputValue()).toBe('design, process');
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('portfolio-builder-document')))!);
+    expect(stored.schemaVersion).toBe(4);
+    expect(stored.content.posts[0].tags).toEqual(['design', 'process']);
+  });
+
+  it('deletes a post, and Undo brings it back', async () => {
+    await newPost();
+    await field('title').fill('Short-lived');
+    await page.getByRole('button', { name: 'Delete post' }).click();
+    await expect.poll(() => page.locator('.content-list').first().getByText('Short-lived', { exact: true }).count()).toBe(0);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => page.locator('.content-list').first().getByText('Short-lived', { exact: true }).count()).toBe(1);
+  });
+
+  it('goes back to the page canvas when a page is picked', async () => {
+    await newPost();
+    await page.getByRole('button', { name: /^Home/ }).click();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+    expect(await page.locator('#content-body').count()).toBe(0);
+    expect(await page.locator('.page-preview [data-node-id="name"]').isVisible()).toBe(true);
+  });
+});
+
 /** A valid document with one empty page. */
 function emptySiteJson(): string {
   const doc = createEmptyDocument();

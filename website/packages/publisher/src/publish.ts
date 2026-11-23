@@ -1,5 +1,16 @@
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
-import { escapeHtml, normalizeBasePath, renderHtmlDocument } from '@portfolio-blog/renderer';
+import {
+  escapeHtml,
+  getListing,
+  normalizeBasePath,
+  publishedItems,
+  renderContentItemDocument,
+  renderContentListingDocument,
+  renderHtmlDocument,
+  type ContentKind,
+  type HtmlDocumentOptions,
+  type RenderResult,
+} from '@portfolio-blog/renderer';
 import { findPathConflicts, routeToPath } from './routes.js';
 import type { PublishIssue, PublishOptions, PublishResult, PublishedFile, PublishedPage } from './types.js';
 
@@ -19,8 +30,37 @@ function sitemap(base: string, pages: readonly PublishedPage[]): string {
   const urls = pages
     // The 404 page is for unknown URLs; it is not something to index.
     .filter((page) => page.path !== '404.html')
-    .map((page) => `  <url><loc>${escapeHtml(`${base}${page.route}`)}</loc></url>`);
+    .map((page) => {
+      const lastmod = page.lastModified === undefined ? '' : `<lastmod>${escapeHtml(page.lastModified)}</lastmod>`;
+      return `  <url><loc>${escapeHtml(`${base}${page.route}`)}</loc>${lastmod}</url>`;
+    });
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join('\n')}\n</urlset>\n`;
+}
+
+const COLLECTIONS: readonly ContentKind[] = ['posts', 'projects'];
+
+/** Something that publishes to a route: a page, a published post or project, or a listing. */
+interface Target {
+  entry: Omit<PublishedPage, 'route' | 'path'>;
+  route: unknown;
+  /** How messages name it, e.g. `page "about"` or `post "hello"`. */
+  label: string;
+}
+
+const capitalise = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The ids an issue about `target` carries. */
+function issueContext(target: Target): Pick<PublishIssue, 'pageId' | 'contentId' | 'collection'> {
+  const { entry } = target;
+  if (entry.kind === 'page') return { pageId: entry.pageId! };
+  return { collection: entry.collection!, ...(entry.contentId === undefined ? {} : { contentId: entry.contentId }) };
+}
+
+/** A publication time as a full ISO timestamp, or undefined when there is none. */
+function isoTime(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
 }
 
 /** What each node type that needs a browser runtime becomes in a static page. */
@@ -32,7 +72,8 @@ const RUNTIME_NOTES: readonly { type: string; note: string }[] = [
 
 /**
  * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript),
- * plus `sitemap.xml` and `robots.txt` when `siteUrl` is given.
+ * one per published post and project, one per collection listing, plus `sitemap.xml` and `robots.txt` when
+ * `siteUrl` is given. Draft posts and projects (no `publishedAt`) are left out.
  *
  * Pure: it only builds strings, so it runs in the editor, in Node, and in tests. It is all-or-nothing: if any
  * page cannot be published (bad or clashing route), `ok` is false and `files` is empty, so a site is never
@@ -90,60 +131,114 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     return byRoute !== 0 ? byRoute : a < b ? -1 : a > b ? 1 : 0;
   });
 
-  if (pageIds.length === 0) errors.push({ code: 'no-pages', message: 'The document has no pages to publish.' });
+  // Pages first, then listings, then posts and projects: when a route is taken twice, the
+  // generated page is the one blamed, since the document's own pages are what the user laid out.
+  const targets: Target[] = pageIds.map((pageId) => ({
+    entry: { kind: 'page', pageId },
+    route: isRecord(source[pageId]) ? (source[pageId] as { route?: unknown }).route : undefined,
+    label: `page "${pageId}"`,
+  }));
+  for (const collection of COLLECTIONS) {
+    const items = doc && isRecord(doc) ? publishedItems(doc, collection) : [];
+    const listing = doc && isRecord(doc) ? getListing(doc, collection) : undefined;
+    if (listing) {
+      const newest = items[0] === undefined ? undefined : isoTime(items[0].publishedAt);
+      targets.push({
+        entry: { kind: 'listing', collection, ...(newest === undefined ? {} : { lastModified: newest }) },
+        route: listing.route,
+        label: `the ${collection} listing`,
+      });
+    }
+    const kind = collection === 'posts' ? 'post' : 'project';
+    for (const item of [...items].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+      const lastModified = isoTime(item.publishedAt);
+      targets.push({
+        entry: { kind, contentId: item.id, collection, ...(lastModified === undefined ? {} : { lastModified }) },
+        route: item.route,
+        label: `${kind} "${item.id}"`,
+      });
+    }
+  }
 
-  const claimed = new Map<string, string>(); // lowercased file path -> page id
-  for (const pageId of pageIds) {
-    const mapped = routeToPath(isRecord(source[pageId]) ? (source[pageId] as { route?: unknown }).route : undefined);
+  if (targets.length === 0) errors.push({ code: 'no-pages', message: 'The document has no pages to publish.' });
+
+  const claimed = new Map<string, Target>(); // lowercased file path -> what publishes there
+  const mappedTargets: Target[] = [];
+  for (const target of targets) {
+    const about = issueContext(target);
+    const mapped = routeToPath(target.route);
     if (!mapped.ok) {
-      errors.push({ code: 'invalid-route', message: `Page "${pageId}" cannot be published: ${mapped.reason}.`, pageId });
+      errors.push({ code: 'invalid-route', message: `${capitalise(target.label)} cannot be published: ${mapped.reason}.`, ...about });
       continue;
     }
     const key = mapped.path.toLowerCase();
     const other = claimed.get(key);
     if (other !== undefined) {
+      const both = other.entry.kind === 'page' && target.entry.kind === 'page'
+        ? `Pages "${other.entry.pageId}" and "${target.entry.pageId}"`
+        : `${capitalise(other.label)} and ${target.label}`;
       errors.push({
         code: 'duplicate-route',
-        message: `Pages "${other}" and "${pageId}" both publish to ${mapped.path} (routes are compared ignoring case and trailing slashes).`,
-        pageId,
+        message: `${both} both publish to ${mapped.path} (routes are compared ignoring case and trailing slashes).`,
+        ...about,
       });
       continue;
     }
-    claimed.set(key, pageId);
-    pages.push({ pageId, route: mapped.route, path: mapped.path });
+    claimed.set(key, target);
+    mappedTargets.push(target);
+    pages.push({ ...target.entry, route: mapped.route, path: mapped.path });
   }
 
   for (const { file, nested } of findPathConflicts(pages.map((page) => page.path))) {
-    const filePage = pages.find((candidate) => candidate.path === file);
-    const nestedPage = pages.find((candidate) => candidate.path === nested);
-    const fileRoute = filePage ? `page "${filePage.route}"` : 'another page';
-    const nestedRoute = nestedPage ? `page "${nestedPage.route}"` : 'another page';
+    const fileIndex = pages.findIndex((candidate) => candidate.path === file);
+    const nestedIndex = pages.findIndex((candidate) => candidate.path === nested);
+    const describe = (index: number) => {
+      const page = pages[index];
+      const target = mappedTargets[index];
+      if (!page || !target) return 'another page';
+      return target.entry.kind === 'page' ? `page "${page.route}"` : `${target.label} ("${page.route}")`;
+    };
+    const nestedTarget = mappedTargets[nestedIndex];
     errors.push({
       code: 'path-conflict',
-      message: `${file} would be both the file for ${fileRoute} and the folder for ${nestedRoute} (${nested}).`,
-      ...(nestedPage ? { pageId: nestedPage.pageId } : {}),
+      message: `${file} would be both the file for ${describe(fileIndex)} and the folder for ${describe(nestedIndex)} (${nested}).`,
+      ...(nestedTarget ? issueContext(nestedTarget) : {}),
     });
   }
 
   if (errors.length > 0) return { ok: false, files: [], pages, errors, warnings };
 
+  const renderOptions: HtmlDocumentOptions = {
+    ...(options.lang !== undefined ? { lang: options.lang } : {}),
+    ...(options.breakpoints !== undefined ? { breakpoints: options.breakpoints } : {}),
+    basePath: basePath ?? '',
+  };
   for (const page of pages) {
-    const rendered = renderHtmlDocument(doc, page.pageId, {
-      ...(options.lang !== undefined ? { lang: options.lang } : {}),
-      ...(options.breakpoints !== undefined ? { breakpoints: options.breakpoints } : {}),
-      basePath: basePath ?? '',
-    });
-    for (const warning of rendered.warnings) {
-      warnings.push({ ...warning, pageId: page.pageId });
+    let rendered: RenderResult;
+    if (page.kind === 'page') {
+      rendered = renderHtmlDocument(doc, page.pageId!, renderOptions);
+    } else if (page.kind === 'listing') {
+      rendered = renderContentListingDocument(doc, page.collection!, renderOptions);
+    } else {
+      rendered = renderContentItemDocument(doc, page.collection!, page.contentId!, renderOptions);
     }
-    for (const { type, note } of RUNTIME_NOTES) {
-      const count = rendered.html.split(`class="pb-node pb-${type}"`).length - 1;
-      if (count > 0) {
-        warnings.push({
-          code: 'needs-runtime',
-          message: `Page "${page.route}": ${type} nodes (${count}) ${note}.`,
-          pageId: page.pageId,
-        });
+    const about: Pick<PublishIssue, 'pageId' | 'contentId' | 'collection'> =
+      page.kind === 'page'
+        ? { pageId: page.pageId! }
+        : { collection: page.collection!, ...(page.contentId === undefined ? {} : { contentId: page.contentId }) };
+    for (const warning of rendered.warnings) {
+      warnings.push({ ...warning, ...about });
+    }
+    if (page.kind === 'page') {
+      for (const { type, note } of RUNTIME_NOTES) {
+        const count = rendered.html.split(`class="pb-node pb-${type}"`).length - 1;
+        if (count > 0) {
+          warnings.push({
+            code: 'needs-runtime',
+            message: `Page "${page.route}": ${type} nodes (${count}) ${note}.`,
+            pageId: page.pageId!,
+          });
+        }
       }
     }
     files.push({ path: page.path, content: rendered.html, contentType: HTML });

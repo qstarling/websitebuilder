@@ -1,4 +1,4 @@
-import type { RenderOptions, RenderWarningCode } from '@portfolio-blog/renderer';
+import type { ContentKind, RenderOptions, RenderWarningCode } from '@portfolio-blog/renderer';
 
 export interface PublishOptions {
   /** `lang` attribute of every page. Defaults to `en`. */
@@ -27,8 +27,19 @@ export interface PublishedFile {
   contentType: string;
 }
 
+/** What produced a published file: a page of the document, a post or project, or a collection's listing. */
+export type PublishedKind = 'page' | 'post' | 'project' | 'listing';
+
 export interface PublishedPage {
-  pageId: string;
+  kind: PublishedKind;
+  /** The page's id, for `kind: 'page'`. */
+  pageId?: string;
+  /** The post's or project's id, for `kind: 'post'` and `'project'`. */
+  contentId?: string;
+  /** The collection a post, project or listing belongs to. */
+  collection?: ContentKind;
+  /** When the content last changed (an ISO timestamp), for posts, projects and listings; used as the sitemap's `lastmod`. */
+  lastModified?: string;
   /** The route as normalised for the site, e.g. `/about`. */
   route: string;
   /** The file that serves the route, e.g. `about/index.html`. */
@@ -52,6 +63,9 @@ export interface PublishIssue {
   code: PublishIssueCode;
   message: string;
   pageId?: string;
+  /** The post or project the issue is about. */
+  contentId?: string;
+  collection?: ContentKind;
   nodeId?: string;
 }
 
@@ -60,7 +74,10 @@ export interface PublishResult {
   ok: boolean;
   /** The site's files, sorted by path. Empty unless `ok`. */
   files: PublishedFile[];
-  /** Pages that map to a file, whether or not the site as a whole published. */
+  /**
+   * Pages, published posts and projects, and listing pages that map to a file, whether or not the site as
+   * a whole published. Drafts (items without `publishedAt`) are not included.
+   */
   pages: PublishedPage[];
   /** Problems that stop publishing. */
   errors: PublishIssue[];

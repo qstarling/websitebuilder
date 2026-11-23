@@ -141,7 +141,7 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
   return { html: renderElement(node, isLeaf ? '' : rendered.html, run), rects };
 }
 
-function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'container'): string {
+export function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'container'): string {
   const lines = [...tokens.declarations];
   const has = (category: keyof TokenIndex['refs'], key: string) => tokens.refs[category].get(key);
   const background = has('color', 'background');
@@ -158,6 +158,32 @@ function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'container')
   return `${root} {\n${lines.map((line) => `  ${line};`).join('\n')}\n}`;
 }
 
+/** Validates the options every render function shares. Throws a `TypeError` for invalid ones. */
+export function checkOptions(options: RenderOptions): { root: string; basePath: string; mode: 'media' | 'container' } {
+  const root = options.rootSelector ?? ':root';
+  if (!SAFE_ROOT_SELECTOR.test(root) || root.includes('*/')) {
+    throw new TypeError(`rootSelector must be a simple selector (got ${JSON.stringify(root)}).`);
+  }
+  const basePath = options.basePath === undefined ? '' : normalizeBasePath(options.basePath);
+  if (basePath === null) {
+    throw new TypeError(`basePath must be a path like "/blog" (got ${JSON.stringify(options.basePath)}).`);
+  }
+  return { root, basePath, mode: options.responsive ?? 'media' };
+}
+
+/**
+ * The token variables and base typography on `root`, and a zero-specificity reset under it.
+ * `:where()` gives the reset zero specificity, so any node style beats it. Without it, `.root p`
+ * would outrank a node's `[data-node-id]` rule and silently zero every margin set on text.
+ */
+export function baseCss(root: string, tokens: TokenIndex, mode: 'media' | 'container'): string {
+  const scope = `:where(${root})`;
+  const reset =
+    `${scope} *, ${scope} *::before, ${scope} *::after { box-sizing: border-box; }\n` +
+    `${scope} :where(p, h1, h2, h3, h4, h5, h6) { margin: 0; }`;
+  return `${rootRule(root, tokens, mode)}\n${reset}`;
+}
+
 /**
  * Renders one page of a document to an HTML fragment plus the CSS it needs.
  *
@@ -167,15 +193,7 @@ function rootRule(root: string, tokens: TokenIndex, mode: 'media' | 'container')
  * reported in `warnings`; this function only throws for invalid *options*.
  */
 export function renderPage(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
-  const root = options.rootSelector ?? ':root';
-  if (!SAFE_ROOT_SELECTOR.test(root) || root.includes('*/')) {
-    throw new TypeError(`rootSelector must be a simple selector (got ${JSON.stringify(root)}).`);
-  }
-  const basePath = options.basePath === undefined ? '' : normalizeBasePath(options.basePath);
-  if (basePath === null) {
-    throw new TypeError(`basePath must be a path like "/blog" (got ${JSON.stringify(options.basePath)}).`);
-  }
-  const mode = options.responsive ?? 'media';
+  const { root, basePath, mode } = checkOptions(options);
   const breakpoints = buildBreakpoints(options.breakpoints);
 
   const warnings: RenderWarning[] = [];
@@ -204,13 +222,7 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   run.sheet.add(0, selector, containChildren(selector, body.laidOut, run.sheet));
 
   const html = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
-  // `:where()` gives the reset zero specificity, so any node style beats it. Without it, `.root p`
-  // would outrank a node's `[data-node-id]` rule and silently zero every margin set on text.
-  const scope = `:where(${root})`;
-  const reset =
-    `${scope} *, ${scope} *::before, ${scope} *::after { box-sizing: border-box; }\n` +
-    `${scope} :where(p, h1, h2, h3, h4, h5, h6) { margin: 0; }`;
-  const css = [rootRule(root, tokens, mode), reset, run.sheet.toCss(mode)].filter(Boolean).join('\n');
+  const css = [baseCss(root, tokens, mode), run.sheet.toCss(mode)].filter(Boolean).join('\n');
   return { html, css, warnings };
 }
 
@@ -229,13 +241,25 @@ export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: H
   if (result.html === '') return result;
 
   const page = doc.pages[pageId];
-  const description = typeof page?.description === 'string' && page.description !== ''
-    ? `\n<meta name="description" content="${escapeHtml(page.description)}">`
+  return wrapHtmlDocument(result, {
+    lang,
+    title: typeof page?.title === 'string' ? page.title : '',
+    description: typeof page?.description === 'string' ? page.description : '',
+  });
+}
+
+/** Puts a rendered fragment and its CSS into a complete HTML document with a title and meta description. */
+export function wrapHtmlDocument(
+  result: RenderResult,
+  meta: { lang: string; title: string; description?: string | null },
+): RenderResult {
+  const description = typeof meta.description === 'string' && meta.description !== ''
+    ? `\n<meta name="description" content="${escapeHtml(meta.description)}">`
     : '';
   const html =
-    `<!doctype html>\n<html lang="${escapeHtml(lang)}">\n<head>\n<meta charset="utf-8">\n` +
+    `<!doctype html>\n<html lang="${escapeHtml(meta.lang)}">\n<head>\n<meta charset="utf-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +
-    `<title>${escapeHtml(typeof page?.title === 'string' ? page.title : '')}</title>${description}\n` +
+    `<title>${escapeHtml(meta.title)}</title>${description}\n` +
     `<style>\n${result.css}\n</style>\n</head>\n<body>\n${result.html}\n</body>\n</html>\n`;
   return { ...result, html };
 }

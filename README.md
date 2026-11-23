@@ -10,14 +10,14 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 
 | Path | Package | What it does |
 | --- | --- | --- |
-| `website/schema/` | | JSON Schemas for the site document, content and theme tokens. The single source of truth for the data model. |
+| `website/schema/` | | JSON Schemas for the site document, posts and projects, and theme tokens. The single source of truth for the data model. |
 | `website/packages/schema-ts/` | `@portfolio-blog/schema-ts` | Generates TypeScript types and runtime validators from the schemas (`pnpm run generate`). |
-| `website/packages/document/` | `@portfolio-blog/document` | The `SiteDocument` model: factories, node helpers, validation, (de)serialization and migrations. |
-| `website/packages/renderer/` | `@portfolio-blog/renderer` | Renders a page to HTML and CSS: design tokens as custom properties, per-breakpoint layout as media queries. |
+| `website/packages/document/` | `@portfolio-blog/document` | The `SiteDocument` model: factories, node and post/project helpers, validation, (de)serialization and migrations. |
+| `website/packages/renderer/` | `@portfolio-blog/renderer` | Renders a page to HTML and CSS: design tokens as custom properties, per-breakpoint layout as media queries. Also renders post and project pages (Markdown bodies) and their listing pages. |
 | `website/crates/layout-solver/` | (Rust crate) | Computes where every node's box lands at any width, using the same rules the renderer writes as CSS. |
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping. |
-| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, sitemap, robots.txt) and packs them into a zip. |
-| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): edit pages and layout, preview, and download the published site. |
+| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing pages, sitemap, robots.txt) and packs them into a zip. |
+| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): edit pages and layout, write posts and projects, preview, and download the published site. |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk. |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.
@@ -53,6 +53,19 @@ node apps/cli/dist/bin.js publish my-site.json --out dist-site --site-url https:
 
 The CLI only writes inside `--out`, refuses to follow symlinks that lead outside it, and removes files an earlier
 publish wrote that are no longer produced.
+
+## Posts and projects
+
+Blog posts and projects live in the document's `content` (see `website/schema/content.schema.json`). Each item has a
+title, a route, an optional excerpt, tags and cover image, and a Markdown `body`. An item without `publishedAt` is a
+draft: it stays in the document but is not published. Each collection can have a listing page (`postsListing`,
+`projectsListing`) that lists its published items, newest first.
+
+The publisher writes one page per published item and one per listing, adds them to `sitemap.xml` with their dates,
+and fails (writing nothing) if an item's route clashes with a page or another item. Markdown is rendered by the
+renderer's own small, safe renderer: raw HTML in a body is shown as text, links go through the same URL checks as
+the rest of the site, and images (in the body or as a cover) must be absolute `https://` addresses, because the
+publisher does not copy image files.
 
 ## Working on it
 

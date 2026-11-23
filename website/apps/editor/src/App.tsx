@@ -1,14 +1,20 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from 'solid-js';
 import {
+  addContentItem,
   addNodeToParent,
   createEmptyDocument,
   createAndValidateDocument,
   createUniqueId,
+  getContentItem,
+  getContentItemErrors,
+  getContentListingErrors,
   getDocumentErrors,
   getNodeErrors,
   parseDocument,
+  removeContentItem,
   removeNodeWithDescendants,
   serializeDocument,
+  type ContentKind,
   type Node,
   type Page,
   type NodeType,
@@ -45,6 +51,14 @@ import {
   undo,
   type History,
 } from './editor-state';
+import {
+  ContentList,
+  ContentProperties,
+  ContentWorkspace,
+  type CommitCheck,
+  type ContentEditorApi,
+  type ContentSelection,
+} from './ContentEditor';
 
 const STORAGE_KEY = 'portfolio-builder-document';
 /** How long typing must pause before the document is written to localStorage. */
@@ -147,6 +161,8 @@ export default function App() {
   const [document, setDocument] = createSignal<SiteDocument>(loadDocument());
   const [activePageId, setActivePageId] = createSignal(Object.keys(document().pages)[0] ?? '');
   const [selectedNodeId, setSelectedNodeId] = createSignal<string | null>(null);
+  /** The post, project or listing open in the workspace instead of the active page, if any. */
+  const [contentSelection, setContentSelection] = createSignal<ContentSelection | null>(null);
   const [status, setStatus] = createSignal('All changes saved');
   const [previewWidth, setPreviewWidth] = createSignal<'desktop' | 'tablet' | 'mobile'>('desktop');
   const [importOpen, setImportOpen] = createSignal(false);
@@ -327,7 +343,7 @@ export default function App() {
     const next = draft();
     setDraft(null);
     setGuides([]);
-    if (finished?.moved && next) commit(next, { node: finished.id });
+    if (finished?.moved && next) commit(next, { check: { node: finished.id } });
   }
 
   function rectEdit(patch: Partial<Rect>): SiteDocument | null {
@@ -353,7 +369,7 @@ export default function App() {
       y: inFlow ? 0 : box.y - origin.y,
       width: box.width || 120,
       height: box.height || 40,
-    }), { node: id });
+    }), { check: { node: id } });
   }
 
   function flowEdit(patch: Partial<Omit<FlowRule, 'breakpoint'>>): SiteDocument | null {
@@ -364,7 +380,7 @@ export default function App() {
   function editFlow(patch: Partial<Omit<FlowRule, 'breakpoint'>>) {
     const next = flowEdit(patch);
     const id = selectedNodeId();
-    if (next && id) commit(next, { node: id });
+    if (next && id) commit(next, { check: { node: id } });
   }
 
   /** A number from an input, or undefined while it is not one yet. */
@@ -400,15 +416,24 @@ export default function App() {
    * Validates and applies `next`, records the previous document for undo, and schedules a save.
    * Returns why `next` was rejected (changing nothing), or an empty list when it was applied.
    *
-   * `node` says the edit changed only that node of the current (already valid) document, so only
-   * that node is validated: typing into a field does not re-check the whole document each
-   * keystroke. Edits sharing a `group` (keystrokes in one field) are undone as one step.
+   * `check` says the edit changed only one node, post, project or listing of the current (already
+   * valid) document, so only that part is validated: typing into a field does not re-check the
+   * whole document each keystroke. Edits sharing a `group` (keystrokes in one field) are undone as
+   * one step.
    */
-  function tryCommit(next: SiteDocument, options: { group?: string; node?: string } = {}): ValidationIssue[] {
+  function tryCommit(next: SiteDocument, options: { group?: string; check?: CommitCheck } = {}): ValidationIssue[] {
     let valid: SiteDocument | null;
     let issues: ValidationIssue[];
-    if (options.node !== undefined) {
-      issues = getNodeErrors(next.nodes[options.node], options.node);
+    const check = options.check;
+    if (check !== undefined) {
+      if ('node' in check) issues = getNodeErrors(next.nodes[check.node], check.node);
+      else if ('content' in check) {
+        const item = getContentItem(next, check.content.kind, check.content.id);
+        issues = item ? getContentItemErrors(item) : [{ path: '', message: 'that item no longer exists' }];
+      } else {
+        const listing = next.content?.[check.listing === 'posts' ? 'postsListing' : 'projectsListing'];
+        issues = listing === undefined ? [] : getContentListingErrors(listing);
+      }
       valid = issues.length === 0 ? next : null;
     } else {
       valid = createAndValidateDocument(next);
@@ -428,7 +453,7 @@ export default function App() {
   }
 
   /** `tryCommit`, for callers that only need to know whether it was applied. */
-  function commit(next: SiteDocument, options: { group?: string; node?: string } = {}): boolean {
+  function commit(next: SiteDocument, options: { group?: string; check?: CommitCheck } = {}): boolean {
     return tryCommit(next, options).length === 0;
   }
 
@@ -438,6 +463,8 @@ export default function App() {
     if (!doc.pages[activePageId()]) setActivePageId(Object.keys(doc.pages)[0] ?? '');
     const selected = selectedNodeId();
     if (selected && !doc.nodes[selected]) setSelectedNodeId(null);
+    const open = contentSelection();
+    if (open?.id && !getContentItem(doc, open.kind, open.id)) setContentSelection({ kind: open.kind, id: null });
     setFieldError(null);
     setStatus('Saving…');
     saver.schedule();
@@ -483,18 +510,18 @@ export default function App() {
    * Commits an edit typed into `field`. A rejected edit (or `null`, for input that is not a number
    * where one is needed) leaves the document alone and marks the field with the reason.
    */
-  function editField(field: string, next: SiteDocument | null, node?: string): boolean {
-    const issues = next === null ? null : tryCommit(next, { group: field, node });
+  function editField(field: string, next: SiteDocument | null, check?: CommitCheck, rejection = NOT_A_NUMBER_MESSAGE): boolean {
+    const issues = next === null ? null : tryCommit(next, { group: field, check });
     if (issues !== null && issues.length === 0) {
       if (fieldError()?.field === field) setFieldError(null);
       return true;
     }
-    setFieldError({ field, message: issues === null ? NOT_A_NUMBER_MESSAGE : `Not saved: ${describeIssues(issues)}` });
+    setFieldError({ field, message: issues === null ? rejection : `Not saved: ${describeIssues(issues)}` });
     return false;
   }
 
   /** When a field is left holding a rejected value, puts back what is saved and says so. */
-  function revertIfInvalid(field: string, input: HTMLInputElement, saved: string) {
+  function revertIfInvalid(field: string, input: HTMLInputElement | HTMLTextAreaElement, saved: string) {
     if (fieldError()?.field !== field) return;
     input.value = saved;
     setFieldError({ field, message: REVERTED_MESSAGE });
@@ -506,7 +533,7 @@ export default function App() {
       const input = event.currentTarget;
       const value = numberFrom(input.value, min);
       const node = selectedNodeId() ?? undefined;
-      if (value !== undefined && editField(field, apply(value), node)) return;
+      if (value !== undefined && editField(field, apply(value), node === undefined ? undefined : { node })) return;
       input.value = String(saved());
       setFieldError({ field, message: REVERTED_MESSAGE });
     };
@@ -586,7 +613,43 @@ export default function App() {
           [node.id]: { ...node, properties: { ...node.properties, [key]: parsed.value } },
         },
       }
-      : null, node.id);
+      : null, { node: node.id });
+  }
+
+  /** What the Posts and Projects panels use to read and change the document. */
+  const contentApi: ContentEditorApi = {
+    document,
+    editField,
+    commit: (next, check) => commit(next, { check }),
+    revertIfInvalid,
+    isInvalid: (field) => fieldError()?.field === field,
+    FieldError,
+  };
+
+  function openContent(selection: ContentSelection | null) {
+    setContentSelection(selection);
+    setSelectedNodeId(null);
+    setFieldError(null);
+  }
+
+  function addContent(kind: ContentKind) {
+    const { document: next, item } = addContentItem(document(), kind);
+    if (commit(next)) openContent({ kind, id: item.id });
+  }
+
+  function deleteContent(selection: ContentSelection) {
+    if (selection.id === null) return;
+    if (commit(removeContentItem(document(), selection.kind, selection.id))) openContent({ kind: selection.kind, id: null });
+  }
+
+  function ViewportControls() {
+    return (
+      <div class="viewport-controls" aria-label="Preview width">
+        <button classList={{ active: previewWidth() === 'desktop' }} onClick={() => setPreviewWidth('desktop')}>Desktop</button>
+        <button classList={{ active: previewWidth() === 'tablet' }} onClick={() => setPreviewWidth('tablet')}>Tablet</button>
+        <button classList={{ active: previewWidth() === 'mobile' }} onClick={() => setPreviewWidth('mobile')}>Mobile</button>
+      </div>
+    );
   }
 
   function updatePrimaryColor(value: string) {
@@ -668,6 +731,7 @@ export default function App() {
     }
     setActivePageId(Object.keys(parsed.pages)[0] ?? '');
     setSelectedNodeId(null);
+    setContentSelection(null);
     setImportJson('');
     closeImport();
   }
@@ -700,8 +764,8 @@ export default function App() {
             {(page) => (
               <button
                 class="page-item"
-                classList={{ active: activePageId() === page.id }}
-                onClick={() => { setActivePageId(page.id); setSelectedNodeId(null); }}
+                classList={{ active: activePageId() === page.id && !contentSelection() }}
+                onClick={() => { setActivePageId(page.id); openContent(null); }}
               >
                 <span>{page.title}</span>
                 <small>{page.route}</small>
@@ -709,6 +773,7 @@ export default function App() {
             )}
           </For>
         </nav>
+        <Show when={!contentSelection()}>
         <div class="panel-heading layers-heading">
           <span>Layers</span>
         </div>
@@ -729,20 +794,33 @@ export default function App() {
             <p class="empty-copy">No elements on this page.</p>
           </Show>
         </div>
+        </Show>
+        <For each={['posts', 'projects'] as const}>
+          {(kind) => (
+            <ContentList kind={kind} api={contentApi} selection={contentSelection()} onSelect={openContent} onAdd={addContent} />
+          )}
+        </For>
       </aside>
 
-      <section class="workspace">
+      <Show when={contentSelection()}>
+        {(selection) => (
+          <ContentWorkspace
+            api={contentApi}
+            selection={selection()}
+            previewWidth={previewWidth()}
+            toolbar={<><span class="toolbar-title">{selection().id === null ? 'Listing page preview' : 'Writing'}</span><ViewportControls /></>}
+          />
+        )}
+      </Show>
+      {/* The page canvas stays mounted while a post is open, so its size observers keep working. */}
+      <section class="workspace" classList={{ hidden: contentSelection() !== null }}>
         <div class="canvas-toolbar">
           <div class="add-menu">
             <For each={nodeTypes.slice(0, 4)}>
               {(type) => <button onClick={() => addNode(type)}>+ {type}</button>}
             </For>
           </div>
-          <div class="viewport-controls" aria-label="Preview width">
-            <button classList={{ active: previewWidth() === 'desktop' }} onClick={() => setPreviewWidth('desktop')}>Desktop</button>
-            <button classList={{ active: previewWidth() === 'tablet' }} onClick={() => setPreviewWidth('tablet')}>Tablet</button>
-            <button classList={{ active: previewWidth() === 'mobile' }} onClick={() => setPreviewWidth('mobile')}>Mobile</button>
-          </div>
+          <ViewportControls />
         </div>
         <div class="canvas-stage">
           <article
@@ -787,7 +865,10 @@ export default function App() {
 
       <aside class="right-panel">
         <div class="panel-heading"><span>Properties</span></div>
-        <Show when={selectedNode()} fallback={
+        <Show when={contentSelection()}>
+          {(selection) => <ContentProperties api={contentApi} selection={selection()} onDelete={deleteContent} />}
+        </Show>
+        <Show when={!contentSelection() && selectedNode()} fallback={<Show when={!contentSelection()}>{
           <>
             <div class="property-section">
               <label>Page title
@@ -818,7 +899,7 @@ export default function App() {
             </div>
             <button class="button danger" onClick={deleteActivePage}>Delete page</button>
           </>
-        }>
+        }</Show>}>
           {(node) => (
             <>
               <div class="selected-summary">
@@ -857,13 +938,13 @@ export default function App() {
                                 <label>H<input type="number" min="0" value={r().height} onChange={numberChange('layout:height', () => r().height, 0, (height) => rectEdit({ height }))} /></label>
                               </div>
                               <FieldError field="layout:" prefix />
-                              <button class="button small ghost" onClick={() => commit(clearRects(document(), node().id), { node: node().id })}>Clear position</button>
+                              <button class="button small ghost" onClick={() => commit(clearRects(document(), node().id), { check: { node: node().id } })}>Clear position</button>
                             </>
                           )}
                         </Show>
                         <Show when={!isLeaf()}>
                           <label class="checkbox">
-                            <input type="checkbox" checked={(node().flow ?? []).length > 0} onChange={(e) => commit(setFlowEnabled(document(), node().id, e.currentTarget.checked), { node: node().id })} />
+                            <input type="checkbox" checked={(node().flow ?? []).length > 0} onChange={(e) => commit(setFlowEnabled(document(), node().id, e.currentTarget.checked), { check: { node: node().id } })} />
                             Flow layout for children
                           </label>
                           <Show when={flow()}>

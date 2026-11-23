@@ -5,7 +5,7 @@
  */
 
 /** Current document format version, taken from `schemaVersion.const` in the site document schema. */
-export const SCHEMA_VERSION = 3 as const;
+export const SCHEMA_VERSION = 4 as const;
 
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -25,7 +25,7 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 3,
+      "const": 4,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": {
@@ -868,7 +868,7 @@ export const contentIndexSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "content.schema.json",
   "title": "ContentIndex",
-  "description": "Index for blog posts, projects, and other content items. Each entry points to an MDX file stored separately.",
+  "description": "Blog posts and projects, stored in the document itself. Each item is published as its own page at its `route`, and each collection can also get a listing page.",
   "type": "object",
   "required": [
     "posts",
@@ -880,30 +880,38 @@ export const contentIndexSchema = {
       "type": "array",
       "description": "Blog posts (articles, updates).",
       "items": {
-        "$ref": "#/$defs/ContentRef"
+        "$ref": "#/$defs/ContentItem"
       }
     },
     "projects": {
       "type": "array",
       "description": "Project showcases and case studies.",
       "items": {
-        "$ref": "#/$defs/ContentRef"
+        "$ref": "#/$defs/ContentItem"
       }
+    },
+    "postsListing": {
+      "$ref": "#/$defs/ContentListing"
+    },
+    "projectsListing": {
+      "$ref": "#/$defs/ContentListing"
     }
   },
   "$defs": {
-    "ContentRef": {
+    "ContentItem": {
       "type": "object",
-      "description": "Reference to a content item (MDX file).",
+      "description": "One post or project. Its `id` is unique within its collection.",
       "required": [
         "id",
         "route",
-        "title"
+        "title",
+        "body"
       ],
       "additionalProperties": false,
       "properties": {
         "id": {
           "type": "string",
+          "minLength": 1,
           "description": "Unique identifier for the content."
         },
         "route": {
@@ -913,14 +921,14 @@ export const contentIndexSchema = {
         },
         "title": {
           "type": "string",
-          "description": "Title shown in listings."
+          "description": "Title shown in listings and as the page heading."
         },
         "excerpt": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Brief description, or pulled from MDX frontmatter."
+          "description": "Brief description shown in listings and used as the page's meta description."
         },
         "tags": {
           "type": "array",
@@ -935,7 +943,59 @@ export const contentIndexSchema = {
             "null"
           ],
           "format": "date-time",
-          "description": "Publication timestamp (optional for drafts)."
+          "description": "Publication timestamp. `null` or left out means the item is a draft: it is kept in the document but not published."
+        },
+        "body": {
+          "type": "string",
+          "description": "The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses."
+        },
+        "coverImage": {
+          "$ref": "#/$defs/ContentImage"
+        }
+      }
+    },
+    "ContentImage": {
+      "type": "object",
+      "description": "An image shown at the top of the item's page and beside it in listings.",
+      "required": [
+        "url",
+        "alt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "description": "Absolute http(s) address of the image. Images are not copied into the published site."
+        },
+        "alt": {
+          "type": "string",
+          "description": "Text alternative for the image; empty for a purely decorative one."
+        }
+      }
+    },
+    "ContentListing": {
+      "type": "object",
+      "description": "A generated page listing a collection's published items, newest first. Left out, the collection gets no listing page.",
+      "required": [
+        "route",
+        "title"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "route": {
+          "type": "string",
+          "pattern": "^/",
+          "description": "URL path, e.g. '/blog'."
+        },
+        "title": {
+          "type": "string",
+          "description": "Heading and title of the listing page."
+        },
+        "description": {
+          "type": "string",
+          "description": "Shown under the heading and used as the page's meta description."
         }
       }
     }

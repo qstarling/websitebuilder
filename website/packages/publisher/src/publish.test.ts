@@ -15,11 +15,11 @@ describe('publishSite: files', () => {
     expect(result.ok).toBe(true);
     expect(result.files.map((file) => file.path)).toEqual(['404.html', 'about/index.html', 'blog/hello/index.html', 'index.html']);
     expect(result.pages).toEqual([
-      { pageId: 'notFound', route: '/404', path: '404.html' },
-      { pageId: 'about', route: '/about', path: 'about/index.html' },
-      { pageId: 'post', route: '/blog/hello', path: 'blog/hello/index.html' },
-      { pageId: 'home', route: '/', path: 'index.html' },
-    ].sort((a, b) => a.route.localeCompare(b.route, 'en')));
+      { kind: 'page', pageId: 'notFound', route: '/404', path: '404.html' },
+      { kind: 'page', pageId: 'about', route: '/about', path: 'about/index.html' },
+      { kind: 'page', pageId: 'post', route: '/blog/hello', path: 'blog/hello/index.html' },
+      { kind: 'page', pageId: 'home', route: '/', path: 'index.html' },
+    ].sort((a, b) => a.route.localeCompare(b.route, 'en')) as unknown[]);
     expect(result.files.every((file) => file.contentType === 'text/html; charset=utf-8')).toBe(true);
   });
 

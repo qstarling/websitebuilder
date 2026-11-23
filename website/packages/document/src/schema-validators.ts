@@ -21,6 +21,14 @@ export const getSchemaErrors = (doc: unknown): ValidationError[] =>
 export const getNodeSchemaErrors = (node: unknown): ValidationError[] =>
   validator.validateAndGetErrors(node, 'SiteDocument', 'Node');
 
+/** Schema errors for one post or project (empty when it is valid). Paths are relative to the item. */
+export const getContentItemSchemaErrors = (item: unknown): ValidationError[] =>
+  validator.validateAndGetErrors(item, 'ContentIndex', 'ContentItem');
+
+/** Schema errors for a collection's listing settings (empty when they are valid). */
+export const getContentListingSchemaErrors = (listing: unknown): ValidationError[] =>
+  validator.validateAndGetErrors(listing, 'ContentIndex', 'ContentListing');
+
 /** Validate a whole document against the schema. Use `getSchemaErrors` to see why it failed. */
 export const validateSchema = (doc: unknown): boolean => getSchemaErrors(doc).length === 0;
 

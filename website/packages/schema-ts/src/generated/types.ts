@@ -55,7 +55,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 3;
+  schemaVersion: 4;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -444,25 +444,27 @@ export interface AssetRef {
   };
 }
 /**
- * Index for blog posts, projects, and other content items. Each entry points to an MDX file stored separately.
+ * Blog posts and projects, stored in the document itself. Each item is published as its own page at its `route`, and each collection can also get a listing page.
  */
 export interface ContentIndex {
   /**
    * Blog posts (articles, updates).
    */
-  posts: ContentRef[];
+  posts: ContentItem[];
   /**
    * Project showcases and case studies.
    */
-  projects: ContentRef[];
+  projects: ContentItem[];
+  postsListing?: ContentListing;
+  projectsListing?: ContentListing;
 }
 /**
- * Reference to a content item (MDX file).
+ * One post or project. Its `id` is unique within its collection.
  *
  * This interface was referenced by `ContentIndex`'s JSON-Schema
- * via the `definition` "ContentRef".
+ * via the `definition` "ContentItem".
  */
-export interface ContentRef {
+export interface ContentItem {
   /**
    * Unique identifier for the content.
    */
@@ -472,11 +474,11 @@ export interface ContentRef {
    */
   route: string;
   /**
-   * Title shown in listings.
+   * Title shown in listings and as the page heading.
    */
   title: string;
   /**
-   * Brief description, or pulled from MDX frontmatter.
+   * Brief description shown in listings and used as the page's meta description.
    */
   excerpt?: string | null;
   /**
@@ -484,9 +486,50 @@ export interface ContentRef {
    */
   tags?: string[];
   /**
-   * Publication timestamp (optional for drafts).
+   * Publication timestamp. `null` or left out means the item is a draft: it is kept in the document but not published.
    */
   publishedAt?: string | null;
+  /**
+   * The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses.
+   */
+  body: string;
+  coverImage?: ContentImage;
+}
+/**
+ * An image shown at the top of the item's page and beside it in listings.
+ *
+ * This interface was referenced by `ContentIndex`'s JSON-Schema
+ * via the `definition` "ContentImage".
+ */
+export interface ContentImage {
+  /**
+   * Absolute http(s) address of the image. Images are not copied into the published site.
+   */
+  url: string;
+  /**
+   * Text alternative for the image; empty for a purely decorative one.
+   */
+  alt: string;
+}
+/**
+ * A generated page listing a collection's published items, newest first. Left out, the collection gets no listing page.
+ *
+ * This interface was referenced by `ContentIndex`'s JSON-Schema
+ * via the `definition` "ContentListing".
+ */
+export interface ContentListing {
+  /**
+   * URL path, e.g. '/blog'.
+   */
+  route: string;
+  /**
+   * Heading and title of the listing page.
+   */
+  title: string;
+  /**
+   * Shown under the heading and used as the page's meta description.
+   */
+  description?: string;
 }
 /**
  * A primitive shape produced by the vector editor. Stored on a `vector` node via `properties.shapes`.

@@ -24,11 +24,21 @@ export type Migration = (doc: RawDocument) => RawDocument;
 /** Keyed by the version being migrated FROM. */
 export type MigrationRegistry = Readonly<Record<number, Migration>>;
 
-/**
- * Migrations for released formats. Empty because version 3 is the first
- * supported format; add `MIGRATIONS[3]` when the schema moves to version 4.
- */
-export const MIGRATIONS: MigrationRegistry = {};
+/** Version 3 kept posts and projects as references to MDX files stored elsewhere; version 4 stores each one's text in the document as Markdown (`body`, now required). The files were never read by anything, so an item without a body starts empty. */
+function v3ToV4(doc: RawDocument): RawDocument {
+  const content = doc.content;
+  if (!isRecord(content)) return doc;
+  const withBody = (items: unknown): unknown =>
+    Array.isArray(items)
+      ? items.map((item: unknown) => (isRecord(item) && typeof item.body !== 'string' ? { ...item, body: '' } : item))
+      : items;
+  return { ...doc, content: { ...content, posts: withBody(content.posts), projects: withBody(content.projects) } };
+}
+
+/** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
+export const MIGRATIONS: MigrationRegistry = {
+  3: v3ToV4,
+};
 
 function isRecord(value: unknown): value is RawDocument {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
