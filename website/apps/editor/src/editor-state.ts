@@ -68,27 +68,36 @@ export function redo<T>(history: History<T>, current: T): { value: T; history: H
 // Ids
 // =============================================================================
 
-function randomSuffix(): string {
-  const random = globalThis.crypto?.randomUUID?.().replace(/-/g, '') ?? Math.random().toString(36).slice(2);
-  return random.slice(0, 8);
-}
-
-/** A new id `${prefix}-xxxxxxxx` that `taken` does not already hold. */
-export function uniqueId(prefix: string, taken: (id: string) => boolean, suffix: () => string = randomSuffix): string {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const id = `${prefix}-${suffix()}`;
-    if (!taken(id)) return id;
-  }
-  // Only reachable with a broken random source; a counter still guarantees a free id.
-  for (let n = 1; ; n++) {
-    const id = `${prefix}-${n}`;
-    if (!taken(id)) return id;
-  }
-}
-
 /** Whether `id` is already a page or a node id (they share one namespace as parent ids). */
 export function idInUse(doc: SiteDocument, id: string): boolean {
-  return id in doc.pages || id in doc.nodes;
+  return Object.hasOwn(doc.pages, id) || Object.hasOwn(doc.nodes, id);
+}
+
+// =============================================================================
+// Validation messages
+// =============================================================================
+
+/** A JSON pointer's segments as words: `/properties/level` → `properties › level`. */
+function describePath(path: string): string {
+  return path
+    .split('/')
+    .slice(1)
+    .map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'))
+    .join(' › ');
+}
+
+/**
+ * The first validation issue as one short sentence, e.g. `level must be <= 6.`, with a count of
+ * any others. Node and document paths are both accepted; the start of a node path is dropped.
+ */
+export function describeIssues(issues: readonly { path: string; message: string }[]): string {
+  const first = issues[0];
+  if (!first) return 'the change is not valid.';
+  // Inside a node the useful part is the property name, not `/properties/`.
+  const path = describePath(first.path.replace(/^\/nodes\/[^/]+/, '').replace(/^\/properties(?=\/)/, ''));
+  const sentence = `${path ? `${path} ` : ''}${first.message}`.trim();
+  const more = issues.length - 1;
+  return `${sentence}${sentence.endsWith('.') ? '' : '.'}${more > 0 ? ` (${more} more ${more === 1 ? 'problem' : 'problems'})` : ''}`;
 }
 
 // =============================================================================

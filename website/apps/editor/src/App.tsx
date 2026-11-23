@@ -3,6 +3,9 @@ import {
   addNodeToParent,
   createEmptyDocument,
   createAndValidateDocument,
+  createUniqueId,
+  getDocumentErrors,
+  getNodeErrors,
   parseDocument,
   removeNodeWithDescendants,
   serializeDocument,
@@ -10,6 +13,7 @@ import {
   type Page,
   type NodeType,
   type SiteDocument,
+  type ValidationIssue,
 } from '@portfolio-blog/document';
 import { createZip, publishSite, type PublishResult } from '@portfolio-blog/publisher';
 import { loadLayoutSolver, type Frame, type Guide, type PageLayout } from '@portfolio-blog/layout';
@@ -29,6 +33,7 @@ import {
 } from './layout-editing';
 import {
   debounce,
+  describeIssues,
   editablePropertyKeys,
   emptyHistory,
   hasContent,
@@ -38,15 +43,14 @@ import {
   record,
   redo,
   undo,
-  uniqueId,
   type History,
 } from './editor-state';
 
 const STORAGE_KEY = 'portfolio-builder-document';
 /** How long typing must pause before the document is written to localStorage. */
 const SAVE_DELAY_MS = 400;
-/** Shown beside a field whose edit was rejected. Generic until validation can say what is wrong. */
-const INVALID_MESSAGE = 'Not saved: this value is not valid.';
+/** Shown beside a number field holding text that is not a number. */
+const NOT_A_NUMBER_MESSAGE = 'Not saved: enter a number.';
 const REVERTED_MESSAGE = 'That value was not valid, so the field is back to its last saved value.';
 const nodeTypes: NodeType[] = ['heading', 'text', 'section', 'container', 'component', 'image', 'interactive'];
 
@@ -323,7 +327,7 @@ export default function App() {
     const next = draft();
     setDraft(null);
     setGuides([]);
-    if (finished?.moved && next) commit(next);
+    if (finished?.moved && next) commit(next, { node: finished.id });
   }
 
   function rectEdit(patch: Partial<Rect>): SiteDocument | null {
@@ -349,7 +353,7 @@ export default function App() {
       y: inFlow ? 0 : box.y - origin.y,
       width: box.width || 120,
       height: box.height || 40,
-    }));
+    }), { node: id });
   }
 
   function flowEdit(patch: Partial<Omit<FlowRule, 'breakpoint'>>): SiteDocument | null {
@@ -359,7 +363,8 @@ export default function App() {
 
   function editFlow(patch: Partial<Omit<FlowRule, 'breakpoint'>>) {
     const next = flowEdit(patch);
-    if (next) commit(next);
+    const id = selectedNodeId();
+    if (next && id) commit(next, { node: id });
   }
 
   /** A number from an input, or undefined while it is not one yet. */
@@ -393,20 +398,38 @@ export default function App() {
 
   /**
    * Validates and applies `next`, records the previous document for undo, and schedules a save.
-   * Returns false, changing nothing, when `next` is not a valid document. Edits sharing a `group`
-   * (keystrokes in one field) are undone as one step.
+   * Returns why `next` was rejected (changing nothing), or an empty list when it was applied.
+   *
+   * `node` says the edit changed only that node of the current (already valid) document, so only
+   * that node is validated: typing into a field does not re-check the whole document each
+   * keystroke. Edits sharing a `group` (keystrokes in one field) are undone as one step.
    */
-  function commit(next: SiteDocument, options: { group?: string } = {}): boolean {
-    const valid = createAndValidateDocument(next);
+  function tryCommit(next: SiteDocument, options: { group?: string; node?: string } = {}): ValidationIssue[] {
+    let valid: SiteDocument | null;
+    let issues: ValidationIssue[];
+    if (options.node !== undefined) {
+      issues = getNodeErrors(next.nodes[options.node], options.node);
+      valid = issues.length === 0 ? next : null;
+    } else {
+      valid = createAndValidateDocument(next);
+      issues = valid ? [] : getDocumentErrors(next);
+    }
     if (!valid) {
-      setStatus('Change not saved: invalid document');
-      return false;
+      // A rejection with no reported issue would read as success to callers.
+      const reasons = issues.length > 0 ? issues : [{ path: '', message: 'is not a valid document' }];
+      setStatus(`Change not saved: ${describeIssues(reasons)}`);
+      return reasons;
     }
     setHistory(record(history(), document(), { group: options.group }));
     setDocument(valid);
     setStatus('Saving…');
     saver.schedule();
-    return true;
+    return [];
+  }
+
+  /** `tryCommit`, for callers that only need to know whether it was applied. */
+  function commit(next: SiteDocument, options: { group?: string; node?: string } = {}): boolean {
+    return tryCommit(next, options).length === 0;
   }
 
   /** Shows a document from the undo history, keeping the active page and selection where they still exist. */
@@ -457,17 +480,17 @@ export default function App() {
   });
 
   /**
-   * Commits an edit typed into `field`. A rejected edit (or `null`, for input that cannot be turned
-   * into a value) leaves the document alone and marks the field.
+   * Commits an edit typed into `field`. A rejected edit (or `null`, for input that is not a number
+   * where one is needed) leaves the document alone and marks the field with the reason.
    */
-  function editField(field: string, next: SiteDocument | null): boolean {
-    const ok = next !== null && commit(next, { group: field });
-    if (ok) {
+  function editField(field: string, next: SiteDocument | null, node?: string): boolean {
+    const issues = next === null ? null : tryCommit(next, { group: field, node });
+    if (issues !== null && issues.length === 0) {
       if (fieldError()?.field === field) setFieldError(null);
-    } else {
-      setFieldError({ field, message: INVALID_MESSAGE });
+      return true;
     }
-    return ok;
+    setFieldError({ field, message: issues === null ? NOT_A_NUMBER_MESSAGE : `Not saved: ${describeIssues(issues)}` });
+    return false;
   }
 
   /** When a field is left holding a rejected value, puts back what is saved and says so. */
@@ -477,12 +500,13 @@ export default function App() {
     setFieldError({ field, message: REVERTED_MESSAGE });
   }
 
-  /** onChange for a number field: commits a valid number, otherwise puts the saved one back. */
+  /** onChange for a selected node's number field: commits a valid number, otherwise puts the saved one back. */
   function numberChange(field: string, saved: () => number, min: number, apply: (value: number) => SiteDocument | null) {
     return (event: Event & { currentTarget: HTMLInputElement }) => {
       const input = event.currentTarget;
       const value = numberFrom(input.value, min);
-      if (value !== undefined && editField(field, apply(value))) return;
+      const node = selectedNodeId() ?? undefined;
+      if (value !== undefined && editField(field, apply(value), node)) return;
       input.value = String(saved());
       setFieldError({ field, message: REVERTED_MESSAGE });
     };
@@ -508,7 +532,7 @@ export default function App() {
 
   function addPage() {
     const doc = document();
-    const id = uniqueId('page', (candidate) => idInUse(doc, candidate));
+    const id = createUniqueId('page', (candidate) => idInUse(doc, candidate));
     const page: Page = { id, route: `/${id}`, title: 'Untitled page' };
     if (!commit({ ...doc, pages: { ...doc.pages, [id]: page } })) return;
     setActivePageId(id);
@@ -562,7 +586,7 @@ export default function App() {
           [node.id]: { ...node, properties: { ...node.properties, [key]: parsed.value } },
         },
       }
-      : null);
+      : null, node.id);
   }
 
   function updatePrimaryColor(value: string) {
@@ -604,6 +628,18 @@ export default function App() {
     download(new Blob([new Uint8Array(createZip(result.files, { folder: 'site' }))], { type: 'application/zip' }), 'site.zip');
   }
 
+  /** Why pasted text is not an importable document, in a sentence. */
+  function importProblem(json: string): string {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(json);
+    } catch {
+      return 'this is not valid JSON.';
+    }
+    const issues = getDocumentErrors(raw);
+    return issues.length > 0 ? describeIssues(issues) : 'this is not a valid portfolio document.';
+  }
+
   function closeImport() {
     setImportOpen(false);
     setImportConfirm(false);
@@ -615,7 +651,7 @@ export default function App() {
     const parsed = parseDocument(importJson());
     if (!parsed) {
       setImportConfirm(false);
-      setImportError('This is not a valid portfolio document, so nothing was imported.');
+      setImportError(`Nothing was imported: ${importProblem(importJson())}`);
       setStatus('Import failed');
       return;
     }
@@ -624,9 +660,10 @@ export default function App() {
       setImportConfirm(true);
       return;
     }
-    if (!commit(parsed)) {
+    const issues = tryCommit(parsed);
+    if (issues.length > 0) {
       setImportConfirm(false);
-      setImportError('This document did not pass validation, so nothing was imported.');
+      setImportError(`Nothing was imported: ${describeIssues(issues)}`);
       return;
     }
     setActivePageId(Object.keys(parsed.pages)[0] ?? '');
@@ -820,13 +857,13 @@ export default function App() {
                                 <label>H<input type="number" min="0" value={r().height} onChange={numberChange('layout:height', () => r().height, 0, (height) => rectEdit({ height }))} /></label>
                               </div>
                               <FieldError field="layout:" prefix />
-                              <button class="button small ghost" onClick={() => commit(clearRects(document(), node().id))}>Clear position</button>
+                              <button class="button small ghost" onClick={() => commit(clearRects(document(), node().id), { node: node().id })}>Clear position</button>
                             </>
                           )}
                         </Show>
                         <Show when={!isLeaf()}>
                           <label class="checkbox">
-                            <input type="checkbox" checked={(node().flow ?? []).length > 0} onChange={(e) => commit(setFlowEnabled(document(), node().id, e.currentTarget.checked))} />
+                            <input type="checkbox" checked={(node().flow ?? []).length > 0} onChange={(e) => commit(setFlowEnabled(document(), node().id, e.currentTarget.checked), { node: node().id })} />
                             Flow layout for children
                           </label>
                           <Show when={flow()}>

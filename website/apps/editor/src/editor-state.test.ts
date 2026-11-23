@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GROUP_WINDOW_MS,
   debounce,
+  describeIssues,
   editablePropertyKeys,
   emptyHistory,
   hasContent,
@@ -12,7 +13,6 @@ import {
   record,
   redo,
   undo,
-  uniqueId,
 } from './editor-state';
 
 describe('undo history', () => {
@@ -58,27 +58,32 @@ describe('undo history', () => {
   });
 });
 
-describe('uniqueId', () => {
-  it('retries until the id is free', () => {
-    const suffixes = ['aaaa', 'aaaa', 'bbbb'];
-    const taken = new Set(['page-aaaa']);
-    expect(uniqueId('page', (id) => taken.has(id), () => suffixes.shift()!)).toBe('page-bbbb');
-  });
-
-  it('still finds a free id when the random source is stuck', () => {
-    const taken = new Set(['node-x', 'node-1']);
-    expect(uniqueId('node', (id) => taken.has(id), () => 'x')).toBe('node-2');
-  });
-
-  it('checks both pages and nodes', () => {
+describe('idInUse', () => {
+  it('checks both pages and nodes, and only own keys', () => {
     const doc = createEmptyDocument();
     doc.pages.home = { id: 'home', route: '/', title: 'Home' };
     doc.nodes.hero = { id: 'hero', type: 'section', parentId: 'home', order: 0 };
     expect(idInUse(doc, 'home')).toBe(true);
     expect(idInUse(doc, 'hero')).toBe(true);
     expect(idInUse(doc, 'other')).toBe(false);
-    const id = uniqueId('page', (candidate) => idInUse(doc, candidate));
-    expect(id).toMatch(/^page-[0-9a-z]{8}$/);
+    expect(idInUse(doc, 'constructor')).toBe(false);
+  });
+});
+
+describe('describeIssues', () => {
+  it('names the property and the problem', () => {
+    expect(describeIssues([{ path: '/properties/level', message: 'must be <= 6' }])).toBe('level must be <= 6.');
+    expect(describeIssues([{ path: '/nodes/name/properties/text', message: 'must be string' }])).toBe('text must be string.');
+  });
+
+  it('keeps other paths readable and counts the rest', () => {
+    expect(describeIssues([
+      { path: '/pages/home/route', message: 'must match pattern "^/"' },
+      { path: '/layout/0/width', message: 'must be >= 0' },
+    ])).toBe('pages › home › route must match pattern "^/". (1 more problem)');
+    expect(describeIssues([{ path: '/a~1b', message: 'is wrong.' }])).toBe('a/b is wrong.');
+    expect(describeIssues([{ path: '', message: 'must be an object' }])).toBe('must be an object.');
+    expect(describeIssues([])).toBe('the change is not valid.');
   });
 });
 
