@@ -66,7 +66,8 @@ export function StylePanel(props: StylePanelProps): JSX.Element {
   // Choosing "all sizes" is for the edits at hand; another element starts per breakpoint again.
   createEffect(on(() => props.node.id, () => setAllSizes(false), { defer: true }));
 
-  const target = () => ({ allSizes: allSizes() || narrowest(), breakpoints });
+  // At the narrowest breakpoint an edit already lands in `style`; only the checkbox clears the wider overrides.
+  const target = () => ({ allSizes: allSizes() && !narrowest(), breakpoints });
   const fieldId = (property: string) => `style:${props.node.id}:${property}`;
   const tokens = () => props.api.document().tokens;
 

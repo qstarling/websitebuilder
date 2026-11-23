@@ -108,6 +108,22 @@ describe('editor', () => {
     await expect.poll(fontSize).toBe('72px');
   });
 
+  it('keeps a wider override when the size for every screen is changed on Mobile', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const heading = page.locator('.page-preview [data-node-id="name"]');
+    const fontSize = () => heading.evaluate((el) => getComputedStyle(el).fontSize);
+    const size = page.locator('.style-section input[name="style-font-size-custom"]');
+    await page.getByRole('button', { name: 'Desktop' }).click();
+    await size.fill('60');
+    await expect.poll(fontSize).toBe('60px');
+    await page.getByRole('button', { name: 'Mobile' }).click();
+    await expect.poll(fontSize).toBe('72px');
+    await size.fill('48');
+    await expect.poll(fontSize).toBe('48px');
+    await page.getByRole('button', { name: 'Desktop' }).click();
+    await expect.poll(fontSize).toBe('60px');
+  });
+
   it('applies a theme color token, and refuses a value the renderer would drop', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
     const heading = page.locator('.page-preview [data-node-id="name"]');
