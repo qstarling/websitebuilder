@@ -1,0 +1,121 @@
+# Host
+
+`pb-host` hosts the sites you publish, with a preview address for every deploy. It is the "Publisher API" half of
+the publishing and preview infrastructure in [`website_overview`](../../website_overview), in TypeScript, and needs no
+account with any hosting company: run it on your own computer, a small server or a container, behind whatever proxy
+or CDN you like.
+
+```sh
+pnpm --filter @portfolio-blog/host build
+node apps/host/dist/bin.js serve          # http://localhost:8790, keeping deploys in ./host-store
+```
+
+Then deploy from the editor's publish dialog (**Deploy preview** or **Deploy live**), or from the command line:
+
+```sh
+node apps/cli/dist/bin.js deploy my-site.json --site blog          # a preview
+node apps/cli/dist/bin.js deploy my-site.json --site blog --prod   # live
+node apps/cli/dist/bin.js deploys --site blog                      # list them
+node apps/cli/dist/bin.js promote <deploy-id> --site blog          # make one live (promote, or roll back)
+```
+
+## Addresses
+
+Each site is served at a subdomain of the host's domain, and each deploy at a subdomain of its own:
+
+| What | Address (local defaults) |
+| --- | --- |
+| A site's production deploy | `http://<site>.localhost:8790` |
+| One deploy (a preview) | `http://<deploy id>--<site>.localhost:8790` |
+| The deploy API | `http://localhost:8790` (and `127.0.0.1`) |
+
+Chrome, Edge and Firefox send every `*.localhost` name to this computer, so this works locally with no DNS set up. (curl and some
+other tools do not: use `curl -H 'Host: blog.localhost' http://127.0.0.1:8790/`.)
+
+Subdomains, rather than paths like `/previews/<id>/`, keep every preview at the root of its own address, so the
+site's links work unchanged, and keep each site and preview on its own origin, so one cannot read another's storage
+or cookies. Previews are served with `X-Robots-Tag: noindex` and a `robots.txt` that disallows everything, so search
+engines do not index them next to the real site.
+
+A deploy never changes once it is finished, so its preview always shows the same site. Production is a pointer to
+one deploy: **promoting** a preview and **rolling back** to an earlier deploy are the same thing (`pb promote`, or
+**Make it live** in the editor), and take effect at once.
+
+Pages are published for the site's production address (the sitemap, RSS feed and `robots.txt` name it), unless you
+give another with `--site-url` or the dialog's **Site address**. That address must not have a path, since the host
+serves every site at the root of its address.
+
+## Running it for real
+
+```sh
+export PB_HOST_TOKEN="$(openssl rand -hex 32)"     # keep it secret; give it to whoever may deploy
+node apps/host/dist/bin.js serve \
+  --addr 0.0.0.0:8790 \
+  --root /var/lib/pb-host \
+  --sites-url https://sites.example.com \
+  --api-url https://deploy.example.com \
+  --allow-origin https://editor.example.com \
+  --custom-domain www.example.com=blog
+```
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `--addr` | `127.0.0.1:8790` | Where to listen |
+| `--root` | `./host-store` | Where to keep deploys |
+| `--sites-url` | `http://localhost:<port>` | Sites are served at `<site>.<host of this URL>`; its scheme and port are used in the addresses the host reports |
+| `--api-url` | `--sites-url` | Where the deploy API is reached; loopback names always reach it |
+| `--allow-origin` | `http://localhost:5173`, `http://127.0.0.1:5173` | Browser origins (the editor) that may use the API; repeatable |
+| `--custom-domain` | | `<host>=<site>`: also serve a site's production deploy at your own domain; repeatable |
+| `--keep-deploys` | `20` | Finished deploys kept per site, besides production; older ones are deleted |
+| `--max-file-mb` / `--max-deploy-mb` | `100` / `1024` | Largest file, and largest deploy |
+| `--allow-no-token` | | Listen beyond this computer without a token (when a proxy in front checks who deploys) |
+
+What you set up around it, with any provider:
+
+- **DNS**: a wildcard record, `*.sites.example.com`, pointing at the host (and a record for each custom domain).
+- **TLS**: a wildcard certificate for `*.sites.example.com`, in whatever terminates HTTPS in front of the host
+  (Caddy, nginx, a load balancer, a CDN). The proxy must pass the original `Host` header through; the host serves by it.
+- **The token**: in `$PB_HOST_TOKEN`, never on the command line. The CLI reads it from `$PB_HOST_TOKEN` too; the
+  editor asks for it in the publish dialog and keeps it in the browser's local storage, like the asset server's token.
+- **The API on its own domain** (`--api-url`) is a good idea: no site can then share a parent domain with it.
+
+Nothing here is specific to a provider. Deploying to a static hosting service instead stays possible with
+`pb publish --out <dir>` and that service's own tools.
+
+## The API
+
+Every request needs `Authorization: Bearer <token>` when the host has a token, and every request that changes
+something needs the header `X-PB-Deploy: 1`, which a form on another website cannot send. A browser may call the API
+only from an origin in `--allow-origin`; a request from any other origin is refused, and sites' own addresses never
+reach the API.
+
+| Request | Answer |
+| --- | --- |
+| `GET /v1/sites/{site}` | `{ site, productionUrl, production }` (production is the live deploy, or null) |
+| `GET /v1/sites/{site}/deploys` | `{ deploys }`, newest first |
+| `POST /v1/sites/{site}/deploys` with `{ files: [{ path, sha256, size }], production }` | `201 { deploy, missing }`: the hashes to upload |
+| `PUT /v1/sites/{site}/deploys/{id}/files/{sha256}` with the file as the body | `204` |
+| `POST /v1/sites/{site}/deploys/{id}/finish` | `{ deploy }`; `409` with `missing` if files are still missing |
+| `POST /v1/sites/{site}/production` with `{ deploy }` | the site, now serving that deploy |
+| `GET /healthz` | `ok` |
+
+A deploy lists its files by content hash first, and only the files the host does not have are uploaded, so an
+unchanged image is never sent twice. Each upload must have exactly the size and SHA-256 the deploy listed, and only
+hashes a pending deploy lists are accepted, so nothing else can be stored. Errors are JSON,
+`{"error": {"code": "...", "message": "..."}}`, with messages written to be shown as they are.
+
+Site names are 1 to 49 lowercase letters, digits and single hyphens (so `<deploy id>--<site>` fits in one DNS label).
+File paths are plain relative names: no `.` or `..` segments, no backslashes, colons or other special characters.
+
+## Storage
+
+```
+host-store/blobs/<2 hex>/<sha256>            every file of every deploy, once
+host-store/sites/<site>/deploys/<id>.json    one deploy: its files (path -> hash, size) and its state
+host-store/sites/<site>/site.json            the production deploy, and the history of changes to it
+```
+
+Records are written to a temporary file and renamed into place. A request's path is only ever looked up in a deploy's
+file list, never joined onto a folder, and only validated site names, deploy ids and hashes become paths on disk.
+Unfinished deploys are dropped after an hour; files no deploy lists are deleted once they are an hour old. One
+`pb-host` process owns a root folder; to run several, give each its own.

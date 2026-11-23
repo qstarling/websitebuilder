@@ -2,7 +2,24 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { migrateDocument } from '@portfolio-blog/document';
-import { fetchAsset, loadAssets, publishSite, type PublishIssue, type PublishedAsset } from '@portfolio-blog/publisher';
+import {
+  DEFAULT_HOST_URL,
+  DeployError,
+  deploySite,
+  fetchAsset,
+  getSiteInfo,
+  isSiteName,
+  listDeploys,
+  loadAssets,
+  normalizeHostUrl,
+  publishSite,
+  setProduction,
+  type HostTarget,
+  type PublishIssue,
+  type PublishOptions,
+  type PublishedAsset,
+  type SiteFile,
+} from '@portfolio-blog/publisher';
 import { writeSite } from './write.js';
 
 export interface Io {
@@ -10,22 +27,33 @@ export interface Io {
   stderr(text: string): void;
 }
 
-export const USAGE = `Usage: pb publish <document.json> --out <dir> [options]
+export const USAGE = `Usage:
+  pb publish <document.json> --out <dir> [options]   Write the site to a folder
+  pb deploy <document.json> --site <name> [--prod]   Send the site to a host (pb-host) as a preview, or live
+  pb deploys --site <name>                           List a site's deploys
+  pb promote <deploy-id> --site <name>               Make a deploy live (promote a preview, or roll back)
 
-Publishes a site document as static files.
-
-Options:
-  -o, --out <dir>        Folder to write the site to (required)
+Publishing options (publish and deploy):
+  -o, --out <dir>        Folder to write the site to (publish; required)
       --site-url <url>   Public address, e.g. https://example.com; adds sitemap.xml, robots.txt and feed.xml
-      --base-path <path> Serve the site under a subpath, e.g. /blog (default: the path of --site-url)
+                         (deploy: defaults to the site's address on the host)
+      --base-path <path> Serve the site under a subpath, e.g. /blog (publish only; default: the path of --site-url)
       --lang <code>      Language of the pages (default: en)
       --bundle-assets    Copy the images from the asset pipeline into <dir>/assets instead of linking to it
-                         (downloads only http(s) addresses, and warns about unexpected hosts)
+                         (downloads only http(s) addresses, and warns about unexpected hosts; deploy always does)
       --asset-store <dir> Read those images from the pipeline's store folder instead of downloading them
                          (implies --bundle-assets)
+      --link-assets      Deploy only: link the images on the asset pipeline instead of copying them
+
+Hosting options (deploy, deploys, promote):
+      --site <name>      The site on the host: lowercase letters, digits and single hyphens
+      --host <url>       The host's deploy API (default: $PB_HOST_URL, or ${DEFAULT_HOST_URL})
+      --prod             Deploy: make the deploy live once it is uploaded, not only a preview
+  The deploy token is read from $PB_HOST_TOKEN, never from the command line.
+
   -h, --help             Show this help
 
-Exit codes: 0 published, 1 the document could not be published (nothing is written), 2 bad usage.
+Exit codes: 0 done, 1 the site could not be published or deployed (nothing is written or made live), 2 bad usage.
 `;
 
 const issueLine = (label: string, issue: PublishIssue) => `${label}: ${issue.message}\n`;
@@ -64,23 +92,45 @@ export function assetHostWarnings(assets: readonly PublishedAsset[]): string[] {
   return warnings;
 }
 
+type Env = Record<string, string | undefined>;
+
+const OPTIONS = {
+  out: { type: 'string', short: 'o' },
+  'site-url': { type: 'string' },
+  'base-path': { type: 'string' },
+  lang: { type: 'string' },
+  'bundle-assets': { type: 'boolean' },
+  'asset-store': { type: 'string' },
+  'link-assets': { type: 'boolean' },
+  site: { type: 'string' },
+  host: { type: 'string' },
+  prod: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+} as const;
+
+type Values = ReturnType<typeof parseArgs<{ args: string[]; allowPositionals: true; options: typeof OPTIONS }>>['values'];
+
+/** Options that only some commands take, so a misplaced one is reported rather than ignored. */
+const ONLY_FOR: Record<string, readonly string[]> = {
+  out: ['publish'],
+  'base-path': ['publish'],
+  'bundle-assets': ['publish'],
+  'link-assets': ['deploy'],
+  'site-url': ['publish', 'deploy'],
+  lang: ['publish', 'deploy'],
+  'asset-store': ['publish', 'deploy'],
+  site: ['deploy', 'deploys', 'promote'],
+  host: ['deploy', 'deploys', 'promote'],
+  prod: ['deploy'],
+};
+
+class UsageError extends Error {}
+
 /** Runs the CLI. Returns the exit code instead of exiting, so it can be tested. */
-export async function run(argv: readonly string[], io: Io): Promise<number> {
+export async function run(argv: readonly string[], io: Io, env: Env = process.env): Promise<number> {
   let parsed;
   try {
-    parsed = parseArgs({
-      args: [...argv],
-      allowPositionals: true,
-      options: {
-        out: { type: 'string', short: 'o' },
-        'site-url': { type: 'string' },
-        'base-path': { type: 'string' },
-        lang: { type: 'string' },
-        'bundle-assets': { type: 'boolean' },
-        'asset-store': { type: 'string' },
-        help: { type: 'boolean', short: 'h' },
-      },
-    });
+    parsed = parseArgs({ args: [...argv], allowPositionals: true, options: OPTIONS });
   } catch (error) {
     io.stderr(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
     return 2;
@@ -91,53 +141,78 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
     io.stdout(USAGE);
     return 0;
   }
-  const [command, input, ...extra] = positionals;
-  if (command !== 'publish') {
-    io.stderr(`${command === undefined ? 'No command given.' : `Unknown command "${command}".`}\n\n${USAGE}`);
-    return 2;
+  const [command, ...args] = positionals;
+  try {
+    if (command === undefined) throw new UsageError('No command given.');
+    if (!['publish', 'deploy', 'deploys', 'promote'].includes(command)) throw new UsageError(`Unknown command "${command}".`);
+    for (const [option, commands] of Object.entries(ONLY_FOR)) {
+      if (values[option as keyof Values] !== undefined && !commands.includes(command)) {
+        throw new UsageError(`--${option} is not an option of "pb ${command}".`);
+      }
+    }
+    switch (command) {
+      case 'publish':
+        return await publishCommand(args, values, io);
+      case 'deploy':
+        return await deployCommand(args, values, io, env);
+      case 'deploys':
+        return await deploysCommand(args, values, io, env);
+      default:
+        return await promoteCommand(args, values, io, env);
+    }
+  } catch (error) {
+    if (error instanceof UsageError) {
+      io.stderr(`${error.message}\n\n${USAGE}`);
+      return 2;
+    }
+    if (error instanceof DeployError) {
+      io.stderr(`error: ${error.message}\n`);
+      return 1;
+    }
+    throw error;
   }
-  if (input === undefined || extra.length > 0) {
-    io.stderr(`Expected exactly one document file.\n\n${USAGE}`);
-    return 2;
-  }
-  if (values.out === undefined || values.out === '') {
-    io.stderr(`Missing --out <dir>.\n\n${USAGE}`);
-    return 2;
-  }
+}
 
+function oneDocument(args: readonly string[]): string {
+  if (args.length !== 1) throw new UsageError('Expected exactly one document file.');
+  return args[0]!;
+}
+
+/**
+ * Reads, publishes and gathers the images of a document: everything up to writing or sending the files. Prints
+ * warnings and errors; returns null (after printing why) when the site cannot be published.
+ */
+async function buildSite(
+  input: string,
+  options: PublishOptions,
+  store: string | undefined,
+  io: Io,
+): Promise<{ files: SiteFile[]; pages: number; images: number } | null> {
   let text: string;
   try {
     text = await readFile(input, 'utf8');
   } catch (error) {
     io.stderr(`Cannot read ${input}: ${error instanceof Error ? error.message : String(error)}\n`);
-    return 1;
+    return null;
   }
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch (error) {
     io.stderr(`${input} is not valid JSON: ${error instanceof Error ? error.message : String(error)}\n`);
-    return 1;
+    return null;
   }
   const doc = migrateDocument(data);
   if (!doc) {
     io.stderr(`${input} is not a valid site document (or is from an unsupported schema version).\n`);
-    return 1;
+    return null;
   }
 
-  const store = values['asset-store'];
-  const bundleAssets = values['bundle-assets'] === true || store !== undefined;
-  const result = publishSite(doc, {
-    ...(bundleAssets ? { bundleAssets } : {}),
-    ...(values.lang !== undefined ? { lang: values.lang } : {}),
-    ...(values['site-url'] !== undefined ? { siteUrl: values['site-url'] } : {}),
-    ...(values['base-path'] !== undefined ? { basePath: values['base-path'] } : {}),
-  });
+  const result = publishSite(doc, options);
   for (const warning of result.warnings) io.stderr(issueLine('warning', warning));
   if (!result.ok) {
     for (const error of result.errors) io.stderr(issueLine('error', error));
-    io.stderr('Nothing was written.\n');
-    return 1;
+    return null;
   }
 
   // Images are gathered and checked before anything is written, so a missing one leaves the folder untouched.
@@ -148,18 +223,114 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
   const assets = await loadAssets(result.assets, load);
   if (assets.failures.length > 0) {
     for (const { asset, reason } of assets.failures) io.stderr(`error: image ${asset.file} (asset "${asset.assetId}"): ${reason}\n`);
-    io.stderr(`${assets.failures.length} image file(s) could not be bundled. Nothing was written.\n`);
+    io.stderr(`${assets.failures.length} image file(s) could not be bundled.\n`);
+    return null;
+  }
+  return { files: [...result.files, ...assets.files], pages: result.pages.length, images: assets.files.length };
+}
+
+async function publishCommand(args: readonly string[], values: Values, io: Io): Promise<number> {
+  const input = oneDocument(args);
+  if (values.out === undefined || values.out === '') throw new UsageError('Missing --out <dir>.');
+  const store = values['asset-store'];
+  const bundleAssets = values['bundle-assets'] === true || store !== undefined;
+  const site = await buildSite(input, {
+    ...(bundleAssets ? { bundleAssets } : {}),
+    ...(values.lang !== undefined ? { lang: values.lang } : {}),
+    ...(values['site-url'] !== undefined ? { siteUrl: values['site-url'] } : {}),
+    ...(values['base-path'] !== undefined ? { basePath: values['base-path'] } : {}),
+  }, store, io);
+  if (!site) {
+    io.stderr('Nothing was written.\n');
     return 1;
   }
-
   try {
-    const summary = await writeSite(values.out, [...result.files, ...assets.files]);
+    const summary = await writeSite(values.out, site.files);
     const removed = summary.removed > 0 ? `, removed ${summary.removed} stale` : '';
-    const images = assets.files.length > 0 ? `, ${assets.files.length} image files` : '';
-    io.stdout(`Published ${result.pages.length} page(s) to ${values.out} (${summary.written} files${images}${removed}).\n`);
+    const images = site.images > 0 ? `, ${site.images} image files` : '';
+    io.stdout(`Published ${site.pages} page(s) to ${values.out} (${summary.written} files${images}${removed}).\n`);
     return 0;
   } catch (error) {
     io.stderr(`Cannot write to ${values.out}: ${error instanceof Error ? error.message : String(error)}\n`);
     return 1;
   }
+}
+
+/** The host and site that deploy, deploys and promote talk to. */
+function hosting(values: Values, env: Env): { target: HostTarget; site: string } {
+  const site = values.site;
+  if (site === undefined || site === '') throw new UsageError('Missing --site <name>.');
+  if (!isSiteName(site)) throw new UsageError(`${JSON.stringify(site)} is not a valid site name: use 1 to 49 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.`);
+  const raw = values.host ?? env.PB_HOST_URL ?? DEFAULT_HOST_URL;
+  const url = normalizeHostUrl(raw);
+  if (url === null) throw new UsageError(`${JSON.stringify(raw)} is not an http(s) address of a host.`);
+  const token = env.PB_HOST_TOKEN?.trim();
+  return { target: { url, ...(token ? { token } : {}) }, site };
+}
+
+async function deployCommand(args: readonly string[], values: Values, io: Io, env: Env): Promise<number> {
+  const input = oneDocument(args);
+  const { target, site } = hosting(values, env);
+  if (values['link-assets'] && values['asset-store'] !== undefined) throw new UsageError('--link-assets and --asset-store cannot be used together.');
+
+  const info = await getSiteInfo(target, site);
+  // The host serves every site and preview at the root of its own address, so links must not carry a base path.
+  const siteUrl = values['site-url'] ?? info.productionUrl;
+  let path = '/';
+  try {
+    path = new URL(siteUrl).pathname;
+  } catch {
+    // publishSite reports a bad address.
+  }
+  if (path !== '/' && path !== '') {
+    io.stderr(`error: the host serves sites at the root of their address, so --site-url cannot have a path (${siteUrl}).\nNothing was deployed.\n`);
+    return 1;
+  }
+  const store = values['asset-store'];
+  const built = await buildSite(input, {
+    ...(values['link-assets'] ? {} : { bundleAssets: true }),
+    ...(values.lang !== undefined ? { lang: values.lang } : {}),
+    siteUrl,
+  }, store, io);
+  if (!built) {
+    io.stderr('Nothing was deployed.\n');
+    return 1;
+  }
+  let uploaded = 0;
+  const deploy = await deploySite(target, built.files, {
+    site,
+    production: values.prod === true,
+    onProgress: (done) => {
+      uploaded = done;
+    },
+  });
+  io.stdout(
+    `Deployed ${built.pages} page(s) to ${site} as ${deploy.id} (${deploy.fileCount} files, ${uploaded} uploaded).\n` +
+      `Preview: ${deploy.previewUrl}\n` +
+      (deploy.production ? `Live at: ${info.productionUrl}\n` : `Make it live with: pb promote ${deploy.id} --site ${site}\n`),
+  );
+  return 0;
+}
+
+async function deploysCommand(args: readonly string[], values: Values, io: Io, env: Env): Promise<number> {
+  if (args.length > 0) throw new UsageError('"pb deploys" takes no arguments besides --site.');
+  const { target, site } = hosting(values, env);
+  const deploys = await listDeploys(target, site);
+  if (deploys.length === 0) {
+    io.stdout(`${site} has no deploys yet.\n`);
+    return 0;
+  }
+  for (const deploy of deploys) {
+    const state = deploy.production ? 'live   ' : deploy.status === 'ready' ? 'preview' : 'pending';
+    io.stdout(`${deploy.id}  ${deploy.createdAt}  ${state}  ${deploy.previewUrl}\n`);
+  }
+  return 0;
+}
+
+async function promoteCommand(args: readonly string[], values: Values, io: Io, env: Env): Promise<number> {
+  if (args.length !== 1) throw new UsageError('Expected exactly one deploy id.');
+  const { target, site } = hosting(values, env);
+  const info = await setProduction(target, site, args[0]!);
+  io.stdout(`${site} now serves ${info.production?.id ?? args[0]} at ${info.productionUrl}\n`);
+  return 0;
 }

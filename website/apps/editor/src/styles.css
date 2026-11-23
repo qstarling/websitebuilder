@@ -372,6 +372,14 @@ button { cursor: pointer; }
 .asset-server summary { cursor: pointer; margin-bottom: 8px; }
 .publish-body label.checkbox { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; }
 .publish-body label.checkbox input { width: auto; }
+.publish-body .hosting { margin: 4px 0 12px; }
+.publish-body .hosting summary { cursor: pointer; margin-bottom: 8px; font-weight: 600; }
+.publish-body .hosting label { display: grid; gap: 4px; margin-bottom: 8px; }
+.publish-body .hosting input { padding: 6px 8px; border: 1px solid #d9d9d2; border-radius: 6px; background: white; font: inherit; }
+.publish-body .hosting input[aria-invalid="true"] { border-color: #c2410c; }
+.publish-body .hosting small { color: #6b6b64; }
+.publish-body .deploy-result { margin: 0 0 12px; overflow-wrap: anywhere; }
+.publish-body .deploy-result .button { height: 24px; margin-left: 6px; }
 
 /* Style panel */
 .style-section h4 { margin: 16px 0 10px; color: #30302c; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }

@@ -1,0 +1,103 @@
+import { createHash } from 'node:crypto';
+import { request as httpRequest, createServer, type Server } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHost, type Host, type HostConfig } from '../server.js';
+import { HostStore, type StoreLimits } from '../store.js';
+
+export const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
+
+export async function tempDir(): Promise<string> {
+  return mkdtemp(join(tmpdir(), 'pb-host-'));
+}
+
+export interface Response {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  text: string;
+  json: () => any;
+}
+
+export interface TestHost {
+  store: HostStore;
+  host: Host;
+  server: Server;
+  root: string;
+  request(method: string, path: string, options?: { host?: string; headers?: Record<string, string>; body?: string | Uint8Array }): Promise<Response>;
+  /** An API call from the CLI: token and deploy header included. */
+  api(method: string, path: string, body?: unknown): Promise<Response>;
+  /** Deploys `files` (path -> content) through the API and returns the finished deploy. */
+  deploy(site: string, files: Record<string, string>, production?: boolean): Promise<any>;
+  close(): Promise<void>;
+}
+
+export const TOKEN = 'test-token-1234';
+
+export async function startTestHost(config: Partial<Omit<HostConfig, 'store'>> = {}, limits: Partial<StoreLimits> = {}, now?: () => number): Promise<TestHost> {
+  const root = await tempDir();
+  const store = await HostStore.open(root, limits, now);
+  const host = createHost({ store, sitesUrl: 'http://localhost:8790', allowedOrigins: ['http://localhost:5173'], token: TOKEN, ...config });
+  const server = createServer(host.handle);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+
+  const request: TestHost['request'] = (method, path, options = {}) =>
+    new Promise((resolve, reject) => {
+      const req = httpRequest(
+        { host: '127.0.0.1', port, method, path, headers: { host: options.host ?? 'localhost:8790', ...options.headers } },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8');
+            resolve({ status: res.statusCode ?? 0, headers: res.headers, text, json: () => JSON.parse(text) });
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end(options.body);
+    });
+
+  const api: TestHost['api'] = (method, path, body) =>
+    request(method, path, {
+      headers: { authorization: `Bearer ${TOKEN}`, 'x-pb-deploy': '1', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+
+  const deploy: TestHost['deploy'] = async (site, files, production = false) => {
+    const list = Object.entries(files).map(([path, content]) => ({ path, sha256: sha256(content), size: Buffer.byteLength(content) }));
+    const started = await api('POST', `/v1/sites/${site}/deploys`, { files: list, production });
+    if (started.status !== 201) throw new Error(`start: ${started.status} ${started.text}`);
+    const { deploy: record, missing } = started.json();
+    for (const hash of missing as string[]) {
+      const content = Object.values(files).find((value) => sha256(value) === hash)!;
+      const put = await request('PUT', `/v1/sites/${site}/deploys/${record.id}/files/${hash}`, {
+        headers: { authorization: `Bearer ${TOKEN}`, 'x-pb-deploy': '1' },
+        body: content,
+      });
+      if (put.status !== 204) throw new Error(`put: ${put.status} ${put.text}`);
+    }
+    const finished = await api('POST', `/v1/sites/${site}/deploys/${record.id}/finish`, {});
+    if (finished.status !== 200) throw new Error(`finish: ${finished.status} ${finished.text}`);
+    return finished.json().deploy;
+  };
+
+  return {
+    store,
+    host,
+    server,
+    root,
+    request,
+    api,
+    deploy,
+    close: async () => {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
