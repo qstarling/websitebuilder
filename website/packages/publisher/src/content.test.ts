@@ -203,8 +203,34 @@ describe('publishSite: RSS feed', () => {
     expect(feed).toContain('<pubDate>Mon, 01 Jan 2024 00:00:00 GMT</pubDate>');
     expect(feed).toContain('<description>Fish &amp; chips</description>');
     expect(feed).toContain('<category>Food</category>\n    <category>food</category>\n    <category>Travel</category>');
-    expect(feed).toContain('<enclosure url="https://img.test/cover.png" length="0" type="image/png"/>');
     expect(feed).not.toContain('draft');
+  });
+
+  it('gives a cover image an enclosure with its real size, or none when the size is not known', () => {
+    // Nothing says how big https://img.test/cover.png is, and RSS needs the length in bytes.
+    expect(feedOf(publishSite(feedDoc(), { siteUrl: 'https://me.example' }))).not.toContain('<enclosure');
+
+    const doc = feedDoc();
+    doc.assets = {
+      'img-cover': {
+        id: 'img-cover', type: 'image', url: 'https://img.test/cover.png', mimeType: 'image/png',
+        variants: [
+          { url: 'https://img.test/cover.webp', file: 'cover-640w.abcdef012345.webp', mimeType: 'image/webp', width: 640, height: 320, bytes: 900 },
+          { url: 'https://img.test/cover.png', file: 'cover-640w.abcdef012345.png', mimeType: 'image/png', width: 640, height: 320, bytes: 12345 },
+        ],
+      },
+    };
+    const feed = feedOf(publishSite(doc, { siteUrl: 'https://me.example' }))!;
+    expect(feed).toContain('<enclosure url="https://img.test/cover.png" length="12345" type="image/png"/>');
+    expect(feed.match(/<enclosure/g)).toHaveLength(1);
+
+    // A size that is missing, zero or not a whole number does not count.
+    for (const bytes of [undefined, 0, -5, 1.5, Number.NaN]) {
+      const variant = { ...doc.assets['img-cover']!.variants![1]!, bytes };
+      if (bytes === undefined) delete variant.bytes;
+      const sizeless = { ...doc, assets: { 'img-cover': { ...doc.assets['img-cover']!, variants: [variant] } } };
+      expect(feedOf(publishSite(sizeless, { siteUrl: 'https://me.example' }))).not.toContain('<enclosure');
+    }
   });
 
   it('is linked from the head of every page', () => {
