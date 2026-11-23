@@ -1,0 +1,232 @@
+/**
+ * Node -> HTML element. Each function returns a string and escapes everything it
+ * takes from the document; attribute names and tag names are always ours.
+ */
+
+import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
+import { formatNumber, isSafeCssValue } from './css.js';
+import { escapeHtml, sanitizeUrl } from './escape.js';
+import type { RenderWarning } from './types.js';
+
+export interface NodeContext {
+  doc: SiteDocument;
+  warn(warning: RenderWarning): void;
+}
+
+const KNOWN_TYPES = new Set<string>([
+  'root', 'frame', 'section', 'container', 'text', 'heading',
+  'image', 'button', 'vector', 'model3d', 'component', 'interactive',
+]);
+
+/** Types that render their own content and have no place for children. */
+export const LEAF_TYPES = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d']);
+
+const VOID_ELEMENTS = new Set(['img']);
+
+/** Builds an element. Attributes with an `undefined` value are left out. */
+export function tag(name: string, attributes: Record<string, string | undefined>, inner = ''): string {
+  let open = `<${name}`;
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value !== undefined) open += ` ${key}="${escapeHtml(value)}"`;
+  }
+  return VOID_ELEMENTS.has(name) ? `${open}>` : `${open}>${inner}</${name}>`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Own property lookup, so ids like "__proto__" or "constructor" never reach the prototype chain. */
+function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function str(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function num(value: unknown): string | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? formatNumber(value) : undefined;
+}
+
+/** Text with newlines kept as line breaks. */
+function multiline(text: string): string {
+  return escapeHtml(text).replace(/\r?\n/g, '<br>');
+}
+
+function imageSource(node: Node, props: Record<string, unknown>, ctx: NodeContext): string | undefined {
+  const assetId = str(props.assetId);
+  let candidate: unknown = props.src;
+  if (assetId !== undefined) {
+    const asset = own(ctx.doc.assets, assetId);
+    if (!asset) ctx.warn({ code: 'invalid-node', message: `Image references missing asset "${assetId}".`, nodeId: node.id });
+    else candidate = asset.url;
+  }
+  if (candidate === undefined || candidate === '') return undefined;
+  const url = sanitizeUrl(candidate);
+  if (url === null) {
+    ctx.warn({ code: 'invalid-url', message: 'Image URL uses a disallowed scheme and was dropped.', nodeId: node.id });
+    return undefined;
+  }
+  return url;
+}
+
+const VIEWBOX = /^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}$/;
+const PATH_DATA = /^[MmLlHhVvCcSsQqTtAaZz0-9\s,.+\-eE]*$/;
+
+function paint(value: unknown): string | undefined {
+  const text = str(value)?.trim();
+  return text !== undefined && isSafeCssValue(text) ? text : undefined;
+}
+
+function pointPairs(value: unknown): [number, number][] | null {
+  if (!Array.isArray(value)) return null;
+  const pairs: [number, number][] = [];
+  for (const point of value as unknown[]) {
+    if (!Array.isArray(point) || point.length < 2) return null;
+    const [x, y] = point as unknown[];
+    if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    pairs.push([x, y]);
+  }
+  return pairs;
+}
+
+function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
+  const skip = (reason: string) => {
+    ctx.warn({ code: 'invalid-shape', message: `A vector shape was skipped: ${reason}.`, nodeId: node.id });
+    return '';
+  };
+  if (!isRecord(shape)) return skip('it is not an object');
+
+  const shapePaint = (key: 'fill' | 'stroke') => {
+    const raw = shape[key];
+    const value = paint(raw);
+    if (value === undefined && raw !== undefined && raw !== null) {
+      ctx.warn({ code: 'invalid-shape', message: `A vector shape's ${key} was rejected and dropped.`, nodeId: node.id });
+    }
+    return value;
+  };
+  const look = {
+    fill: shapePaint('fill'),
+    stroke: shapePaint('stroke'),
+    'stroke-width': num(shape.strokeWidth),
+  };
+  switch (shape.type) {
+    case 'rect':
+      return tag('rect', {
+        x: num(shape.x), y: num(shape.y), width: num(shape.width), height: num(shape.height),
+        rx: num(shape.rx), ry: num(shape.ry), ...look,
+      });
+    case 'ellipse':
+      return tag('ellipse', {
+        cx: num(shape.cx), cy: num(shape.cy),
+        rx: num(shape.rx) ?? num(shape.radius), ry: num(shape.ry) ?? num(shape.radius), ...look,
+      });
+    case 'line': {
+      const points = pointPairs(shape.points);
+      const [from, to] = points ?? [];
+      if (!from || !to) return skip('a line needs two points');
+      return tag('line', {
+        x1: formatNumber(from[0]), y1: formatNumber(from[1]),
+        x2: formatNumber(to[0]), y2: formatNumber(to[1]), ...look,
+      });
+    }
+    case 'polygon': {
+      const points = pointPairs(shape.points);
+      if (!points || points.length < 3) return skip('a polygon needs at least three points');
+      return tag('polygon', { points: points.map(([x, y]) => `${formatNumber(x)},${formatNumber(y)}`).join(' '), ...look });
+    }
+    case 'path': {
+      const d = str(shape.d);
+      if (d === undefined || !PATH_DATA.test(d)) return skip('path data is missing or has unexpected characters');
+      return tag('path', { d, ...look });
+    }
+    default:
+      return skip(`unknown shape type "${String(shape.type)}"`);
+  }
+}
+
+/** Renders one node. `inner` is the already-rendered children (empty for leaf types). */
+export function renderElement(node: Node, inner: string, ctx: NodeContext): string {
+  const props = isRecord(node.properties) ? node.properties : {};
+  const known = KNOWN_TYPES.has(node.type);
+  const common = {
+    'data-node-id': node.id,
+    class: `pb-node pb-${known ? node.type : 'unknown'}`,
+  };
+
+  switch (node.type) {
+    case 'root':
+    case 'frame':
+    case 'container':
+      return tag('div', common, inner);
+
+    case 'section':
+      return tag('section', common, inner);
+
+    case 'component':
+      return tag('div', { ...common, 'data-component': str(props.component) }, inner);
+
+    case 'interactive':
+      return tag('div', { ...common, 'data-interactive': str(props.kind) ?? '' }, inner);
+
+    case 'text':
+      return tag('p', common, multiline(str(props.text) ?? ''));
+
+    case 'heading': {
+      const requested = props.level;
+      const level =
+        typeof requested === 'number' && Number.isInteger(requested) && requested >= 1 && requested <= 6 ? requested : 2;
+      return tag(`h${level}`, common, escapeHtml(str(props.text) ?? ''));
+    }
+
+    case 'image': {
+      const alt = str(props.alt) ?? '';
+      const src = imageSource(node, props, ctx);
+      if (src === undefined) return tag('div', { ...common, 'data-empty': '', role: 'img', 'aria-label': alt });
+      return tag('img', { ...common, src, alt, loading: 'lazy', decoding: 'async' });
+    }
+
+    case 'button': {
+      const label = escapeHtml(str(props.label) ?? str(props.text) ?? '');
+      const hrefProp = props.href;
+      const href = hrefProp === undefined || hrefProp === '' ? null : sanitizeUrl(hrefProp);
+      if (hrefProp !== undefined && hrefProp !== '' && href === null) {
+        ctx.warn({ code: 'invalid-url', message: 'Button link uses a disallowed scheme and was dropped.', nodeId: node.id });
+      }
+      return href === null ? tag('button', { ...common, type: 'button' }, label) : tag('a', { ...common, href }, label);
+    }
+
+    case 'vector': {
+      const viewBox = str(props.viewBox)?.trim();
+      const shapes = Array.isArray(props.shapes) ? (props.shapes as unknown[]) : [];
+      const svg = {
+        ...common,
+        viewBox: viewBox !== undefined && VIEWBOX.test(viewBox) ? viewBox : '0 0 100 100',
+        role: 'img',
+        'aria-label': str(props.label),
+      };
+      return tag('svg', svg, shapes.map((shape) => shapeElement(shape, node, ctx)).join(''));
+    }
+
+    case 'model3d': {
+      const sceneId = str(props.sceneId);
+      const scene = sceneId === undefined ? undefined : own(ctx.doc.scenes, sceneId);
+      if (sceneId !== undefined && !scene) {
+        ctx.warn({ code: 'invalid-node', message: `Model references missing scene "${sceneId}".`, nodeId: node.id });
+      }
+      const modelUrl = scene ? sanitizeUrl(scene.modelUrl) : null;
+      return tag('div', {
+        ...common,
+        'data-scene': scene ? sceneId : undefined,
+        'data-model-url': modelUrl ?? undefined,
+        role: 'img',
+        'aria-label': str(props.label),
+      });
+    }
+
+    default:
+      ctx.warn({ code: 'unknown-node-type', message: `Unknown node type "${String(node.type)}"; rendered as a plain container.`, nodeId: node.id });
+      return tag('div', common, inner);
+  }
+}

@@ -1,0 +1,531 @@
+import { describe, expect, it } from 'vitest';
+import type { Node } from '@portfolio-blog/schema-ts';
+import { renderHtmlDocument, renderPage } from './index.js';
+import { count, makeDoc, node } from './test/fixtures.js';
+
+const codes = (warnings: { code: string }[]) => warnings.map((w) => w.code);
+
+/**
+ * Every attribute name on every tag. Quoted values are removed first, so text inside a value
+ * (which is escaped and therefore inert) is not mistaken for an attribute.
+ */
+function attributeNames(html: string): string[] {
+  const names: string[] = [];
+  for (const [tagText] of html.matchAll(/<[a-zA-Z][^>]*>/g)) {
+    const withoutValues = tagText.replace(/"[^"]*"/g, '""');
+    for (const [, name] of withoutValues.matchAll(/\s([^\s=<>/"']+)/g)) names.push((name ?? '').toLowerCase());
+  }
+  return names;
+}
+const rect = (breakpoint: string, x: number, y: number, width: number, height: number) => ({ breakpoint, x, y, width, height });
+
+describe('renderPage: structure', () => {
+  it('renders the page as a <main> holding its nodes', () => {
+    const { html, warnings } = renderPage(
+      makeDoc([node('title', 'heading', 'home', { properties: { text: 'Hello' } })]),
+      'home',
+    );
+    expect(html).toBe(
+      '<main data-page-id="home" class="pb-page"><h2 data-node-id="title" class="pb-node pb-heading">Hello</h2></main>',
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('nests children under their parents', () => {
+    const { html } = renderPage(
+      makeDoc([
+        node('hero', 'section'),
+        node('card', 'container', 'hero'),
+        node('copy', 'text', 'card', { properties: { text: 'Deep' } }),
+      ]),
+      'home',
+    );
+    expect(html).toContain('<section data-node-id="hero" class="pb-node pb-section"><div data-node-id="card" class="pb-node pb-container"><p data-node-id="copy" class="pb-node pb-text">Deep</p></div></section>');
+  });
+
+  it('orders siblings by `order`, then id, with unordered nodes last', () => {
+    const { html } = renderPage(
+      makeDoc([
+        node('z-last', 'text', 'home'),
+        node('b', 'text', 'home', { order: 1 }),
+        node('a2', 'text', 'home', { order: 1 }),
+        node('first', 'text', 'home', { order: 0 }),
+      ]),
+      'home',
+    );
+    const ids = [...html.matchAll(/data-node-id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids).toEqual(['first', 'a2', 'b', 'z-last']);
+  });
+
+  it('renders only the requested page, and ignores detached nodes', () => {
+    const doc = makeDoc([node('on-home', 'text', 'home'), node('on-about', 'text', 'about'), node('loose', 'text', null)], {
+      pages: { home: { id: 'home', route: '/', title: 'Home' }, about: { id: 'about', route: '/about', title: 'About' } },
+    });
+    const home = renderPage(doc, 'home').html;
+    expect(home).toContain('on-home');
+    expect(home).not.toContain('on-about');
+    expect(home).not.toContain('loose');
+    expect(renderPage(doc, 'about').html).toContain('on-about');
+  });
+
+  it('is deterministic: output does not depend on object key order', () => {
+    const nodes = [
+      node('a', 'section', 'home', { order: 0, style: { padding: 'md' } }),
+      node('b', 'text', 'a', { order: 0, properties: { text: 'x' }, layout: [rect('base', 0, 0, 10, 10)] }),
+      node('c', 'text', 'home', { order: 1 }),
+    ];
+    const forward = renderPage(makeDoc(nodes), 'home');
+    const reversed = renderPage(makeDoc([...nodes].reverse()), 'home');
+    expect(reversed).toEqual(forward);
+  });
+});
+
+describe('renderPage: node types', () => {
+  const html = (n: Node, overrides = {}) => renderPage(makeDoc([n], overrides), 'home').html;
+
+  it('clamps heading levels to 1-6 and defaults to 2', () => {
+    expect(html(node('h', 'heading', 'home', { properties: { text: 'x', level: 1 } }))).toContain('<h1 ');
+    expect(html(node('h', 'heading', 'home', { properties: { text: 'x', level: 6 } }))).toContain('<h6 ');
+    for (const level of [0, 7, 2.5, '3', null]) {
+      expect(html(node('h', 'heading', 'home', { properties: { text: 'x', level } }))).toContain('<h2 ');
+    }
+  });
+
+  it('turns newlines in text into <br>', () => {
+    expect(html(node('t', 'text', 'home', { properties: { text: 'a\nb\r\nc' } }))).toContain('a<br>b<br>c');
+  });
+
+  it('renders an empty image as a placeholder, and a real one as <img>', () => {
+    expect(html(node('i', 'image'))).toContain('<div data-node-id="i" class="pb-node pb-image" data-empty="" role="img" aria-label=""></div>');
+    const img = html(node('i', 'image', 'home', { properties: { src: '/a.png', alt: 'A "quote"' } }));
+    expect(img).toContain('<img data-node-id="i" class="pb-node pb-image" src="/a.png" alt="A &quot;quote&quot;" loading="lazy" decoding="async">');
+  });
+
+  it('resolves an image through its asset', () => {
+    const doc = makeDoc([node('i', 'image', 'home', { properties: { assetId: 'hero-img', alt: 'Hero' } })], {
+      assets: { 'hero-img': { id: 'hero-img', type: 'image', url: 'https://cdn.example.com/hero.webp' } },
+    });
+    expect(renderPage(doc, 'home').html).toContain('src="https://cdn.example.com/hero.webp"');
+  });
+
+  it('warns about a missing asset and renders the placeholder', () => {
+    const result = renderPage(makeDoc([node('i', 'image', 'home', { properties: { assetId: 'nope' } })]), 'home');
+    expect(codes(result.warnings)).toEqual(['invalid-node']);
+    expect(result.html).toContain('data-empty');
+  });
+
+  it('drops an image URL with a disallowed scheme', () => {
+    const result = renderPage(makeDoc([node('i', 'image', 'home', { properties: { src: 'javascript:alert(1)' } })]), 'home');
+    expect(result.html).not.toContain('javascript');
+    expect(codes(result.warnings)).toEqual(['invalid-url']);
+  });
+
+  it('renders a button as a link when it has a safe href, otherwise as a <button>', () => {
+    expect(html(node('b', 'button', 'home', { properties: { label: 'Work', href: '/work' } }))).toContain('<a data-node-id="b" class="pb-node pb-button" href="/work">Work</a>');
+    expect(html(node('b', 'button', 'home', { properties: { label: 'Go' } }))).toContain('<button data-node-id="b" class="pb-node pb-button" type="button">Go</button>');
+    const bad = renderPage(makeDoc([node('b', 'button', 'home', { properties: { label: 'Go', href: 'javascript:alert(1)' } })]), 'home');
+    expect(bad.html).toContain('<button ');
+    expect(bad.html).not.toContain('javascript');
+    expect(codes(bad.warnings)).toEqual(['invalid-url']);
+  });
+
+  it('draws vector shapes', () => {
+    const result = renderPage(
+      makeDoc([
+        node('v', 'vector', 'home', {
+          properties: {
+            viewBox: '0 0 200 100',
+            label: 'Logo',
+            shapes: [
+              { id: 's1', type: 'rect', x: 1, y: 2, width: 30, height: 40, rx: 4, fill: '#f00' },
+              { id: 's2', type: 'ellipse', cx: 50, cy: 50, radius: 10, stroke: '#000', strokeWidth: 2 },
+              { id: 's3', type: 'line', points: [[0, 0], [10, 10]] },
+              { id: 's4', type: 'polygon', points: [[0, 0], [10, 0], [5, 8]] },
+              { id: 's5', type: 'path', d: 'M0 0 L10 10 C 1 2, 3 4, 5 6 Z' },
+            ],
+          },
+        }),
+      ]),
+      'home',
+    );
+    expect(result.warnings).toEqual([]);
+    expect(result.html).toContain('viewBox="0 0 200 100"');
+    expect(result.html).toContain('<rect x="1" y="2" width="30" height="40" rx="4" fill="#f00"></rect>');
+    expect(result.html).toContain('<ellipse cx="50" cy="50" rx="10" ry="10" stroke="#000" stroke-width="2"></ellipse>');
+    expect(result.html).toContain('<line x1="0" y1="0" x2="10" y2="10"></line>');
+    expect(result.html).toContain('<polygon points="0,0 10,0 5,8"></polygon>');
+    expect(result.html).toContain('<path d="M0 0 L10 10 C 1 2, 3 4, 5 6 Z"></path>');
+  });
+
+  it('skips malformed vector shapes and falls back to a default viewBox', () => {
+    const result = renderPage(
+      makeDoc([
+        node('v', 'vector', 'home', {
+          properties: {
+            viewBox: '0 0 <script>',
+            shapes: [
+              null,
+              { id: 'a', type: 'star' },
+              { id: 'b', type: 'path', d: 'M0 0 <script>alert(1)</script>' },
+              { id: 'c', type: 'line', points: [[0, 0]] },
+              { id: 'd', type: 'polygon', points: [[0, 0], [1, 1]] },
+              { id: 'e', type: 'rect', width: 5, height: 5, fill: 'url(#x)' },
+            ],
+          },
+        }),
+      ]),
+      'home',
+    );
+    expect(result.html).toContain('viewBox="0 0 100 100"');
+    expect(result.html).not.toContain('<script');
+    expect(result.html).not.toContain('url(');
+    expect(codes(result.warnings)).toEqual(['invalid-shape', 'invalid-shape', 'invalid-shape', 'invalid-shape', 'invalid-shape', 'invalid-shape']);
+  });
+
+  it('warns when a vector shape fill or stroke is rejected but keeps the shape', () => {
+    const result = renderPage(
+      makeDoc([
+        node('v', 'vector', 'home', {
+          properties: {
+            shapes: [
+              { id: 'ok', type: 'rect', width: 5, height: 5, fill: '#e4522a' },
+              { id: 'bad', type: 'rect', x: 10, width: 5, height: 5, fill: 'url(#x)' },
+            ],
+          },
+        }),
+      ]),
+      'home',
+    );
+    expect(result.html).toContain('<rect width="5" height="5" fill="#e4522a"></rect>');
+    expect(result.html).toContain('<rect x="10" width="5" height="5"></rect>');
+    expect(result.html).not.toContain('url(');
+    expect(result.warnings).toEqual([
+      { code: 'invalid-shape', message: expect.stringContaining('fill'), nodeId: 'v' },
+    ]);
+
+    const stroke = renderPage(
+      makeDoc([node('v', 'vector', 'home', { properties: { shapes: [{ id: 's', type: 'ellipse', radius: 3, stroke: 'url(#y)' }] } })]),
+      'home',
+    );
+    expect(stroke.html).not.toContain('url(');
+    expect(codes(stroke.warnings)).toEqual(['invalid-shape']);
+  });
+
+  it('renders a 3D model as a mount point for its scene', () => {
+    const doc = makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 'robot', label: 'Robot' } })], {
+      scenes: { robot: { id: 'robot', modelUrl: 'https://cdn.example.com/robot.glb', camera: { type: 'perspective' } } },
+    });
+    expect(renderPage(doc, 'home').html).toContain(
+      '<div data-node-id="m" class="pb-node pb-model3d" data-scene="robot" data-model-url="https://cdn.example.com/robot.glb" role="img" aria-label="Robot"></div>',
+    );
+    const missing = renderPage(makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 'ghost' } })]), 'home');
+    expect(codes(missing.warnings)).toEqual(['invalid-node']);
+    expect(missing.html).not.toContain('data-scene');
+  });
+
+  it('renders component and interactive nodes as containers with data attributes', () => {
+    const result = renderPage(
+      makeDoc([
+        node('c', 'component', 'home', { properties: { component: 'PricingTable' } }),
+        node('x', 'interactive', 'c', { properties: { kind: 'carousel' } }),
+      ]),
+      'home',
+    );
+    expect(result.html).toContain('data-component="PricingTable"');
+    expect(result.html).toContain('data-interactive="carousel"');
+  });
+
+  it('renders an unknown node type as a plain container, with a warning', () => {
+    const result = renderPage(makeDoc([node('u', 'hologram' as Node['type']), node('k', 'text', 'u')]), 'home');
+    expect(result.html).toContain('<div data-node-id="u" class="pb-node pb-unknown"><p ');
+    expect(codes(result.warnings)).toEqual(['unknown-node-type']);
+  });
+
+  it('reports children of a leaf node instead of silently dropping them', () => {
+    const result = renderPage(makeDoc([node('t', 'text', 'home', { properties: { text: 'x' } }), node('kid', 'text', 't')]), 'home');
+    expect(result.html).not.toContain('kid');
+    expect(codes(result.warnings)).toEqual(['ignored-children']);
+  });
+});
+
+describe('renderPage: tokens and styles', () => {
+  it('writes token variables and base typography onto the root selector', () => {
+    const { css } = renderPage(makeDoc(), 'home');
+    expect(css).toMatch(/^:root \{\n {2}--color-primary: #ff5a36;/);
+    expect(css).toContain('  background: var(--color-background);');
+    expect(css).toContain('  color: var(--color-text-primary);');
+    expect(css).toContain('  font-family: var(--font-family-sans);');
+    expect(css).toContain('  line-height: var(--line-height-normal);');
+  });
+
+  it('resolves token names and literals in node styles', () => {
+    const { css, warnings } = renderPage(
+      makeDoc([node('a', 'section', 'home', { style: { padding: 'xl lg', backgroundColor: 'surface', fontSize: 72, color: '#123' } })]),
+      'home',
+    );
+    expect(css).toContain(
+      '[data-node-id="a"] { padding: var(--space-xl) var(--space-lg); background-color: var(--color-surface); font-size: 72px; color: #123; }',
+    );
+    expect(warnings).toEqual([]);
+  });
+
+  it('skips unsafe styles and reports them, keeping the safe ones', () => {
+    const { css, warnings } = renderPage(
+      makeDoc([
+        node('a', 'section', 'home', {
+          style: { color: 'primary', background: 'red; } body { display: none', 'x}y': 1, width: 'expression(1)' },
+        }),
+      ]),
+      'home',
+    );
+    expect(css).toContain('[data-node-id="a"] { color: var(--color-primary); }');
+    expect(css).not.toContain('display: none');
+    expect(codes(warnings)).toEqual(['invalid-style', 'invalid-style', 'invalid-style']);
+  });
+
+  it('skips unsafe tokens without breaking the rest', () => {
+    const doc = makeDoc([], { tokens: { ...makeDoc().tokens, colors: { ...makeDoc().tokens.colors, primary: 'red; } x { y: z' } } });
+    const { css, warnings } = renderPage(doc, 'home');
+    expect(css).not.toContain('x { y: z');
+    expect(css).not.toContain('--color-primary');
+    expect(codes(warnings)).toEqual(['invalid-token']);
+  });
+});
+
+describe('renderPage: responsive layout', () => {
+  const layoutDoc = () =>
+    makeDoc([
+      node('hero', 'section', 'home', { order: 0 }),
+      node('title', 'heading', 'hero', {
+        properties: { text: 'T' },
+        layout: [rect('md', 40, 20, 600, 90), rect('base', 0, 0, 300, 80)],
+      }),
+    ]);
+
+  it('positions a node within its parent, and grows the parent to contain it', () => {
+    const { css } = renderPage(layoutDoc(), 'home');
+    expect(css).toContain('[data-node-id="title"] { position: absolute; left: 0px; top: 0px; width: 300px; height: 80px; }');
+    expect(css).toContain('[data-node-id="hero"] { position: relative; min-height: 80px; }');
+  });
+
+  it('adds mobile-first @media rules after the base rules, in ascending width', () => {
+    const { css } = renderPage(layoutDoc(), 'home');
+    expect(css).toContain(
+      '@media (min-width: 768px) {\n  [data-node-id="title"] { position: absolute; left: 40px; top: 20px; width: 600px; height: 90px; }\n  [data-node-id="hero"] { min-height: 110px; }\n}',
+    );
+    expect(css.indexOf('[data-node-id="title"] { position: absolute; left: 0px')).toBeLessThan(css.indexOf('@media (min-width: 768px)'));
+  });
+
+  it('orders several breakpoints ascending, whatever order they were declared in', () => {
+    const doc = makeDoc([
+      node('a', 'text', 'home', { layout: [rect('xl', 0, 0, 1, 1), rect('sm', 0, 0, 1, 1), rect('lg', 0, 0, 1, 1)] }),
+    ]);
+    const widths = [...renderPage(doc, 'home').css.matchAll(/@media \(min-width: (\d+)px\)/g)].map((m) => Number(m[1]));
+    expect(widths).toEqual([640, 1024, 1280]);
+  });
+
+  it('contains top-level laid-out nodes in the page element', () => {
+    const doc = makeDoc([node('a', 'text', 'home', { layout: [rect('base', 0, 100, 50, 25)] })]);
+    expect(renderPage(doc, 'home').css).toContain('[data-page-id="home"] { position: relative; min-height: 125px; }');
+  });
+
+  it('lets a layout rect override a style of the same property', () => {
+    const doc = makeDoc([node('a', 'text', 'home', { style: { width: 999 }, layout: [rect('base', 0, 0, 50, 25)] })]);
+    const rule = renderPage(doc, 'home').css.split('\n').find((line) => line.startsWith('[data-node-id="a"]'));
+    expect(rule?.indexOf('width: 999px')).toBeLessThan(rule?.indexOf('width: 50px') ?? -1);
+  });
+
+  it('supports custom breakpoints', () => {
+    const doc = makeDoc([node('a', 'text', 'home', { layout: [rect('tablet', 0, 0, 1, 1)] })]);
+    const result = renderPage(doc, 'home', { breakpoints: { tablet: 620 } });
+    expect(result.css).toContain('@media (min-width: 620px)');
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('reports unknown breakpoints and invalid rects, and still renders the node', () => {
+    const doc = makeDoc([node('a', 'text', 'home', { layout: [rect('huge', 0, 0, 1, 1), rect('base', 0, 0, -5, 1)] })]);
+    const result = renderPage(doc, 'home');
+    expect(codes(result.warnings)).toEqual(['unknown-breakpoint', 'invalid-layout']);
+    expect(result.html).toContain('data-node-id="a"');
+    expect(result.css).not.toContain('position: absolute');
+  });
+
+  it('uses @container queries and marks the root as the container in container mode', () => {
+    const result = renderPage(layoutDoc(), 'home', { responsive: 'container', rootSelector: '.page-preview' });
+    expect(result.css).toContain('@container (min-width: 768px)');
+    expect(result.css).not.toContain('@media');
+    expect(result.css).toContain('.page-preview {\n');
+    expect(result.css).toContain('  container-type: inline-size;');
+    expect(result.css).toContain(':where(.page-preview) *, :where(.page-preview) *::before');
+  });
+
+  it('keeps the reset at zero specificity so node styles always win', () => {
+    // `.root p` would outrank `[data-node-id="x"]` and zero every margin set on text, so it must use :where().
+    const { css } = renderPage(makeDoc([node('t', 'text', 'home', { style: { marginTop: 30 } })]), 'home', { rootSelector: '.page-preview' });
+    expect(css).toContain(':where(.page-preview) :where(p, h1, h2, h3, h4, h5, h6) { margin: 0; }');
+    expect(css).toContain(':where(.page-preview) *, :where(.page-preview) *::before, :where(.page-preview) *::after { box-sizing: border-box; }');
+    // Every selector in the reset is wrapped; none starts with the bare root selector.
+    const reset = css.split('\n').filter((line) => line.includes('margin: 0;') || line.includes('box-sizing'));
+    for (const line of reset) expect(line.startsWith('.page-preview')).toBe(false);
+  });
+
+  it('does not make the root a container in media mode', () => {
+    expect(renderPage(layoutDoc(), 'home').css).not.toContain('container-type');
+  });
+});
+
+describe('renderPage: options', () => {
+  it.each(['a, b', 'x { }', 'a/* b', '.a;.b', 'a\\b', '', '<style>'])('rejects the rootSelector %j', (rootSelector) => {
+    expect(() => renderPage(makeDoc(), 'home', { rootSelector })).toThrow(TypeError);
+  });
+
+  it.each(['.preview', '#root', '[data-pb-root]', 'main.site > .wrap', ':root'])('accepts the rootSelector %j', (rootSelector) => {
+    expect(() => renderPage(makeDoc(), 'home', { rootSelector })).not.toThrow();
+  });
+
+  it('throws for an invalid breakpoint option', () => {
+    expect(() => renderPage(makeDoc(), 'home', { breakpoints: { bad: -1 } })).toThrow(RangeError);
+  });
+});
+
+describe('renderPage: robustness', () => {
+  it('returns an empty result and a warning for a missing page, including prototype names', () => {
+    for (const id of ['nope', '__proto__', 'constructor', 'toString']) {
+      expect(renderPage(makeDoc(), id)).toEqual({
+        html: '',
+        css: '',
+        warnings: [{ code: 'missing-page', message: `Page "${id}" does not exist.` }],
+      });
+    }
+  });
+
+  it('skips a node that shares the page id instead of recursing forever', () => {
+    const result = renderPage(makeDoc([node('home', 'container', 'home'), node('kid', 'text', 'home')]), 'home');
+    expect(codes(result.warnings)).toEqual(['cycle']);
+    expect(count(result.html, 'data-node-id="kid"')).toBe(1);
+  });
+
+  it('renders a node that appears twice only once', () => {
+    const doc = makeDoc([], {
+      nodes: {
+        k1: node('x', 'text', 'home', { properties: { text: 'one' } }),
+        k2: node('x', 'text', 'home', { properties: { text: 'two' } }),
+      },
+    });
+    const result = renderPage(doc, 'home');
+    expect(count(result.html, 'data-node-id="x"')).toBe(1);
+    expect(codes(result.warnings)).toEqual(['cycle']);
+  });
+
+  it('does not hang on nodes whose parents form a loop, and does not render them', () => {
+    const result = renderPage(makeDoc([node('a', 'container', 'b'), node('b', 'container', 'a')]), 'home');
+    expect(result.html).toBe('<main data-page-id="home" class="pb-page"></main>');
+  });
+
+  it('stops at a maximum depth instead of overflowing the stack', () => {
+    const nodes: Node[] = [];
+    for (let i = 0; i < 500; i += 1) nodes.push(node(`n${i}`, 'container', i === 0 ? 'home' : `n${i - 1}`));
+    const result = renderPage(makeDoc(nodes), 'home');
+    expect(count(result.html, '<div ')).toBe(200);
+    expect(codes(result.warnings)).toContain('depth-limit');
+  });
+
+  it('skips malformed nodes and malformed collections without throwing', () => {
+    const doc = makeDoc([node('ok', 'text', 'home')], {
+      nodes: {
+        ok: node('ok', 'text', 'home'),
+        bad1: null as never,
+        bad2: { type: 'text', parentId: 'home' } as never,
+        bad3: { id: 5, type: 'text', parentId: 'home' } as never,
+        loose: node('loose', 'text', null),
+      },
+    });
+    const result = renderPage(doc, 'home');
+    expect(result.html).toContain('data-node-id="ok"');
+    expect(codes(result.warnings)).toEqual(['invalid-node', 'invalid-node']);
+    expect(() => renderPage({ ...makeDoc(), nodes: undefined as never }, 'home')).not.toThrow();
+  });
+
+  it('treats ids like __proto__ and constructor as ordinary ids', () => {
+    const doc = makeDoc([node('__proto__', 'text', 'home'), node('constructor', 'image', 'home', { properties: { assetId: 'constructor' } })]);
+    const result = renderPage(doc, 'home');
+    expect(result.html).toContain('data-node-id="__proto__"');
+    expect(codes(result.warnings)).toEqual(['invalid-node']);
+  });
+});
+
+describe('renderPage: hostile documents', () => {
+  const evil = '</style><script>alert(1)</script>';
+
+  it('escapes document text in elements and attributes', () => {
+    const { html } = renderPage(
+      makeDoc([
+        node('t', 'text', 'home', { properties: { text: evil } }),
+        node('h', 'heading', 'home', { properties: { text: `"><img src=x onerror=alert(1)>` } }),
+        node('i', 'image', 'home', { properties: { src: '/a.png', alt: `" onerror="alert(1)` } }),
+        node('c', 'component', 'home', { properties: { component: `"><script>` } }),
+      ]),
+      'home',
+    );
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<img src=x');
+    // The text "onerror=" survives as inert content, but no element may carry such an attribute.
+    expect(attributeNames(html).filter((name) => name.startsWith('on'))).toEqual([]);
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  });
+
+  it('escapes node ids in attributes and in CSS selectors', () => {
+    const id = `a"]{}${evil}`;
+    const { html, css } = renderPage(makeDoc([node(id, 'text', 'home', { style: { color: 'primary' }, layout: [rect('base', 0, 0, 1, 1)] })]), 'home');
+    expect(html).not.toContain('<script');
+    expect(css).not.toContain('<');
+    expect(css).not.toContain('"]{}');
+    expect(css).toContain('\\22 ');
+  });
+
+  it('escapes page ids in CSS selectors', () => {
+    const id = `p"]{}${evil}`;
+    const doc = makeDoc([node('n', 'text', id, { layout: [rect('base', 0, 0, 1, 1)] })], { pages: { [id]: { id, route: '/', title: 'T' } } });
+    const { html, css } = renderPage(doc, id);
+    expect(html).not.toContain('<script');
+    expect(css).not.toContain('<');
+  });
+
+  it('cannot inject through a standalone document either', () => {
+    const doc = makeDoc([node(evil, 'text', 'home', { properties: { text: evil }, style: { color: evil } })], {
+      pages: { home: { id: 'home', route: '/', title: evil, description: evil } },
+    });
+    const { html } = renderHtmlDocument(doc, 'home');
+    expect(count(html, '</style>')).toBe(1);
+    expect(count(html, '<script')).toBe(0);
+    expect(count(html, '</title>')).toBe(1);
+  });
+});
+
+describe('renderHtmlDocument', () => {
+  const doc = makeDoc([node('t', 'text', 'home', { properties: { text: 'Hi' } })], {
+    pages: { home: { id: 'home', route: '/', title: 'Home & Away', description: 'About "me"' } },
+  });
+
+  it('wraps the page in a complete, standalone HTML document', () => {
+    const { html, css } = renderHtmlDocument(doc, 'home');
+    expect(html.startsWith('<!doctype html>\n<html lang="en">')).toBe(true);
+    expect(html).toContain('<meta charset="utf-8">');
+    expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1">');
+    expect(html).toContain('<title>Home &amp; Away</title>');
+    expect(html).toContain('<meta name="description" content="About &quot;me&quot;">');
+    expect(html).toContain(`<style>\n${css}\n</style>`);
+    expect(html).toContain('<body>\n<main data-page-id="home"');
+  });
+
+  it('honours the language option and omits an empty description', () => {
+    const plain = makeDoc([], { pages: { home: { id: 'home', route: '/', title: 'Home' } } });
+    const { html } = renderHtmlDocument(plain, 'home', { lang: 'fr"><x' });
+    expect(html).toContain('<html lang="fr&quot;&gt;&lt;x">');
+    expect(html).not.toContain('name="description"');
+  });
+
+  it('returns the empty result for a missing page', () => {
+    expect(renderHtmlDocument(doc, 'nope').html).toBe('');
+  });
+});
