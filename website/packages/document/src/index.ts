@@ -308,7 +308,6 @@ function checkDocument(data: unknown): { document: SiteDocument | null; issues: 
   for (const field of ['tokens', 'pages', 'nodes', 'animations'] as const) {
     if (!document[field]) issues.push({ path: pointer(field), message: 'is required' });
   }
-  if (issues.length > 0) return { document: null, issues };
 
   const result = {
     schemaVersion: document.schemaVersion,
@@ -321,8 +320,15 @@ function checkDocument(data: unknown): { document: SiteDocument | null; issues: 
     ...(document.content === undefined ? {} : { content: document.content }),
   } as SiteDocument;
 
-  const found = collectIssues(result);
-  return found.length > 0 ? { document: null, issues: found } : { document: result, issues: [] };
+  // Report schema problems alongside the checks above, except ones that repeat them
+  // (the schema's own version and required-field errors).
+  const reported = new Set(issues.map((issue) => issue.path));
+  for (const issue of collectIssues(result)) {
+    const repeatsMissingField =
+      issue.path === '' && [...reported].some((path) => issue.message.endsWith(`'${path.slice(1)}'`));
+    if (!reported.has(issue.path) && !repeatsMissingField) issues.push(issue);
+  }
+  return issues.length > 0 ? { document: null, issues } : { document: result, issues: [] };
 }
 
 /**

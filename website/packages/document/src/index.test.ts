@@ -276,6 +276,17 @@ describe('SiteDocument', () => {
       expect(error).not.toHaveBeenCalled();
     });
 
+    test('reports a wrong version together with other problems', () => {
+      const doc = createEmptyDocument();
+      doc.tokens.colors.primary = 'not-a-color';
+      doc.nodes.n = { ...createNode('n', 'text', null), id: 'm' };
+      expect(getDocumentErrors({ ...doc, schemaVersion: 2 }).map((e) => e.path)).toEqual([
+        '/schemaVersion',
+        '/tokens/colors/primary',
+        '/nodes/n/id',
+      ]);
+    });
+
     test('reports missing fields and wrong versions', () => {
       expect(getDocumentErrors(null)).toEqual([{ path: '', message: 'must be an object' }]);
       expect(getDocumentErrors({ ...createEmptyDocument(), schemaVersion: 2 })).toEqual([
