@@ -1,0 +1,236 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { HostStore } from './store.js';
+import { createHost, hostName } from './server.js';
+import { TOKEN, sha256, startTestHost, tempDir, type TestHost } from './test/helpers.js';
+
+let t: TestHost;
+beforeEach(async () => {
+  t = await startTestHost({ customDomains: { 'www.example.com': 'blog' } });
+});
+afterEach(() => t.close());
+
+const site = {
+  'index.html': '<h1>home</h1>',
+  'about/index.html': '<h1>about</h1>',
+  '404.html': '<h1>lost</h1>',
+  'feed.xml': '<rss/>',
+  'assets/hero-640w.0123456789ab.avif': 'AVIF',
+  'robots.txt': 'User-agent: *\nAllow: /\n',
+};
+
+describe('serving sites', () => {
+  it('serves a preview at its own address, and nothing at the site address until it goes live', async () => {
+    const deploy = await t.deploy('blog', site);
+    expect(deploy.previewUrl).toBe(`http://${deploy.id}--blog.localhost:8790`);
+    expect(deploy.production).toBe(false);
+    const preview = `${deploy.id}--blog.localhost:8790`;
+    const home = await t.request('GET', '/', { host: preview });
+    expect(home.status).toBe(200);
+    expect(home.text).toBe('<h1>home</h1>');
+    expect(home.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(home.headers['x-robots-tag']).toBe('noindex, nofollow');
+    expect((await t.request('GET', '/', { host: 'blog.localhost:8790' })).status).toBe(404);
+  });
+
+  it('serves production once promoted, and rolls back', async () => {
+    const v1 = await t.deploy('blog', { ...site, 'index.html': 'v1' }, true);
+    expect(v1.production).toBe(true);
+    const v2 = await t.deploy('blog', { ...site, 'index.html': 'v2' });
+    const live = () => t.request('GET', '/', { host: 'blog.localhost' }).then((r) => r.text);
+    expect(await live()).toBe('v1');
+    const promoted = await t.api('POST', '/v1/sites/blog/production', { deploy: v2.id });
+    expect(promoted.status).toBe(200);
+    expect(promoted.json().production.id).toBe(v2.id);
+    expect(await live()).toBe('v2');
+    await t.api('POST', '/v1/sites/blog/production', { deploy: v1.id });
+    expect(await live()).toBe('v1');
+    // Production has no noindex, and keeps its own robots.txt.
+    const robots = await t.request('GET', '/robots.txt', { host: 'blog.localhost' });
+    expect(robots.text).toContain('Allow: /');
+    expect(robots.headers['x-robots-tag']).toBeUndefined();
+  });
+
+  it('tells search engines to stay off previews', async () => {
+    const deploy = await t.deploy('blog', site);
+    const robots = await t.request('GET', '/robots.txt', { host: `${deploy.id}--blog.localhost` });
+    expect(robots.text).toBe('User-agent: *\nDisallow: /\n');
+  });
+
+  it('finds folders\' index pages, serves 404.html for unknown paths, and types files by extension', async () => {
+    await t.deploy('blog', site, true);
+    const get = (path: string) => t.request('GET', path, { host: 'blog.localhost' });
+    expect((await get('/about')).text).toBe('<h1>about</h1>');
+    expect((await get('/about/')).text).toBe('<h1>about</h1>');
+    expect((await get('/about/index.html')).text).toBe('<h1>about</h1>');
+    expect((await get('/about?x=1')).text).toBe('<h1>about</h1>');
+    const missing = await get('/nope');
+    expect(missing.status).toBe(404);
+    expect(missing.text).toBe('<h1>lost</h1>');
+    expect((await get('/feed.xml')).headers['content-type']).toBe('application/xml; charset=utf-8');
+    const asset = await get('/assets/hero-640w.0123456789ab.avif');
+    expect(asset.headers['content-type']).toBe('image/avif');
+    expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect((await get('/')).headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+  });
+
+  it('never leaves the deploy\'s own files', async () => {
+    await t.deploy('blog', site, true);
+    for (const path of ['/../../etc/passwd', '/%2e%2e/%2e%2e/etc/passwd', '/..%2f..%2fstore.json', '/about/%2e%2e/index.html', '/%00', '/%E0%A4%A']) {
+      const response = await t.request('GET', path, { host: 'blog.localhost' });
+      expect([400, 404]).toContain(response.status);
+      expect(response.text).not.toContain('root:');
+    }
+  });
+
+  it('answers HEAD and conditional requests', async () => {
+    await t.deploy('blog', site, true);
+    const head = await t.request('HEAD', '/', { host: 'blog.localhost' });
+    expect(head.status).toBe(200);
+    expect(head.text).toBe('');
+    expect(head.headers['content-length']).toBe(String(Buffer.byteLength(site['index.html'])));
+    const etag = head.headers.etag as string;
+    expect(etag).toBe(`"${sha256(site['index.html'])}"`);
+    expect((await t.request('GET', '/', { host: 'blog.localhost', headers: { 'if-none-match': etag } })).status).toBe(304);
+    expect((await t.request('POST', '/', { host: 'blog.localhost' })).status).toBe(405);
+  });
+
+  it('serves production at a custom domain', async () => {
+    await t.deploy('blog', site, true);
+    expect((await t.request('GET', '/about', { host: 'www.example.com' })).text).toBe('<h1>about</h1>');
+    expect((await t.api('GET', '/v1/sites/blog')).json().productionUrl).toBe('http://www.example.com');
+  });
+
+  it('refuses host names it does not serve', async () => {
+    for (const host of ['evil.example', 'a.b.localhost', 'Bad_Name.localhost', 'zzzzzzzzzzzz--x--y.localhost', 'short--blog.localhost']) {
+      expect((await t.request('GET', '/', { host })).status).toBe(421);
+    }
+  });
+
+  it('does not serve an unfinished deploy, or one of another site', async () => {
+    const other = await t.deploy('other', site);
+    expect((await t.request('GET', '/', { host: `${other.id}--blog.localhost` })).status).toBe(404);
+    const started = await t.api('POST', '/v1/sites/blog/deploys', { files: [{ path: 'index.html', sha256: sha256('new'), size: 3 }] });
+    const id = started.json().deploy.id;
+    expect((await t.request('GET', '/', { host: `${id}--blog.localhost` })).status).toBe(404);
+  });
+});
+
+describe('the deploy API', () => {
+  it('needs the token', async () => {
+    expect((await t.request('GET', '/v1/sites/blog')).status).toBe(401);
+    expect((await t.request('GET', '/v1/sites/blog', { headers: { authorization: 'Bearer wrong' } })).status).toBe(401);
+    expect((await t.request('GET', '/v1/sites/blog', { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(200);
+  });
+
+  it('needs the deploy header to change anything', async () => {
+    const response = await t.request('POST', '/v1/sites/blog/deploys', {
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ files: [{ path: 'index.html', sha256: sha256('x'), size: 1 }] }),
+    });
+    expect(response.status).toBe(403);
+    expect(response.json().error.code).toBe('missing-deploy-header');
+  });
+
+  it('allows only the editor\'s origin from a browser', async () => {
+    const headers = { authorization: `Bearer ${TOKEN}`, 'x-pb-deploy': '1' };
+    const evil = await t.request('GET', '/v1/sites/blog', { headers: { ...headers, origin: 'https://evil.example' } });
+    expect(evil.status).toBe(403);
+    expect(evil.headers['access-control-allow-origin']).toBeUndefined();
+    const editor = await t.request('GET', '/v1/sites/blog', { headers: { ...headers, origin: 'http://localhost:5173' } });
+    expect(editor.status).toBe(200);
+    expect(editor.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+    const preflight = await t.request('OPTIONS', '/v1/sites/blog/deploys', { headers: { origin: 'http://localhost:5173' } });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers['access-control-allow-headers']).toContain('X-PB-Deploy');
+    // A deployed site's own pages cannot call the API either.
+    const fromSite = await t.request('GET', '/v1/sites/blog', { headers: { ...headers, origin: 'http://blog.localhost:8790' } });
+    expect(fromSite.status).toBe(403);
+  });
+
+  it('is not reachable at a site\'s address', async () => {
+    await t.deploy('blog', site, true);
+    const response = await t.request('GET', '/v1/sites/blog', { host: 'blog.localhost', headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(response.status).toBe(404);
+    expect(response.text).toBe('<h1>lost</h1>');
+  });
+
+  it('reports the site and lists its deploys', async () => {
+    const empty = (await t.api('GET', '/v1/sites/blog')).json();
+    expect(empty).toEqual({ site: 'blog', productionUrl: 'http://www.example.com', production: null });
+    const a = await t.deploy('blog', site, true);
+    const b = await t.deploy('blog', { ...site, 'index.html': 'b' });
+    const { deploys } = (await t.api('GET', '/v1/sites/blog/deploys')).json();
+    expect(deploys.map((d: any) => [d.id, d.production, d.status])).toEqual([[b.id, false, 'ready'], [a.id, true, 'ready']]);
+    expect(deploys[0].fileCount).toBe(Object.keys(site).length);
+  });
+
+  it('uploads only what the host does not have', async () => {
+    await t.deploy('blog', site);
+    const files = Object.entries({ ...site, 'new.txt': 'new' }).map(([path, content]) => ({ path, sha256: sha256(content), size: Buffer.byteLength(content) }));
+    const started = (await t.api('POST', '/v1/sites/blog/deploys', { files })).json();
+    expect(started.missing).toEqual([sha256('new')]);
+  });
+
+  it('explains what is wrong with a deploy', async () => {
+    const bad = await t.api('POST', '/v1/sites/blog/deploys', { files: [{ path: '../x', sha256: sha256('x'), size: 1 }] });
+    expect(bad.status).toBe(400);
+    expect(bad.json().error.code).toBe('bad-path');
+    expect((await t.api('POST', '/v1/sites/Bad..Name/deploys', { files: [] })).json().error.code).toBe('bad-site');
+    const started = (await t.api('POST', '/v1/sites/blog/deploys', { files: [{ path: 'index.html', sha256: sha256('x'), size: 1 }] })).json();
+    const finish = await t.api('POST', `/v1/sites/blog/deploys/${started.deploy.id}/finish`, {});
+    expect(finish.status).toBe(409);
+    expect(finish.json().error.missing).toEqual([sha256('x')]);
+    const notJson = await t.request('POST', '/v1/sites/blog/deploys', { headers: { authorization: `Bearer ${TOKEN}`, 'x-pb-deploy': '1' }, body: '{' });
+    expect(notJson.json().error.code).toBe('bad-request');
+    expect((await t.api('POST', '/v1/sites/blog/production', { deploy: 'nope' })).status).toBe(400);
+    expect((await t.api('POST', '/v1/sites/blog/production', { deploy: 'aaaaaaaaaaaa' })).status).toBe(404);
+  });
+
+  it('refuses an oversized file before reading it', async () => {
+    await t.close();
+    t = await startTestHost({}, { maxFileBytes: 4 });
+    const started = (await t.api('POST', '/v1/sites/blog/deploys', { files: [{ path: 'a', sha256: sha256('1234'), size: 4 }] })).json();
+    const put = await t.request('PUT', `/v1/sites/blog/deploys/${started.deploy.id}/files/${sha256('1234')}`, {
+      headers: { authorization: `Bearer ${TOKEN}`, 'x-pb-deploy': '1' },
+      body: '123456',
+    });
+    expect(put.status).toBe(413);
+  });
+
+  it('caps JSON bodies', async () => {
+    await t.close();
+    t = await startTestHost({ maxJsonBytes: 100 });
+    const response = await t.api('POST', '/v1/sites/blog/deploys', { files: Array.from({ length: 20 }, (_, i) => ({ path: `f${i}`, sha256: sha256('x'), size: 1 })) });
+    expect(response.status).toBe(413);
+  });
+
+  it('answers health checks without the token', async () => {
+    expect((await t.request('GET', '/healthz')).text).toBe('ok\n');
+  });
+});
+
+describe('addresses', () => {
+  it('reads host names from Host headers', () => {
+    expect(hostName('Blog.Localhost:8790')).toBe('blog.localhost');
+    expect(hostName('example.com.')).toBe('example.com');
+    expect(hostName('[::1]:80')).toBe('::1');
+    expect(hostName(undefined)).toBe('');
+  });
+
+  it('can put the API and the sites on different domains', async () => {
+    const store = await HostStore.open(await tempDir());
+    const host = createHost({ store, sitesUrl: 'https://pbsites.example', apiUrl: 'https://deploy.example.com', allowedOrigins: [] });
+    expect(host.productionUrl('blog')).toBe('https://blog.pbsites.example');
+    expect(host.previewUrl('blog', 'abcdefghijkl')).toBe('https://abcdefghijkl--blog.pbsites.example');
+  });
+
+  it('refuses configurations that would not work', async () => {
+    const store = await HostStore.open(await tempDir());
+    const make = (sitesUrl: string, extra: object = {}) => () => createHost({ store, sitesUrl, allowedOrigins: [], ...extra });
+    expect(make('http://127.0.0.1:8790')).toThrow('not an IP address');
+    expect(make('ftp://example.com')).toThrow('http(s)');
+    expect(make('https://example.com/sub')).toThrow('without a path');
+    expect(make('https://sites.example', { customDomains: { 'x.sites.example': 'blog' } })).toThrow('overlaps');
+    expect(make('https://sites.example', { customDomains: { 'www.example.com': 'Bad Name' } })).toThrow('not a valid site name');
+  });
+});

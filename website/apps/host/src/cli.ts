@@ -1,0 +1,187 @@
+/** `pb-host serve`: the command line of the host. Parsing is separate from starting, so it can be tested. */
+
+import { createServer, type Server } from 'node:http';
+import { isIP } from 'node:net';
+import { parseArgs } from 'node:util';
+import { createHost, type Host } from './server.js';
+import { HostStore, type StoreLimits } from './store.js';
+
+export interface Io {
+  stdout(text: string): void;
+  stderr(text: string): void;
+}
+
+export const USAGE = `Usage: pb-host serve [options]
+
+Hosts sites deployed with "pb deploy" or the editor: each site at its own subdomain, every deploy at a
+preview address of its own, and production switchable between deploys (promote and roll back).
+
+Options:
+      --addr <host:port>       Address to listen on (default: 127.0.0.1:8790)
+      --root <dir>             Folder to keep deploys in (default: ./host-store)
+      --sites-url <url>        Where sites are served: <site>.<host of this URL> (default: http://localhost:<port>)
+      --api-url <url>          Where the deploy API is reached (default: --sites-url itself)
+      --allow-origin <origin>  A browser origin that may deploy (the editor); repeatable
+                               (default: http://localhost:5173 and http://127.0.0.1:5173)
+      --custom-domain <host=site>  Also serve a site's production deploy at <host>; repeatable
+      --keep-deploys <n>       Finished deploys kept per site besides production (default: 20)
+      --max-file-mb <n>        Largest file in a deploy (default: 100)
+      --max-deploy-mb <n>      Largest deploy, all files together (default: 1024)
+      --allow-no-token         Listen on a non-loopback address, or allow every origin, without a token
+  -h, --help                   Show this help
+
+The deploy token is read from $PB_HOST_TOKEN. Without it, the host only listens on a loopback address.
+`;
+
+export interface ServeOptions {
+  host: string;
+  port: number;
+  root: string;
+  sitesUrl: string;
+  apiUrl?: string;
+  allowedOrigins: string[];
+  customDomains: Record<string, string>;
+  token?: string;
+  limits: Partial<StoreLimits>;
+}
+
+const DEFAULT_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+
+function positiveInt(value: string | undefined, flag: string, allowZero = false): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value) || (!allowZero && Number(value) === 0)) throw new Error(`${flag} needs a whole number${allowZero ? '' : ' above 0'}.`);
+  return Number(value);
+}
+
+function isLoopbackAddress(host: string): boolean {
+  return host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
+}
+
+/** Reads `serve`'s options, or explains what is wrong with them. Never starts anything. */
+export function parseServeArgs(argv: readonly string[], env: Record<string, string | undefined>): { ok: true; options: ServeOptions } | { ok: false; message: string } {
+  try {
+    const { values, positionals } = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      options: {
+        addr: { type: 'string' },
+        root: { type: 'string' },
+        'sites-url': { type: 'string' },
+        'api-url': { type: 'string' },
+        'allow-origin': { type: 'string', multiple: true },
+        'custom-domain': { type: 'string', multiple: true },
+        'keep-deploys': { type: 'string' },
+        'max-file-mb': { type: 'string' },
+        'max-deploy-mb': { type: 'string' },
+        'allow-no-token': { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
+    if (values.help) return { ok: false, message: '' };
+    if (positionals[0] !== 'serve' || positionals.length > 1) throw new Error(positionals.length === 0 ? 'No command given.' : `Unknown command "${positionals.join(' ')}".`);
+
+    const addr = values.addr ?? '127.0.0.1:8790';
+    const match = /^(?:\[([^\]]+)\]|([^:]*)):(\d{1,5})$/.exec(addr);
+    if (!match || Number(match[3]) > 65535) throw new Error(`--addr must be <host>:<port>, e.g. 127.0.0.1:8790, not ${JSON.stringify(addr)}.`);
+    const host = match[1] ?? (match[2] === '' ? '0.0.0.0' : match[2]!);
+    const port = Number(match[3]);
+
+    const customDomains: Record<string, string> = {};
+    for (const entry of values['custom-domain'] ?? []) {
+      const [name, site, ...extra] = entry.split('=');
+      if (!name || !site || extra.length > 0) throw new Error(`--custom-domain must be <host>=<site>, e.g. www.example.com=blog, not ${JSON.stringify(entry)}.`);
+      customDomains[name.trim().toLowerCase()] = site.trim();
+    }
+    const allowedOrigins = values['allow-origin'] ?? DEFAULT_ORIGINS;
+    const token = env.PB_HOST_TOKEN?.trim() || undefined;
+    if (token === undefined && !values['allow-no-token']) {
+      if (!isLoopbackAddress(host)) throw new Error(`Listening on ${host} lets other computers deploy. Set $PB_HOST_TOKEN, or pass --allow-no-token if something in front of the host checks who deploys.`);
+      if (allowedOrigins.includes('*')) throw new Error('--allow-origin * lets every website deploy from your browser. Set $PB_HOST_TOKEN, or pass --allow-no-token.');
+    }
+    const mb = (value: number | undefined) => (value === undefined ? undefined : value * 1024 * 1024);
+    const limits: Partial<StoreLimits> = {};
+    const keep = positiveInt(values['keep-deploys'], '--keep-deploys', true);
+    const maxFile = mb(positiveInt(values['max-file-mb'], '--max-file-mb'));
+    const maxDeploy = mb(positiveInt(values['max-deploy-mb'], '--max-deploy-mb'));
+    if (keep !== undefined) limits.keepDeploys = keep;
+    if (maxFile !== undefined) limits.maxFileBytes = maxFile;
+    if (maxDeploy !== undefined) limits.maxDeployBytes = maxDeploy;
+
+    return {
+      ok: true,
+      options: {
+        host,
+        port,
+        root: values.root ?? './host-store',
+        sitesUrl: values['sites-url'] ?? `http://localhost:${port}`,
+        ...(values['api-url'] !== undefined ? { apiUrl: values['api-url'] } : {}),
+        allowedOrigins,
+        customDomains,
+        ...(token !== undefined ? { token } : {}),
+        limits,
+      },
+    };
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Opens the store and starts listening. Resolves once the server accepts connections. */
+export async function startHost(options: ServeOptions, io: Io): Promise<{ server: Server; host: Host }> {
+  const store = await HostStore.open(options.root, options.limits);
+  const host = createHost({
+    store,
+    sitesUrl: options.sitesUrl,
+    ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),
+    allowedOrigins: options.allowedOrigins,
+    customDomains: options.customDomains,
+    ...(options.token !== undefined ? { token: options.token } : {}),
+    log: (line) => io.stderr(`${new Date().toISOString()} ${line}\n`),
+  });
+  const server = createServer(host.handle);
+  // Slow clients must not hold connections open forever.
+  server.headersTimeout = 30_000;
+  server.requestTimeout = 10 * 60_000;
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(options.port, options.host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  await store.prune();
+  return { server, host };
+}
+
+/** Runs the command line. Returns the exit code for a usage error; otherwise keeps serving. */
+export async function main(argv: readonly string[], env: Record<string, string | undefined>, io: Io): Promise<number | null> {
+  const parsed = parseServeArgs(argv, env);
+  if (!parsed.ok) {
+    if (parsed.message === '') {
+      io.stdout(USAGE);
+      return 0;
+    }
+    io.stderr(`${parsed.message}\n\n${USAGE}`);
+    return 2;
+  }
+  const { options } = parsed;
+  try {
+    const { host } = await startHost(options, io);
+    const api = options.apiUrl ?? options.sitesUrl;
+    io.stdout(
+      `pb-host listening on ${options.host}:${options.port}, keeping deploys in ${options.root}\n` +
+        `  deploy API:  ${api}\n` +
+        `  sites:       ${host.productionUrl('<site>')}\n` +
+        `  previews:    ${host.previewUrl('<site>', '<deploy>')}\n` +
+        (options.token !== undefined
+          ? ''
+          : isLoopbackAddress(options.host)
+            ? '  no deploy token: only this computer can deploy\n'
+            : '  no deploy token: anyone who can reach this address can deploy\n'),
+    );
+    return null;
+  } catch (error) {
+    io.stderr(`Cannot start: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
