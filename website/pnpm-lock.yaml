@@ -63,6 +63,9 @@ importers:
       '@portfolio-blog/renderer':
         specifier: workspace:*
         version: link:../../packages/renderer
+      '@portfolio-blog/schema-ts':
+        specifier: workspace:*
+        version: link:../../packages/schema-ts
       solid-js:
         specifier: ^1.9.4
         version: 1.9.20

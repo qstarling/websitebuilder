@@ -5,7 +5,7 @@
  */
 
 /** Current document format version, taken from `schemaVersion.const` in the site document schema. */
-export const SCHEMA_VERSION = 5 as const;
+export const SCHEMA_VERSION = 6 as const;
 
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -25,7 +25,7 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 5,
+      "const": 6,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": {
@@ -730,7 +730,7 @@ export const themeTokensSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "theme-tokens.schema.json",
   "title": "ThemeTokens",
-  "description": "Design tokens referencing color, spacing, and other styling values. Nodes reference these rather than duplicating them.",
+  "description": "Design tokens referencing color, spacing, typography, corner radius and shadow values. Nodes reference these rather than duplicating them.",
   "type": "object",
   "required": [
     "colors",
@@ -747,6 +747,12 @@ export const themeTokensSchema = {
     },
     "typography": {
       "$ref": "#/$defs/TypographySpec"
+    },
+    "radii": {
+      "$ref": "#/$defs/RadiusMap"
+    },
+    "shadows": {
+      "$ref": "#/$defs/ShadowMap"
     }
   },
   "$defs": {
@@ -839,6 +845,61 @@ export const themeTokensSchema = {
           "minimum": 0
         }
       }
+    },
+    "RadiusMap": {
+      "type": "object",
+      "description": "Corner radius scale in pixels, for `border-radius`. Optional: documents from before version 6 have none, and the renderer then writes no radius variables. `full` is meant for pills and circles.",
+      "required": [
+        "sm",
+        "md",
+        "lg",
+        "full"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "md": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "full": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "ShadowMap": {
+      "type": "object",
+      "description": "Shadow scale as CSS `box-shadow` values, such as `0 1px 2px rgba(0, 0, 0, 0.08)`. Optional, like `radii`. The renderer skips a value that is not safe CSS (no `url()`, semicolons or braces).",
+      "required": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sm": {
+          "$ref": "#/$defs/Shadow"
+        },
+        "md": {
+          "$ref": "#/$defs/Shadow"
+        },
+        "lg": {
+          "$ref": "#/$defs/Shadow"
+        }
+      }
+    },
+    "Shadow": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
     },
     "TypographySpec": {
       "type": "object",

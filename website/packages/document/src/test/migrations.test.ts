@@ -144,3 +144,23 @@ describe('version 4 to 5: assets can list responsive variants', () => {
     expect(migrateDocument(doc)).toBeNull();
   });
 });
+
+describe('version 5 to 6: optional radius and shadow tokens', () => {
+  const { radii: _radii, shadows: _shadows, ...v5Tokens } = createEmptyDocument().tokens;
+
+  it('keeps a version 5 document as it is, without adding the new groups', () => {
+    const v5 = { ...createEmptyDocument(), schemaVersion: 5, tokens: v5Tokens };
+    const migrated = migrateDocument(v5);
+    expect(migrated).toEqual({ ...createEmptyDocument(), tokens: v5Tokens });
+    expect(migrated?.tokens.radii).toBeUndefined();
+  });
+
+  it('accepts the new groups and rejects malformed ones', () => {
+    expect(migrateDocument(createEmptyDocument())?.tokens.radii).toEqual({ sm: 4, md: 8, lg: 16, full: 9999 });
+    const base = createEmptyDocument();
+    expect(migrateDocument({ ...base, tokens: { ...base.tokens, radii: { sm: 4, md: 8, lg: 16 } } })).toBeNull();
+    expect(migrateDocument({ ...base, tokens: { ...base.tokens, radii: { ...base.tokens.radii, md: -1 } } })).toBeNull();
+    expect(migrateDocument({ ...base, tokens: { ...base.tokens, shadows: { ...base.tokens.shadows, md: '' } } })).toBeNull();
+    expect(migrateDocument({ ...base, tokens: { ...base.tokens, shadows: { ...base.tokens.shadows, xl: '0 0 1px red' } } })).toBeNull();
+  });
+});

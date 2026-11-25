@@ -44,10 +44,20 @@ function v4ToV5(doc: RawDocument): RawDocument {
   return { ...doc };
 }
 
+/**
+ * Version 6 adds two optional token groups, `tokens.radii` and `tokens.shadows`. A version 5 document has neither and
+ * is already valid; like 4 to 5, the bump makes an older editor refuse a document that uses them. The groups are not
+ * filled in here: a document without them renders exactly as before, and the theme editor offers to add them.
+ */
+function v5ToV6(doc: RawDocument): RawDocument {
+  return { ...doc };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
   4: v4ToV5,
+  5: v5ToV6,
 };
 
 function isRecord(value: unknown): value is RawDocument {

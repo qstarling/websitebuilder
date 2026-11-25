@@ -1,5 +1,5 @@
 /**
- * The Style panel: typography, colors, spacing, borders and background of the selected element,
+ * The Style panel: typography, colors, spacing, borders, shadow and background of the selected element,
  * edited per breakpoint like the Layout panel. Values can be the theme's tokens or literals; every
  * edit goes through the editor's commit path (validation, undo, saving), passed in as `api`, and a
  * value the renderer would skip is refused before it is saved.
@@ -46,7 +46,7 @@ const FIELD_PROPERTIES = new Set([
   'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-align', 'text-transform', 'font-style',
   'color', 'background', 'opacity',
   'margin', 'padding',
-  'border-width', 'border-style', 'border-color', 'border-radius',
+  'border-width', 'border-style', 'border-color', 'border-radius', 'box-shadow',
 ]);
 
 export interface StylePanelProps {
@@ -328,10 +328,11 @@ export function StylePanel(props: StylePanelProps): JSX.Element {
       <div class="field-grid">
         <ChoiceField label="Width" property="border-width" placeholder="1" />
         <ChoiceField label="Line" property="border-style" options={keywords('none', 'solid', 'dashed', 'dotted', 'double')} />
-        <ChoiceField label="Radius" property="border-radius" placeholder="8 or 50%" />
+        <ChoiceField label="Radius" property="border-radius" group="radius" placeholder="8 or 50%" />
         <ChoiceField label="Opacity" property="opacity" placeholder="0 to 1" />
       </div>
       <ChoiceField label="Border color" property="border-color" group="color" color placeholder="#ddd" />
+      <ChoiceField label="Shadow" property="box-shadow" group="shadow" options={keywords('none')} placeholder="0 2px 8px rgba(0, 0, 0, 0.1)" />
 
       <OtherProperties />
     </div>

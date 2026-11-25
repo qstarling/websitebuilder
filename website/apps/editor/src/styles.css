@@ -400,3 +400,37 @@ button { cursor: pointer; }
 .style-other summary { margin-bottom: 10px; color: #30302c; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; cursor: pointer; }
 .style-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: start; }
 .style-add .button.small { height: 34px; margin: 0; }
+
+/* The right panel's tabs: the selection's properties, or the theme. */
+.panel-tabs { justify-content: flex-start; gap: 4px; padding: 0 8px; }
+.panel-tabs button { height: 30px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: #77776f; font: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.panel-tabs button:hover { color: #171717; }
+.panel-tabs button.active { background: #eaeae4; color: #171717; }
+
+/* The Theme panel: one section per token group, a live sample beside each token. */
+.theme-intro { margin: 0; padding: 12px 16px 0; }
+.theme-group h3 { display: flex; align-items: center; justify-content: space-between; }
+.link-button { padding: 0; border: 0; background: none; color: #66665f; font-size: 10px; font-weight: 700; text-decoration: underline; cursor: pointer; text-transform: none; letter-spacing: 0; }
+.link-button:hover { color: #171717; }
+.token-field { margin-bottom: 10px; }
+.token-label { min-height: 16px; display: flex; align-items: center; gap: 6px; margin-bottom: 5px; color: #77776f; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.token-label > span { flex: 1; }
+.token-label .style-reset:disabled { opacity: .35; cursor: default; }
+.token-tag, .token-uses { padding: 0 5px; border-radius: 3px; background: #ecece6; color: #66665f; font-size: 9px; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.token-control { display: flex; align-items: center; gap: 8px; }
+.token-control input[type="color"] { flex: 0 0 34px; height: 34px; padding: 3px; }
+.token-control input:not([type="color"]) { flex: 1; min-width: 0; }
+.token-unit { color: #96968d; font-size: 11px; }
+.token-sample { flex: 0 0 34px; height: 34px; display: grid; place-items: center; overflow: hidden; border: 1px solid #e0e0d9; border-radius: 5px; background: white; color: #30302c; font-size: 14px; line-height: 1; }
+.token-sample.swatch { border-color: #d4d4cd; background-image: none; }
+.token-sample.lines { font-size: 9px; }
+.token-sample.bar { place-items: center start; padding: 0 4px; }
+.token-sample.bar span { display: block; height: 8px; border-radius: 2px; background: #ff5a36; }
+.token-sample.box { border: 1px solid #c9c9c1; background: #f4f1ea; }
+.token-sample.box.raised { border-color: #ecece6; background: white; }
+.token-add { display: grid; grid-template-columns: 34px 1fr auto; gap: 6px; align-items: center; margin-top: 4px; }
+.token-add input[type="color"] { height: 34px; padding: 3px; }
+.token-add .button.small { height: 34px; margin: 0; }
+.token-add input[name="token-new-name"] { grid-column: 2 / -1; }
+.token-add input[name="token-new-value"] { grid-column: 1 / 3; }
+.token-add .field-error { grid-column: 1 / -1; }

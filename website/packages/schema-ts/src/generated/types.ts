@@ -55,7 +55,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 5;
+  schemaVersion: 6;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -90,12 +90,14 @@ export interface SiteDocument {
   content?: ContentIndex;
 }
 /**
- * Design tokens referencing color, spacing, and other styling values. Nodes reference these rather than duplicating them.
+ * Design tokens referencing color, spacing, typography, corner radius and shadow values. Nodes reference these rather than duplicating them.
  */
 export interface ThemeTokens {
   colors: ColorMap;
   spacing: SpacingMap;
   typography: TypographySpec;
+  radii?: RadiusMap;
+  shadows?: ShadowMap;
 }
 /**
  * Named color palette with semantic names; additional custom colors are allowed. Every value is a CSS color: hex (#rgb, #rrggbb, #rrggbbaa), rgb()/rgba()/hsl()/hsla(), or a named color such as `transparent`. `color` is a custom format registered by the validator.
@@ -202,6 +204,41 @@ export interface TypographySpec {
     normal: number;
     relaxed: number;
   };
+}
+/**
+ * Corner radius scale in pixels, for `border-radius`. Optional: documents from before version 6 have none, and the renderer then writes no radius variables. `full` is meant for pills and circles.
+ *
+ * This interface was referenced by `ThemeTokens`'s JSON-Schema
+ * via the `definition` "RadiusMap".
+ */
+export interface RadiusMap {
+  sm: number;
+  md: number;
+  lg: number;
+  full: number;
+}
+/**
+ * Shadow scale as CSS `box-shadow` values, such as `0 1px 2px rgba(0, 0, 0, 0.08)`. Optional, like `radii`. The renderer skips a value that is not safe CSS (no `url()`, semicolons or braces).
+ *
+ * This interface was referenced by `ThemeTokens`'s JSON-Schema
+ * via the `definition` "ShadowMap".
+ */
+export interface ShadowMap {
+  /**
+   * This interface was referenced by `ThemeTokens`'s JSON-Schema
+   * via the `definition` "Shadow".
+   */
+  sm: string;
+  /**
+   * This interface was referenced by `ThemeTokens`'s JSON-Schema
+   * via the `definition` "Shadow".
+   */
+  md: string;
+  /**
+   * This interface was referenced by `ThemeTokens`'s JSON-Schema
+   * via the `definition` "Shadow".
+   */
+  lg: string;
 }
 /**
  * Page-level metadata and routing information.

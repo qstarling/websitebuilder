@@ -12,6 +12,7 @@
  */
 
 import type { Node, SiteDocument } from '@portfolio-blog/document';
+import { tokenGroup, type TokenCategory } from '@portfolio-blog/renderer';
 import { activeBreakpoint, breakpointList, type Breakpoint } from './layout-editing';
 
 export type StyleValue = string | number;
@@ -208,7 +209,8 @@ export function isPropertyName(input: string): boolean {
 // Theme tokens as choices
 // =============================================================================
 
-export type TokenGroup = 'color' | 'spacing' | 'fontSize' | 'fontWeight' | 'lineHeight' | 'fontFamily';
+/** The renderer's token categories: which tokens a property's field offers. */
+export type TokenGroup = TokenCategory;
 
 export interface TokenChoice {
   name: string;
@@ -218,11 +220,8 @@ export interface TokenChoice {
 
 /** The theme's tokens of one kind, in the order the theme lists them. */
 export function tokenChoices(tokens: SiteDocument['tokens'], group: TokenGroup): TokenChoice[] {
-  const source: Record<string, unknown> | undefined =
-    group === 'color' ? tokens.colors
-      : group === 'spacing' ? tokens.spacing
-        : tokens.typography?.[group];
-  const unit = group === 'spacing' || group === 'fontSize' ? 'px' : '';
+  const source = tokenGroup(tokens, group);
+  const unit = group === 'spacing' || group === 'fontSize' || group === 'radius' ? 'px' : '';
   return Object.entries(source ?? {})
     .filter((entry): entry is [string, string | number] => typeof entry[1] === 'string' || typeof entry[1] === 'number')
     .map(([name, value]) => ({ name, value: typeof value === 'number' ? `${value}${unit}` : value }));

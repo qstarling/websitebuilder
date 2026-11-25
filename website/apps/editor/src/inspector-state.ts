@@ -1,6 +1,6 @@
 /**
  * The edits the Properties panel (`Inspector.tsx`) makes to the selected element, the active page
- * and the component being edited, and how elements are named and marked in the panel and the
+ * and the component being edited (the theme has its own panel, `ThemeEditor.tsx`), and how elements are named and marked in the panel and the
  * Layers list. Each edit goes through the editor's commit path, so it is validated, undoable and saved.
  */
 
@@ -90,16 +90,6 @@ export function createInspectorEdits(deps: InspectorEditDeps) {
     });
   }
 
-  function updatePrimaryColor(value: string) {
-    editField('theme:primary', {
-      ...document(),
-      tokens: {
-        ...document().tokens,
-        colors: { ...document().tokens.colors, primary: value },
-      },
-    });
-  }
-
   function renameComponent(id: string, name: string) {
     const component = document().nodes[id];
     if (!component) return;
@@ -163,5 +153,5 @@ export function createInspectorEdits(deps: InspectorEditDeps) {
     };
   }
 
-  return { updatePage, updatePrimaryColor, renameComponent, setNodeProperties, updateNodeProperty, rectEdit, flowEdit, editFlow, numberChange };
+  return { updatePage, renameComponent, setNodeProperties, updateNodeProperty, rectEdit, flowEdit, editFlow, numberChange };
 }

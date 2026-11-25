@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildTokenIndex, formatNumber, isSafeCssValue, resolveDeclaration, toKebab } from './css.js';
-import { styleValueProblem } from './style.js';
+import { styleValueProblem, tokenValueProblem } from './style.js';
 import type { RenderWarning } from './types.js';
 import { tokens } from './test/fixtures.js';
 
@@ -188,5 +188,49 @@ describe('styleValueProblem', () => {
     expect(styleValueProblem('color', '#fff', undefined)).toBeNull();
     expect(styleValueProblem('color', 'red; }', undefined)).toMatch(/not a safe CSS value/);
     expect(styleValueProblem('background', 'url(x)', undefined)).toMatch(/not a safe CSS value/);
+  });
+});
+
+describe('radius and shadow tokens', () => {
+  it('writes them as custom properties, radii in pixels', () => {
+    const { declarations } = index();
+    expect(declarations).toContain('--radius-md: 8px');
+    expect(declarations).toContain('--radius-full: 9999px');
+    expect(declarations).toContain('--shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08)');
+  });
+
+  it('resolves border-radius and box-shadow token names, part by part for radius shorthands', () => {
+    expect(decl('borderRadius', 'md')).toEqual({ ok: true, css: 'border-radius: var(--radius-md)' });
+    expect(decl('borderRadius', 'lg sm')).toEqual({ ok: true, css: 'border-radius: var(--radius-lg) var(--radius-sm)' });
+    expect(decl('borderRadius', '8 50%')).toEqual({ ok: true, css: 'border-radius: 8px 50%' });
+    expect(decl('borderTopLeftRadius', 'full')).toEqual({ ok: true, css: 'border-top-left-radius: var(--radius-full)' });
+    expect(decl('boxShadow', 'md')).toEqual({ ok: true, css: 'box-shadow: var(--shadow-md)' });
+    expect(decl('boxShadow', 'none')).toEqual({ ok: true, css: 'box-shadow: none' });
+    // A shadow name means nothing to properties that do not take shadows.
+    expect(decl('color', 'md')).toEqual({ ok: true, css: 'color: md' });
+  });
+
+  it('skips an unsafe shadow, and a theme without the groups writes no variables for them', () => {
+    const warnings: RenderWarning[] = [];
+    const built = buildTokenIndex({ ...tokens, shadows: { sm: 'url(x)', md: '0 0 1px red', lg: 'red; }' } }, (w) => warnings.push(w));
+    expect(built.declarations.filter((d) => d.startsWith('--shadow-'))).toEqual(['--shadow-md: 0 0 1px red']);
+    expect(warnings.map((w) => w.message)).toEqual([
+      'Token shadow.sm is not a valid name/value and was skipped.',
+      'Token shadow.lg is not a valid name/value and was skipped.',
+    ]);
+    const { radii: _radii, shadows: _shadows, ...older } = tokens;
+    expect(buildTokenIndex(older, () => undefined).declarations.some((d) => /^--(radius|shadow)-/.test(d))).toBe(false);
+  });
+});
+
+describe('tokenValueProblem', () => {
+  it('accepts what the renderer writes and explains what it skips', () => {
+    expect(tokenValueProblem('color', 'brandBlue', '#123456')).toBeNull();
+    expect(tokenValueProblem('fontFamily', 'sans', '"Noto Sans JP", sans-serif')).toBeNull();
+    expect(tokenValueProblem('radius', 'md', 8)).toBeNull();
+    expect(tokenValueProblem('fontFamily', 'sans', 'Inter; } body { display: none')).toMatch(/not a safe CSS value/);
+    expect(tokenValueProblem('shadow', 'md', 'url(https://evil.example/x.png)')).toMatch(/not a safe CSS value/);
+    expect(tokenValueProblem('spacing', 'md', -1)).toMatch(/at least 0/);
+    expect(tokenValueProblem('color', 'brand blue', '#fff')).toMatch(/token name/);
   });
 });

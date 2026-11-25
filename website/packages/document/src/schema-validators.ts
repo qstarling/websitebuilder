@@ -29,6 +29,10 @@ export const getContentItemSchemaErrors = (item: unknown): ValidationError[] =>
 export const getContentListingSchemaErrors = (listing: unknown): ValidationError[] =>
   validator.validateAndGetErrors(listing, 'ContentIndex', 'ContentListing');
 
+/** Schema errors for a document's theme tokens (empty when they are valid). Paths are relative to `tokens`. */
+export const getTokenSchemaErrors = (tokens: unknown): ValidationError[] =>
+  validator.validateAndGetErrors(tokens, 'ThemeTokens');
+
 /** Validate a whole document against the schema. Use `getSchemaErrors` to see why it failed. */
 export const validateSchema = (doc: unknown): boolean => getSchemaErrors(doc).length === 0;
 

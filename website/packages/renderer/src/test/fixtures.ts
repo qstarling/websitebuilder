@@ -15,6 +15,8 @@ export const tokens: SiteDocument['tokens'] = {
     fontWeight: { regular: 400, medium: 500, bold: 700 },
     lineHeight: { tight: 1.25, normal: 1.5, relaxed: 1.75 },
   },
+  radii: { sm: 4, md: 8, lg: 16, full: 9999 },
+  shadows: { sm: '0 1px 2px rgba(0, 0, 0, 0.08)', md: '0 4px 12px rgba(0, 0, 0, 0.12)', lg: '0 12px 32px rgba(0, 0, 0, 0.16)' },
 };
 
 export function node(id: string, type: Node['type'], parentId: string | null = 'home', extra: Partial<Node> = {}): Node {
@@ -24,7 +26,7 @@ export function node(id: string, type: Node['type'], parentId: string | null = '
 /** A document with one page, `home`, holding the given nodes. */
 export function makeDoc(nodes: Node[] = [], overrides: Partial<SiteDocument> = {}): SiteDocument {
   return {
-    schemaVersion: 5,
+    schemaVersion: 6,
     tokens,
     pages: { home: { id: 'home', route: '/', title: 'Home' } },
     nodes: Object.fromEntries(nodes.map((n) => [n.id, n])),

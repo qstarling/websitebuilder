@@ -5,7 +5,7 @@
  */
 
 import type { Node, ThemeTokens } from '@portfolio-blog/schema-ts';
-import { buildTokenIndex, resolveDeclaration, type TokenIndex } from './css.js';
+import { buildTokenIndex, resolveDeclaration, tokenDeclaration, type TokenCategory, type TokenIndex } from './css.js';
 import type { RenderWarning } from './types.js';
 
 export interface ResolvedStyle {
@@ -83,5 +83,14 @@ export function resolveStyles(
  */
 export function styleValueProblem(property: string, value: string | number, tokens: ThemeTokens | undefined): string | null {
   const result = resolveDeclaration(property, value, buildTokenIndex(tokens, () => {}));
+  return result.ok ? null : result.reason;
+}
+
+/**
+ * Why the renderer would skip the theme token `key` of `category` with `value`, or null when it
+ * would write it as a custom property. For the theme editor, like {@link styleValueProblem}.
+ */
+export function tokenValueProblem(category: TokenCategory, key: string, value: unknown): string | null {
+  const result = tokenDeclaration(category, key, value);
   return result.ok ? null : result.reason;
 }

@@ -156,6 +156,72 @@ describe('editor', () => {
     expect(await heading.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
   });
 
+  it('edits theme tokens with a live canvas, one undo step per field, and saves them', async () => {
+    const themeTab = page.getByRole('tab', { name: 'Theme' });
+    await themeTab.click();
+    const heading = canvas().locator('[data-node-id="name"]');
+    const hero = canvas().locator('[data-node-id="hero"]');
+
+    const serif = page.locator('input[name="token-fontFamily-serif"]');
+    await serif.fill('"Courier New", monospace');
+    await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).fontFamily)).toContain('Courier New');
+
+    const xxl = page.locator('input[name="token-spacing-xxl"]');
+    await xxl.fill('60');
+    await expect.poll(() => hero.evaluate((el) => getComputedStyle(el).paddingLeft)).toBe('60px');
+
+    // A value the renderer would skip is refused, and the canvas keeps the last good one.
+    await serif.fill('Georgia; } body { display: none');
+    await expect.poll(() => page.locator('.theme-editor .field-error').textContent()).toContain('not a safe CSS value');
+    expect(await heading.evaluate((el) => getComputedStyle(el).fontFamily)).toContain('Courier New');
+    await serif.blur();
+    await expect.poll(() => serif.inputValue()).toBe('"Courier New", monospace');
+
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    const stored = JSON.parse((await page.evaluate(() => {
+      const id = localStorage.getItem('portfolio-builder-last-project');
+      return localStorage.getItem(`portfolio-builder-project:${id}`);
+    }))!);
+    expect(stored.tokens.typography.fontFamily.serif).toBe('"Courier New", monospace');
+    expect(stored.tokens.spacing.xxl).toBe(60);
+
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => hero.evaluate((el) => getComputedStyle(el).paddingLeft)).toBe('48px');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).fontFamily)).toContain('Georgia');
+    await expect.poll(() => serif.inputValue()).toBe('Georgia, Cambria, serif');
+  });
+
+  it('offers edited radius, shadow and custom color tokens in the Style panel', async () => {
+    await page.getByRole('tab', { name: 'Theme' }).click();
+    await page.locator('input[name="token-new-name"]').fill('brandBlue');
+    await page.locator('input[name="token-new-value"]').fill('#0044ff');
+    await page.locator('.token-add').getByRole('button', { name: 'Add' }).click();
+    await expect.poll(() => page.locator('input[name="token-colors-brandBlue"]').inputValue()).toBe('#0044ff');
+    await page.locator('input[name="token-new-name"]').fill('brand-blue');
+    await page.locator('.token-add').getByRole('button', { name: 'Add' }).click();
+    await expect.poll(() => page.locator('.token-add .field-error').textContent()).toContain('already a color called brandBlue');
+
+    // Selecting an element shows its properties again.
+    await canvas().locator('[data-node-id="project-card"]').click({ position: { x: 5, y: 5 } });
+    await expect.poll(() => page.getByRole('tab', { name: 'Properties' }).getAttribute('aria-selected')).toBe('true');
+    const card = canvas().locator('[data-node-id="project-card"]');
+    await page.locator('.style-section select[name="style-background"]').selectOption('brandBlue');
+    await expect.poll(() => card.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(0, 68, 255)');
+    await page.locator('.style-section select[name="style-border-radius"]').selectOption('md');
+    await expect.poll(() => card.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe('8px');
+    await page.locator('.style-section select[name="style-box-shadow"]').selectOption('lg');
+    await expect.poll(() => card.evaluate((el) => getComputedStyle(el).boxShadow)).toContain('32px');
+
+    await page.getByRole('tab', { name: 'Theme' }).click();
+    await page.locator('input[name="token-radii-md"]').fill('20');
+    await expect.poll(() => card.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe('20px');
+    await page.locator('input[name="token-colors-brandBlue"]').fill('#ff0000');
+    await expect.poll(() => card.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgb(255, 0, 0)');
+    // A color an element uses cannot be removed out from under it.
+    await expect.poll(() => page.getByRole('button', { name: 'Remove brand blue' }).isDisabled()).toBe(true);
+  });
+
   it('edits padding per side and lists other properties for editing', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
     await page.locator('.style-section input[name="style-margin-top"]').fill('md');
@@ -589,7 +655,7 @@ describe('editor: posts', () => {
       const id = localStorage.getItem('portfolio-builder-last-project');
       return localStorage.getItem(`portfolio-builder-project:${id}`);
     }))!);
-    expect(stored.schemaVersion).toBe(5);
+    expect(stored.schemaVersion).toBe(6);
     expect(stored.content.posts[0].tags).toEqual(['design', 'process']);
   });
 

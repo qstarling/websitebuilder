@@ -16,6 +16,7 @@ import { createUniqueId } from './ids.js';
 import {
   getContentItemSchemaErrors,
   getContentListingSchemaErrors,
+  getTokenSchemaErrors,
   getNodeSchemaErrors,
   getSchemaErrors,
   type ValidationError,
@@ -62,7 +63,9 @@ export type {
   NodeType,
   Page,
   PointLight,
+  RadiusMap,
   Scene3D,
+  ShadowMap,
   SiteDocument,
   SpacingMap,
   StyleRefs,
@@ -125,6 +128,17 @@ export function createEmptyDocument(): SiteDocument {
           normal: 1.5,
           relaxed: 1.75,
         },
+      },
+      radii: {
+        sm: 4,
+        md: 8,
+        lg: 16,
+        full: 9999,
+      },
+      shadows: {
+        sm: '0 1px 2px rgba(0, 0, 0, 0.08)',
+        md: '0 4px 12px rgba(0, 0, 0, 0.12)',
+        lg: '0 12px 32px rgba(0, 0, 0, 0.16)',
       },
     },
     pages: {},
@@ -420,6 +434,14 @@ export function getContentListingErrors(listing: unknown): ValidationIssue[] {
   return fromSchemaErrors(getContentListingSchemaErrors(listing));
 }
 
+/**
+ * The reasons a document's theme tokens are invalid (empty when they are valid), so a theme edit
+ * can be checked without validating the whole document. Paths are relative to `tokens`.
+ */
+export function getTokenErrors(tokens: unknown): ValidationIssue[] {
+  return fromSchemaErrors(getTokenSchemaErrors(tokens));
+}
+
 /** True when a single node is valid; see `getNodeErrors`. */
 export function validateNode(node: unknown, key?: string): boolean {
   return getNodeErrors(node, key).length === 0;
@@ -439,6 +461,8 @@ export type TokenOverrides = {
   typography?: {
     [K in keyof ThemeTokens['typography']]?: Partial<ThemeTokens['typography'][K]>;
   };
+  radii?: Partial<NonNullable<ThemeTokens['radii']>>;
+  shadows?: Partial<NonNullable<ThemeTokens['shadows']>>;
 };
 
 /**
@@ -471,6 +495,8 @@ export function createWithTokens(tokens: TokenOverrides): SiteDocument {
           ...(tokens.typography?.lineHeight ?? {}),
         },
       },
+      radii: { ...base.tokens.radii!, ...(tokens.radii ?? {}) },
+      shadows: { ...base.tokens.shadows!, ...(tokens.shadows ?? {}) },
     },
   };
 }

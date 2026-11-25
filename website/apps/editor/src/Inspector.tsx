@@ -49,6 +49,8 @@ export interface InspectorApi {
   makeSelectedComponent(): void;
   detachSelected(): void;
   deleteSelectedNode(): void;
+  /** Shows the Theme panel in place of the properties. */
+  openTheme(): void;
 }
 
 /** The active page's title, route and theme, shown when nothing is selected. */
@@ -80,10 +82,8 @@ export function PageProperties(props: { api: InspectorApi }) {
       </div>
       <div class="property-section">
         <h3>Theme</h3>
-        <label>Primary color
-          <span class="color-input"><input type="color" value={api.document().tokens.colors.primary} onInput={(event) => api.edits.updatePrimaryColor(event.currentTarget.value)} /><code>{api.document().tokens.colors.primary}</code></span>
-          <FieldError field="theme:primary" />
-        </label>
+        <p class="layout-note">Colors, fonts, spacing, corner radius and shadows for the whole site.</p>
+        <button class="button small" onClick={api.openTheme}>Edit theme</button>
       </div>
       <button
         class="button danger"
