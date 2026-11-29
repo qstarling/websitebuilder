@@ -78,11 +78,7 @@ export default function App() {
   const importing = createImportState({
     document,
     tryCommit,
-    replaced(imported) {
-      sel.setActivePageId(Object.keys(imported.pages)[0] ?? '');
-      sel.setSelectedNodeId(null);
-      sel.setContentSelection(null);
-    },
+    replaced: (imported) => sel.reset(imported),
     createProject: menu.createProject,
     projectError: menu.error,
     setStatus,
