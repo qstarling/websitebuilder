@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./vector": {
+      "types": "./dist/vector-geometry.d.ts",
+      "default": "./dist/vector-geometry.js"
     }
   },
   "scripts": {

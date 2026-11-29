@@ -1,0 +1,17 @@
+{
+  "description": "Where a rotated rect or ellipse turns: the centre of its unrotated box. A rotation that rounds to 0 writes no transform. render.test.ts checks the renderer writes these transforms, and crates/layout-solver (vector/shape.rs) checks the solver rotates about the same centres.",
+  "cases": [
+    {
+      "shape": { "id": "r", "type": "rect", "x": 10, "y": 20, "width": 40, "height": 20, "rotation": 30 },
+      "transform": "rotate(30 30 30)"
+    },
+    {
+      "shape": { "id": "e", "type": "ellipse", "cx": 5.5, "cy": -5, "rx": 4, "ry": 2, "rotation": -45.25 },
+      "transform": "rotate(-45.25 5.5 -5)"
+    },
+    {
+      "shape": { "id": "c", "type": "ellipse", "cx": 1, "cy": 2, "radius": 3, "rotation": 0.0004 },
+      "transform": null
+    }
+  ]
+}

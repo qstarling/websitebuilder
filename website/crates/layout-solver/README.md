@@ -51,7 +51,9 @@ without a rect (text, headings, images...) are content-sized: pass their sizes i
 - `src/solve.rs` maps the tree to CSS boxes and lays them out with [Taffy]'s block and flexbox
   algorithms (the engine Servo and Bevy use), so flex edge cases match browsers.
 - `src/geometry.rs` is hit testing and snapping on solved boxes.
-- `src/api.rs` is the JSON request/response protocol; `src/wasm.rs` the raw Wasm exports.
+- `src/api.rs` is the JSON request/response protocol; `src/wasm.rs` the raw Wasm exports, from
+  `crates/wasm-json-bridge`. The vector editor's geometry is a module of its own,
+  `crates/vector-geometry`, so this one stays small.
 
 ## Building and testing
 
