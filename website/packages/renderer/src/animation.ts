@@ -5,8 +5,9 @@
  * on it. `in-view` ones wait for {@link IN_VIEW_SCRIPT}: it marks the document `pb-in-view-ready` and each element
  * `pb-in-view` once it has scrolled into view, and only under the first class is an animation held at its first
  * keyframe. Without the script (JavaScript off, or a host that does not load it) nothing is ever held, so content
- * is never hidden. Every rule is inside `prefers-reduced-motion: no-preference`, so visitors who ask for reduced
- * motion see no motion at all.
+ * is never hidden. Every rule is inside `screen and (prefers-reduced-motion: no-preference)`, so visitors who ask
+ * for reduced motion see no motion at all and a printed page shows everything; hover rules also need
+ * `(hover: hover)`.
  *
  * Keyframe properties are allow-listed and their values go through the same checks as node styles
  * (`resolveDeclaration`), so a keyframe cannot inject CSS any more than a style can.
@@ -206,6 +207,9 @@ export function animationShorthand(name: string, css: TimelineCss, iterations: s
 
 const TRIGGERS = new Set(['load', 'hover', 'in-view']);
 
+/** Where animations play: on screens, for visitors who have not asked for reduced motion. */
+const MOTION_QUERY = 'screen and (prefers-reduced-motion: no-preference)';
+
 interface Entry {
   trigger: NodeAnimation['trigger'];
   animation: string;
@@ -219,6 +223,8 @@ interface Entry {
 export class MotionSheet {
   private readonly keyframes = new Map<string, TimelineCss | null>();
   private readonly rules: string[] = [];
+  /** Rules for hovered states, kept apart so they only apply where a pointer can hover (not after a tap). */
+  private readonly hoverRules: string[] = [];
   private readonly nodes = new Set<string>();
   /** Nodes with an `in-view` animation: they get `data-pb-in-view`, which the script looks for. */
   readonly inView = new Set<string>();
@@ -238,8 +244,9 @@ export class MotionSheet {
       return;
     }
     const entries: Entry[] = [];
+    const plays = new Map<string, number>();
     for (const animation of list as unknown[]) {
-      const entry = this.entry(animation, node.id, warn);
+      const entry = this.entry(animation, node.id, warn, plays);
       if (entry) entries.push(entry);
     }
     if (entries.length === 0) return;
@@ -247,7 +254,13 @@ export class MotionSheet {
     this.addRules(nodeSelector(node.id), entries);
   }
 
-  private entry(animation: unknown, nodeId: string, warn: Warn): Entry | null {
+  /**
+   * One animation's entry. `plays` counts the node's plays of each timeline so far: browsers match the entries of a
+   * changed `animation` list to running animations by name, so a timeline the node plays twice (on load and on
+   * hover, say) would have a hover take over the running play and restart the other. Each later play therefore gets
+   * keyframes of its own, `<name>_n2` and so on, which `keyframesName` never produces (`n` is not a hex digit).
+   */
+  private entry(animation: unknown, nodeId: string, warn: Warn, plays: Map<string, number>): Entry | null {
     if (!isRecord(animation) || typeof animation.timelineId !== 'string' || !TRIGGERS.has(String(animation.trigger))) {
       warn({ code: 'invalid-animation', message: 'An animation needs a timelineId and a trigger (load, hover or in-view); it was skipped.', nodeId });
       return null;
@@ -258,10 +271,15 @@ export class MotionSheet {
       warn({ code: 'missing-timeline', message: `Animation references missing timeline "${timelineId}"; it was skipped.`, nodeId });
       return null;
     }
-    const name = keyframesName(timelineId);
-    if (!this.keyframes.has(name)) this.keyframes.set(name, timelineCss(timelines[timelineId], name, this.tokens, warn, nodeId));
-    const css = this.keyframes.get(name);
-    if (!css) return null;
+    const base = keyframesName(timelineId);
+    const play = (plays.get(base) ?? 0) + 1;
+    plays.set(base, play);
+    if (!this.keyframes.has(base)) this.keyframes.set(base, timelineCss(timelines[timelineId], base, this.tokens, warn, nodeId));
+    if (!this.keyframes.get(base)) return null;
+    const name = play === 1 ? base : `${base}_n${play}`;
+    // The copy says nothing the first play has not already warned about.
+    if (!this.keyframes.has(name)) this.keyframes.set(name, timelineCss(timelines[timelineId], name, this.tokens, () => {}));
+    const css = this.keyframes.get(name)!;
     const typed = animation as unknown as NodeAnimation;
     return { trigger: typed.trigger, animation: animationShorthand(name, css, iterationCount(typed, nodeId, warn)) };
   }
@@ -269,7 +287,8 @@ export class MotionSheet {
   /**
    * One rule per state the node can be in. Every rule lists all the animations playing in that state, in the
    * node's order: `animation` replaces the whole list, and an animation that stays in it keeps running, so a load
-   * animation is not restarted by a hover. Selectors get more specific as states combine, so exactly one wins.
+   * animation is not restarted by a hover. Selectors get more specific as states combine, so exactly one wins; where
+   * the hover rules do not apply (touch screens), the rule for the same state without hover is the one that wins.
    */
   private addRules(selector: string, entries: readonly Entry[]): void {
     const rule = (state: string, triggers: readonly Entry['trigger'][], hold: boolean) => {
@@ -277,7 +296,7 @@ export class MotionSheet {
       if (playing.length === 0) return;
       const declarations = [`animation: ${playing.map((entry) => entry.animation).join(', ')}`];
       if (hold) declarations.push(`animation-play-state: ${playing.map((entry) => (entry.trigger === 'in-view' ? 'paused' : 'running')).join(', ')}`);
-      this.rules.push(`${state} { ${declarations.join('; ')}; }`);
+      (triggers.includes('hover') ? this.hoverRules : this.rules).push(`${state} { ${declarations.join('; ')}; }`);
     };
     const hasHover = entries.some((entry) => entry.trigger === 'hover');
     rule(selector, ['load'], false);
@@ -290,12 +309,19 @@ export class MotionSheet {
     if (hasHover) rule(`${ready}.pb-in-view:hover`, ['load', 'in-view', 'hover'], false);
   }
 
+  /**
+   * The keyframes, then the rules. Only on screens: a printed page shows every element as it is, not paused at a
+   * first keyframe it never scrolled past. Hover rules also need a pointer that hovers: on a touch screen `:hover`
+   * sticks after a tap.
+   */
   toCss(): string {
-    if (this.rules.length === 0) return '';
+    if (this.rules.length === 0 && this.hoverRules.length === 0) return '';
     const keyframes = [...this.keyframes.values()].flatMap((css) => (css ? [css.keyframes] : []));
+    const block = (query: string, rules: string[]) => (rules.length === 0 ? [] : [`@media ${query} {\n${rules.map((rule) => `  ${rule}`).join('\n')}\n}`]);
     return [
       ...keyframes,
-      `@media (prefers-reduced-motion: no-preference) {\n${this.rules.map((rule) => `  ${rule}`).join('\n')}\n}`,
+      ...block(MOTION_QUERY, this.rules),
+      ...block(`${MOTION_QUERY} and (hover: hover)`, this.hoverRules),
     ].join('\n');
   }
 }

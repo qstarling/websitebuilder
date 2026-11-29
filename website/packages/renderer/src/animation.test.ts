@@ -23,10 +23,15 @@ function animated(animations: NodeAnimation[], timelines: Timeline[] = [fade]) {
   );
 }
 
-/** The rules inside the reduced-motion guard, one per line. */
-function motionRules(css: string): string[] {
-  const block = /@media \(prefers-reduced-motion: no-preference\) \{\n([\s\S]*?)\n\}/.exec(css);
-  return block ? block[1]!.split('\n').map((line) => line.trim()) : [];
+const MOTION = '@media screen and (prefers-reduced-motion: no-preference)';
+
+/** The rules inside the motion guard (`hover` false) or its hover-only twin (`hover` true), one per line. */
+function motionRules(css: string, hover = false): string[] {
+  const query = hover ? `${MOTION} and (hover: hover)` : MOTION;
+  const start = css.indexOf(`${query} {\n`);
+  if (start < 0) return [];
+  const body = css.slice(start + query.length + 3);
+  return body.slice(0, body.indexOf('\n}')).split('\n').map((line) => line.trim());
 }
 
 describe('animations: keyframes', () => {
@@ -153,7 +158,8 @@ describe('animations: triggers', () => {
     const { html, css, inView } = renderPage(animated([{ timelineId: 'fade', trigger: 'load' }]), 'home');
     expect(motionRules(css)).toEqual(['[data-node-id="title"] { animation: pb-anim-fade 400ms ease-out 100ms 1 both; }']);
     expect(count(css, 'animation:')).toBe(1);
-    expect(css.indexOf('@media (prefers-reduced-motion: no-preference)')).toBeLessThan(css.indexOf('animation:'));
+    expect(css.indexOf(MOTION)).toBeLessThan(css.indexOf('animation:'));
+    expect(css).not.toContain('(hover: hover)');
     expect(html).not.toContain('data-pb-in-view');
     expect(inView).toBeUndefined();
   });
@@ -161,8 +167,9 @@ describe('animations: triggers', () => {
   it('plays a hover animation while hovered, keeping a load animation in the list', () => {
     const timelines: Timeline[] = [fade, { id: 'grow', type: 'scale', keyframes: [{ time: 0, properties: {} }] }];
     const { css } = renderPage(animated([{ timelineId: 'fade', trigger: 'load' }, { timelineId: 'grow', trigger: 'hover', iterations: 2 }], timelines), 'home');
-    expect(motionRules(css)).toEqual([
-      '[data-node-id="title"] { animation: pb-anim-fade 400ms ease-out 100ms 1 both; }',
+    expect(motionRules(css)).toEqual(['[data-node-id="title"] { animation: pb-anim-fade 400ms ease-out 100ms 1 both; }']);
+    // Only where a pointer really hovers: on a touch screen `:hover` sticks after a tap.
+    expect(motionRules(css, true)).toEqual([
       '[data-node-id="title"]:hover { animation: pb-anim-fade 400ms ease-out 100ms 1 both, pb-anim-grow 600ms ease 0ms 2 both; }',
     ]);
   });
@@ -192,10 +199,12 @@ describe('animations: triggers', () => {
     const sel = '[data-node-id="title"]';
     expect(motionRules(css)).toEqual([
       `${sel} { animation: ${load}; }`,
-      `${sel}:hover { animation: ${load}, ${spin}; }`,
       `.pb-in-view-ready ${sel} { animation: ${up}, ${load}; animation-play-state: paused, running; }`,
-      `.pb-in-view-ready ${sel}:hover { animation: ${up}, ${load}, ${spin}; animation-play-state: paused, running, running; }`,
       `.pb-in-view-ready ${sel}.pb-in-view { animation: ${up}, ${load}; }`,
+    ]);
+    expect(motionRules(css, true)).toEqual([
+      `${sel}:hover { animation: ${load}, ${spin}; }`,
+      `.pb-in-view-ready ${sel}:hover { animation: ${up}, ${load}, ${spin}; animation-play-state: paused, running, running; }`,
       `.pb-in-view-ready ${sel}.pb-in-view:hover { animation: ${up}, ${load}, ${spin}; }`,
     ]);
   });
@@ -210,7 +219,8 @@ describe('animations: triggers', () => {
     );
     const { css } = renderPage(doc, 'home');
     expect(count(css, '@keyframes pb-anim-fade')).toBe(1);
-    expect(motionRules(css)).toHaveLength(2);
+    expect(motionRules(css)).toHaveLength(1);
+    expect(motionRules(css, true)).toHaveLength(1);
   });
 
   it('animates a component once however many instances show it, and marks every copy', () => {
@@ -248,6 +258,20 @@ describe('animations: triggers', () => {
     expect(motionRules(css)[0]).toBe('[data-node-id="a\\22 ]{}"] { animation: pb-anim-fade 400ms ease-out 100ms 1 both; }');
   });
 
+  it('gives a timeline a node plays twice keyframes of their own for the second play, so a hover restarts neither', () => {
+    const { css, warnings } = renderPage(animated([{ timelineId: 'fade', trigger: 'load' }, { timelineId: 'fade', trigger: 'hover' }]), 'home');
+    const first = 'pb-anim-fade 400ms ease-out 100ms 1 both';
+    const second = 'pb-anim-fade_n2 400ms ease-out 100ms 1 both';
+    expect(css).toContain('@keyframes pb-anim-fade {\n  0% { opacity: 0; }\n  100% { opacity: 1; }\n}\n@keyframes pb-anim-fade_n2 {\n  0% { opacity: 0; }');
+    expect(motionRules(css)).toEqual([`[data-node-id="title"] { animation: ${first}; }`]);
+    expect(motionRules(css, true)).toEqual([`[data-node-id="title"]:hover { animation: ${first}, ${second}; }`]);
+    expect(warnings).toEqual([]);
+    // Only where it is needed: another node playing it once uses the plain name.
+    expect(count(renderPage(animated([{ timelineId: 'fade', trigger: 'load' }]), 'home').css, '_n2')).toBe(0);
+    // Ids are encoded with `_<hex>_`, and `n` is not a hex digit, so no timeline id can produce the suffix.
+    expect(keyframesName('fade_n2')).toBe('pb-anim-fade_5f_n2');
+  });
+
   it('is deterministic', () => {
     const doc = animated([{ timelineId: 'fade', trigger: 'in-view' }, { timelineId: 'fade', trigger: 'hover' }]);
     expect(renderPage(doc, 'home')).toEqual(renderPage(structuredClone(doc), 'home'));
@@ -258,16 +282,24 @@ describe('animations: documents and previews', () => {
   it('loads the in-view script only on pages that need it', () => {
     const options = { inViewScript: '/assets/in-view.0123456789ab.js' };
     const withInView = renderHtmlDocument(animated([{ timelineId: 'fade', trigger: 'in-view' }]), 'home', options);
-    expect(withInView.html).toContain('<title>Home</title>\n<script src="/assets/in-view.0123456789ab.js" defer></script>\n<style>');
+    expect(withInView.html).toContain('<title>Home</title>\n<script src="/assets/in-view.0123456789ab.js"></script>\n<style>');
     expect(renderHtmlDocument(animated([{ timelineId: 'fade', trigger: 'load' }]), 'home', options).html).not.toContain('<script');
     expect(renderHtmlDocument(animated([{ timelineId: 'fade', trigger: 'in-view' }]), 'home').html).not.toContain('<script');
     expect(renderHtmlDocument(animated([{ timelineId: 'fade', trigger: 'in-view' }]), 'home', { inViewScript: 'javascript:alert(1)' }).html).not.toContain('<script');
   });
 
-  it('ships a script that marks the page only after watching, and never hides anything itself', () => {
-    expect(IN_VIEW_SCRIPT).toContain("if (!('IntersectionObserver' in window)) return;");
-    expect(IN_VIEW_SCRIPT.indexOf('observer.observe')).toBeLessThan(IN_VIEW_SCRIPT.indexOf("classList.add('pb-in-view-ready')"));
+  it('ships a script that marks the page at once where it can watch, then watches once the page is parsed', () => {
+    const marks = IN_VIEW_SCRIPT.indexOf("classList.add('pb-in-view-ready')");
+    expect(IN_VIEW_SCRIPT.indexOf("if (!('IntersectionObserver' in window)) return;")).toBeLessThan(marks);
+    expect(marks).toBeLessThan(IN_VIEW_SCRIPT.indexOf('new IntersectionObserver'));
+    expect(IN_VIEW_SCRIPT).toContain("if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch);");
     expect(IN_VIEW_SCRIPT).not.toMatch(/style|opacity|hidden/);
+  });
+
+  it('keeps animations off the printed page', () => {
+    const { css } = renderPage(animated([{ timelineId: 'fade', trigger: 'in-view' }, { timelineId: 'fade', trigger: 'load' }]), 'home');
+    const blocks = css.split('\n').filter((line) => line.startsWith('@media'));
+    expect(blocks).toEqual([`${MOTION} {`]);
   });
 
   it('previews a timeline on a node, restarting under a new name for each play', () => {

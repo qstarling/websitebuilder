@@ -408,7 +408,7 @@ export interface HtmlDocumentOptions extends RenderOptions {
   feed?: FeedLink;
   /**
    * Where the host serves `IN_VIEW_SCRIPT`, e.g. `/assets/in-view.0123456789ab.js` (used as given: put any base path
-   * in front). Pages with `in-view` animations load it with a deferred `<script src>`; other pages do not.
+   * in front). Pages with `in-view` animations load it with a `<script src>` in their head; other pages do not.
    */
   inViewScript?: string;
 }
@@ -444,9 +444,9 @@ export function wrapHtmlDocument(
   const feed = meta.feed !== undefined && feedHref !== null && /^https?:\/\//i.test(feedHref)
     ? `\n<link rel="alternate" type="application/rss+xml" title="${escapeHtml(meta.feed.title)}" href="${escapeHtml(feedHref)}">`
     : '';
-  // Same-origin and external, so it runs under a `script-src 'self'` policy; deferred, so it never blocks the page.
+  // Same-origin and external, so it runs under a `script-src 'self'` policy. Not deferred: see `IN_VIEW_SCRIPT`.
   const scriptUrl = meta.script === undefined ? null : sanitizeUrl(meta.script);
-  const script = scriptUrl === null ? '' : `\n<script src="${escapeHtml(scriptUrl)}" defer></script>`;
+  const script = scriptUrl === null ? '' : `\n<script src="${escapeHtml(scriptUrl)}"></script>`;
   const html =
     `<!doctype html>\n<html lang="${escapeHtml(meta.lang)}">\n<head>\n<meta charset="utf-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +

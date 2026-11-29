@@ -28,7 +28,7 @@ describe('publishSite: animations', () => {
     const result = publishSite(site([{ timelineId: 'fade', trigger: 'in-view' }]));
     expect(result.ok).toBe(true);
     expect(fileOf(result, IN_VIEW_SCRIPT_PATH)).toEqual({ path: IN_VIEW_SCRIPT_PATH, content: IN_VIEW_SCRIPT, contentType: 'text/javascript; charset=utf-8' });
-    expect(fileOf(result, 'index.html')?.content).toContain(`<script src="/${IN_VIEW_SCRIPT_PATH}" defer></script>`);
+    expect(fileOf(result, 'index.html')?.content).toContain(`<script src="/${IN_VIEW_SCRIPT_PATH}"></script>`);
     expect(fileOf(result, 'about/index.html')?.content).not.toContain('<script');
     // External and same-origin: there is no inline script for a Content Security Policy to allow.
     expect(fileOf(result, 'index.html')?.content).not.toMatch(/<script>|<script(?![^>]*\ssrc=)[^>]*>/);
@@ -39,13 +39,13 @@ describe('publishSite: animations', () => {
     expect(result.files.map((file) => file.path)).toEqual(['about/index.html', 'index.html']);
     const html = fileOf(result, 'index.html')?.content ?? '';
     expect(html).toContain('@keyframes pb-anim-fade');
-    expect(html).toContain('@media (prefers-reduced-motion: no-preference)');
+    expect(html).toContain('@media screen and (prefers-reduced-motion: no-preference)');
     expect(html).not.toContain('<script');
   });
 
   it('puts the base path in front of the script address', () => {
     const result = publishSite(site([{ timelineId: 'fade', trigger: 'in-view' }]), { basePath: '/blog' });
-    expect(fileOf(result, 'index.html')?.content).toContain(`<script src="/blog/${IN_VIEW_SCRIPT_PATH}" defer></script>`);
+    expect(fileOf(result, 'index.html')?.content).toContain(`<script src="/blog/${IN_VIEW_SCRIPT_PATH}"></script>`);
   });
 
   it('reports a missing timeline as a warning on its page, and still publishes', () => {

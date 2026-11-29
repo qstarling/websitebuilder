@@ -105,12 +105,15 @@ with a trigger: `load` (when the page loads), `hover` (while hovered) or `in-vie
 view), and optionally a number of plays or `infinite`. A preset whose keyframes are empty plays its built-in motion.
 
 The renderer writes each timeline as a CSS `@keyframes` rule and each node's animations as `animation` rules, all
-inside `@media (prefers-reduced-motion: no-preference)`, so visitors who ask for reduced motion see none. Keyframes
+inside `@media screen and (prefers-reduced-motion: no-preference)`, so visitors who ask for reduced motion see none
+and a printed page shows everything as it is. Hover animations also need `(hover: hover)`, since on a touch screen
+`:hover` sticks after a tap. Keyframes
 may only animate opacity, `translate`, `scale`, `rotate`, `transform`, `filter`, colours and `box-shadow`, and their
 values pass the same checks as styles. `load` and `hover` are plain CSS. `in-view` needs
 `assets/in-view.<hash>.js`, which the publisher writes, and links from the pages that use it, only when some page
-does; it is an external file, so a `script-src 'self'` policy allows it. Elements are only held at their first
-keyframe once the script runs, so with JavaScript off everything is shown, unanimated.
+does; it is an external file, so a `script-src 'self'` policy allows it. Pages load it in their head, before the first
+paint, so nothing is painted and then snapped back to its first keyframe. Elements are only held at their first
+keyframe once the script runs, so with JavaScript off, or if the script fails to load, everything is shown, unanimated.
 
 In the editor, the **Animation** section of an element's properties adds a new or existing timeline, picks what
 starts it, and opens the timeline to edit its type, timing and keyframes. The canvas holds the page's animations

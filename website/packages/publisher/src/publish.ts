@@ -80,7 +80,7 @@ export const ASSETS_DIR = 'assets';
  * of its SHA-256, so it can be cached forever and a new version gets a new name. A test checks the digits against the
  * script, since publishing is synchronous and cannot hash it here.
  */
-export const IN_VIEW_SCRIPT_PATH = `${ASSETS_DIR}/in-view.532c3d39f347.js`;
+export const IN_VIEW_SCRIPT_PATH = `${ASSETS_DIR}/in-view.c40ab36a495d.js`;
 
 /**
  * Assets that image nodes on the published pages show, sorted by id: the pages' node trees, plus the trees of the
