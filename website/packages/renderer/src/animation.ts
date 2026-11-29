@@ -14,7 +14,7 @@
  */
 
 import type { Node, NodeAnimation, SiteDocument, ThemeTokens, Timeline } from '@portfolio-blog/schema-ts';
-import { buildTokenIndex, formatNumber, resolveDeclaration, toKebab, type TokenIndex } from './css.js';
+import { buildTokenIndex, formatNumber, isRecord, resolveDeclaration, toKebab, type DeclarationResult, type TokenIndex } from './css.js';
 import { nodeSelector } from './escape.js';
 import type { RenderWarning } from './types.js';
 
@@ -55,15 +55,11 @@ const EASING_KEYWORDS = new Set(['linear', 'ease', 'ease-in', 'ease-out', 'ease-
 const STEP_POSITIONS = new Set(['jump-start', 'jump-end', 'jump-none', 'jump-both', 'start', 'end']);
 const NUMBER = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /**
  * `easing` as the renderer writes it, or why it cannot: a keyword, `cubic-bezier()` with x values from 0 to 1, or
  * `steps()`. The result is rebuilt from the parsed numbers, never copied from the input.
  */
-export function parseEasing(easing: unknown): { ok: true; css: string } | { ok: false; reason: string } {
+export function parseEasing(easing: unknown): DeclarationResult {
   const invalid = { ok: false, reason: 'use linear, ease, ease-in, ease-out, ease-in-out, cubic-bezier(x1, y1, x2, y2) or steps(n)' } as const;
   if (typeof easing !== 'string') return invalid;
   const text = easing.trim().toLowerCase();
@@ -93,7 +89,7 @@ export function keyframeValueProblem(property: string, value: unknown, tokens: T
   return result.ok ? null : result.reason;
 }
 
-function keyframeDeclaration(rawProperty: string, value: unknown, tokens: TokenIndex): { ok: true; css: string } | { ok: false; reason: string } {
+function keyframeDeclaration(rawProperty: string, value: unknown, tokens: TokenIndex): DeclarationResult {
   const property = toKebab(rawProperty.trim());
   if (!ANIMATABLE.has(property)) return { ok: false, reason: `"${rawProperty}" cannot be animated; use one of ${ANIMATABLE_PROPERTIES.join(', ')}` };
   // A bare number on rotate means degrees, as it does in the editor; anywhere else the usual style rules apply.
@@ -114,7 +110,7 @@ export function keyframesName(timelineId: string): string {
 }
 
 /** A timeline turned into CSS: its `@keyframes` block, and the timing the `animation` shorthand needs. */
-export interface TimelineCss {
+interface TimelineCss {
   keyframes: string;
   /** `<duration> <easing> <delay>`, e.g. `600ms ease-out 0ms`. */
   timing: string;
@@ -123,7 +119,7 @@ export interface TimelineCss {
 type Warn = (warning: RenderWarning) => void;
 
 /** The keyframe blocks of a timeline (`[percent, declarations]`, by time), or null when it says nothing usable. */
-function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, warn: Warn, nodeId: string | undefined): [number, string[]][] | null {
+function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, warn: Warn, nodeId: string | undefined): readonly (readonly [number, readonly string[]])[] | null {
   const id = String(timeline.id);
   const byPercent = new Map<number, Map<string, string>>();
   const frames = Array.isArray(timeline.keyframes) ? timeline.keyframes : [];
@@ -149,7 +145,7 @@ function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, w
   }
   const type = timeline.type;
   if (!hasProperties && typeof type === 'string' && Object.hasOwn(PRESET_KEYFRAMES, type)) {
-    return PRESET_KEYFRAMES[type as keyof typeof PRESET_KEYFRAMES].map(([percent, declarations]) => [percent, [...declarations]]);
+    return PRESET_KEYFRAMES[type as keyof typeof PRESET_KEYFRAMES];
   }
   if (byPercent.size === 0) return null;
   return [...byPercent.entries()].sort(([a], [b]) => a - b).map(([percent, declarations]) => [percent, [...declarations.values()]]);
@@ -167,7 +163,7 @@ function timeMs(value: unknown, fallback: number, label: string, min: number, id
  * The CSS for one timeline under `name`, or null (with a warning) when it has no keyframes to play. A bad
  * duration, delay or easing falls back to the default with a warning instead.
  */
-export function timelineCss(timeline: unknown, name: string, tokens: TokenIndex, warn: Warn, nodeId?: string): TimelineCss | null {
+function timelineCss(timeline: unknown, name: string, tokens: TokenIndex, warn: Warn, nodeId?: string): TimelineCss | null {
   if (!isRecord(timeline)) return null;
   const id = String(timeline.id);
   const blocks = keyframeBlocks(timeline, tokens, warn, nodeId);
@@ -191,8 +187,7 @@ export function timelineCss(timeline: unknown, name: string, tokens: TokenIndex,
 }
 
 /** `iterations` as CSS, or 1 with a warning when it is not a whole number from 1 to 1000 or `infinite`. */
-function iterationCount(animation: NodeAnimation, nodeId: string, warn: Warn): string {
-  const value: unknown = animation.iterations;
+function iterationCount(value: unknown, nodeId: string, warn: Warn): string {
   if (value === undefined) return '1';
   if (value === 'infinite') return 'infinite';
   if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_ANIMATION_ITERATIONS) return String(value);
@@ -201,7 +196,7 @@ function iterationCount(animation: NodeAnimation, nodeId: string, warn: Warn): s
 }
 
 /** The `animation` shorthand for one play of a timeline. `both` holds the first frame during the delay and the last after. */
-export function animationShorthand(name: string, css: TimelineCss, iterations: string): string {
+function animationShorthand(name: string, css: TimelineCss, iterations: string): string {
   return `${name} ${css.timing} ${iterations} both`;
 }
 
@@ -280,8 +275,7 @@ export class MotionSheet {
     // The copy says nothing the first play has not already warned about.
     if (!this.keyframes.has(name)) this.keyframes.set(name, timelineCss(timelines[timelineId], name, this.tokens, () => {}));
     const css = this.keyframes.get(name)!;
-    const typed = animation as unknown as NodeAnimation;
-    return { trigger: typed.trigger, animation: animationShorthand(name, css, iterationCount(typed, nodeId, warn)) };
+    return { trigger: animation.trigger as Entry['trigger'], animation: animationShorthand(name, css, iterationCount(animation.iterations, nodeId, warn)) };
   }
 
   /**
