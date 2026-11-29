@@ -48,6 +48,7 @@ export {
   addTimeline,
   defaultKeyframes,
   getAnimationReferenceIssues,
+  getTimeline,
   hasTimeline,
   nodesUsingTimeline,
   removeTimeline,

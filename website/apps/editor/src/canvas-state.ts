@@ -107,6 +107,8 @@ export function createCanvas(deps: CanvasDeps) {
   const [selectedBox, setSelectedBox] = createSignal<Rect | null>(null);
   const pageElement = () => canvasDoc()?.querySelector<HTMLElement>('main[data-page-id]') ?? null;
   const nodeElement = (id: string) => pageElement()?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`) ?? null;
+  /** The element a node's rect is relative to: its parent's, or the page. */
+  const parentElementOf = (id: string) => nodeElement(id)?.parentElement?.closest<HTMLElement>('[data-node-id], main[data-page-id]');
 
   /** An element's border box relative to the page. */
   function boxOf(element: Element): Rect {
@@ -121,7 +123,7 @@ export function createCanvas(deps: CanvasDeps) {
    * the solver does not model; the rect itself is relative to this corner either way.
    */
   function originOf(id: string): { x: number; y: number } {
-    const parent = nodeElement(id)?.parentElement?.closest<HTMLElement>('[data-node-id], main[data-page-id]');
+    const parent = parentElementOf(id);
     if (!parent) return { x: 0, y: 0 };
     const box = boxOf(parent);
     return { x: box.x + parent.clientLeft, y: box.y + parent.clientTop };
@@ -172,7 +174,7 @@ export function createCanvas(deps: CanvasDeps) {
       setSelectedBox(selectedElement ? boxOf(selectedElement) : null);
       const sizes: Sizes = {};
       for (const id of ids) {
-        const element = main.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+        const element = nodeElement(id);
         if (!element) continue;
         const box = element.getBoundingClientRect();
         sizes[id] = { width: box.width, height: box.height };
@@ -199,7 +201,7 @@ export function createCanvas(deps: CanvasDeps) {
     if (!id || !current || !frame || frame.placement !== 'absolute') return;
     event.preventDefault();
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
-    const parent = nodeElement(id)?.parentElement?.closest<HTMLElement>('[data-node-id], main[data-page-id]');
+    const parent = parentElementOf(id);
     const siblings = current.frames
       .filter((f) => f.parentId === frame.parentId && f.id !== id)
       .map((f) => ({ x: f.localX, y: f.localY, width: f.width, height: f.height }));

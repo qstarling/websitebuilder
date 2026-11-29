@@ -527,6 +527,29 @@ describe('editor', () => {
     expect(await canvas().locator('h3').allTextContents()).toEqual(['Identity', 'Identity']);
   });
 
+  it('leaves the component being edited when Import replaces the document', async () => {
+    await page.locator('.layer-item', { hasText: 'Project card' }).click();
+    await page.getByRole('button', { name: 'Make component' }).click();
+    await page.getByRole('button', { name: 'Edit component' }).click();
+    const banner = page.getByRole('status').filter({ hasText: 'Editing component' });
+    await banner.waitFor();
+
+    const doc = createEmptyDocument();
+    doc.pages.blank = { id: 'blank', route: '/', title: 'Blank' };
+    doc.nodes.welcome = { id: 'welcome', type: 'heading', parentId: 'blank', order: 0, properties: { text: 'Welcome', level: 1 } };
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import document' });
+    await dialog.locator('textarea').fill(JSON.stringify(doc));
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Replace document' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+
+    // The imported document has no such component, so the canvas shows its page again.
+    await expect.poll(() => banner.count()).toBe(0);
+    await expect.poll(() => canvas().locator('[data-node-id="welcome"]').textContent()).toBe('Welcome');
+    expect(await page.locator('.layer-item').allTextContents()).toHaveLength(1);
+  });
+
   it('adds a link block and puts new elements inside it', async () => {
     await page.getByRole('button', { name: '+ link block' }).click();
     await page.getByRole('button', { name: '+ text' }).click();
