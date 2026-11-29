@@ -75,6 +75,14 @@ jobs:
       - name: Test
         run: pnpm run test
 
+      # Report only, with no threshold that fails the build yet: the editor's components are covered by its
+      # browser tests, which V8 coverage cannot see, so its number is low for reasons a threshold would not
+      # fix. The per-package table goes in the job summary, to watch the trend before setting a floor.
+      - name: Coverage
+        run: |
+          pnpm run coverage
+          node scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
+
   asset-pipeline:
     runs-on: ubuntu-latest
     timeout-minutes: 15
