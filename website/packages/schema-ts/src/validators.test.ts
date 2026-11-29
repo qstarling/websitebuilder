@@ -73,6 +73,45 @@ describe('SchemaValidator', () => {
     expect(valid({ timelineId: 'a', trigger: 'load' })).toBe(false);
   });
 
+  describe('vector nodes', () => {
+    const vector = (properties: unknown, type = 'vector') => ({ id: 'v', type, parentId: null, properties });
+    const valid = (properties: unknown, type?: string) => validator.validateDef(vector(properties, type), 'SiteDocument', 'Node');
+    const shape = (extra: Record<string, unknown>) => ({ id: 's', type: 'rect', ...extra });
+
+    it('accepts a drawing with every shape field', () => {
+      expect(valid({
+        label: 'Logo',
+        viewBox: '0 0 200 100.5',
+        shapes: [
+          shape({ name: 'Back', x: 0, y: 0, width: 10, height: 5, rx: 1, ry: 1, rotation: 45, fill: '#fff', stroke: 'none', strokeWidth: 0 }),
+          { id: 'p', type: 'path', d: 'M0,0 L10 10 C1.5e1 .5.5 3 Z', fillRule: 'evenodd', strokeLinecap: 'round', strokeLinejoin: 'bevel' },
+        ],
+        extra: true,
+      })).toBe(true);
+    });
+
+    it.each([
+      ['a malformed viewBox', { viewBox: '0 0 <script>' }],
+      ['a viewBox with three numbers', { viewBox: '0 0 100' }],
+      ['a label that is not text', { label: 3 }],
+      ['shapes that are not a list', { shapes: {} }],
+      ['a shape with an unknown field', { shapes: [shape({ onclick: 'x' })] }],
+      ['a negative width', { shapes: [shape({ width: -1 })] }],
+      ['a negative stroke width', { shapes: [shape({ strokeWidth: -1 })] }],
+      ['an unknown fill rule', { shapes: [shape({ fillRule: 'winding' })] }],
+      ['an unknown line cap', { shapes: [shape({ strokeLinecap: 'flat' })] }],
+      ['an unknown line join', { shapes: [shape({ strokeLinejoin: 'arc' })] }],
+      ['path data with markup', { shapes: [{ id: 'p', type: 'path', d: 'M0 0"/><script>' }] }],
+      ['more than 2000 shapes', { shapes: Array.from({ length: 2001 }, (_, i) => shape({ id: `s${i}` })) }],
+    ])('rejects %s', (_label, properties) => {
+      expect(valid(properties)).toBe(false);
+    });
+
+    it('checks shapes only on vector nodes', () => {
+      expect(valid({ viewBox: 'anything', shapes: 'free-form' }, 'frame')).toBe(true);
+    });
+  });
+
   it('validates 3D vectors as exactly three numbers', () => {
     const camera = (position: unknown) => ({ type: 'perspective', position });
     expect(validator.validateDef(camera([0, 1, 2]), 'SiteDocument', 'CameraSettings')).toBe(true);

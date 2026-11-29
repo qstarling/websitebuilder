@@ -187,3 +187,44 @@ describe('version 6 to 7: nodes can play timelines', () => {
     expect(migrateDocument(withAnimations([{ timelineId: 'fade-in', trigger: 'scroll' }]))).toBeNull();
   });
 });
+
+describe('version 7 to 8: vector shapes are checked', () => {
+  const rect = { id: 'r', type: 'rect', x: 0, y: 0, width: 10, height: 10, fill: '#111' };
+  const v7 = (properties: unknown) => ({
+    ...createEmptyDocument(),
+    schemaVersion: 7,
+    pages: { home: { id: 'home', route: '/', title: 'Home' } },
+    nodes: {
+      logo: { id: 'logo', type: 'vector', parentId: 'home', order: 0, properties },
+      title: { id: 'title', type: 'heading', parentId: 'home', order: 1, properties: { text: 'Hi', viewBox: 'free' } },
+    },
+  });
+
+  it('keeps valid shapes, the viewBox and the label as they are', () => {
+    const properties = { label: 'Logo', viewBox: '0 0 10 10', shapes: [rect], color: 'kept' };
+    expect(migrateDocument(v7(properties))?.nodes.logo.properties).toEqual(properties);
+  });
+
+  it('drops the shapes the renderer skipped, and an invalid viewBox and label', () => {
+    const migrated = migrateDocument(v7({
+      label: 42,
+      viewBox: '0 0 <script>',
+      shapes: [rect, 'not a shape', { ...rect, id: 'w', width: -5 }, { id: 'p', type: 'path', d: 'M0 0 url(x)' }, { ...rect, id: 'x', onclick: 'x' }],
+    }));
+    expect(migrated?.nodes.logo.properties).toEqual({ shapes: [rect] });
+    expect(migrated?.nodes.title.properties).toEqual({ text: 'Hi', viewBox: 'free' });
+  });
+
+  it('drops shapes that are not a list and keeps at most 2000', () => {
+    expect(migrateDocument(v7({ shapes: 'none' }))?.nodes.logo.properties).toEqual({});
+    const many = Array.from({ length: 2001 }, (_, i) => ({ ...rect, id: `r${i}` }));
+    expect((migrateDocument(v7({ shapes: many }))?.nodes.logo.properties?.shapes as unknown[]).length).toBe(2000);
+  });
+
+  it('accepts the new shape fields in a version 8 document', () => {
+    const shape = { ...rect, rotation: 30, name: 'Box', fillRule: 'evenodd', strokeLinecap: 'square', strokeLinejoin: 'round' };
+    const doc = { ...v7({ shapes: [shape] }), schemaVersion: SCHEMA_VERSION };
+    expect(migrateDocument(doc)?.nodes.logo.properties?.shapes).toEqual([shape]);
+    expect(migrateDocument({ ...v7({ shapes: [{ ...shape, fillRule: 'odd' }] }), schemaVersion: SCHEMA_VERSION })).toBeNull();
+  });
+});

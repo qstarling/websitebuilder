@@ -62,7 +62,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 7;
+  schemaVersion: 8;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -653,7 +653,30 @@ export interface ContentListing {
   description?: string;
 }
 /**
- * A primitive shape produced by the vector editor. Stored on a `vector` node via `properties.shapes`.
+ * The `properties` of a `vector` node. Other keys are allowed, as on every node.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "VectorProperties".
+ */
+export interface VectorProperties {
+  /**
+   * Accessible name of the drawing (`aria-label`).
+   */
+  label?: string;
+  /**
+   * The SVG `viewBox`: min-x, min-y, width and height, separated by spaces. Default `0 0 100 100`.
+   */
+  viewBox?: string;
+  /**
+   * The drawing's shapes, back to front: later shapes are painted over earlier ones.
+   *
+   * @maxItems 2000
+   */
+  shapes?: VectorShape[];
+  [k: string]: unknown;
+}
+/**
+ * A primitive shape produced by the vector editor, in the units of its node's `viewBox`. Stored on a `vector` node via `properties.shapes`.
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "VectorShape".
@@ -661,6 +684,10 @@ export interface ContentListing {
 export interface VectorShape {
   id: string;
   type: VectorShapeType;
+  /**
+   * Layer name shown in the editor. Not published.
+   */
+  name?: string;
   /**
    * SVG path data for `path` shapes.
    */
@@ -678,7 +705,23 @@ export interface VectorShape {
   cx?: number;
   cy?: number;
   radius?: number;
+  /**
+   * Degrees clockwise about the centre of the unrotated shape. Only `rect` and `ellipse` shapes keep a rotation; the editor rotates the other shapes by moving their points, so it is ignored on them.
+   */
+  rotation?: number;
   fill?: string;
   stroke?: string;
   strokeWidth?: number;
+  /**
+   * How overlapping parts of a path are filled. Default `nonzero`.
+   */
+  fillRule?: "nonzero" | "evenodd";
+  /**
+   * Shape of open line ends. Default `butt`.
+   */
+  strokeLinecap?: "butt" | "round" | "square";
+  /**
+   * Shape of corners. Default `miter`.
+   */
+  strokeLinejoin?: "miter" | "round" | "bevel";
 }

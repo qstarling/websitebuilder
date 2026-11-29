@@ -30,7 +30,7 @@ import { SCHEMA_VERSION } from './index';
 describe('SiteDocument', () => {
   describe('SCHEMA_VERSION', () => {
     test('should have the correct version number', () => {
-      expect(SCHEMA_VERSION).toBe(7);
+      expect(SCHEMA_VERSION).toBe(8);
     });
   });
 
@@ -38,7 +38,7 @@ describe('SiteDocument', () => {
     test('should create a document with default tokens', () => {
       const doc = createEmptyDocument();
       
-      expect(doc.schemaVersion).toBe(7);
+      expect(doc.schemaVersion).toBe(8);
       expect(doc.pages).toEqual({});
       expect(doc.nodes).toEqual({});
       expect(doc.animations).toEqual({});

@@ -15,6 +15,8 @@
  * rather than guessed at.
  */
 
+import { validateNode, validateVectorShape } from './schema-validators.js';
+
 /** A raw, untrusted document of one specific version. */
 export type RawDocument = Record<string, unknown>;
 
@@ -63,12 +65,52 @@ function v6ToV7(doc: RawDocument): RawDocument {
   return { ...doc };
 }
 
+/** The most shapes version 8 allows on one vector node, from `VectorProperties.shapes.maxItems`. */
+const MAX_VECTOR_SHAPES = 2000;
+
+/** Whether a vector node whose properties are only `{ [key]: value }` is valid, so the schema decides, not a copy of it. */
+const vectorPropertyIsValid = (key: string, value: unknown): boolean =>
+  validateNode({ id: 'probe', type: 'vector', parentId: null, properties: { [key]: value } });
+
+/**
+ * Version 7 vector properties, as version 8 checks them. The renderer has always skipped a malformed shape and drawn
+ * the default viewBox in place of a malformed one, so dropping them here changes nothing that was published.
+ */
+function vectorPropertiesV8(properties: RawDocument): RawDocument {
+  const { viewBox, label, shapes, ...rest } = properties;
+  const next: RawDocument = { ...rest };
+  if (viewBox !== undefined && vectorPropertyIsValid('viewBox', viewBox)) next.viewBox = viewBox;
+  if (label !== undefined && vectorPropertyIsValid('label', label)) next.label = label;
+  if (Array.isArray(shapes)) next.shapes = shapes.filter((shape: unknown) => validateVectorShape(shape)).slice(0, MAX_VECTOR_SHAPES);
+  return next;
+}
+
+/**
+ * Version 8 checks the shapes of `vector` nodes (`VectorProperties`): each one against `VectorShape`, which also
+ * gains a rotation, a fill rule, line caps and joins, and a name. Version 7 never checked them, so its shapes are
+ * kept only if they are valid now, and an invalid viewBox or label is dropped. Shapes allow no extra fields, so an
+ * older editor would drop a rotation on the next save without a word; the bump makes it refuse the document instead.
+ */
+function v7ToV8(doc: RawDocument): RawDocument {
+  const nodes = doc.nodes;
+  if (!isRecord(nodes)) return doc;
+  const migrated = Object.fromEntries(
+    Object.entries(nodes).map(([id, node]) =>
+      isRecord(node) && node.type === 'vector' && isRecord(node.properties)
+        ? [id, { ...node, properties: vectorPropertiesV8(node.properties) }]
+        : [id, node],
+    ),
+  );
+  return { ...doc, nodes: migrated };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
   4: v4ToV5,
   5: v5ToV6,
   6: v6ToV7,
+  7: v7ToV8,
 };
 
 function isRecord(value: unknown): value is RawDocument {

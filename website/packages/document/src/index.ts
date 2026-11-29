@@ -87,6 +87,7 @@ export type {
   ThemeTokens,
   Timeline,
   TypographySpec,
+  VectorProperties,
   VectorShape,
   VectorShapeType,
   Vec3,

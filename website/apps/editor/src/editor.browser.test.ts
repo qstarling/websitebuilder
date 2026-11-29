@@ -4,7 +4,7 @@
  * to install it, unless SKIP_BROWSER=1 is set: then they are skipped, with a notice saying so.
  */
 import { fileURLToPath } from 'node:url';
-import { createEmptyDocument } from '@portfolio-blog/document';
+import { createEmptyDocument, SCHEMA_VERSION } from '@portfolio-blog/document';
 import { IN_VIEW_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
@@ -748,7 +748,7 @@ describe('editor: posts', () => {
       const id = localStorage.getItem('portfolio-builder-last-project');
       return localStorage.getItem(`portfolio-builder-project:${id}`);
     }))!);
-    expect(stored.schemaVersion).toBe(7);
+    expect(stored.schemaVersion).toBe(SCHEMA_VERSION);
     expect(stored.content.posts[0].tags).toEqual(['design', 'process']);
   });
 

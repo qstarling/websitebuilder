@@ -5,7 +5,7 @@
  */
 
 /** Current document format version, taken from `schemaVersion.const` in the site document schema. */
-export const SCHEMA_VERSION = 7 as const;
+export const SCHEMA_VERSION = 8 as const;
 
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -25,7 +25,7 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 7,
+      "const": 8,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": {
@@ -287,6 +287,23 @@ export const siteDocumentSchema = {
             "$ref": "#/$defs/NodeAnimation"
           }
         }
+      },
+      "if": {
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "const": "vector"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "properties": {
+            "$ref": "#/$defs/VectorProperties"
+          }
+        }
       }
     },
     "AnimationTrigger": {
@@ -328,6 +345,30 @@ export const siteDocumentSchema = {
         }
       }
     },
+    "VectorProperties": {
+      "type": "object",
+      "description": "The `properties` of a `vector` node. Other keys are allowed, as on every node.",
+      "additionalProperties": true,
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Accessible name of the drawing (`aria-label`)."
+        },
+        "viewBox": {
+          "type": "string",
+          "pattern": "^-?\\d+(?:\\.\\d+)?(?:\\s+-?\\d+(?:\\.\\d+)?){3}$",
+          "description": "The SVG `viewBox`: min-x, min-y, width and height, separated by spaces. Default `0 0 100 100`."
+        },
+        "shapes": {
+          "type": "array",
+          "description": "The drawing's shapes, back to front: later shapes are painted over earlier ones.",
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/VectorShape"
+          }
+        }
+      }
+    },
     "VectorShapeType": {
       "enum": [
         "path",
@@ -339,7 +380,7 @@ export const siteDocumentSchema = {
     },
     "VectorShape": {
       "type": "object",
-      "description": "A primitive shape produced by the vector editor. Stored on a `vector` node via `properties.shapes`.",
+      "description": "A primitive shape produced by the vector editor, in the units of its node's `viewBox`. Stored on a `vector` node via `properties.shapes`.",
       "required": [
         "id",
         "type"
@@ -352,8 +393,13 @@ export const siteDocumentSchema = {
         "type": {
           "$ref": "#/$defs/VectorShapeType"
         },
+        "name": {
+          "type": "string",
+          "description": "Layer name shown in the editor. Not published."
+        },
         "d": {
           "type": "string",
+          "pattern": "^[MmLlHhVvCcSsQqTtAaZz0-9\\s,.+\\-eE]*$",
           "description": "SVG path data for `path` shapes."
         },
         "points": {
@@ -380,16 +426,20 @@ export const siteDocumentSchema = {
           "type": "number"
         },
         "width": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "height": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "rx": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "ry": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "cx": {
           "type": "number"
@@ -398,7 +448,12 @@ export const siteDocumentSchema = {
           "type": "number"
         },
         "radius": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
+        },
+        "rotation": {
+          "type": "number",
+          "description": "Degrees clockwise about the centre of the unrotated shape. Only `rect` and `ellipse` shapes keep a rotation; the editor rotates the other shapes by moving their points, so it is ignored on them."
         },
         "fill": {
           "type": "string"
@@ -407,7 +462,31 @@ export const siteDocumentSchema = {
           "type": "string"
         },
         "strokeWidth": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
+        },
+        "fillRule": {
+          "enum": [
+            "nonzero",
+            "evenodd"
+          ],
+          "description": "How overlapping parts of a path are filled. Default `nonzero`."
+        },
+        "strokeLinecap": {
+          "enum": [
+            "butt",
+            "round",
+            "square"
+          ],
+          "description": "Shape of open line ends. Default `butt`."
+        },
+        "strokeLinejoin": {
+          "enum": [
+            "miter",
+            "round",
+            "bevel"
+          ],
+          "description": "Shape of corners. Default `miter`."
         }
       }
     },
