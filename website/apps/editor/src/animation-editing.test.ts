@@ -12,7 +12,6 @@ import {
   parseIterations,
   parseKeyframeTime,
   playLength,
-  playsTimeline,
   removeKeyframe,
   setKeyframeTime,
   setKeyframeValue,
@@ -45,7 +44,6 @@ describe('what a node plays', () => {
     expect(doc.animations[id]?.type).toBe('slide');
     expect(getNodeErrors(doc.nodes.box, 'box')).toEqual([]);
     expect(validateDocument(doc)).toBe(true);
-    expect(playsTimeline(doc.nodes.box!, id)).toBe(true);
   });
 
   it('attaches an existing timeline again, with another trigger', () => {

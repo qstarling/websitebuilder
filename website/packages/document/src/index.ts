@@ -300,7 +300,6 @@ export interface ValidationIssue {
 /** The id-keyed maps of a document whose entries carry their own `id`. */
 const ID_KEYED_MAPS = ['pages', 'nodes', 'animations', 'scenes', 'assets'] as const;
 
-
 function fromSchemaErrors(errors: readonly ValidationError[], prefix = ''): ValidationIssue[] {
   return errors.map((error) => ({
     path: prefix + error.instancePath,

@@ -14,7 +14,6 @@ import {
   type AnimationTrigger,
   type AnimationType,
   type Keyframe,
-  type Node,
   type NodeAnimation,
   type SiteDocument,
   type Timeline,
@@ -103,11 +102,6 @@ export function updateNodeAnimation(doc: SiteDocument, nodeId: string, index: nu
 /** Stops the node playing its `index`th animation. The timeline stays, for other nodes or later. */
 export function detachAnimation(doc: SiteDocument, nodeId: string, index: number): SiteDocument {
   return setNodeAnimations(doc, nodeId, animationsOf(doc, nodeId).filter((_, i) => i !== index));
-}
-
-/** Whether `node` plays `timelineId`. */
-export function playsTimeline(node: Node, timelineId: string): boolean {
-  return (node.animations ?? []).some((animation) => animation.timelineId === timelineId);
 }
 
 // =============================================================================
