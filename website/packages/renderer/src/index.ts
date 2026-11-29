@@ -7,6 +7,7 @@
  * - Per-breakpoint layout rects become mobile-first `@media` (or `@container`) rules.
  * - Node `style` entries may name tokens (`color: "primary"`, `borderRadius: "md"`, `boxShadow: "sm"`) or give literals.
  * - Every element carries `data-node-id`, so hosts can map clicks back to nodes.
+ * - Timelines become `@keyframes` and node animations `animation` rules, all off under reduced motion.
  *
  * - Posts and projects (`doc.content`) render as article pages and listing pages, their bodies from Markdown,
  *   plus a page per tag and a tag index for each collection that has a listing.
@@ -35,6 +36,15 @@ export {
 } from './content.js';
 export type { ContentKind, ContentTag } from './content.js';
 export { renderMarkdown } from './markdown.js';
+export {
+  ANIMATABLE_PROPERTIES,
+  DEFAULT_ANIMATION_DURATION,
+  keyframeValueProblem,
+  keyframesName,
+  parseEasing,
+  previewAnimationCss,
+} from './animation.js';
+export { IN_VIEW_SCRIPT } from './in-view-script.js';
 export type { MarkdownContext } from './markdown.js';
 export type { FeedLink, HtmlDocumentOptions } from './render.js';
 export { ASSET_FILE_PATTERN, assetFiles, imageVariants, pictureSources } from './assets.js';

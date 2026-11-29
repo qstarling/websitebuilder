@@ -29,6 +29,9 @@ export function escapeCssString(value: string): string {
   );
 }
 
+/** The selector for a node's element: every element carries its node id in `data-node-id`. */
+export const nodeSelector = (id: string): string => `[data-node-id="${escapeCssString(id)}"]`;
+
 const ALLOWED_URL_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 
 /**
