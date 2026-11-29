@@ -17,7 +17,7 @@ export function node(id: string, type: Node['type'], parentId: string, extra: Pa
 /** A minimal valid document with one page, `home`. */
 export function makeDoc(nodes: Node[]): SiteDocument {
   return {
-    schemaVersion: 6,
+    schemaVersion: 7,
     tokens: {
       colors: { primary: '#ff5a36', secondary: '#8b5cf6', background: '#f4f1ea', surface: '#fffdf8', textPrimary: '#171717' },
       spacing: { xs: 4, sm: 8, md: 16, lg: 24, xl: 32, xxl: 48 },

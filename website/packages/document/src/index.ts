@@ -13,6 +13,7 @@ import { SCHEMA_VERSION } from '@portfolio-blog/schema-ts';
 import type { Node, NodeType, SiteDocument, ThemeTokens } from '@portfolio-blog/schema-ts';
 import { MIGRATIONS, runMigrations, type MigrationRegistry } from './migrations.js';
 import { createUniqueId } from './ids.js';
+import { pointer } from './pointer.js';
 import {
   getContentItemSchemaErrors,
   getContentListingSchemaErrors,
@@ -42,9 +43,21 @@ export {
   usedRoutes,
 } from './content.js';
 export type { ContentKind } from './content.js';
+export {
+  DEFAULT_TIMELINE_DURATION,
+  addTimeline,
+  getAnimationReferenceIssues,
+  hasTimeline,
+  nodesUsingTimeline,
+  removeTimeline,
+  setNodeAnimations,
+  updateTimeline,
+} from './animations.js';
+export type { AnimationReferenceIssue } from './animations.js';
 export type { Migration, MigrationRegistry, RawDocument } from './migrations.js';
 
 export type {
+  AnimationTrigger,
   AnimationType,
   AssetRef,
   CameraSettings,
@@ -60,6 +73,7 @@ export type {
   LayoutRect,
   LightingSettings,
   Node,
+  NodeAnimation,
   NodeType,
   Page,
   PointLight,
@@ -285,8 +299,6 @@ export interface ValidationIssue {
 /** The id-keyed maps of a document whose entries carry their own `id`. */
 const ID_KEYED_MAPS = ['pages', 'nodes', 'animations', 'scenes', 'assets'] as const;
 
-const pointer = (...segments: string[]): string =>
-  segments.map((segment) => '/' + segment.replace(/~/g, '~0').replace(/\//g, '~1')).join('');
 
 function fromSchemaErrors(errors: readonly ValidationError[], prefix = ''): ValidationIssue[] {
   return errors.map((error) => ({

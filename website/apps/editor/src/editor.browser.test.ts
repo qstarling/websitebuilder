@@ -655,7 +655,7 @@ describe('editor: posts', () => {
       const id = localStorage.getItem('portfolio-builder-last-project');
       return localStorage.getItem(`portfolio-builder-project:${id}`);
     }))!);
-    expect(stored.schemaVersion).toBe(6);
+    expect(stored.schemaVersion).toBe(7);
     expect(stored.content.posts[0].tags).toEqual(['design', 'process']);
   });
 

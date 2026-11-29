@@ -24,6 +24,13 @@ export type NodeType =
   | "component"
   | "interactive";
 /**
+ * What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), or the node first scrolling into view (`in-view`, which needs the small script the publisher adds; without it the node shows without animating).
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "AnimationTrigger".
+ */
+export type AnimationTrigger = "load" | "hover" | "in-view";
+/**
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "AnimationType".
  */
@@ -55,7 +62,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 6;
+  schemaVersion: 7;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -290,6 +297,10 @@ export interface Node {
   properties?: {
     [k: string]: unknown;
   };
+  /**
+   * Timelines (from the document's `animations`) this node plays, and what starts each one. Later entries win where two animate the same property at once.
+   */
+  animations?: NodeAnimation[];
   [k: string]: unknown;
 }
 /**
@@ -356,6 +367,23 @@ export interface StyleRefs {
 export interface StyleOverride {
   breakpoint: string;
   style: StyleRefs;
+}
+/**
+ * A node playing one timeline. Nothing animates for visitors who ask for reduced motion.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "NodeAnimation".
+ */
+export interface NodeAnimation {
+  /**
+   * Key of the timeline in the document's `animations`.
+   */
+  timelineId: string;
+  trigger: AnimationTrigger;
+  /**
+   * How many times the timeline plays: a whole number, or `infinite`. Default 1.
+   */
+  iterations?: number | "infinite";
 }
 /**
  * Keyframe-based animation timeline.

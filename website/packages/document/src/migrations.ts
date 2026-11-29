@@ -53,11 +53,22 @@ function v5ToV6(doc: RawDocument): RawDocument {
   return { ...doc };
 }
 
+/**
+ * Version 7 lets a node play timelines from `animations` (`Node.animations`, each with a trigger). Nodes allow extra
+ * fields, so an older editor would load a version 7 document, drop the animations from the published site without a
+ * word, and leave references behind when it deletes a timeline; the bump makes it refuse the document instead. No
+ * version 6 node has the field, so the document is already valid.
+ */
+function v6ToV7(doc: RawDocument): RawDocument {
+  return { ...doc };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
   4: v4ToV5,
   5: v5ToV6,
+  6: v6ToV7,
 };
 
 function isRecord(value: unknown): value is RawDocument {

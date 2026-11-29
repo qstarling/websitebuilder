@@ -59,6 +59,20 @@ describe('SchemaValidator', () => {
     expect(validator.validateDef({ id: 'n', type: 'nope', parentId: null }, 'SiteDocument', 'Node')).toBe(false);
   });
 
+  it('validates the timelines a node plays and what starts them', () => {
+    const node = (animations: unknown) => ({ id: 'n', type: 'text', parentId: null, animations });
+    const valid = (animations: unknown) => validator.validateDef(node(animations), 'SiteDocument', 'Node');
+    expect(valid([{ timelineId: 'fade-in', trigger: 'load' }])).toBe(true);
+    expect(valid([{ timelineId: 'a', trigger: 'hover', iterations: 3 }, { timelineId: 'b', trigger: 'in-view', iterations: 'infinite' }])).toBe(true);
+    expect(valid([{ timelineId: 'a', trigger: 'click' }])).toBe(false);
+    expect(valid([{ trigger: 'load' }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 0 }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 1.5 }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 'forever' }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', delay: 5 }])).toBe(false);
+    expect(valid({ timelineId: 'a', trigger: 'load' })).toBe(false);
+  });
+
   it('validates 3D vectors as exactly three numbers', () => {
     const camera = (position: unknown) => ({ type: 'perspective', position });
     expect(validator.validateDef(camera([0, 1, 2]), 'SiteDocument', 'CameraSettings')).toBe(true);
