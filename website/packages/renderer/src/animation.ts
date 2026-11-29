@@ -117,10 +117,11 @@ interface TimelineCss {
 }
 
 type Warn = (warning: RenderWarning) => void;
+/** Warns about the timeline being written; the message follows its name. */
+type WarnTimeline = (message: string) => void;
 
 /** The keyframe blocks of a timeline (`[percent, declarations]`, by time), or null when it says nothing usable. */
-function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, warn: Warn, nodeId: string | undefined): readonly (readonly [number, readonly string[]])[] | null {
-  const id = String(timeline.id);
+function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, warn: WarnTimeline): readonly (readonly [number, readonly string[]])[] | null {
   const byPercent = new Map<number, Map<string, string>>();
   const frames = Array.isArray(timeline.keyframes) ? timeline.keyframes : [];
   let hasProperties = false;
@@ -130,7 +131,7 @@ function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, w
     const entries = Object.entries(frame.properties);
     if (entries.length > 0) hasProperties = true;
     if (typeof time !== 'number' || !Number.isFinite(time) || time < 0 || time > 1) {
-      if (entries.length > 0) warn({ code: 'invalid-animation', message: `Timeline "${id}": a keyframe's time must be from 0 to 1; it was skipped.`, nodeId });
+      if (entries.length > 0) warn(": a keyframe's time must be from 0 to 1; it was skipped.");
       continue;
     }
     const percent = Math.round(time * 100_000) / 1000;
@@ -139,7 +140,7 @@ function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, w
       const result = keyframeDeclaration(property, value, tokens);
       // Later keyframes at the same time win, property by property, as later style entries do.
       if (result.ok) declarations.set(toKebab(property.trim()), result.css);
-      else warn({ code: 'invalid-animation', message: `Timeline "${id}": a keyframe value was skipped: ${result.reason}.`, nodeId });
+      else warn(`: a keyframe value was skipped: ${result.reason}.`);
     }
     if (declarations.size > 0) byPercent.set(percent, declarations);
   }
@@ -152,10 +153,10 @@ function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, w
 }
 
 /** A time in ms within ±{@link MAX_ANIMATION_TIME}, or `fallback` with a warning. */
-function timeMs(value: unknown, fallback: number, label: string, min: number, id: string, warn: Warn, nodeId: string | undefined): number {
+function timeMs(value: unknown, fallback: number, label: string, min: number, warn: WarnTimeline): number {
   if (value === undefined) return fallback;
   if (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= MAX_ANIMATION_TIME) return value;
-  warn({ code: 'invalid-animation', message: `Timeline "${id}": the ${label} must be a number of ms from ${min} to ${MAX_ANIMATION_TIME}; ${fallback}ms was used.`, nodeId });
+  warn(`: the ${label} must be a number of ms from ${min} to ${MAX_ANIMATION_TIME}; ${fallback}ms was used.`);
   return fallback;
 }
 
@@ -165,19 +166,19 @@ function timeMs(value: unknown, fallback: number, label: string, min: number, id
  */
 function timelineCss(timeline: unknown, name: string, tokens: TokenIndex, warn: Warn, nodeId?: string): TimelineCss | null {
   if (!isRecord(timeline)) return null;
-  const id = String(timeline.id);
-  const blocks = keyframeBlocks(timeline, tokens, warn, nodeId);
+  const warnTimeline: WarnTimeline = (message) => warn({ code: 'invalid-animation', message: `Timeline "${String(timeline.id)}"${message}`, nodeId });
+  const blocks = keyframeBlocks(timeline, tokens, warnTimeline);
   if (!blocks) {
-    warn({ code: 'invalid-animation', message: `Timeline "${id}" has no keyframes with properties to animate, so it does nothing.`, nodeId });
+    warnTimeline(' has no keyframes with properties to animate, so it does nothing.');
     return null;
   }
-  const duration = timeMs(timeline.duration, DEFAULT_ANIMATION_DURATION, 'duration', 0, id, warn, nodeId);
-  const delay = timeMs(timeline.delay, 0, 'delay', -MAX_ANIMATION_TIME, id, warn, nodeId);
+  const duration = timeMs(timeline.duration, DEFAULT_ANIMATION_DURATION, 'duration', 0, warnTimeline);
+  const delay = timeMs(timeline.delay, 0, 'delay', -MAX_ANIMATION_TIME, warnTimeline);
   let easing = 'ease';
   if (timeline.easing !== undefined) {
     const parsed = parseEasing(timeline.easing);
     if (parsed.ok) easing = parsed.css;
-    else warn({ code: 'invalid-animation', message: `Timeline "${id}": easing ${parsed.reason}; ease was used.`, nodeId });
+    else warnTimeline(`: easing ${parsed.reason}; ease was used.`);
   }
   const body = blocks.map(([percent, declarations]) => `  ${formatNumber(percent)}% { ${declarations.join('; ')}; }`).join('\n');
   return {
