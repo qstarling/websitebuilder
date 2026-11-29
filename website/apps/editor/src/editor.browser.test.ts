@@ -144,6 +144,18 @@ describe('editor', () => {
     await expect.poll(fontSize).toBe('60px');
   });
 
+  it('keeps "Change every size" ticked while editing one element, and clears it for another', async () => {
+    await page.getByRole('button', { name: 'Desktop' }).click();
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const allSizes = page.locator('.style-section input[name="style-all-sizes"]');
+    await allSizes.check();
+    await page.locator('.style-section input[name="style-font-size-custom"]').fill('60');
+    await expect.poll(() => canvas().locator('[data-node-id="name"]').evaluate((el) => getComputedStyle(el).fontSize)).toBe('60px');
+    expect(await allSizes.isChecked()).toBe(true);
+    await page.getByRole('button', { name: 'Brand System' }).click();
+    await expect.poll(() => allSizes.isChecked()).toBe(false);
+  });
+
   it('applies a theme color token, and refuses a value the renderer would drop', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
     const heading = canvas().locator('[data-node-id="name"]');

@@ -5,7 +5,7 @@
  * value the renderer would skip is refused before it is saved.
  */
 
-import { For, Show, createEffect, createSignal, on, type JSX } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js';
 import type { Node } from '@portfolio-blog/document';
 import { styleValueProblem } from '@portfolio-blog/renderer';
 import type { ContentEditorApi } from './ContentEditor';
@@ -63,8 +63,11 @@ export function StylePanel(props: StylePanelProps): JSX.Element {
   const active = () => activeBreakpoint(props.width, breakpoints);
   const narrowest = () => active().minWidth <= (breakpoints[0]?.minWidth ?? 0);
   const [allSizes, setAllSizes] = createSignal(false);
+  // A memo, so only another element counts: an edit gives this one a new node object with the same id, and `on`
+  // runs whenever its source runs again, whatever the value.
+  const nodeId = createMemo(() => props.node.id);
   // Choosing "all sizes" is for the edits at hand; another element starts per breakpoint again.
-  createEffect(on(() => props.node.id, () => setAllSizes(false), { defer: true }));
+  createEffect(on(nodeId, () => setAllSizes(false), { defer: true }));
 
   // At the narrowest breakpoint an edit already lands in `style`; only the checkbox clears the wider overrides.
   const target = () => ({ allSizes: allSizes() && !narrowest(), breakpoints });
@@ -120,7 +123,7 @@ export function StylePanel(props: StylePanelProps): JSX.Element {
     const tokenList = () => (fieldProps.group ? tokenChoices(tokens(), fieldProps.group) : []);
     const known = () => new Set([...tokenList().map((t) => t.name), ...(fieldProps.options ?? []).map((o) => o.value)]);
     const [customOpen, setCustomOpen] = createSignal(false);
-    createEffect(on(() => props.node.id, () => setCustomOpen(false), { defer: true }));
+    createEffect(on(nodeId, () => setCustomOpen(false), { defer: true }));
     const isCustom = () => customOpen() || (saved() !== '' && !known().has(saved()));
     const selected = () => (isCustom() ? CUSTOM : saved());
     const swatch = () => (fieldProps.color ? colorPreview(tokens(), current()?.value) : undefined);
