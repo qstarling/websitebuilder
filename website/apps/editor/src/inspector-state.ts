@@ -6,6 +6,7 @@
 
 import type { Accessor } from 'solid-js';
 import type { Node, Page, SiteDocument } from '@portfolio-blog/document';
+import type { SolverStatus } from './canvas-state';
 import type { CommitCheck } from './ContentEditor';
 import { componentName, instanceTarget } from './components';
 import { parsePropertyInput } from './editor-state';
@@ -44,6 +45,16 @@ export function layerName(doc: SiteDocument, node: Node): string {
     if (typeof value === 'string' && value.trim() !== '') return value;
   }
   return node.type;
+}
+
+/**
+ * What the Layout section says when the selected element has no frame: the solver is still loading
+ * (it is fetched on its own after the editor starts), failed to load, or did not place the element.
+ */
+export function layoutUnavailableNote(status: SolverStatus): string {
+  if (status === 'loading') return 'Loading layout tools…';
+  if (status === 'failed') return 'Layout tools could not load, so elements cannot be positioned or dragged. Reload the page to try again.';
+  return 'Not laid out on this page.';
 }
 
 /** What the Properties panel calls the selected element. */

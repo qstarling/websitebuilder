@@ -68,9 +68,9 @@ export function createSaving(deps: SavingDeps) {
 
   const savedStatus = () => (deps.persistent ? 'All changes saved' : 'Saved until this tab closes');
 
-  /** Marks `meta` (at its current revision) as what this tab has saved, and says so. */
-  function markSaved(meta: ProjectMeta) {
-    savedRevision = revisionOf(meta);
+  /** Marks `revision` of the open project as what this tab has saved, and says so. */
+  function markSaved(revision: number) {
+    savedRevision = revision;
     setConflict(null);
     deps.setStatus(savedStatus());
     deps.refreshProjects();
@@ -83,16 +83,9 @@ export function createSaving(deps: SavingDeps) {
   function save(overwrite = false) {
     try {
       const result = store.save(deps.project().id, deps.document(), overwrite ? undefined : savedRevision);
-      if (result.status === 'saved') {
-        savedRevision = result.revision;
-        setConflict(null);
-        deps.setStatus(savedStatus());
-        deps.refreshProjects();
-      } else if (deps.project().id === UNSAVED_PROJECT_ID) {
-        deps.setStatus(STORAGE_FULL_MESSAGE);
-      } else {
-        markConflict(result.status === 'deleted' ? 'deleted' : 'newer');
-      }
+      if (result.status === 'saved') markSaved(result.revision);
+      else if (deps.project().id === UNSAVED_PROJECT_ID) deps.setStatus(STORAGE_FULL_MESSAGE);
+      else markConflict(result.status === 'deleted' ? 'deleted' : 'newer');
     } catch {
       deps.setStatus(STORAGE_FULL_MESSAGE);
     }
@@ -114,7 +107,7 @@ export function createSaving(deps: SavingDeps) {
     if (!meta || !doc) return false;
     saver.cancel();
     deps.replaceDocument(doc);
-    markSaved(meta);
+    markSaved(revisionOf(meta));
     return true;
   }
 
@@ -163,7 +156,7 @@ export function createSaving(deps: SavingDeps) {
     flush: saver.flush,
     cancel: saver.cancel,
     /** Called when a project opens: it is saved as it is. */
-    opened: markSaved,
+    opened: (meta: ProjectMeta) => markSaved(revisionOf(meta)),
     /** "Load newer version" after a conflict; if there is none to load any more, the project was deleted. */
     loadNewer() {
       if (!loadNewerVersion()) markConflict('deleted');

@@ -13,6 +13,9 @@ import { isElement } from './PreviewFrame';
 
 type Sizes = Record<string, { width: number; height: number }>;
 
+/** Whether the layout solver, loaded on its own after the editor starts, can place elements yet. */
+export type SolverStatus = 'loading' | 'ready' | 'failed';
+
 function sameSizes(a: Sizes, b: Sizes): boolean {
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
@@ -291,6 +294,7 @@ export function createCanvas(deps: CanvasDeps) {
 
   return {
     rendered,
+    solverStatus: (): SolverStatus => (solver.loading ? 'loading' : solver() ? 'ready' : 'failed'),
     guides,
     selectedBox,
     selectionCss,

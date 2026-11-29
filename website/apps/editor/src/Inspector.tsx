@@ -10,11 +10,12 @@ import type { Node, Page, SiteDocument } from '@portfolio-blog/document';
 import type { Frame } from '@portfolio-blog/layout';
 import { AssetPanel } from './AssetPanel';
 import type { AssetState } from './asset-state';
+import type { SolverStatus } from './canvas-state';
 import { componentName, instanceTarget, instancesOf, isComponent } from './components';
 import type { CommitCheck, ContentEditorApi } from './ContentEditor';
 import { editablePropertyKeys } from './editor-state';
 import type { FieldErrorState } from './field-errors';
-import { HIDDEN_PROPERTIES, kindLabel, propertyField, typeIcon, type InspectorEdits } from './inspector-state';
+import { HIDDEN_PROPERTIES, kindLabel, layoutUnavailableNote, propertyField, typeIcon, type InspectorEdits } from './inspector-state';
 import { LEAF_TYPES, clearRects, flowAt, rectAt, setFlowEnabled, type FlowRule } from './layout-editing';
 import { StylePanel } from './StylePanel';
 import { siblingIndex } from './tree-editing';
@@ -43,6 +44,8 @@ export interface InspectorApi {
   breakpointName: Accessor<string>;
   /** Where the solver placed the selected element, when it is laid out on this page. */
   selectedFrame: Accessor<Frame | null>;
+  /** Whether the layout solver has loaded, which `selectedFrame` waits for. */
+  solverStatus: Accessor<SolverStatus>;
   positionFreely(): void;
   moveSelected(delta: number): void;
   duplicateSelected(): void;
@@ -245,7 +248,7 @@ function LayoutSection(props: { api: InspectorApi; node: Node }) {
   return (
     <div class="property-section layout-section">
       <h3>Layout <small>Editing {api.breakpointName()} · {api.frameWidth()}px</small></h3>
-      <Show when={api.selectedFrame()} fallback={<p class="layout-note">Not laid out on this page.</p>}>
+      <Show when={api.selectedFrame()} fallback={<p class="layout-note">{layoutUnavailableNote(api.solverStatus())}</p>}>
         {(frame) => {
           const rect = () => rectAt(node(), api.frameWidth());
           const flow = () => flowAt(node(), api.frameWidth());

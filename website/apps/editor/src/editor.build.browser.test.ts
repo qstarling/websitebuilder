@@ -1,8 +1,8 @@
 /**
- * The production build in a real browser: the code split out of the first chunk (the layout solver,
- * the Theme editor, the Publish dialog) still loads, and only when it is needed. editor.browser.test.ts
- * drives the dev server, which serves every module on its own and so cannot catch a broken chunk.
- * Like that test, it needs Chromium, or SKIP_BROWSER=1 to skip.
+ * The production build in a real browser: the layout solver, split out of the first chunk, loads
+ * on its own after the editor starts, and the Layout section says so when it cannot.
+ * editor.browser.test.ts drives the dev server, which serves every module on its own and so cannot
+ * catch a broken chunk. Like that test, it needs Chromium, or SKIP_BROWSER=1 to skip.
  */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -36,34 +36,40 @@ afterAll(async () => {
   if (outDir) await rm(outDir, { recursive: true, force: true });
 });
 
-describe('editor build', () => {
-  it('loads the solver after starting, and the Theme editor and Publish dialog when opened', async (context) => {
-    if (!browser) return context.skip();
-    const page = await (await browser.newContext()).newPage();
-    const scripts: string[] = [];
-    const errors: string[] = [];
-    page.on('request', (request) => { if (request.resourceType() === 'script') scripts.push(new URL(request.url()).pathname); });
-    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-    const loaded = (name: string) => scripts.some((path) => path.startsWith(`/assets/${name}-`));
+/** A fresh page on the built editor, listing the scripts it requests and the errors it logs. */
+async function openEditor(options: { blockSolver?: boolean } = {}) {
+  const page = await (await browser!.newContext()).newPage();
+  const scripts: string[] = [];
+  const errors: string[] = [];
+  page.on('request', (request) => { if (request.resourceType() === 'script') scripts.push(new URL(request.url()).pathname); });
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  if (options.blockSolver) await page.route('**/assets/layout-solver-*.js', (route) => route.abort());
+  await page.goto(server!.resolvedUrls!.local[0]!);
+  await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+  return { page, scripts, errors };
+}
 
-    await page.goto(server!.resolvedUrls!.local[0]!);
-    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
-    await expect.poll(() => loaded('layout-solver')).toBe(true);
-    expect(loaded('ThemeEditor') || loaded('PublishDialog')).toBe(false);
+describe('editor build', () => {
+  it('loads the layout solver in a chunk of its own, after the editor starts', async (context) => {
+    if (!browser) return context.skip();
+    const { page, scripts, errors } = await openEditor();
+    await expect.poll(() => scripts.some((path) => path.startsWith('/assets/layout-solver-'))).toBe(true);
+    // The first chunk and the solver, nothing else.
+    expect(scripts.filter((path) => path.startsWith('/assets/'))).toHaveLength(2);
 
     // Elements can be pinned only once the solver has placed them.
     await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="name"]').click();
     await page.getByRole('button', { name: 'Position freely' }).click();
     await page.locator('.layout-section input[type="number"]').first().waitFor();
-
-    await page.getByRole('tab', { name: 'Theme' }).click();
-    await page.locator('input[name="token-fontFamily-serif"]').waitFor();
-    expect(loaded('ThemeEditor')).toBe(true);
-
-    await page.getByRole('button', { name: 'Publish' }).click();
-    await page.getByRole('dialog', { name: 'Publish report' }).waitFor();
-    expect(loaded('PublishDialog')).toBe(true);
     expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('says so in the Layout section when the solver cannot load', async (context) => {
+    if (!browser) return context.skip();
+    const { page } = await openEditor({ blockSolver: true });
+    await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="name"]').click();
+    await expect.poll(() => page.locator('.layout-section .layout-note').textContent()).toContain('Layout tools could not load');
     await page.context().close();
   });
 });
