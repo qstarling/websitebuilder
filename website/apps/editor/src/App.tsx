@@ -3,7 +3,7 @@
  * canvas, the panels and the dialogs, and lays them out. What each part does lives in its module.
  */
 
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, lazy, on, onCleanup, onMount } from 'solid-js';
 import type { Page, SiteDocument } from '@portfolio-blog/document';
 import { createAssetState } from './asset-state';
 import { CanvasView, ViewportControls, type PreviewWidth } from './Canvas';
@@ -22,13 +22,15 @@ import { createShortcutHandler } from './keyboard';
 import { ProjectSwitcher, ProjectsDialog } from './ProjectsMenu';
 import { createProjectsMenu } from './projects-menu';
 import { ProjectStore, openInitialProject, type ProjectMeta } from './projects';
-import { PublishDialog } from './PublishDialog';
 import { createPublishState } from './publish-state';
 import { createSaving, openStorage } from './saving';
 import { createSelection } from './selection';
 import { Sidebar } from './Sidebar';
 import { makeStarterDocument } from './starter-documents';
-import { ThemeEditor } from './ThemeEditor';
+
+// Opened rarely, so loaded when first opened rather than with the editor.
+const ThemeEditor = lazy(() => import('./ThemeEditor').then((module) => ({ default: module.ThemeEditor })));
+const PublishDialog = lazy(() => import('./PublishDialog').then((module) => ({ default: module.PublishDialog })));
 
 export default function App() {
   const { storage, persistent } = openStorage();
@@ -308,7 +310,9 @@ export default function App() {
 
       <ImportDialog state={importing} document={document} />
       <ProjectsDialog menu={menu} project={project} persistent={persistent} />
-      <PublishDialog publish={publishing} document={document} />
+      <Show when={publishing.report()}>
+        <PublishDialog publish={publishing} document={document} />
+      </Show>
     </main>
   );
 }

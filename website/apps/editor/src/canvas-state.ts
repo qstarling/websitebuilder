@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type Accessor } from 'solid-js';
 import type { Node, SiteDocument } from '@portfolio-blog/document';
-import { loadLayoutSolver, type Frame, type Guide, type PageLayout } from '@portfolio-blog/layout';
+import type { Frame, Guide, PageLayout } from '@portfolio-blog/layout';
 import { renderPage } from '@portfolio-blog/renderer';
 import type { CommitOptions } from './history';
 import { activeBreakpoint, setRect, type Rect } from './layout-editing';
@@ -84,12 +84,15 @@ export function createCanvas(deps: CanvasDeps) {
 
   // The layout solver knows where every element is at the frame's width, from the document alone:
   // it drives dragging, snapping and the numbers in the Layout panel. Text sizes it cannot work out
-  // are read from the canvas and passed in.
+  // are read from the canvas and passed in. Its Wasm is most of the editor's code by size, so it is
+  // loaded on its own after the editor shows; until then (or if it fails) elements cannot be dragged.
   const [solver] = createResource(() =>
-    loadLayoutSolver().catch((error: unknown) => {
-      console.error('The layout solver did not load; dragging is off.', error);
-      return null;
-    }),
+    import('@portfolio-blog/layout')
+      .then(({ loadLayoutSolver }) => loadLayoutSolver())
+      .catch((error: unknown) => {
+        console.error('The layout solver did not load; dragging is off.', error);
+        return null;
+      }),
   );
   let previewEl: HTMLElement | undefined;
   /** The canvas frame's document, once it has loaded. */
