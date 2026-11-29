@@ -46,6 +46,7 @@ export type { ContentKind } from './content.js';
 export {
   DEFAULT_TIMELINE_DURATION,
   addTimeline,
+  defaultKeyframes,
   getAnimationReferenceIssues,
   hasTimeline,
   nodesUsingTimeline,

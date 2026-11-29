@@ -29,15 +29,19 @@ export function hasTimeline(doc: SiteDocument, id: string): boolean {
 }
 
 /**
- * Adds a timeline of `type`. A preset (fade, slide, scale, rotate) starts with one empty keyframe, which the renderer
- * fills in with the preset's own motion; a custom one starts as a fade the user can edit.
+ * The keyframes a new timeline of `type` starts with. A preset (fade, slide, scale, rotate) has one empty keyframe,
+ * which the renderer fills in with the preset's own motion; a custom one starts as a fade the user can edit.
  */
-export function addTimeline(doc: SiteDocument, type: AnimationType): { document: SiteDocument; timeline: Timeline } {
-  const id = createUniqueId(type, (candidate) => Object.hasOwn(doc.animations, candidate));
-  const keyframes: Timeline['keyframes'] = type === 'custom'
+export function defaultKeyframes(type: AnimationType): Timeline['keyframes'] {
+  return type === 'custom'
     ? [{ time: 0, properties: { opacity: 0 } }, { time: 1, properties: { opacity: 1 } }]
     : [{ time: 0, properties: {} }];
-  const timeline: Timeline = { id, type, keyframes, duration: DEFAULT_TIMELINE_DURATION, delay: 0, easing: 'ease-out' };
+}
+
+/** Adds a timeline of `type`, with {@link defaultKeyframes}. */
+export function addTimeline(doc: SiteDocument, type: AnimationType): { document: SiteDocument; timeline: Timeline } {
+  const id = createUniqueId(type, (candidate) => Object.hasOwn(doc.animations, candidate));
+  const timeline: Timeline = { id, type, keyframes: defaultKeyframes(type), duration: DEFAULT_TIMELINE_DURATION, delay: 0, easing: 'ease-out' };
   return { document: { ...doc, animations: { ...doc.animations, [id]: timeline } }, timeline };
 }
 

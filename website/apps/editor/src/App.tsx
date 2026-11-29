@@ -76,6 +76,7 @@ import {
   type ProjectMeta,
   type StorageLike,
 } from './projects';
+import { animationPreviewCss } from './animation-preview';
 import { createAssetState } from './asset-state';
 import { NOT_A_NUMBER_MESSAGE, createFieldErrors } from './field-errors';
 import { ComponentProperties, ElementProperties, PageProperties, type InspectorApi } from './Inspector';
@@ -123,7 +124,10 @@ const CANVAS_CSS = `html { touch-action: none; }
 .snap-guide { position: absolute; background: #ff3b8d; }
 .snap-guide.x { width: 1px; transform: translateX(-0.5px); }
 .snap-guide.y { height: 1px; transform: translateY(-0.5px); }
-.frame-badge { position: absolute; padding: 2px 6px; border-radius: 3px; background: #ff5a36; color: white; font: 700 10px/1.4 system-ui, sans-serif; white-space: nowrap; }`;
+.frame-badge { position: absolute; padding: 2px 6px; border-radius: 3px; background: #ff5a36; color: white; font: 700 10px/1.4 system-ui, sans-serif; white-space: nowrap; }
+/* The page's animations are held still, so the boxes the canvas measures and drags are where the layout puts them;
+   the Animation panel plays one at a time (animation-preview.ts). */
+[data-node-id] { animation: none !important; }`;
 
 /**
  * localStorage, or a stand-in that lasts until the tab closes when the browser refuses storage
@@ -1163,7 +1167,7 @@ export default function App() {
               html={rendered().html}
               css={rendered().css}
               frameCss={CANVAS_CSS}
-              extraCss={selectionCss()}
+              extraCss={selectionCss() + animationPreviewCss()}
               hidden={!hasCanvasPage()}
               onDocument={(doc) => setCanvasDoc(doc)}
             >

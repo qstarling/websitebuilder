@@ -39,6 +39,8 @@ export { renderMarkdown } from './markdown.js';
 export {
   ANIMATABLE_PROPERTIES,
   DEFAULT_ANIMATION_DURATION,
+  MAX_ANIMATION_ITERATIONS,
+  MAX_ANIMATION_TIME,
   keyframeValueProblem,
   keyframesName,
   parseEasing,

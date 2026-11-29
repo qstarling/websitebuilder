@@ -5,10 +5,11 @@
  */
 import { fileURLToPath } from 'node:url';
 import { createEmptyDocument } from '@portfolio-blog/document';
+import { IN_VIEW_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { nestedComponents } from './test-documents';
+import { animatedPage, nestedComponents } from './test-documents';
 
 let server: ViteDevServer | undefined;
 let browser: Browser | undefined;
@@ -231,6 +232,44 @@ describe('editor', () => {
     expect(await maxWidth.inputValue()).toBe('650');
     await maxWidth.fill('400');
     await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).maxWidth)).toBe('400px');
+  });
+
+  it('animates an element: creates, previews, edits and deletes a timeline, and saves it', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const heading = canvas().locator('[data-node-id="name"]');
+    const animationName = () => heading.evaluate((el) => getComputedStyle(el).animationName);
+    const panel = page.locator('.animation-section');
+    // The canvas holds the page's own animations still, so it measures where the layout puts each box.
+    expect(await animationName()).toBe('none');
+
+    await panel.locator('select[name="animation-add"]').selectOption({ label: 'New fade' });
+    await expect.poll(() => panel.locator('select[name="animation-trigger-0"]').inputValue()).toBe('in-view');
+    const duration = panel.locator('input[name="timeline-duration"]');
+    await duration.fill('3000');
+    await duration.blur();
+    // Each saved edit replays the timeline on the canvas.
+    await expect.poll(animationName).toMatch(/^pb-preview-\d+$/);
+
+    const easing = panel.locator('input[name="timeline-easing"]');
+    await easing.fill('bounce');
+    await easing.blur();
+    await expect.poll(() => panel.locator('.field-error').textContent()).toContain('Not saved');
+    await panel.locator('select[name="animation-trigger-0"]').selectOption('hover');
+
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    const stored = JSON.parse((await page.evaluate(() => {
+      const id = localStorage.getItem('portfolio-builder-last-project');
+      return localStorage.getItem(`portfolio-builder-project:${id}`);
+    }))!);
+    const [animation] = stored.nodes.name.animations;
+    expect(animation.trigger).toBe('hover');
+    expect(stored.animations[animation.timelineId]).toMatchObject({ type: 'fade', duration: 3000, easing: 'ease-out' });
+
+    await panel.getByRole('button', { name: 'Delete timeline' }).click();
+    await expect.poll(() => panel.locator('.animation-row').count()).toBe(0);
+    await expect.poll(animationName).toBe('none');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => panel.locator('select[name="animation-trigger-0"]').inputValue()).toBe('hover');
   });
 
   it('undoes and redoes an edit (M5)', async () => {
@@ -580,6 +619,48 @@ describe('editor', () => {
     await page.getByRole('button', { name: 'Insert Level 3' }).click();
     await expect.poll(() => page.locator('.layer-item', { hasText: 'Level 3' }).count()).toBe(1);
     expect(await page.locator('.status').textContent()).not.toMatch(/Not inserted/);
+  });
+});
+
+describe('published animations', () => {
+  /** Opens the published `animatedPage()` in a new context with `options`, served under a strict script policy. */
+  async function openPublished(options: Parameters<Browser['newContext']>[0] = {}): Promise<Page> {
+    const site = await (await browser!.newContext(options)).newPage();
+    const html = renderHtmlDocument(animatedPage(), 'home', { inViewScript: '/in-view.js' }).html;
+    // No inline script may run: the in-view script works as a same-origin file.
+    const headers = { 'content-security-policy': "script-src 'self'" };
+    await site.route(`${url}animated/`, (route) => route.fulfill({ body: html, contentType: 'text/html', headers }));
+    await site.route(`${url}in-view.js`, (route) => route.fulfill({ body: IN_VIEW_SCRIPT, contentType: 'text/javascript', headers }));
+    await site.goto(`${url}animated/`);
+    return site;
+  }
+  const style = (site: Page, id: string, property: 'opacity' | 'animationName') =>
+    site.locator(`[data-node-id="${id}"]`).evaluate((el, name) => getComputedStyle(el)[name], property);
+
+  it('fades in on load, and holds an element below the fold until it scrolls into view', async () => {
+    const site = await openPublished();
+    await expect.poll(() => style(site, 'top', 'opacity')).toBe('1');
+    await expect.poll(() => site.evaluate(() => document.documentElement.classList.contains('pb-in-view-ready'))).toBe(true);
+    expect(await style(site, 'below', 'opacity')).toBe('0');
+    await site.locator('[data-node-id="below"]').scrollIntoViewIfNeeded();
+    await expect.poll(() => site.locator('[data-node-id="below"]').getAttribute('class')).toContain('pb-in-view');
+    await expect.poll(() => style(site, 'below', 'opacity')).toBe('1');
+    await site.context().close();
+  });
+
+  it('shows everything, unanimated, without JavaScript', async () => {
+    const site = await openPublished({ javaScriptEnabled: false });
+    expect(await style(site, 'below', 'animationName')).toBe('none');
+    expect(await style(site, 'below', 'opacity')).toBe('1');
+    await site.context().close();
+  });
+
+  it('does not move at all for visitors who ask for reduced motion', async () => {
+    const site = await openPublished({ reducedMotion: 'reduce' });
+    expect(await style(site, 'top', 'animationName')).toBe('none');
+    expect(await style(site, 'below', 'animationName')).toBe('none');
+    expect(await style(site, 'below', 'opacity')).toBe('1');
+    await site.context().close();
   });
 });
 

@@ -20,8 +20,9 @@ import type { RenderWarning } from './types.js';
 /** Used when a timeline has no (valid) duration, in ms. */
 export const DEFAULT_ANIMATION_DURATION = 600;
 /** Longest duration or delay written, in ms: ten minutes is already far past any page animation. */
-const MAX_TIME = 600_000;
-const MAX_ITERATIONS = 1000;
+export const MAX_ANIMATION_TIME = 600_000;
+/** Most times an animation repeats, short of `infinite`; the schema allows no more. */
+export const MAX_ANIMATION_ITERATIONS = 1000;
 
 /** Properties a keyframe may animate: what moves, fades or recolours an element without changing its layout. */
 export const ANIMATABLE_PROPERTIES: readonly string[] = [
@@ -78,7 +79,7 @@ export function parseEasing(easing: unknown): { ok: true; css: string } | { ok: 
   const [count, position, ...rest] = args;
   if (rest.length > 0 || !/^\d+$/.test(count ?? '') || (position !== undefined && !STEP_POSITIONS.has(position))) return invalid;
   const steps = Number(count);
-  if (steps < 1 || steps > MAX_ITERATIONS || (position === 'jump-none' && steps < 2)) return { ok: false, reason: 'steps() needs a sensible number of steps' };
+  if (steps < 1 || steps > MAX_ANIMATION_ITERATIONS || (position === 'jump-none' && steps < 2)) return { ok: false, reason: 'steps() needs a sensible number of steps' };
   return { ok: true, css: position === undefined ? `steps(${steps})` : `steps(${steps}, ${position})` };
 }
 
@@ -153,11 +154,11 @@ function keyframeBlocks(timeline: Record<string, unknown>, tokens: TokenIndex, w
   return [...byPercent.entries()].sort(([a], [b]) => a - b).map(([percent, declarations]) => [percent, [...declarations.values()]]);
 }
 
-/** A time in ms within ±{@link MAX_TIME}, or `fallback` with a warning. */
+/** A time in ms within ±{@link MAX_ANIMATION_TIME}, or `fallback` with a warning. */
 function timeMs(value: unknown, fallback: number, label: string, min: number, id: string, warn: Warn, nodeId: string | undefined): number {
   if (value === undefined) return fallback;
-  if (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= MAX_TIME) return value;
-  warn({ code: 'invalid-animation', message: `Timeline "${id}": the ${label} must be a number of ms from ${min} to ${MAX_TIME}; ${fallback}ms was used.`, nodeId });
+  if (typeof value === 'number' && Number.isFinite(value) && value >= min && value <= MAX_ANIMATION_TIME) return value;
+  warn({ code: 'invalid-animation', message: `Timeline "${id}": the ${label} must be a number of ms from ${min} to ${MAX_ANIMATION_TIME}; ${fallback}ms was used.`, nodeId });
   return fallback;
 }
 
@@ -174,7 +175,7 @@ export function timelineCss(timeline: unknown, name: string, tokens: TokenIndex,
     return null;
   }
   const duration = timeMs(timeline.duration, DEFAULT_ANIMATION_DURATION, 'duration', 0, id, warn, nodeId);
-  const delay = timeMs(timeline.delay, 0, 'delay', -MAX_TIME, id, warn, nodeId);
+  const delay = timeMs(timeline.delay, 0, 'delay', -MAX_ANIMATION_TIME, id, warn, nodeId);
   let easing = 'ease';
   if (timeline.easing !== undefined) {
     const parsed = parseEasing(timeline.easing);
@@ -193,8 +194,8 @@ function iterationCount(animation: NodeAnimation, nodeId: string, warn: Warn): s
   const value: unknown = animation.iterations;
   if (value === undefined) return '1';
   if (value === 'infinite') return 'infinite';
-  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_ITERATIONS) return String(value);
-  warn({ code: 'invalid-animation', message: `Animation iterations must be a whole number from 1 to ${MAX_ITERATIONS} or "infinite"; it plays once.`, nodeId });
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_ANIMATION_ITERATIONS) return String(value);
+  warn({ code: 'invalid-animation', message: `Animation iterations must be a whole number from 1 to ${MAX_ANIMATION_ITERATIONS} or "infinite"; it plays once.`, nodeId });
   return '1';
 }
 

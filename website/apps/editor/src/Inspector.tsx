@@ -8,6 +8,7 @@
 import { For, Show, type Accessor } from 'solid-js';
 import type { Node, Page, SiteDocument } from '@portfolio-blog/document';
 import type { Frame } from '@portfolio-blog/layout';
+import { AnimationPanel } from './AnimationPanel';
 import { AssetPanel } from './AssetPanel';
 import type { AssetState } from './asset-state';
 import { componentName, instanceTarget, instancesOf, isComponent } from './components';
@@ -206,6 +207,7 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       <Show when={node().type === 'image'}>
         <AssetPanel assets={api.assets} node={node()} document={api.document} />
       </Show>
+      <AnimationPanel api={api.contentApi} node={node()} />
       <div class="property-section">
         <h3>Content</h3>
         {/* Keyed by property name (a string compares by value), so typing re-renders the value
