@@ -1,6 +1,7 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
+import { MotionSheet } from './animation.js';
 import { buildTokenIndex, type TokenIndex } from './css.js';
-import { escapeCssString, escapeHtml, normalizeBasePath, sanitizeUrl } from './escape.js';
+import { escapeCssString, escapeHtml, nodeSelector, normalizeBasePath, sanitizeUrl } from './escape.js';
 import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } from './flow.js';
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
 import { LEAF_TYPES, isLinkBlock, renderElement, tag, type NodeContext } from './nodes.js';
@@ -55,7 +56,6 @@ function indexChildren(doc: SiteDocument, warn: (warning: RenderWarning) => void
   return children;
 }
 
-const nodeSelector = (id: string) => `[data-node-id="${escapeCssString(id)}"]`;
 const pageSelector = (id: string) => `[data-page-id="${escapeCssString(id)}"]`;
 
 /** Everything the traversal shares, so each node renders with a plain function call. */
@@ -64,6 +64,9 @@ interface Run extends NodeContext {
   breakpoints: ReadonlyMap<string, number>;
   children: Map<string, Node[]>;
   sheet: Stylesheet;
+  /** The page's animation rules and keyframes. Shared by component instances: a node is only added once. */
+  motion: MotionSheet;
+  inViewNodes: ReadonlySet<string>;
   visited: Set<string>;
   /** Components already rendered once: their CSS is in the sheet, so later instances add none. */
   styledComponents: Set<string>;
@@ -232,6 +235,7 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
     }
   }
   run.sheet.add(0, selector, base);
+  run.motion.add(node, run.warn);
 
   const inner = node.type === 'component' ? renderInstance(node, depth, run) : isLeaf ? '' : rendered.html;
   return { html: renderElement(node, inner, run, rects), rects };
@@ -362,6 +366,7 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   }
 
   const tokens = buildTokenIndex(doc.tokens, warn);
+  const motion = new MotionSheet(doc, tokens);
   const run: Run = {
     doc,
     warn,
@@ -371,6 +376,8 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
     breakpoints,
     children: indexChildren(doc, warn),
     sheet: new Stylesheet(),
+    motion,
+    inViewNodes: motion.inView,
     visited: new Set([pageId]),
     styledComponents: new Set(),
     expanding: [],
@@ -382,8 +389,8 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   run.sheet.add(0, selector, containChildren(selector, body.laidOut, run.sheet));
 
   const html = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
-  const css = [baseCss(root, tokens, mode), run.sheet.toCss(mode)].filter(Boolean).join('\n');
-  return { html, css, warnings };
+  const css = [baseCss(root, tokens, mode), run.sheet.toCss(mode), motion.toCss()].filter(Boolean).join('\n');
+  return { html, css, warnings, ...(motion.inView.size > 0 ? { inView: true as const } : {}) };
 }
 
 /** A feed a page advertises in its head, so browsers and feed readers can find it. */
@@ -399,6 +406,11 @@ export interface HtmlDocumentOptions extends RenderOptions {
   lang?: string;
   /** An RSS feed to link from the head (`<link rel="alternate" type="application/rss+xml">`). */
   feed?: FeedLink;
+  /**
+   * Where the host serves `IN_VIEW_SCRIPT`, e.g. `/assets/in-view.0123456789ab.js` (used as given: put any base path
+   * in front). Pages with `in-view` animations load it with a `<script src>` in their head; other pages do not.
+   */
+  inViewScript?: string;
 }
 
 /**
@@ -406,7 +418,7 @@ export interface HtmlDocumentOptions extends RenderOptions {
  * Uses the page's `title` and `description`, and the viewport meta that makes breakpoints meaningful on phones.
  */
 export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', feed, ...renderOptions } = options;
+  const { lang = 'en', feed, inViewScript, ...renderOptions } = options;
   const result = renderPage(doc, pageId, renderOptions);
   if (result.html === '') return result;
 
@@ -416,13 +428,14 @@ export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: H
     title: typeof page?.title === 'string' ? page.title : '',
     description: typeof page?.description === 'string' ? page.description : '',
     feed,
+    script: result.inView ? inViewScript : undefined,
   });
 }
 
 /** Puts a rendered fragment and its CSS into a complete HTML document with a title and meta description. */
 export function wrapHtmlDocument(
   result: RenderResult,
-  meta: { lang: string; title: string; description?: string | null; feed?: FeedLink | undefined },
+  meta: { lang: string; title: string; description?: string | null; feed?: FeedLink | undefined; script?: string | undefined },
 ): RenderResult {
   const description = typeof meta.description === 'string' && meta.description !== ''
     ? `\n<meta name="description" content="${escapeHtml(meta.description)}">`
@@ -431,10 +444,13 @@ export function wrapHtmlDocument(
   const feed = meta.feed !== undefined && feedHref !== null && /^https?:\/\//i.test(feedHref)
     ? `\n<link rel="alternate" type="application/rss+xml" title="${escapeHtml(meta.feed.title)}" href="${escapeHtml(feedHref)}">`
     : '';
+  // Same-origin and external, so it runs under a `script-src 'self'` policy. Not deferred: see `IN_VIEW_SCRIPT`.
+  const scriptUrl = meta.script === undefined ? null : sanitizeUrl(meta.script);
+  const script = scriptUrl === null ? '' : `\n<script src="${escapeHtml(scriptUrl)}"></script>`;
   const html =
     `<!doctype html>\n<html lang="${escapeHtml(meta.lang)}">\n<head>\n<meta charset="utf-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +
-    `<title>${escapeHtml(meta.title)}</title>${description}${feed}\n` +
+    `<title>${escapeHtml(meta.title)}</title>${description}${feed}${script}\n` +
     `<style>\n${result.css}\n</style>\n</head>\n<body>\n${result.html}\n</body>\n</html>\n`;
   return { ...result, html };
 }

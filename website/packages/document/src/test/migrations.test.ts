@@ -164,3 +164,26 @@ describe('version 5 to 6: optional radius and shadow tokens', () => {
     expect(migrateDocument({ ...base, tokens: { ...base.tokens, shadows: { ...base.tokens.shadows, xl: '0 0 1px red' } } })).toBeNull();
   });
 });
+
+describe('version 6 to 7: nodes can play timelines', () => {
+  const node = { id: 'title', type: 'heading', parentId: 'home', order: 0, properties: { text: 'Hi' } };
+  const timeline = { id: 'fade-in', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 400 };
+  const v6 = () => ({
+    ...createEmptyDocument(),
+    schemaVersion: 6,
+    pages: { home: { id: 'home', route: '/', title: 'Home' } },
+    nodes: { title: node },
+    animations: { 'fade-in': timeline },
+  });
+
+  it('keeps a version 6 document, timelines included, as it is', () => {
+    const { schemaVersion: _version, ...rest } = v6();
+    expect(migrateDocument(v6())).toEqual({ ...rest, schemaVersion: SCHEMA_VERSION });
+  });
+
+  it('accepts a node that plays a timeline and rejects a malformed reference', () => {
+    const withAnimations = (animations: unknown) => ({ ...v6(), schemaVersion: SCHEMA_VERSION, nodes: { title: { ...node, animations } } });
+    expect(migrateDocument(withAnimations([{ timelineId: 'fade-in', trigger: 'in-view' }]))).not.toBeNull();
+    expect(migrateDocument(withAnimations([{ timelineId: 'fade-in', trigger: 'scroll' }]))).toBeNull();
+  });
+});

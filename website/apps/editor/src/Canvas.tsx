@@ -3,6 +3,7 @@
 import { For, Show } from 'solid-js';
 import CANVAS_CSS from './canvas.css?raw';
 import type { CanvasState } from './canvas-state';
+import { animationPreviewCss } from './animation-preview';
 import { PreviewFrame } from './PreviewFrame';
 
 export type PreviewWidth = 'desktop' | 'tablet' | 'mobile';
@@ -23,7 +24,7 @@ export function CanvasView(props: { canvas: CanvasState; previewWidth: PreviewWi
         html={canvas.rendered().html}
         css={canvas.rendered().css}
         frameCss={CANVAS_CSS}
-        extraCss={canvas.selectionCss()}
+        extraCss={canvas.selectionCss() + animationPreviewCss()}
         hidden={!props.hasPage}
         onDocument={canvas.setCanvasDoc}
       >

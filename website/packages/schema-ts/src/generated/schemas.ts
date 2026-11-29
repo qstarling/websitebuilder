@@ -5,7 +5,7 @@
  */
 
 /** Current document format version, taken from `schemaVersion.const` in the site document schema. */
-export const SCHEMA_VERSION = 6 as const;
+export const SCHEMA_VERSION = 7 as const;
 
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -25,7 +25,7 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 6,
+      "const": 7,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": {
@@ -279,6 +279,52 @@ export const siteDocumentSchema = {
           "type": "object",
           "description": "Free-form, node-type-specific payload (text, label, shapes, hotspot config, etc.).",
           "additionalProperties": true
+        },
+        "animations": {
+          "type": "array",
+          "description": "Timelines (from the document's `animations`) this node plays, and what starts each one. Later entries win where two animate the same property at once.",
+          "items": {
+            "$ref": "#/$defs/NodeAnimation"
+          }
+        }
+      }
+    },
+    "AnimationTrigger": {
+      "description": "What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), or the node first scrolling into view (`in-view`, which needs the small script the publisher adds; without it the node shows without animating).",
+      "enum": [
+        "load",
+        "hover",
+        "in-view"
+      ]
+    },
+    "NodeAnimation": {
+      "type": "object",
+      "description": "A node playing one timeline. Nothing animates for visitors who ask for reduced motion.",
+      "required": [
+        "timelineId",
+        "trigger"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "timelineId": {
+          "type": "string",
+          "description": "Key of the timeline in the document's `animations`."
+        },
+        "trigger": {
+          "$ref": "#/$defs/AnimationTrigger"
+        },
+        "iterations": {
+          "description": "How many times the timeline plays: a whole number, or `infinite`. Default 1.",
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            {
+              "const": "infinite"
+            }
+          ]
         }
       }
     },

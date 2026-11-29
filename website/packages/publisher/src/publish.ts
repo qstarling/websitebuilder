@@ -1,5 +1,6 @@
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
+  IN_VIEW_SCRIPT,
   assetFiles,
   collectTags,
   escapeHtml,
@@ -75,6 +76,13 @@ function isoTime(value: unknown): string | undefined {
 export const ASSETS_DIR = 'assets';
 
 /**
+ * Where the script that starts `in-view` animations is written, named like the asset files by the first 12 hex digits
+ * of its SHA-256, so it can be cached forever and a new version gets a new name. A test checks the digits against the
+ * script, since publishing is synchronous and cannot hash it here.
+ */
+export const IN_VIEW_SCRIPT_PATH = `${ASSETS_DIR}/in-view.c40ab36a495d.js`;
+
+/**
  * Assets that image nodes on the published pages show, sorted by id: the pages' node trees, plus the trees of the
  * components their instances show. Assets only shown by detached nodes or unused components are not published.
  */
@@ -148,7 +156,8 @@ const RUNTIME_NOTES: readonly { type: string; note: string }[] = [
 ];
 
 /**
- * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript),
+ * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript but the
+ * small script at {@link IN_VIEW_SCRIPT_PATH} on pages with `in-view` animations, which work as plain CSS otherwise),
  * one per published post and project, one per collection listing, and for a collection with a listing one per
  * tag plus a tag index. When `siteUrl` is given it also writes `sitemap.xml`, `robots.txt`, and (when the posts
  * have a listing) an RSS feed of the newest posts at `feed.xml`, which every page links to.
@@ -333,8 +342,9 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
 
   const imageAssets = usedImageAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])));
   const assets = options.bundleAssets === true ? bundledAssets(imageAssets) : [];
-  // A page whose folder is named like an asset file would turn that file into a folder.
-  const assetPaths = new Set(assets.map((asset) => asset.path.toLowerCase()));
+  // A page whose folder is named like an asset file would turn that file into a folder. The script's path is
+  // reserved whether or not a page needs it, so whether a route is allowed never depends on the animations.
+  const assetPaths = new Set([...assets.map((asset) => asset.path.toLowerCase()), IN_VIEW_SCRIPT_PATH.toLowerCase()]);
   for (const [index, page] of pages.entries()) {
     const path = page.path.toLowerCase();
     const clash = [...assetPaths].find((asset) => path === asset || path.startsWith(`${asset}/`));
@@ -342,7 +352,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     if (clash !== undefined && target !== undefined) {
       errors.push({
         code: 'path-conflict',
-        message: `${capitalise(target.label)} ("${page.route}") publishes inside ${clash}, which is a bundled image file.`,
+        message: `${capitalise(target.label)} ("${page.route}") publishes inside ${clash}, which is a file the site needs.`,
         ...issueContext(target),
       });
     }
@@ -378,7 +388,9 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     ...(options.bundleAssets === true ? { assetPath: `/${ASSETS_DIR}` } : {}),
     now,
     ...(writeFeed ? { feed: { href: `${siteBase}/${FEED_PATH}`, title: feedTitle } } : {}),
+    inViewScript: `${basePath ?? ''}/${IN_VIEW_SCRIPT_PATH}`,
   };
+  let needsInViewScript = false;
   for (const page of pages) {
     let rendered: RenderResult;
     if (page.kind === 'page') {
@@ -399,6 +411,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     for (const warning of rendered.warnings) {
       warnings.push({ ...warning, ...about });
     }
+    if (rendered.inView) needsInViewScript = true;
     if (page.kind === 'page') {
       for (const { type, note } of RUNTIME_NOTES) {
         const count = rendered.html.split(`class="pb-node pb-${type}"`).length - 1;
@@ -412,6 +425,11 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
       }
     }
     files.push({ path: page.path, content: rendered.html, contentType: HTML });
+  }
+
+  // Only sites with in-view animations get the script; every other site stays free of JavaScript.
+  if (needsInViewScript) {
+    files.push({ path: IN_VIEW_SCRIPT_PATH, content: IN_VIEW_SCRIPT, contentType: 'text/javascript; charset=utf-8' });
   }
 
   if (!pages.some((page) => page.path === 'index.html')) {

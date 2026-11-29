@@ -22,6 +22,8 @@ export interface NodeContext {
    * asset pipeline gave them. See `RenderOptions.assetPath`.
    */
   assetPath?: string;
+  /** Nodes with an `in-view` animation, marked `data-pb-in-view` for the script that starts them. */
+  inViewNodes?: ReadonlySet<string>;
 }
 
 /** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
@@ -202,6 +204,7 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
   const common = {
     'data-node-id': node.id,
     class: `pb-node pb-${known ? node.type : 'unknown'}`,
+    'data-pb-in-view': ctx.inViewNodes?.has(node.id) ? '' : undefined,
   };
 
   switch (node.type) {

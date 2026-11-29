@@ -15,7 +15,9 @@ export type RenderWarningCode =
   | 'depth-limit'
   | 'node-budget'
   | 'missing-component'
-  | 'nested-link';
+  | 'nested-link'
+  | 'missing-timeline'
+  | 'invalid-animation';
 
 /** Something in the document that was skipped or degraded instead of rendered as written. */
 export interface RenderWarning {
@@ -73,4 +75,9 @@ export interface RenderResult {
   css: string;
   /** Problems found in the document. Rendering never throws for bad document data. */
   warnings: RenderWarning[];
+  /**
+   * Set when the page has elements that animate as they scroll into view. They only animate when the page loads
+   * `IN_VIEW_SCRIPT` (see `HtmlDocumentOptions.inViewScript`); without it they show without animating.
+   */
+  inView?: true;
 }
