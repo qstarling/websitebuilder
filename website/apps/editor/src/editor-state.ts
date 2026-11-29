@@ -1,68 +1,10 @@
 /**
- * Small pure helpers behind the editor's state: undo history, ids, which properties the Content
+ * Small pure helpers behind the editor's state: ids, validation messages, which properties the Content
  * panel can edit, the layer order, and a debounce for saving. Kept out of App.tsx so they can be
  * tested without a browser.
  */
 
 import type { Node, SiteDocument } from '@portfolio-blog/document';
-
-// =============================================================================
-// Undo history
-// =============================================================================
-
-/** Documents before (`past`, oldest first) and after (`future`, next first) the current one. */
-export interface History<T> {
-  past: T[];
-  future: T[];
-  /** What the newest `past` entry was recorded for, so a run of keystrokes in one field is one step. */
-  lastGroup: string | null;
-  lastAt: number;
-}
-
-export const HISTORY_LIMIT = 100;
-/** Edits to the same field closer together than this are undone together. */
-export const GROUP_WINDOW_MS = 1000;
-
-export function emptyHistory<T>(): History<T> {
-  return { past: [], future: [], lastGroup: null, lastAt: 0 };
-}
-
-/**
- * Records that `previous` was replaced by a new value. An edit with the same `group` as the last
- * one, within the window, extends that step instead of adding one. Any new edit clears redo.
- */
-export function record<T>(
-  history: History<T>,
-  previous: T,
-  options: { group?: string; now?: number; limit?: number } = {},
-): History<T> {
-  const now = options.now ?? Date.now();
-  const limit = options.limit ?? HISTORY_LIMIT;
-  const group = options.group ?? null;
-  const extends_ = group !== null && group === history.lastGroup && now - history.lastAt < GROUP_WINDOW_MS && history.past.length > 0;
-  const past = extends_ ? history.past : [...history.past, previous].slice(-limit);
-  return { past, future: [], lastGroup: group, lastAt: now };
-}
-
-/** Steps back: the value to show and the new history, or null when there is nothing to undo. */
-export function undo<T>(history: History<T>, current: T): { value: T; history: History<T> } | null {
-  const value = history.past[history.past.length - 1];
-  if (value === undefined) return null;
-  return {
-    value,
-    history: { past: history.past.slice(0, -1), future: [current, ...history.future], lastGroup: null, lastAt: 0 },
-  };
-}
-
-/** Steps forward again after an undo, or null when there is nothing to redo. */
-export function redo<T>(history: History<T>, current: T): { value: T; history: History<T> } | null {
-  const value = history.future[0];
-  if (value === undefined) return null;
-  return {
-    value,
-    history: { past: [...history.past, current], future: history.future.slice(1), lastGroup: null, lastAt: 0 },
-  };
-}
 
 // =============================================================================
 // Ids
