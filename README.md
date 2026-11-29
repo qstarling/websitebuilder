@@ -13,11 +13,11 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/schema/` | | JSON Schemas for the site document, posts and projects, and theme tokens. The single source of truth for the data model. |
 | `website/packages/schema-ts/` | `@portfolio-blog/schema-ts` | Generates TypeScript types and runtime validators from the schemas (`pnpm run generate`). |
 | `website/packages/document/` | `@portfolio-blog/document` | The `SiteDocument` model: factories, node and post/project helpers, validation, (de)serialization and migrations. |
-| `website/packages/renderer/` | `@portfolio-blog/renderer` | Renders a page to HTML and CSS: design tokens as custom properties, per-breakpoint layout as media queries. Also renders post and project pages (Markdown bodies), their listing pages, and a page per tag. |
+| `website/packages/renderer/` | `@portfolio-blog/renderer` | Renders a page to HTML and CSS: design tokens as custom properties, per-breakpoint layout as media queries. Also renders post and project pages (Markdown bodies), their listing pages, and a page per tag, and animations as CSS keyframes. |
 | `website/crates/layout-solver/` | (Rust crate) | Computes where every node's box lands at any width, using the same rules the renderer writes as CSS. |
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping. |
-| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. |
-| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, write blog posts and portfolio projects, preview, and download the published site. |
+| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small in-view animation script only to sites that use it. |
+| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), write blog posts and portfolio projects, preview, and download the published site. |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host. |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
@@ -96,6 +96,26 @@ in case or punctuation share a page). Tags on posts link to their pages. Tags us
 When the site's address is known (`--site-url` on the CLI, or "Site address" in the editor's publish dialog) and the
 posts have a listing page, the publisher also writes `feed.xml`, an RSS 2.0 feed of the 20 newest posts with their
 excerpts and tags, and every page links to it from its `<head>`.
+
+## Animations
+
+A document's `animations` are timelines: a type (`fade`, `slide`, `scale`, `rotate` or `custom`), keyframes at
+times from 0 to 1, a duration, a delay and an easing. A node plays timelines through its `animations` list, each
+with a trigger: `load` (when the page loads), `hover` (while hovered) or `in-view` (the first time it scrolls into
+view), and optionally a number of plays or `infinite`. A preset whose keyframes are empty plays its built-in motion.
+
+The renderer writes each timeline as a CSS `@keyframes` rule and each node's animations as `animation` rules, all
+inside `@media (prefers-reduced-motion: no-preference)`, so visitors who ask for reduced motion see none. Keyframes
+may only animate opacity, `translate`, `scale`, `rotate`, `transform`, `filter`, colours and `box-shadow`, and their
+values pass the same checks as styles. `load` and `hover` are plain CSS. `in-view` needs
+`assets/in-view.<hash>.js`, which the publisher writes, and links from the pages that use it, only when some page
+does; it is an external file, so a `script-src 'self'` policy allows it. Elements are only held at their first
+keyframe once the script runs, so with JavaScript off everything is shown, unanimated.
+
+In the editor, the **Animation** section of an element's properties adds a new or existing timeline, picks what
+starts it, and opens the timeline to edit its type, timing and keyframes. The canvas holds the page's animations
+still while you edit; **Play**, and every change to a timeline, plays it on the selected element. A timeline can
+play on many elements; deleting it removes it from all of them.
 
 ## Images
 
