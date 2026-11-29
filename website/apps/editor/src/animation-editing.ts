@@ -8,7 +8,7 @@
 import {
   addTimeline,
   defaultKeyframes,
-  hasTimeline,
+  getTimeline,
   setNodeAnimations,
   updateTimeline,
   type AnimationTrigger,
@@ -67,9 +67,6 @@ export function usesPresetMotion(timeline: Timeline): boolean {
 const animationsOf = (doc: SiteDocument, nodeId: string): NodeAnimation[] =>
   (Object.hasOwn(doc.nodes, nodeId) ? doc.nodes[nodeId]!.animations : undefined) ?? [];
 
-/** Own lookup, so an id like `constructor` never finds something on the prototype. */
-const timelineOf = (doc: SiteDocument, id: string): Timeline | undefined => (hasTimeline(doc, id) ? doc.animations[id] : undefined);
-
 /** Makes the node play `timelineId` too, started by `trigger`. */
 export function attachTimeline(doc: SiteDocument, nodeId: string, timelineId: string, trigger: AnimationTrigger): SiteDocument {
   return setNodeAnimations(doc, nodeId, [...animationsOf(doc, nodeId), { timelineId, trigger }]);
@@ -113,14 +110,14 @@ export function detachAnimation(doc: SiteDocument, nodeId: string, index: number
  * starting keyframes, so it keeps animating instead of doing nothing.
  */
 export function setTimelineType(doc: SiteDocument, id: string, type: AnimationType): SiteDocument {
-  const timeline = timelineOf(doc, id);
+  const timeline = getTimeline(doc, id);
   if (!timeline) return doc;
   const keyframes = type === 'custom' && usesPresetMotion(timeline) ? defaultKeyframes('custom') : timeline.keyframes;
   return updateTimeline(doc, id, { type, keyframes });
 }
 
 function withKeyframes(doc: SiteDocument, id: string, edit: (keyframes: Keyframe[]) => Keyframe[]): SiteDocument {
-  const timeline = timelineOf(doc, id);
+  const timeline = getTimeline(doc, id);
   return timeline ? updateTimeline(doc, id, { keyframes: edit(timeline.keyframes) }) : doc;
 }
 

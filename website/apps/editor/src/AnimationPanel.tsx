@@ -9,6 +9,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import {
   getAnimationReferenceIssues,
+  getTimeline,
   hasTimeline,
   nodesUsingTimeline,
   removeTimeline,
@@ -156,7 +157,7 @@ export function AnimationPanel(props: { api: ContentEditorApi; node: Node }): JS
           </Show>
         </select>
       </label>
-      <Show when={editing() !== null && hasTimeline(doc(), editing()!) ? doc().animations[editing()!] : undefined}>
+      <Show when={editing() !== null ? getTimeline(doc(), editing()!) : undefined}>
         {(timeline) => <TimelineEditor api={props.api} node={props.node} timeline={timeline()} onDeleted={() => setEditing(null)} />}
       </Show>
     </div>

@@ -20,12 +20,14 @@ export interface AnimationReferenceIssue {
 /** How long a new timeline plays, in ms, until the user changes it. */
 export const DEFAULT_TIMELINE_DURATION = 600;
 
-const ownTimeline = (doc: SiteDocument, id: string): Timeline | undefined =>
-  Object.hasOwn(doc.animations, id) ? doc.animations[id] : undefined;
+/** The timeline with key `id`, if the document has one. Own keys only, so `constructor` never finds the prototype's. */
+export function getTimeline(doc: SiteDocument, id: string): Timeline | undefined {
+  return Object.hasOwn(doc.animations, id) ? doc.animations[id] : undefined;
+}
 
 /** Whether the document has a timeline with key `id`. */
 export function hasTimeline(doc: SiteDocument, id: string): boolean {
-  return ownTimeline(doc, id) !== undefined;
+  return getTimeline(doc, id) !== undefined;
 }
 
 /**
@@ -50,7 +52,7 @@ export function addTimeline(doc: SiteDocument, type: AnimationType): { document:
  * document unchanged when there is no such timeline.
  */
 export function updateTimeline(doc: SiteDocument, id: string, patch: Partial<Omit<Timeline, 'id'>>): SiteDocument {
-  const timeline = ownTimeline(doc, id);
+  const timeline = getTimeline(doc, id);
   if (!timeline) return doc;
   const next: Record<string, unknown> = { ...timeline, ...patch, id };
   for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
