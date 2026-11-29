@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Node } from '@portfolio-blog/schema-ts';
 import { MAX_RENDERED_NODES, pagesOverNodeBudget, renderHtmlDocument, renderPage, renderedNodeCount } from './index.js';
 import { count, makeDoc, node } from './test/fixtures.js';
+import rotationFixture from './test/vector-rotation.json';
 
 const codes = (warnings: { code: string }[]) => warnings.map((w) => w.code);
 
@@ -209,6 +210,34 @@ describe('renderPage: node types', () => {
     );
     expect(stroke.html).not.toContain('url(');
     expect(codes(stroke.warnings)).toEqual(['invalid-shape']);
+  });
+
+  it('turns rects and ellipses about their centre, as the solver does', () => {
+    const shapes = rotationFixture.cases.map((c) => c.shape);
+    const result = renderPage(makeDoc([node('v', 'vector', 'home', { properties: { shapes } })]), 'home');
+    expect(result.warnings).toEqual([]);
+    const transforms = [...result.html.matchAll(/<(?:rect|ellipse)\b[^>]*>/g)].map(([tag]) => /transform="([^"]*)"/.exec(tag)?.[1] ?? null);
+    expect(transforms).toEqual(rotationFixture.cases.map((c) => c.transform));
+  });
+
+  it('writes fill rules, line caps and joins, and drops unknown ones with a warning', () => {
+    const shape = (extra: Record<string, unknown>) => ({ id: 's', type: 'path', d: 'M0 0 L1 1', ...extra });
+    const result = renderPage(makeDoc([node('v', 'vector', 'home', { properties: { shapes: [
+      shape({ fillRule: 'evenodd', strokeLinecap: 'round', strokeLinejoin: 'bevel' }),
+      shape({ fillRule: 'winding', strokeLinecap: 'flat"><script>', strokeLinejoin: 7 }),
+      // A rotation on a path is ignored: the editor bakes it into the points.
+      shape({ rotation: 45 }),
+      { id: 'r', type: 'rect', width: 2, height: 2, rotation: '45' },
+    ] } })]), 'home');
+    expect(result.html).toContain('<path d="M0 0 L1 1" fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="bevel"></path>');
+    expect(result.html).not.toContain('<script');
+    expect(result.html).not.toContain('transform=');
+    expect(result.warnings.map((w) => w.message)).toEqual([
+      "A vector shape's fillRule was rejected and dropped.",
+      "A vector shape's strokeLinecap was rejected and dropped.",
+      "A vector shape's strokeLinejoin was rejected and dropped.",
+      "A vector shape's rotation was rejected and dropped.",
+    ]);
   });
 
   it('renders a 3D model as a mount point for its scene', () => {

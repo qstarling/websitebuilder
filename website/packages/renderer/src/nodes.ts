@@ -130,6 +130,23 @@ function paint(value: unknown): string | undefined {
   return text !== undefined && isSafeCssValue(text) ? text : undefined;
 }
 
+const FILL_RULES: readonly string[] = ['nonzero', 'evenodd'];
+const LINE_CAPS: readonly string[] = ['butt', 'round', 'square'];
+const LINE_JOINS: readonly string[] = ['miter', 'round', 'bevel'];
+
+function finite(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * SVG's `rotate(r cx cy)` for a shape turned `degrees` clockwise about `(cx, cy)`, the centre of its unrotated box
+ * (the editor's solver turns it about the same centre; `test/vector-rotation.json` pins both). Nothing for no turn.
+ */
+function rotation(degrees: number | undefined, cx: number, cy: number): string | undefined {
+  if (degrees === undefined || formatNumber(degrees) === '0') return undefined;
+  return `rotate(${formatNumber(degrees)} ${formatNumber(cx)} ${formatNumber(cy)})`;
+}
+
 function pointPairs(value: unknown): [number, number][] | null {
   if (!Array.isArray(value)) return null;
   const pairs: [number, number][] = [];
@@ -149,29 +166,43 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   };
   if (!isRecord(shape)) return skip('it is not an object');
 
-  const shapePaint = (key: 'fill' | 'stroke') => {
+  /** `value`, or a warning that the field was dropped when it was given but is not acceptable. */
+  const checked = <T>(key: string, value: T | undefined): T | undefined => {
     const raw = shape[key];
-    const value = paint(raw);
     if (value === undefined && raw !== undefined && raw !== null) {
       ctx.warn({ code: 'invalid-shape', message: `A vector shape's ${key} was rejected and dropped.`, nodeId: node.id });
     }
     return value;
   };
-  const look = {
-    fill: shapePaint('fill'),
-    stroke: shapePaint('stroke'),
-    'stroke-width': num(shape.strokeWidth),
+  const oneOf = (key: string, allowed: readonly string[]) => {
+    const raw = shape[key];
+    return checked(key, typeof raw === 'string' && allowed.includes(raw) ? raw : undefined);
   };
+  const look = {
+    fill: checked('fill', paint(shape.fill)),
+    stroke: checked('stroke', paint(shape.stroke)),
+    'stroke-width': num(shape.strokeWidth),
+    'fill-rule': oneOf('fillRule', FILL_RULES),
+    'stroke-linecap': oneOf('strokeLinecap', LINE_CAPS),
+    'stroke-linejoin': oneOf('strokeLinejoin', LINE_JOINS),
+  };
+  // Only rects and ellipses keep a rotation; the editor turns other shapes by moving their points.
+  const degrees = shape.type === 'rect' || shape.type === 'ellipse' ? checked('rotation', finite(shape.rotation)) : undefined;
   switch (shape.type) {
-    case 'rect':
+    case 'rect': {
+      const [x, y] = [finite(shape.x) ?? 0, finite(shape.y) ?? 0];
+      const [width, height] = [finite(shape.width) ?? 0, finite(shape.height) ?? 0];
       return tag('rect', {
         x: num(shape.x), y: num(shape.y), width: num(shape.width), height: num(shape.height),
         rx: num(shape.rx), ry: num(shape.ry), ...look,
+        transform: rotation(degrees, x + width / 2, y + height / 2),
       });
+    }
     case 'ellipse':
       return tag('ellipse', {
         cx: num(shape.cx), cy: num(shape.cy),
         rx: num(shape.rx) ?? num(shape.radius), ry: num(shape.ry) ?? num(shape.radius), ...look,
+        transform: rotation(degrees, finite(shape.cx) ?? 0, finite(shape.cy) ?? 0),
       });
     case 'line': {
       const points = pointPairs(shape.points);

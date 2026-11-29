@@ -87,9 +87,9 @@ function vectorPropertiesV8(properties: RawDocument): RawDocument {
 
 /**
  * Version 8 checks the shapes of `vector` nodes (`VectorProperties`): each one against `VectorShape`, which also
- * gains a rotation, a fill rule, line caps and joins, and a name. Version 7 never checked them, so its shapes are
- * kept only if they are valid now, and an invalid viewBox or label is dropped. Shapes allow no extra fields, so an
- * older editor would drop a rotation on the next save without a word; the bump makes it refuse the document instead.
+ * gains a rotation, a fill rule, line caps and joins, and a name. Version 7 never checked them, so this drops
+ * invalid shapes, shapes beyond 2000, an invalid viewBox and a non-string label. Shapes allow no extra fields, so
+ * an older editor would drop a rotation on the next save without a word; the bump makes it refuse the document.
  */
 function v7ToV8(doc: RawDocument): RawDocument {
   const nodes = doc.nodes;
