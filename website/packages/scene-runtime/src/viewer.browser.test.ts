@@ -320,6 +320,38 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
+  it('draws with the scene’s own lights: none is dark, a sun is bright', async () => {
+    const still = { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' as const };
+    serve(siteDoc([
+      scene('dark', { controls: still, lighting: { ambient: 0 } }),
+      scene('bright', { controls: still, lighting: { ambient: 1, directional: { intensity: 5, position: [0, 3, 6], direction: [0, -3, -6] } } }),
+    ]));
+    const { page } = await open();
+    /** The mean brightness (0–255) of a scene's stage as drawn on screen, read back through a 2D canvas. */
+    const brightness = async (id: string) => {
+      await ready(page, id);
+      await page.waitForTimeout(300);
+      const shot = await figure(page, id).locator('.pb-scene-stage').screenshot();
+      return page.evaluate(async (base64) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${base64}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        const { data } = context.getImageData(0, 0, image.width, image.height);
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) sum += (data[i]! + data[i + 1]! + data[i + 2]!) / 3;
+        return sum / (data.length / 4);
+      }, shot.toString('base64'));
+    };
+    const dark = await brightness('dark');
+    const bright = await brightness('bright');
+    // The page behind is white, so the dark cube shows as a black square on it; the lit one is much lighter.
+    expect(bright - dark).toBeGreaterThan(20);
+    await page.context().close();
+  });
+
   it('shows the static list when WebGL2 is not available', async () => {
     serve(siteDoc([scene('a')]));
     const context = await browser!.newContext();

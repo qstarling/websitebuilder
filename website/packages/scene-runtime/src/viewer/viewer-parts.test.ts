@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { ContextPool, LoadQueue, contextLimit } from './budget.js';
+import type { DirectionalLight, PointLight } from 'three';
 import { readSceneData } from './data.js';
+import { sceneLights } from './lights.js';
 import { HeldKeys, MIN_HOLD_MS, isContinuous, reducedMotionStep } from './held-keys.js';
 import { DEPTH_SIZE, hiddenHotspots, linearDepth, unpackDepth } from './occlusion.js';
 
@@ -35,6 +37,23 @@ describe('scene data', () => {
     expect(readSceneData(figure({ ...base, version: 2, hotspots: [] }))).toBeUndefined();
     expect(readSceneData(figure({ ...base, hotspots: [{ id: 'h', position: [0, 0] }] }))).toBeUndefined();
     expect(readSceneData({ querySelector: () => ({ textContent: '{' }) } as unknown as Element)).toBeUndefined();
+  });
+});
+
+describe('scene lights', () => {
+  it('keeps the default rig without lights, and replaces it with the author’s', () => {
+    expect(sceneLights(null).map((light) => light.type)).toEqual(['HemisphereLight', 'DirectionalLight']);
+    expect(sceneLights({ ambient: 0, directional: null, pointLights: [] })).toEqual([]);
+    const lights = sceneLights({
+      ambient: 0.5,
+      directional: { intensity: 3, position: [0, 4, 0], direction: [0, -2, 0] },
+      pointLights: [{ intensity: 20, position: [1, 2, 3] }],
+    });
+    expect(lights.map((light) => light.type)).toEqual(['AmbientLight', 'DirectionalLight', 'Object3D', 'PointLight']);
+    const sun = lights[1] as DirectionalLight;
+    expect(sun.target.position.toArray()).toEqual([0, 3, 0]);
+    expect((lights[3] as PointLight).decay).toBe(2);
+    expect(sceneLights({ ambient: 0, directional: { intensity: 1, position: [0, 0, 0], direction: [0, 0, 0] }, pointLights: [] })).toEqual([]);
   });
 });
 

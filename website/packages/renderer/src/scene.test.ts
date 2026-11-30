@@ -92,6 +92,7 @@ describe('3D scenes', () => {
       limits: { minDistance: 1, maxDistance: 9, minPolar: 10, maxPolar: 100, pan: false, zoom: true },
       controls: { autoRotate: true, autoRotateSpeed: 15, damping: 0.3, load: 'visible' },
       keybindings: { KeyA: 'orbitLeft' },
+      lighting: null,
       hotspots: [
         { id: 'maker', position: [0, 1, 0] },
         { id: 'shop', position: [0, 0.5, 0] },
@@ -132,6 +133,23 @@ describe('3D scenes', () => {
     const read = data(html);
     expect(read.sceneId).toBe(hostile);
     expect(read.model).toContain(hostile);
+  });
+
+  it('passes the scene lights on, and none for an empty lighting object', () => {
+    expect(data(renderPage(doc(), 'home').html).lighting).toBeNull();
+    expect(data(renderPage(doc((s) => ({ ...s, lighting: {} })), 'home').html).lighting).toBeNull();
+    const lit = doc((s) => ({
+      ...s,
+      lighting: {
+        directional: { intensity: 3, position: [0, 5, 0], direction: [0, -1, 0] },
+        pointLights: [{ id: 'bulb', intensity: 20, position: [1, 1, 1] }],
+      },
+    }));
+    expect(data(renderPage(lit, 'home').html).lighting).toEqual({
+      ambient: 0,
+      directional: { intensity: 3, position: [0, 5, 0], direction: [0, -1, 0] },
+      pointLights: [{ intensity: 20, position: [1, 1, 1] }],
+    });
   });
 
   it('marks a scene that loads on request', () => {

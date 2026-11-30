@@ -10,7 +10,7 @@ import { pictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
 import { imageSizes, tag, type NodeContext } from './nodes.js';
-import type { SceneData, SceneHotspotData } from './scene-data.js';
+import type { SceneData, SceneHotspotData, SceneLighting } from './scene-data.js';
 
 const MODEL_FILE = /^[a-z0-9][a-z0-9-]*\.[0-9a-f]{12}\.glb$/;
 /** Addresses on another site: a scheme or a protocol-relative `//host`. */
@@ -94,6 +94,16 @@ function sceneJson(data: SceneData): string {
   return JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
 
+/** The scene's lights for the viewer, or `null` for none set (an empty object too), which keeps its defaults. */
+function sceneLighting(lighting: Scene3D['lighting']): SceneLighting | null {
+  if (!lighting || Object.keys(lighting).length === 0) return null;
+  return {
+    ambient: lighting.ambient ?? 0,
+    directional: lighting.directional ?? null,
+    pointLights: (lighting.pointLights ?? []).map(({ intensity, position }) => ({ intensity, position })),
+  };
+}
+
 function sceneData(scene: Scene3D, model: string, ctx: NodeContext): SceneData {
   const { camera } = scene;
   return {
@@ -110,6 +120,7 @@ function sceneData(scene: Scene3D, model: string, ctx: NodeContext): SceneData {
     limits: camera.limits ?? null,
     controls: scene.controls ?? { autoRotate: false, autoRotateSpeed: 0, damping: 0.5, load: 'visible' },
     keybindings: { ...(scene.keybindings ?? {}) },
+    lighting: sceneLighting(scene.lighting),
     hotspots: (scene.hotspots ?? []).map(hotspotData),
   };
 }

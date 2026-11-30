@@ -11,8 +11,6 @@
  */
 import {
   Box3,
-  DirectionalLight,
-  HemisphereLight,
   Mesh,
   OrthographicCamera,
   PerspectiveCamera,
@@ -38,6 +36,7 @@ import type {
 } from '../interaction.js';
 import type { SceneData, SceneHotspotData } from './data.js';
 import { HeldKeys, isContinuous, reducedMotionStep } from './held-keys.js';
+import { sceneLights } from './lights.js';
 import { DepthPass, hiddenHotspots } from './occlusion.js';
 import { enhanceStage, restoreStatic, showStatic, statusLine, type StageParts } from './stage.js';
 
@@ -221,10 +220,7 @@ export class LiveScene {
     this.#renderer.setClearColor(0x000000, 0);
     this.#renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.#scene = new Scene();
-    this.#scene.add(model, new HemisphereLight(0xffffff, 0x555555, 1.5));
-    const sun = new DirectionalLight(0xffffff, 2);
-    sun.position.set(3, 5, 4);
-    this.#scene.add(sun);
+    this.#scene.add(model, ...sceneLights(this.data.lighting));
     this.#depth = new DepthPass();
     this.#measure();
     const box = new Box3().setFromObject(model);

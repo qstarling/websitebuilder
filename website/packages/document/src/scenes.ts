@@ -72,14 +72,27 @@ function sceneIssues(doc: SiteDocument, key: string, scene: Scene3D): SceneRefer
     }
   });
   issues.push(...limitIssues(scene, key));
+  if (scene.lighting && !hasLight(scene.lighting)) issue(pointer('scenes', key, 'lighting'), 'scene has no light');
   return issues;
+}
+
+/**
+ * Whether the scene's own lights light anything. An empty `lighting` keeps the viewer's defaults, so it counts as lit;
+ * any field set means the author's rig, which may be dark.
+ */
+function hasLight(lighting: NonNullable<Scene3D['lighting']>): boolean {
+  if (Object.keys(lighting).length === 0) return true;
+  return (lighting.ambient ?? 0) > 0
+    || (lighting.directional?.intensity ?? 0) > 0
+    || (lighting.pointLights ?? []).some((light) => light.intensity > 0);
 }
 
 /**
  * Every scene reference that does not hold, in scene id order: a scene with no model yet, a missing model or poster
  * asset, or one of the wrong type; hotspot ids used twice; hotspots outside the model's bounds grown by 10%; limits
- * whose minimum is above their maximum; then `model3d` nodes with no scene yet, or naming a scene the document does
- * not have. None of these make the document invalid; they are for an editor to point out.
+ * whose minimum is above their maximum; lights set but none lit, which draws the model black; then `model3d` nodes
+ * with no scene yet, or naming a scene the document does not have. None of these make the document invalid; they
+ * are for an editor to point out.
  */
 export function getSceneReferenceIssues(doc: SiteDocument): SceneReferenceIssue[] {
   const issues = Object.keys(doc.scenes).sort().flatMap((key) => sceneIssues(doc, key, doc.scenes[key]!));
