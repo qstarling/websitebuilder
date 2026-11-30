@@ -188,6 +188,21 @@ func TestProcessItsOwnOutput(t *testing.T) {
 	}
 }
 
+// gltfpack keeps one mesh shown by many nodes as one mesh. If a later
+// gltfpack baked each instance into its own copy, a model under the drawn
+// cap could exceed the stored cap after packing and be refused; this fails
+// first.
+func TestProcessKeepsInstancesShared(t *testing.T) {
+	pr := newProcessor(t, nil)
+	asset, _, err := process(t, pr, instances(t, 100, 15), "x.glb") // 20,000 triangles, 15 nodes
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asset.Model.Triangles > 2*100*100 {
+		t.Fatalf("%d triangles stored for one mesh of %d", asset.Model.Triangles, 2*100*100)
+	}
+}
+
 func TestProcessTimeoutIsTooComplex(t *testing.T) {
 	pr := newProcessor(t, func(o *Options) { o.Pack.Timeout = time.Millisecond })
 	_, _, err := process(t, pr, modeltest.GLB(t, modeltest.Sphere(t, 300)), "x.glb")
