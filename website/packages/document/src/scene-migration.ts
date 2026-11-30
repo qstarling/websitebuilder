@@ -131,7 +131,8 @@ function migrateKeybindings(bindings: unknown): Raw | undefined {
  */
 function migrateScene(scene: Raw, key: string, assets: Raw): Raw {
   let modelAssetId = typeof scene.modelAssetId === 'string' ? scene.modelAssetId : undefined;
-  if (modelAssetId === undefined && typeof scene.modelUrl === 'string') {
+  // An empty address is no model: the scene is kept, waiting for one.
+  if (modelAssetId === undefined && typeof scene.modelUrl === 'string' && scene.modelUrl.trim() !== '') {
     const preferred = `model-${key}`;
     const id = Object.hasOwn(assets, preferred) ? createUniqueId(preferred, (candidate) => Object.hasOwn(assets, candidate)) : preferred;
     const asset = { id, type: 'model', url: scene.modelUrl };

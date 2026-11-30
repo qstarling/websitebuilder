@@ -537,7 +537,6 @@ export class LiveScene {
         this.#toggleAutoRotate();
         break;
       case 'dispatch':
-
         this.parts.figure.dispatchEvent(new CustomEvent('pb-scene-action', {
           detail: { sceneId: this.data.sceneId, hotspotId: hotspot.id, name: action.name },
           bubbles: true,

@@ -280,6 +280,17 @@ describe('version 8 to 9: scenes reference a model asset and are checked', () =>
     expect(doc!.scenes.u!.lighting).toBeUndefined();
   });
 
+  it('treats an empty model URL as no model', () => {
+    const doc = migrateDocument(v8({
+      a: { id: 'a', modelUrl: '', camera: { type: 'perspective' } },
+      b: { id: 'b', modelUrl: '   ', camera: { type: 'perspective' } },
+    }));
+    expect(doc).not.toBeNull();
+    expect(doc!.scenes.a).toEqual({ id: 'a', camera: { type: 'perspective' }, hotspots: [] });
+    expect(doc!.scenes.b).toEqual({ id: 'b', camera: { type: 'perspective' }, hotspots: [] });
+    expect(doc!.assets).toEqual({});
+  });
+
   it('keeps relative model URLs', () => {
     const doc = migrateDocument(v8({
       a: { id: 'a', modelUrl: '/models/cube.glb', camera: { type: 'perspective' }, hotspots: [{ id: 'h', type: 'info', label: 'Top', position: [0, 1, 0] }] },
