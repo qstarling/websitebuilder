@@ -26,7 +26,6 @@ import {
   type SiteDocument,
   type Vec3,
 } from '@portfolio-blog/document';
-import type { SceneLighting } from '@portfolio-blog/renderer';
 import type { CameraState } from '@portfolio-blog/scene-runtime';
 
 /** What a new 3D element is called until it is given a label. */
@@ -266,19 +265,6 @@ export function patchControls(doc: SiteDocument, sceneId: string, patch: Partial
 
 /** The most point lights a scene may have (the schema's `maxItems`). */
 export const MAX_POINT_LIGHTS = 8;
-
-/**
- * A scene's lights as the published viewer gets them (as the renderer writes them): null keeps the viewer's default
- * lights, and an ambient light left out is none.
- */
-export function sceneLighting(lighting: LightingSettings | undefined): SceneLighting | null {
-  if (!lighting || Object.keys(lighting).length === 0) return null;
-  return {
-    ambient: lighting.ambient ?? 0,
-    directional: lighting.directional ?? null,
-    pointLights: (lighting.pointLights ?? []).map(({ intensity, position }) => ({ intensity, position })),
-  };
-}
 
 /**
  * The rig switching to the author's own lights starts from: about the viewer's defaults (a soft light from every

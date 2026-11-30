@@ -6,8 +6,9 @@
  */
 
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
+import { sceneLighting } from '@portfolio-blog/renderer';
 import type { InspectorApi } from './Inspector';
-import { DEFAULT_CONTROLS, model3dProperties, modelAsset, sceneLighting } from './scene-editing';
+import { DEFAULT_CONTROLS, model3dProperties, modelAsset } from './scene-editing';
 import type { SceneEditor } from './scene-state';
 import type { ProjectedHotspot } from './scene-viewport';
 
@@ -76,6 +77,7 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
       limits: target.camera.limits,
       damping: (target.controls ?? DEFAULT_CONTROLS).damping,
       keybindings: target.keybindings,
+      // As the renderer writes them for the published viewer, so the view is lit as the page will be.
       lighting: sceneLighting(target.lighting),
       hotspots: scene.hotspots(),
     };

@@ -24,7 +24,6 @@ import {
   removePoster,
   SCENE_ACTIONS,
   retypeHotspot,
-  sceneLighting,
   sceneOfNode,
   setCamera,
   setAzimuthRange,
@@ -181,14 +180,6 @@ describe('limits and controls', () => {
 });
 
 describe('lights', () => {
-  it('passes the lights on as the renderer does: none set keeps the defaults, ambient left out is none', () => {
-    expect(sceneLighting(undefined)).toBeNull();
-    expect(sceneLighting({})).toBeNull();
-    expect(sceneLighting({ pointLights: [{ id: 'a', intensity: 5, position: [0, 1, 0] }] })).toEqual({
-      ambient: 0, directional: null, pointLights: [{ intensity: 5, position: [0, 1, 0] }],
-    });
-  });
-
   it('starts the author’s rig like the defaults, with the sun above the model shining at it', () => {
     const rig = initialLighting({ min: [-1, 0, -1], max: [1, 2, 1] });
     expect(rig.ambient).toBe(1.5);
