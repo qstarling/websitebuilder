@@ -24,6 +24,10 @@ func EncodeWebPLossless(img image.Image) ([]byte, error) {
 // every byte of the image data, so the pixels decode exactly as before. JFIF
 // (APP0) and Adobe (APP14) segments stay: they say how to read the colours.
 // EXIF orientation goes with EXIF, so viewers draw the pixels as stored.
+// Anything after the end-of-image marker (phones append whole videos there,
+// as in Motion Photos) is dropped too. In entropy-coded data a 0xFF byte is
+// always followed by 0x00 or a marker other than EOI, so the first FF D9
+// after the first scan starts is the end of the image.
 func StripJPEGMetadata(data []byte) ([]byte, error) {
 	if !bytes.HasPrefix(data, []byte{0xFF, 0xD8}) {
 		return nil, fmt.Errorf("%w: no JPEG start marker", ErrCorrupt)
@@ -43,8 +47,12 @@ func StripJPEGMetadata(data []byte) ([]byte, error) {
 		if length < 2 || end > len(data) {
 			return nil, fmt.Errorf("%w: a JPEG segment is cut short", ErrCorrupt)
 		}
-		if marker == 0xDA { // start of scan: the image data follows, to the end
-			return append(out, data[i:]...), nil
+		if marker == 0xDA { // start of scan: the image data follows, up to EOI
+			eoi := bytes.Index(data[i:], []byte{0xFF, 0xD9})
+			if eoi < 0 {
+				return nil, fmt.Errorf("%w: the JPEG has no end marker", ErrCorrupt)
+			}
+			return append(out, data[i:i+eoi+2]...), nil
 		}
 		if !isMetadataMarker(marker) {
 			out = append(out, data[i:end]...)

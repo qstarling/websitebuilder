@@ -36,6 +36,23 @@ func TestStripJPEGMetadata(t *testing.T) {
 	}
 }
 
+// Data appended after the end of the image (a Motion Photo's video, say) goes.
+func TestStripJPEGMetadataDropsTrailingData(t *testing.T) {
+	plain := mustEncode(t, gradient(40, 20), JPEG)
+	withJunk := append(bytes.Clone(plain), bytes.Repeat([]byte("ftypmp42"), 128)...)
+	stripped, err := StripJPEGMetadata(withJunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(stripped, plain) {
+		t.Fatalf("got %d bytes, want the JPEG's %d", len(stripped), len(plain))
+	}
+	// A JPEG cut before its end marker is refused, so the caller decodes it instead.
+	if _, err := StripJPEGMetadata(plain[:len(plain)-2]); !errors.Is(err, ErrCorrupt) {
+		t.Fatalf("no EOI: %v", err)
+	}
+}
+
 func TestEncodeWebPLosslessKeepsEveryValue(t *testing.T) {
 	src := ToRGBA(gradient(33, 17))
 	data, err := EncodeWebPLossless(src)
