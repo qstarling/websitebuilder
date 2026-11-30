@@ -2,13 +2,14 @@
  * What publishing needs to know about 3D scenes: the assets a `model3d` node uses, a model's bundled file, and the
  * scene runtime's files (`PublishOptions.sceneRuntime`, from `@portfolio-blog/scene-runtime/files`).
  */
+import { MODEL_FILE_PATTERN } from '@portfolio-blog/renderer';
 import type { AssetRef, SiteDocument } from '@portfolio-blog/schema-ts';
 import type { PublishedAsset, PublishedFile } from './types.js';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const MODEL_FILE = /^[a-z0-9][a-z0-9-]*\.[0-9a-f]{12}\.glb$/;
+
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A runtime file: `assets/scene-<part>.<12 hex>.<js|wasm>`, named by its content like the asset pipeline's files. */
 const RUNTIME_FILE = /^assets\/scene-[a-z]+\.[0-9a-f]{12}\.(?:js|wasm)$/;
@@ -38,7 +39,7 @@ export function sceneAssetIds(doc: SiteDocument, node: Record<string, unknown>):
 /** A model's GLB as a file to bundle, or `undefined` when the asset has no processed file (only a URL). */
 export function modelFile(asset: AssetRef): PublishedAsset | undefined {
   const file = asset.model?.file;
-  if (asset.type !== 'model' || typeof file !== 'string' || !MODEL_FILE.test(file)) return undefined;
+  if (asset.type !== 'model' || typeof file !== 'string' || !MODEL_FILE_PATTERN.test(file)) return undefined;
   const sha256 = asset.model?.sha256;
   return {
     path: `assets/${file}`,

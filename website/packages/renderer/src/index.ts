@@ -50,6 +50,7 @@ export { IN_VIEW_SCRIPT } from './in-view-script.js';
 export type { MarkdownContext } from './markdown.js';
 export type { FeedLink, HtmlDocumentOptions } from './render.js';
 export { ASSET_FILE_PATTERN, assetFiles, imageVariants, pictureSources } from './assets.js';
+export { MODEL_FILE_PATTERN } from './scene.js';
 export type { ImageVariant, PictureSources } from './assets.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
 export { styleValueProblem, tokenValueProblem } from './style.js';

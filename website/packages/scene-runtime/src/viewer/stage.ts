@@ -6,7 +6,7 @@
 
 let helpCount = 0;
 
-export const HELP_TEXT =
+const HELP_TEXT =
   'Drag, or use the arrow keys, to turn the model. Shift and the arrow keys move it, plus and minus zoom, and Home '
   + 'goes back to the first view. Tab moves through the hotspots.';
 
