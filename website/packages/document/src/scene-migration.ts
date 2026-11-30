@@ -18,6 +18,8 @@ const isValid = (value: unknown, def: string): boolean => validator.validateDef(
 const MAX_COORDINATE = 1_000_000;
 const MAX_HOTSPOTS = 32;
 const MAX_LABEL = 120;
+const MAX_INTENSITY = 100;
+const MAX_POINT_LIGHTS = 8;
 const HOTSPOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const KEY_CODE = /^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract|[0-9])|Home|End|PageUp|PageDown|Bracket(Left|Right))$/;
 
@@ -84,6 +86,37 @@ function migrateCamera(camera: unknown): Raw {
   return next;
 }
 
+/** An intensity within the schema's 0 to 100, or `undefined` for one that is not a number. */
+function intensity(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(MAX_INTENSITY, Math.max(0, value)) : undefined;
+}
+
+/**
+ * The scene's lights as version 9 accepts them: intensities clamped to 0–100, at most 8 point lights, and only a
+ * malformed light dropped (a directional one needs a direction that is not zero). Nothing left means no lighting.
+ */
+function migrateLighting(lighting: unknown): Raw | undefined {
+  if (!isRecord(lighting)) return undefined;
+  const next: Raw = {};
+  const ambient = intensity(lighting.ambient);
+  if (ambient !== undefined) next.ambient = ambient;
+  const sun = isRecord(lighting.directional) ? lighting.directional : undefined;
+  const sunPosition = clampVec3(sun?.position);
+  const direction = clampVec3(sun?.direction);
+  const sunIntensity = intensity(sun?.intensity);
+  if (sunPosition && direction && direction.some((v) => v !== 0) && sunIntensity !== undefined) {
+    next.directional = { intensity: sunIntensity, position: sunPosition, direction };
+  }
+  const bulbs = (Array.isArray(lighting.pointLights) ? lighting.pointLights : []).flatMap((light: unknown) => {
+    if (!isRecord(light) || typeof light.id !== 'string') return [];
+    const position = clampVec3(light.position);
+    const bulb = intensity(light.intensity);
+    return position && bulb !== undefined ? [{ id: light.id, intensity: bulb, position }] : [];
+  });
+  if (bulbs.length > 0) next.pointLights = bulbs.slice(0, MAX_POINT_LIGHTS);
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
 /** The scene's keybindings, without the keys and actions version 9 does not allow. */
 function migrateKeybindings(bindings: unknown): Raw | undefined {
   if (!isRecord(bindings)) return undefined;
@@ -116,7 +149,8 @@ function migrateScene(scene: Raw, key: string, assets: Raw): Raw {
   if (typeof scene.posterAssetId === 'string') next.posterAssetId = scene.posterAssetId;
   if (typeof scene.description === 'string') next.description = scene.description.slice(0, 1000);
   if (isValid(scene.controls, 'SceneControls')) next.controls = scene.controls;
-  if (isValid(scene.lighting, 'LightingSettings')) next.lighting = scene.lighting;
+  const lighting = migrateLighting(scene.lighting);
+  if (lighting) next.lighting = lighting;
   const keybindings = migrateKeybindings(scene.keybindings);
   if (keybindings) next.keybindings = keybindings;
   return next;

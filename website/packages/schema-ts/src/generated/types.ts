@@ -603,18 +603,34 @@ export interface SceneView {
   target: Vec3;
 }
 /**
+ * The scene's own lights, which replace the viewer's default ones (a soft sky light and a sun). An empty object counts as none set, and keeps the defaults.
+ *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "LightingSettings".
  */
 export interface LightingSettings {
   /**
-   * Global ambient light intensity.
+   * Light from every direction. 0 or left out: none.
    */
   ambient?: number;
   directional?: DirectionalLight;
-  pointLights?: PointLight[];
+  /**
+   * @maxItems 8
+   */
+  pointLights?:
+    | []
+    | [PointLight]
+    | [PointLight, PointLight]
+    | [PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight, PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight, PointLight, PointLight, PointLight, PointLight];
 }
 /**
+ * Light from far away, like the sun: placed at `position` and shining along `direction` (toward `position + direction`), in the model's space.
+ *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "DirectionalLight".
  */
@@ -624,6 +640,8 @@ export interface DirectionalLight {
   direction: Vec3;
 }
 /**
+ * A bulb at `position` in the model's space, fading with the square of the distance. Intensity is in physical units (candela), so a model in centimetres may need a large one.
+ *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "PointLight".
  */

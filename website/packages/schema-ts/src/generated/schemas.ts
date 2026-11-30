@@ -955,6 +955,7 @@ export const siteDocumentSchema = {
     },
     "DirectionalLight": {
       "type": "object",
+      "description": "Light from far away, like the sun: placed at `position` and shining along `direction` (toward `position + direction`), in the model's space.",
       "required": [
         "intensity",
         "position",
@@ -963,7 +964,9 @@ export const siteDocumentSchema = {
       "additionalProperties": false,
       "properties": {
         "intensity": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
         },
         "position": {
           "$ref": "#/$defs/Vec3"
@@ -975,6 +978,7 @@ export const siteDocumentSchema = {
     },
     "PointLight": {
       "type": "object",
+      "description": "A bulb at `position` in the model's space, fading with the square of the distance. Intensity is in physical units (candela), so a model in centimetres may need a large one.",
       "required": [
         "id",
         "intensity",
@@ -986,7 +990,9 @@ export const siteDocumentSchema = {
           "type": "string"
         },
         "intensity": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
         },
         "position": {
           "$ref": "#/$defs/Vec3"
@@ -995,17 +1001,21 @@ export const siteDocumentSchema = {
     },
     "LightingSettings": {
       "type": "object",
+      "description": "The scene's own lights, which replace the viewer's default ones (a soft sky light and a sun). An empty object counts as none set, and keeps the defaults.",
       "additionalProperties": false,
       "properties": {
         "ambient": {
           "type": "number",
-          "description": "Global ambient light intensity."
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Light from every direction. 0 or left out: none."
         },
         "directional": {
           "$ref": "#/$defs/DirectionalLight"
         },
         "pointLights": {
           "type": "array",
+          "maxItems": 8,
           "items": {
             "$ref": "#/$defs/PointLight"
           }

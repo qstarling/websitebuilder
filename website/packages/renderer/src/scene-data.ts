@@ -35,6 +35,13 @@ export interface SceneHotspotData {
   action?: SceneHotspotAction;
 }
 
+export interface SceneLighting {
+  /** 0 when not set. */
+  ambient: number;
+  directional: { intensity: number; position: SceneVec3; direction: SceneVec3 } | null;
+  pointLights: { intensity: number; position: SceneVec3 }[];
+}
+
 export interface SceneData {
   version: 1;
   sceneId: string;
@@ -64,6 +71,8 @@ export interface SceneData {
   };
   /** `event.code` to action name. */
   keybindings: Record<string, string>;
+  /** The scene's own lights, replacing the viewer's defaults; `null` keeps the defaults. In the model's space. */
+  lighting: SceneLighting | null;
   /** In authored order, which is the tab order. */
   hotspots: SceneHotspotData[];
 }

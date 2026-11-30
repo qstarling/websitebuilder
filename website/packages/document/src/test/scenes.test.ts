@@ -120,6 +120,26 @@ describe('scenes in the schema', () => {
   });
 });
 
+describe('scene lighting', () => {
+  const lit = (lighting: unknown) => sceneDoc({ lighting: lighting as Scene3D['lighting'] });
+  const sun = { intensity: 3, position: [0, 5, 5], direction: [0, -1, -1] };
+
+  it('accepts lights within range and rejects ones beyond it', () => {
+    expect(getDocumentErrors(lit({ ambient: 0.5, directional: sun, pointLights: [{ id: 'p', intensity: 40, position: [1, 1, 1] }] }))).toEqual([]);
+    expect(errorPaths(lit({ ambient: -1 }))).toContain('/scenes/s1/lighting/ambient');
+    expect(errorPaths(lit({ directional: { ...sun, intensity: 101 } }))).toContain('/scenes/s1/lighting/directional/intensity');
+    const nine = Array.from({ length: 9 }, (_, i) => ({ id: `p${i}`, intensity: 1, position: [0, 0, 0] }));
+    expect(errorPaths(lit({ pointLights: nine }))).toContain('/scenes/s1/lighting/pointLights');
+  });
+
+  it('reports a rig that lights nothing, but not an empty one, which keeps the defaults', () => {
+    expect(getSceneReferenceIssues(lit({ ambient: 0 }))).toEqual([{ path: '/scenes/s1/lighting', message: 'scene has no light', sceneId: 's1' }]);
+    expect(getSceneReferenceIssues(lit({ directional: { ...sun, intensity: 0 } }))).toHaveLength(1);
+    expect(getSceneReferenceIssues(lit({}))).toEqual([]);
+    expect(getSceneReferenceIssues(lit({ ambient: 0, pointLights: [{ id: 'p', intensity: 2, position: [0, 0, 0] }] }))).toEqual([]);
+  });
+});
+
 describe('scene reference issues', () => {
   it('finds nothing wrong with a consistent scene', () => {
     expect(getSceneReferenceIssues(sceneDoc())).toEqual([]);
@@ -232,6 +252,32 @@ describe('version 8 to 9: scenes reference a model asset and are checked', () =>
     // model-s1 was taken, so the new asset gets a unique id after it.
     expect(scene.modelAssetId).toMatch(/^model-s1-[a-z0-9]{6}$/);
     expect(doc!.assets[scene.modelAssetId!]).toEqual({ id: scene.modelAssetId, type: 'model', url: 'https://cdn.example.com/chair.glb' });
+  });
+
+  it('clamps lights, keeps the first 8 point lights and drops only malformed ones', () => {
+    const doc = migrateDocument(v8({
+      s: {
+        id: 's', modelUrl: '/m.glb', camera: { type: 'perspective' },
+        lighting: {
+          ambient: 500,
+          directional: { intensity: -3, position: [0, 9e9, 0], direction: [0, 0, 0] },
+          pointLights: [
+            { id: 'bad', intensity: 'bright', position: [0, 0, 0] },
+            ...Array.from({ length: 10 }, (_, i) => ({ id: `p${i}`, intensity: 200, position: [i, 0, 0] })),
+          ],
+          extra: true,
+        },
+      },
+      t: { id: 't', modelUrl: '/m.glb', camera: { type: 'perspective' }, lighting: { directional: { intensity: 2, position: [0, 1, 0], direction: [0, -1, 0] } } },
+      u: { id: 'u', modelUrl: '/m.glb', camera: { type: 'perspective' }, lighting: { pointLights: 'none' } },
+    }));
+    expect(doc).not.toBeNull();
+    const lighting = doc!.scenes.s!.lighting!;
+    expect(lighting.ambient).toBe(100);
+    expect(lighting.directional).toBeUndefined();
+    expect(lighting.pointLights!.map((p) => [p.id, p.intensity])).toEqual(Array.from({ length: 8 }, (_, i) => [`p${i}`, 100]));
+    expect(doc!.scenes.t!.lighting).toEqual({ directional: { intensity: 2, position: [0, 1, 0], direction: [0, -1, 0] } });
+    expect(doc!.scenes.u!.lighting).toBeUndefined();
   });
 
   it('keeps relative model URLs', () => {

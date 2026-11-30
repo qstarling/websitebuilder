@@ -3,10 +3,10 @@
  * The page is the publisher's output, but the viewer still checks every field it uses: a value it cannot use makes
  * the scene stay static rather than throw half way through enhancing it.
  */
-import type { SceneData, SceneHotspotData } from '@portfolio-blog/renderer';
+import type { SceneData, SceneHotspotData, SceneLighting } from '@portfolio-blog/renderer';
 import type { CameraLimits, CameraSettings, Vec3, View } from '../interaction.js';
 
-export type { SceneData, SceneHotspotData };
+export type { SceneData, SceneHotspotData, SceneLighting };
 
 type Json = Record<string, unknown>;
 
@@ -61,6 +61,24 @@ function readHotspot(value: unknown): SceneHotspotData | undefined {
   return hotspot;
 }
 
+const intensity = (value: unknown): number => (isNumber(value) ? Math.min(100, Math.max(0, value)) : 0);
+
+/** The author's lights, keeping the well-formed ones; `null` (the viewer's defaults) when none are set. */
+function readLighting(value: unknown): SceneLighting | null {
+  if (!isObject(value)) return null;
+  const sun = isObject(value.directional) ? value.directional : undefined;
+  const sunPosition = vec3(sun?.position);
+  const direction = vec3(sun?.direction);
+  return {
+    ambient: intensity(value.ambient),
+    directional: sun && sunPosition && direction ? { intensity: intensity(sun.intensity), position: sunPosition, direction } : null,
+    pointLights: (Array.isArray(value.pointLights) ? value.pointLights : []).flatMap((light: unknown) => {
+      const position = isObject(light) ? vec3(light.position) : undefined;
+      return isObject(light) && position ? [{ intensity: intensity(light.intensity), position }] : [];
+    }),
+  };
+}
+
 /** The scene's data, or `undefined` when there is none the viewer can use. */
 export function readSceneData(figure: Element): SceneData | undefined {
   const script = figure.querySelector('script.pb-scene-data');
@@ -89,6 +107,7 @@ export function readSceneData(figure: Element): SceneData | undefined {
       load: controls.load === 'interaction' ? 'interaction' : 'visible',
     },
     keybindings: isObject(data.keybindings) ? (data.keybindings as Record<string, string>) : {},
+    lighting: readLighting(data.lighting),
     hotspots: hotspots as SceneHotspotData[],
   };
 }
