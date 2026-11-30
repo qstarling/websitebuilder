@@ -352,6 +352,54 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
+  it('dims a hotspot the model hides once the camera settles, by depth rather than by its normal', async () => {
+    // Neither hotspot has a normal, so only the depth pass can tell them apart: one on the front face, one behind.
+    serve(siteDoc([scene('a', {
+      camera: { type: 'perspective', fov: 45, position: [0, 0, 6] },
+      controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' },
+      hotspots: [
+        { id: 'front', type: 'info', label: 'Front', position: [0, 0, 1] },
+        { id: 'back', type: 'info', label: 'Back', position: [0, 0, -1] },
+      ],
+    })]));
+    const { page } = await open();
+    await ready(page);
+    const dimmed = (id: string) => figure(page).locator(`[data-pb-hotspot-id="${id}"]`).evaluate((el) => el.hasAttribute('data-pb-dim'));
+    await expect.poll(() => dimmed('back')).toBe(true);
+    expect(await dimmed('front')).toBe(false);
+    // Both stay in the tab order.
+    expect(await figure(page).locator('summary').count()).toBe(2);
+    await page.context().close();
+  });
+
+  it('zooms with a pinch: fingers apart move in, together move out', async () => {
+    // No hotspots, so the fingers land on the canvas and not on a hotspot's label.
+    serve(siteDoc([scene('a', { controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' }, hotspots: [] })]));
+    const { page } = await open({ hasTouch: true });
+    await ready(page);
+    await expect.poll(() => camera(page)).not.toBeNull();
+    const distance = async () => Number((await camera(page))!.split(' ')[2]);
+    const box = (await figure(page).locator('.pb-scene-stage').boundingBox())!;
+    const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', gap: number) => cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: cx - gap, y: cy, id: 1 }, { x: cx + gap, y: cy, id: 2 }],
+    });
+    const pinch = async (from: number, to: number) => {
+      await touch('touchStart', from);
+      for (let step = 1; step <= 5; step += 1) await touch('touchMove', from + ((to - from) * step) / 5);
+      await touch('touchEnd', to);
+    };
+    const start = await distance();
+    await pinch(30, 90);
+    await expect.poll(distance).toBeLessThan(start);
+    const nearer = await distance();
+    await pinch(90, 30);
+    await expect.poll(distance).toBeGreaterThan(nearer);
+    await page.context().close();
+  });
+
   it('shows the static list when WebGL2 is not available', async () => {
     serve(siteDoc([scene('a')]));
     const context = await browser!.newContext();
