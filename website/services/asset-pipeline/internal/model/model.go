@@ -22,12 +22,15 @@ var (
 	ErrUnsupportedExtension = errors.New("the model needs an unsupported glTF extension")
 )
 
-func corrupt(format string, args ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{ErrCorrupt}, args...)...)
+func corrupt(format string, args ...any) error    { return wrapf(ErrCorrupt, format, args...) }
+func tooComplex(format string, args ...any) error { return wrapf(ErrTooComplex, format, args...) }
+func unsupported(format string, args ...any) error {
+	return wrapf(ErrUnsupportedExtension, format, args...)
 }
 
-func tooComplex(format string, args ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{ErrTooComplex}, args...)...)
+// wrapf is base followed by the formatted detail, as "base: detail".
+func wrapf(base error, format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{base}, args...)...)
 }
 
 // Limits bound what the pipeline accepts. Everything is checked before
