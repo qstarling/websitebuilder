@@ -8,6 +8,7 @@ import { createSignal, type Accessor } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { createZip, fetchAsset, loadAssets, publishSite, type DeployInfo, type Fetcher, type PublishResult } from '@portfolio-blog/publisher';
 import { hasBundlableImages } from './assets.js';
+import { sceneRuntimeOptions } from './scene-runtime.js';
 import {
   deployDocument,
   forgetSiteName,
@@ -78,12 +79,28 @@ export function createPublishState(deps: PublishDeps) {
   const [deployError, setDeployError] = createSignal<string | null>(null);
   const [lastDeploy, setLastDeploy] = createSignal<LastDeploy | null>(null);
 
-  function publish() {
+  /** Counts publishes, so one that waited for the scene runtime does not overwrite a newer one's report. */
+  let publishRun = 0;
+
+  async function publish() {
+    const run = ++publishRun;
     setDeployError(null);
     const doc = deps.document();
     const address = siteUrl().trim();
     const bundleAssets = bundleImages() && hasBundlableImages(doc);
-    const result = publishSite(doc, { ...(address === '' ? {} : { siteUrl: address }), ...(bundleAssets ? { bundleAssets } : {}) });
+    let runtime: Awaited<ReturnType<typeof sceneRuntimeOptions>>;
+    try {
+      runtime = await sceneRuntimeOptions(doc);
+    } catch {
+      if (run === publishRun) deps.setStatus('Publish failed: the 3D viewer could not be loaded. Check your connection and try again.');
+      return;
+    }
+    if (run !== publishRun) return;
+    const result = publishSite(doc, {
+      ...(address === '' ? {} : { siteUrl: address }),
+      ...(bundleAssets ? { bundleAssets } : {}),
+      ...runtime,
+    });
     setDownloadError(null);
     setReport(result);
     deps.setStatus(result.ok ? `Published ${result.pages.length} page(s)` : 'Publish failed');
@@ -98,12 +115,12 @@ export function createPublishState(deps: PublishDeps) {
     } catch {
       // A full storage only means the address is asked for again next time.
     }
-    publish();
+    void publish();
   }
 
   function changeBundleImages(value: boolean) {
     setBundleImages(value);
-    publish();
+    void publish();
   }
 
   /** Downloads the site as a zip, with copies of its images fetched from the asset server when they are bundled. */

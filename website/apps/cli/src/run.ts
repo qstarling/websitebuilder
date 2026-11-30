@@ -11,6 +11,7 @@ import {
   isSiteName,
   listDeploys,
   loadAssets,
+  needsSceneRuntime,
   normalizeHostUrl,
   publishSite,
   setProduction,
@@ -208,7 +209,9 @@ async function buildSite(
     return null;
   }
 
-  const result = publishSite(doc, options);
+  // The scene runtime embeds three.js and the Wasm: only a site with a 3D scene loads it.
+  const sceneRuntime = needsSceneRuntime(doc) ? (await import('@portfolio-blog/scene-runtime/files')).sceneRuntimeFiles() : undefined;
+  const result = publishSite(doc, sceneRuntime === undefined ? options : { ...options, sceneRuntime });
   for (const warning of result.warnings) io.stderr(issueLine('warning', warning));
   if (!result.ok) {
     for (const error of result.errors) io.stderr(issueLine('error', error));

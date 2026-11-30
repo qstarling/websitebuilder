@@ -41,6 +41,9 @@ importers:
       '@portfolio-blog/publisher':
         specifier: workspace:*
         version: link:../../packages/publisher
+      '@portfolio-blog/scene-runtime':
+        specifier: workspace:*
+        version: link:../../packages/scene-runtime
     devDependencies:
       '@portfolio-blog/host':
         specifier: workspace:*
@@ -69,6 +72,9 @@ importers:
       '@portfolio-blog/renderer':
         specifier: workspace:*
         version: link:../../packages/renderer
+      '@portfolio-blog/scene-runtime':
+        specifier: workspace:*
+        version: link:../../packages/scene-runtime
       '@portfolio-blog/schema-ts':
         specifier: workspace:*
         version: link:../../packages/schema-ts

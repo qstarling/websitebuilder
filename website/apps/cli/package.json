@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@portfolio-blog/document": "workspace:*",
-    "@portfolio-blog/publisher": "workspace:*"
+    "@portfolio-blog/publisher": "workspace:*",
+    "@portfolio-blog/scene-runtime": "workspace:*"
   },
   "devDependencies": {
     "@portfolio-blog/host": "workspace:*",

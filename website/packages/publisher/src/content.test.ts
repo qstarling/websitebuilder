@@ -48,11 +48,11 @@ describe('publishSite: posts and projects', () => {
 
   it('renders the post body and links the listing to each post under the base path', () => {
     const result = publishSite(blogDoc(), { siteUrl: 'https://me.example/site' });
-    const post = result.files.find((file) => file.path === 'blog/second/index.html')!.content;
+    const post = result.files.find((file) => file.path === 'blog/second/index.html')!.content as string;
     expect(post).toContain('<title>Title second</title>');
     expect(post).toContain('<strong>second</strong>');
     expect(post).toContain('<a href="/site/blog">← Blog</a>');
-    const listing = result.files.find((file) => file.path === 'blog/index.html')!.content;
+    const listing = result.files.find((file) => file.path === 'blog/index.html')!.content as string;
     expect(listing.indexOf('/site/blog/second')).toBeLessThan(listing.indexOf('/site/blog/first'));
     expect(listing).not.toContain('blog/draft');
   });
@@ -237,7 +237,8 @@ describe('publishSite: RSS feed', () => {
     ],
     postsListing: { route: '/blog', title: 'Blog', description: 'Notes' },
   });
-  const feedOf = (result: ReturnType<typeof publishSite>) => result.files.find((file) => file.path === 'feed.xml')?.content;
+  const feedOf = (result: ReturnType<typeof publishSite>) =>
+    result.files.find((file) => file.path === 'feed.xml')?.content as string | undefined;
 
   it('lists published posts newest first with absolute links, dates, excerpts and tags', () => {
     const feed = feedOf(publishSite(feedDoc(), { siteUrl: 'https://me.example/site' }))!;
