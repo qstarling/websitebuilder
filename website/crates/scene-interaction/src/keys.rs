@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use crate::parse::Json;
 
 use crate::json::{object, Reader, ToJson};
 
@@ -69,7 +69,7 @@ impl Action {
     }
 
     /// An action from a JSON string, `path` naming it in the error.
-    pub fn read(value: &Value, path: &str) -> Result<Action, String> {
+    pub fn read(value: &Json, path: &str) -> Result<Action, String> {
         value
             .as_str()
             .and_then(Action::from_name)
@@ -128,7 +128,7 @@ impl KeyPress {
             let path = r.name("keybindings");
             let bindings = value.as_object().ok_or_else(|| format!("{path} must be an object."))?;
             for (code, action) in bindings {
-                keybindings.insert(code.clone(), Action::read(action, &format!("{path}.{code}"))?);
+                keybindings.insert(code.to_string(), Action::read(action, &format!("{path}.{code}"))?);
             }
         }
         Ok(KeyPress {

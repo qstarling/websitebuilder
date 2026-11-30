@@ -4,12 +4,11 @@
 //! Requests are `{"op": "...", ...}`. Every response is `{"ok": true, "value": ...}` or
 //! `{"ok": false, "error": "..."}`, so the host never has to catch anything.
 
-use serde_json::Value;
-
 use crate::camera::{init, Bounds, CameraSettings, CameraState, Limits, View, Viewport};
 use crate::hotspots::{frame_hotspot, project, reading_order, HotspotIn};
 use crate::json::{object, to_string, Raw, Reader};
 use crate::keys::{resolve_key, Action, KeyPress};
+use crate::parse::{parse, Json};
 use crate::step::{step, Input, StepOptions};
 
 /// Version of this JSON interface. Bump it when a request or response changes shape.
@@ -24,11 +23,12 @@ pub fn invoke(input: &[u8]) -> String {
     out
 }
 
-fn hotspots(list: &[Value]) -> Result<Vec<HotspotIn>, String> {
+fn hotspots(list: &[Json]) -> Result<Vec<HotspotIn>, String> {
     let hotspots: Vec<HotspotIn> = list
         .iter()
         .enumerate()
-        .map(|(i, h)| HotspotIn::read(h, &format!("hotspots[{i}]")))
+        // The index goes into the path only for an error: formatting it for every hotspot of every frame shows.
+        .map(|(i, h)| HotspotIn::read(h, "hotspot").map_err(|e| format!("hotspots[{i}]: {e}")))
         .collect::<Result<_, _>>()?;
     hotspots.iter().try_for_each(HotspotIn::check)?;
     Ok(hotspots)
@@ -48,7 +48,7 @@ fn viewport(r: &Reader) -> Result<Viewport, String> {
 
 /// The JSON of the answer to a request.
 fn handle(input: &[u8]) -> Result<String, String> {
-    let request: Value = serde_json::from_slice(input).map_err(|e| format!("Bad request: {e}"))?;
+    let request = parse(input)?;
     let r = Reader::new(&request, "")?;
     match r.str("op")? {
         "version" => {
@@ -127,7 +127,7 @@ fn handle(input: &[u8]) -> Result<String, String> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     fn call(request: Value) -> Value {
         serde_json::from_str(&invoke(request.to_string().as_bytes())).unwrap()

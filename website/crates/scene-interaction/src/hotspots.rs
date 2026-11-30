@@ -5,7 +5,7 @@
 //! and facing it (by the hotspot's optional `normal`). Whether the model itself hides a hotspot
 //! is checked by the page against a depth buffer once the camera settles, using `depth`.
 
-use serde_json::Value;
+use crate::parse::Json;
 
 use crate::camera::{Bounds, CameraState, Projection, ResolvedLimits, View, Viewport};
 use crate::check_vec3;
@@ -46,7 +46,7 @@ pub struct ProjectedHotspot {
 }
 
 impl HotspotIn {
-    pub fn read(value: &Value, path: &str) -> Result<Self, String> {
+    pub fn read(value: &Json, path: &str) -> Result<Self, String> {
         let r = Reader::new(value, path)?;
         Ok(HotspotIn {
             id: r.str("id")?.to_owned(),

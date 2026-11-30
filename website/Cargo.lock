@@ -209,6 +209,7 @@ dependencies = [
  "proptest",
  "serde_json",
  "wasm-json-bridge",
+ "zmij",
 ]
 
 [[package]]

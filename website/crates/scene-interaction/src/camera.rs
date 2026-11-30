@@ -732,7 +732,7 @@ mod tests {
     const SQUARE: Viewport = Viewport { w: 400.0, h: 400.0 };
 
     fn limits(json: &str) -> Limits {
-        Limits::read(&Reader::new(&serde_json::from_str(json).unwrap(), "limits").unwrap()).unwrap()
+        Limits::read(&Reader::new(&crate::parse::parse(json.as_bytes()).unwrap(), "limits").unwrap()).unwrap()
     }
 
     #[test]

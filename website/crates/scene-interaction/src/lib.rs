@@ -23,6 +23,7 @@ pub mod hotspots;
 pub mod json;
 pub mod keys;
 pub mod math;
+pub mod parse;
 pub mod step;
 
 #[cfg(target_arch = "wasm32")]

@@ -327,7 +327,8 @@ pub(crate) mod tests {
             min: [-1.0; 3],
             max: [1.0; 3],
         };
-        let limits = Limits::read(&Reader::new(&serde_json::from_str(limits).unwrap(), "limits").unwrap()).unwrap();
+        let limits =
+            Limits::read(&Reader::new(&crate::parse::parse(limits.as_bytes()).unwrap(), "limits").unwrap()).unwrap();
         init(None, &limits, bounds, Viewport { w: 400.0, h: 300.0 }).unwrap()
     }
 

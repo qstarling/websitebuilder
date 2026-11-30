@@ -45,9 +45,12 @@ const frame = scene.step({ state, input, heldActions, dt, options, goal, viewpor
 - `src/keys.rs`: key resolution and the action names (a test checks them against the schema).
 - `src/hotspots.rs`: projection, framing and reading order.
 - `src/math.rs`: vectors and three's camera matrices.
-- `src/json.rs` reads requests from a `serde_json::Value` and writes responses straight into a
-  string. Derived serde impls made the module about 250 KB. This way it is about 140 KB, under
-  the 150 KB (60 KB brotli) budget a test enforces.
+- `src/parse.rs` is a small JSON parser that borrows strings from the request, and `src/json.rs`
+  reads fields from what it parses and writes responses straight into a string. With serde's
+  derived impls the module was about 250 KB, and a 32-hotspot step spent half its time building
+  `serde_json::Value`s. Now it is about 136 KB (48 KB brotli), under the 150 KB (60 KB brotli)
+  budget a test in packages/scene-runtime enforces. A step with 32 hotspots takes about 0.1 ms of
+  CPU, JSON both ways included, against a budget of 0.2 ms.
 - `src/api.rs` is the JSON request/response protocol. `src/wasm.rs` holds the raw Wasm exports,
   shared with the other crates through `crates/wasm-json-bridge`. That macro has the only
   `unsafe`; the crate itself forbids it.

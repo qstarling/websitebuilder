@@ -1,18 +1,20 @@
-//! Reading requests from a parsed `serde_json::Value`, field by field, and writing responses
-//! straight into a string.
+//! Reading requests field by field from a parsed [`Json`], and writing responses straight into a
+//! string.
 //!
 //! The types here do not derive serde's traits: every derived `Deserialize` is its own copy of
-//! serde_json's parser, which made the module about 250 KB against a budget of 150. One `Value`
-//! parse and these few accessors do the same work for every type, and [`ToJson`] writes without
-//! building a `Value` first. Errors name the field's path, like `state.radius`.
+//! serde_json's parser, which made the module about 250 KB against a budget of 150. One parse
+//! (`crate::parse`) and these few accessors do the same work for every type, and [`ToJson`]
+//! writes without building a tree first. Errors name the field's path, like `state.radius`.
 
-use serde_json::{Map, Number, Value};
+use std::borrow::Cow;
+
+use crate::parse::Json;
 
 use crate::math::Vec3;
 
 /// The fields of one JSON object, and where it sits in the request (for errors).
 pub struct Reader<'a> {
-    fields: &'a Map<String, Value>,
+    fields: &'a [(Cow<'a, str>, Json<'a>)],
     path: String,
 }
 
@@ -41,9 +43,10 @@ impl ToJson for f64 {
     /// The shortest form that reads back the same. Every number is checked to be finite before it gets here; one
     /// that is not would be written `null`, as serde_json writes it.
     fn write(&self, out: &mut String) {
-        match Number::from_f64(*self) {
-            Some(n) => out.push_str(&n.to_string()),
-            None => out.push_str("null"),
+        if self.is_finite() {
+            out.push_str(zmij::Buffer::new().format_finite(*self));
+        } else {
+            out.push_str("null");
         }
     }
 }
@@ -157,13 +160,19 @@ impl Object<'_> {
 
 /// A number as JSON writes it: the shortest form that reads back the same, or a word for one that is not finite.
 pub fn show(value: f64) -> String {
-    Number::from_f64(value).map_or_else(|| "a non-finite number".into(), |n| n.to_string())
+    if value.is_finite() {
+        // As people write whole numbers in a message: 10, not 10.0.
+        let text = zmij::Buffer::new().format_finite(value).to_owned();
+        text.strip_suffix(".0").map_or(text.clone(), str::to_owned)
+    } else {
+        "a non-finite number".into()
+    }
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(value: &'a Value, path: &str) -> Result<Self, String> {
+    pub fn new(value: &'a Json<'a>, path: &str) -> Result<Self, String> {
         match value {
-            Value::Object(fields) => Ok(Reader {
+            Json::Object(fields) => Ok(Reader {
                 fields,
                 path: path.into(),
             }),
@@ -184,17 +193,26 @@ impl<'a> Reader<'a> {
     }
 
     /// A field's value; `null` counts as missing, as an optional field left out.
-    pub fn get(&self, key: &str) -> Option<&'a Value> {
-        self.fields.get(key).filter(|v| !v.is_null())
+    pub fn get(&self, key: &str) -> Option<&'a Json<'a>> {
+        self.fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+            .filter(|v| !v.is_null())
     }
 
-    fn required(&self, key: &str) -> Result<&'a Value, String> {
+    fn required(&self, key: &str) -> Result<&'a Json<'a>, String> {
         self.get(key).ok_or_else(|| format!("{} is missing.", self.name(key)))
     }
 
     /// Refuses fields outside `known`, for objects the document author writes, where a typo should not pass.
     pub fn only(&self, known: &[&str]) -> Result<(), String> {
-        match self.fields.keys().find(|key| !known.contains(&key.as_str())) {
+        match self
+            .fields
+            .iter()
+            .map(|(key, _)| key)
+            .find(|key| !known.contains(&key.as_ref()))
+        {
             Some(key) => Err(format!("{} is not a known field.", self.name(key))),
             None => Ok(()),
         }
@@ -233,15 +251,14 @@ impl<'a> Reader<'a> {
             .ok_or_else(|| format!("{} must be a string.", self.name(key)))
     }
 
-    pub fn array(&self, key: &str) -> Result<&'a [Value], String> {
+    pub fn array(&self, key: &str) -> Result<&'a [Json<'a>], String> {
         self.required(key)?
             .as_array()
-            .map(Vec::as_slice)
             .ok_or_else(|| format!("{} must be an array.", self.name(key)))
     }
 
     /// An array that may be left out, which reads as empty.
-    pub fn list(&self, key: &str) -> Result<&'a [Value], String> {
+    pub fn list(&self, key: &str) -> Result<&'a [Json<'a>], String> {
         match self.get(key) {
             None => Ok(&[]),
             Some(_) => self.array(key),
@@ -271,7 +288,7 @@ impl<'a> Reader<'a> {
 }
 
 /// Exactly `N` numbers in an array.
-pub fn numbers<const N: usize>(value: &Value, name: &str) -> Result<[f64; N], String> {
+pub fn numbers<const N: usize>(value: &Json, name: &str) -> Result<[f64; N], String> {
     let items = value.as_array().filter(|items| items.len() == N);
     let mut out = [0.0; N];
     for (slot, item) in out.iter_mut().zip(items.into_iter().flatten()) {
@@ -286,18 +303,20 @@ pub fn numbers<const N: usize>(value: &Value, name: &str) -> Result<[f64; N], St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parse::parse;
     use serde_json::json;
 
     #[test]
     fn reads_fields_and_names_the_bad_ones() {
-        let value = json!({ "a": 1.5, "b": true, "s": "x", "v": [1, 2, 3], "o": { "n": "no" }, "z": null });
+        let text = r#"{ "a": 1.5, "b": true, "s": "x", "v": [1, 2, 3], "o": { "n": "no" }, "z": null }"#;
+        let value = parse(text.as_bytes()).unwrap();
         let reader = Reader::new(&value, "req").unwrap();
         assert_eq!(reader.f64("a"), Ok(1.5));
         assert_eq!(reader.opt_f64("z"), Ok(None));
         assert_eq!(reader.bool_or("missing", true), Ok(true));
         assert_eq!(reader.str("s"), Ok("x"));
         assert_eq!(reader.vec3("v"), Ok([1.0, 2.0, 3.0]));
-        assert_eq!(reader.list("missing").map(<[Value]>::len), Ok(0));
+        assert_eq!(reader.list("missing").map(<[Json]>::len), Ok(0));
         assert_eq!(reader.f64("s"), Err("req.s must be a number.".into()));
         assert_eq!(reader.f64("nope"), Err("req.nope is missing.".into()));
         assert_eq!(reader.numbers::<2>("v"), Err("req.v must be 2 numbers.".into()));
@@ -305,8 +324,8 @@ mod tests {
             reader.child("o").unwrap().f64("n"),
             Err("req.o.n must be a number.".into())
         );
-        assert_eq!(reader.only(&["a", "b"]), Err("req.o is not a known field.".into()));
-        assert!(Reader::new(&json!([]), "").is_err());
+        assert_eq!(reader.only(&["a", "b"]), Err("req.s is not a known field.".into()));
+        assert!(Reader::new(&Json::Array(vec![]), "").is_err());
     }
 
     #[test]
@@ -322,7 +341,7 @@ mod tests {
             .field("raw", &Raw("{}".into()))
             .end();
         assert!(!out.contains('<'));
-        let back: Value = serde_json::from_str(&out).unwrap();
+        let back: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(
             back,
             json!({ "n": 1.5, "t": true, "s": "a\"b\\c\n</script>", "v": [1.0, 2.0], "none": null, "list": ["x"], "raw": {} })
@@ -334,6 +353,7 @@ mod tests {
     #[test]
     fn shows_numbers_without_formatting_floats_itself() {
         assert_eq!(show(1.5), "1.5");
+        assert_eq!(show(-10.0), "-10");
         assert_eq!(show(f64::NAN), "a non-finite number");
     }
 }
