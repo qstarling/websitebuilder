@@ -114,36 +114,6 @@ func checkScenes(doc *gltf.Document) error {
 	return nil
 }
 
-func checkMaterials(doc *gltf.Document) error {
-	textures := len(doc.Textures)
-	for _, m := range doc.Materials {
-		refs := []*int{}
-		if pbr := m.PBRMetallicRoughness; pbr != nil {
-			refs = append(refs, textureIndex(pbr.BaseColorTexture), textureIndex(pbr.MetallicRoughnessTexture))
-		}
-		refs = append(refs, textureIndex(m.EmissiveTexture))
-		if m.NormalTexture != nil {
-			refs = append(refs, m.NormalTexture.Index)
-		}
-		if m.OcclusionTexture != nil {
-			refs = append(refs, m.OcclusionTexture.Index)
-		}
-		for _, r := range refs {
-			if err := optional("texture", r, textures); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func textureIndex(t *gltf.TextureInfo) *int {
-	if t == nil {
-		return nil
-	}
-	return &t.Index
-}
-
 func checkTextures(doc *gltf.Document) error {
 	for _, t := range doc.Textures {
 		if err := first(

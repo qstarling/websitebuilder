@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"hash/crc32"
 	"image"
@@ -37,6 +38,14 @@ func TestCheckAcceptsValidModels(t *testing.T) {
 		if p.Triangles != 2*8*8 || p.Vertices != 9*9 {
 			t.Errorf("%s: %d triangles, %d vertices", name, p.Triangles, p.Vertices)
 		}
+	}
+}
+
+func TestCheckAcceptsTexturesInMaterialExtensions(t *testing.T) {
+	data := withMaterialExtension(t,
+		`{"clearcoatFactor":1,"clearcoatTexture":{"index":0,"texCoord":0,"extensions":{"KHR_texture_transform":{"texCoord":0}}}}`)
+	if _, err := Check(data, DefaultLimits); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -99,6 +108,15 @@ func wrappingImageView(t testing.TB) []byte {
 	})
 }
 
+// withMaterialExtension is a textured model whose material has
+// KHR_materials_clearcoat set to ext.
+func withMaterialExtension(t *testing.T, ext string) []byte {
+	t.Helper()
+	return withDoc(t, func(d *gltf.Document) {
+		d.Materials[0].Extensions = gltf.Extensions{"KHR_materials_clearcoat": json.RawMessage(ext)}
+	})
+}
+
 func withJSON(t *testing.T, mutate func(*gltf.Document)) []byte {
 	t.Helper()
 	doc := modeltest.Sphere(t, 4)
@@ -155,6 +173,23 @@ func TestCheckRefusesMalformedModels(t *testing.T) {
 			DefaultLimits, ErrCorrupt, "bufferView 0 does not fit"},
 		{"missing mesh", withDoc(t, func(d *gltf.Document) { d.Nodes[0].Mesh = gltf.Index(5) }),
 			DefaultLimits, ErrCorrupt, "mesh 5"},
+		{"missing texture in a core slot", withDoc(t, func(d *gltf.Document) {
+			d.Materials[0].NormalTexture = &gltf.NormalTexture{Index: gltf.Index(99)}
+		}), DefaultLimits, ErrCorrupt, "normalTexture refers to texture 99"},
+		{"missing texture in an extension", withMaterialExtension(t, `{"clearcoatTexture":{"index":99}}`),
+			DefaultLimits, ErrCorrupt, "clearcoatTexture refers to texture 99"},
+		{"texture index that is not an integer", withMaterialExtension(t, `{"clearcoatTexture":{"index":0.5}}`),
+			DefaultLimits, ErrCorrupt, "clearcoatTexture"},
+		{"texture reference without an index", withMaterialExtension(t, `{"clearcoatTexture":{}}`),
+			DefaultLimits, ErrCorrupt, "clearcoatTexture"},
+		{"huge texCoord", withDoc(t, func(d *gltf.Document) { d.Materials[0].PBRMetallicRoughness.BaseColorTexture.TexCoord = 99 }),
+			DefaultLimits, ErrCorrupt, "texCoord 99"},
+		{"negative texCoord in KHR_texture_transform", withDoc(t, func(d *gltf.Document) {
+			d.Materials[0].PBRMetallicRoughness.BaseColorTexture.Extensions = gltf.Extensions{
+				extTransform: json.RawMessage(`{"texCoord":-1}`)}
+		}), DefaultLimits, ErrCorrupt, "texCoord -1"},
+		{"material extension that is not an object", withMaterialExtension(t, `5`),
+			DefaultLimits, ErrCorrupt, "is not an object"},
 		{"node cycle", withDoc(t, func(d *gltf.Document) {
 			d.Nodes = append(d.Nodes, &gltf.Node{Children: []int{0}})
 			d.Nodes[0].Children = []int{1}

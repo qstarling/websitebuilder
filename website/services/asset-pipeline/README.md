@@ -61,7 +61,9 @@ sandbox.
      was not uploaded (or a server to fetch), and is refused. A `data:` URI must hold the bytes it claims before it is
      decoded.
    - Every buffer view must lie inside its buffer and every accessor (sparse ones included) inside its buffer view,
-     in 64-bit arithmetic. Every index must refer to something that exists, and the nodes must form trees.
+     without any sum that could wrap. Every index must refer to something that exists, texture references inside
+     material extensions (such as `KHR_materials_clearcoat`) included, every `texCoord` must be 0 to 15, and the nodes
+     must form trees.
    - At most 2M triangles, 1M vertices, 64 textures and 1000 nodes.
    - Every texture is PNG, JPEG or WebP by its bytes, and is probed like an uploaded image before any pixels are
      decoded: at most 4096 × 4096 pixels (or 8192 on a side) each, since textures are written at most 2048 on a side,
