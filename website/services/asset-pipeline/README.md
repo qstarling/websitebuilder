@@ -63,8 +63,10 @@ sandbox.
    - Every buffer view must lie inside its buffer and every accessor (sparse ones included) inside its buffer view,
      in 64-bit arithmetic. Every index must refer to something that exists, and the nodes must form trees.
    - At most 2M triangles, 1M vertices, 64 textures and 1000 nodes.
-   - Every texture is PNG, JPEG or WebP by its bytes, and is probed like an uploaded image, against the same pixel
-     limits, before any pixels are decoded.
+   - Every texture is PNG, JPEG or WebP by its bytes, and is probed like an uploaded image before any pixels are
+     decoded: at most 4096 × 4096 pixels (or 8192 on a side) each, since textures are written at most 2048 on a side,
+     and 128M pixels for all distinct images together, since each is decoded and encoded again. Images with the same
+     bytes are counted, re-encoded and stored once.
    - Every extension in `extensionsRequired` is on the allowlist: `KHR_materials_*`, `KHR_texture_transform`,
      `KHR_mesh_quantization`, `EXT_meshopt_compression` and `EXT_texture_webp`. Draco (`KHR_draco_mesh_compression`)
      and KTX2 (`KHR_texture_basisu`) are refused by name, with a message saying how to export the model instead.

@@ -38,6 +38,9 @@ type Parsed struct {
 	Vertices  int
 	// TexturePixels is the largest texture's width times height.
 	TexturePixels int
+	// SameAs is, for each image, the first image with the same bytes (itself
+	// for the first), so each distinct image is re-encoded once.
+	SameAs []int
 }
 
 // Check parses and validates an untrusted glTF or GLB upload. It runs every

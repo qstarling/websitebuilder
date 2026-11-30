@@ -53,6 +53,10 @@ type Limits struct {
 	MaxNodes int
 	// Image bounds every texture image, as for uploaded images.
 	Image imaging.Limits
+	// MaxTexturePixels caps the pixels of all distinct texture images
+	// together: each is decoded and encoded again, which takes CPU time in
+	// proportion.
+	MaxTexturePixels int
 }
 
 // DefaultLimits fit a detailed hero model for a web page.
@@ -65,13 +69,19 @@ var DefaultLimits = Limits{
 	MaxVertices:       1_000_000,
 	MaxTextures:       64,
 	MaxNodes:          1000,
-	Image:             imaging.DefaultLimits,
+	Image:             TextureLimits,
+	MaxTexturePixels:  128 << 20,
 }
+
+// TextureLimits bound each texture image: 4096 × 4096 pixels, or 8192 on a
+// side. Textures are written at most 2048 on a side, so larger ones only cost
+// decoding time and memory (12 bytes a pixel).
+var TextureLimits = imaging.Limits{MaxPixels: 4096 * 4096, MaxSide: 8192}
 
 // Validate reports limits that cannot work.
 func (l Limits) Validate() error {
 	for _, v := range []int{l.MaxBytes, l.MaxJSONBytes, l.MaxDepth, l.MaxJSONContainers, l.MaxTriangles, l.MaxVertices,
-		l.MaxTextures, l.MaxNodes, l.Image.MaxPixels, l.Image.MaxSide} {
+		l.MaxTextures, l.MaxNodes, l.Image.MaxPixels, l.Image.MaxSide, l.MaxTexturePixels} {
 		if v <= 0 {
 			return errors.New("model limits must be positive")
 		}

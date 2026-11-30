@@ -108,12 +108,9 @@ func (pr *Processor) Close(ctx context.Context) error { return pr.packer.Close(c
 // changes) into one GLB, and checks the GLB as strictly as the upload. It does
 // not touch the store.
 func (pr *Processor) Process(ctx context.Context, p *Parsed, data []byte, name string) (pipeline.Asset, []pipeline.File, error) {
-	textures := make([]texture, len(p.Images))
-	for i, img := range p.Images {
-		var err error
-		if textures[i], err = reencodeTexture(img, pr.opts); err != nil {
-			return pipeline.Asset{}, nil, corrupt("texture image %d could not be decoded", i)
-		}
+	textures, err := pr.reencodeTextures(ctx, p)
+	if err != nil {
+		return pipeline.Asset{}, nil, err
 	}
 	glb, err := normalise(p, textures, pr.opts.WebP)
 	if err != nil {
@@ -152,6 +149,25 @@ func (pr *Processor) Process(ctx context.Context, p *Parsed, data []byte, name s
 		Fingerprint:    pr.opts.Fingerprint(),
 	}
 	return asset, []pipeline.File{{Name: file, MimeType: MimeType, Data: packed}}, nil
+}
+
+// reencodeTextures re-encodes each distinct image once, and stops when ctx is done.
+func (pr *Processor) reencodeTextures(ctx context.Context, p *Parsed) ([]texture, error) {
+	textures := make([]texture, len(p.Images))
+	for i, img := range p.Images {
+		if src := p.SameAs[i]; src != i {
+			textures[i] = textures[src]
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var err error
+		if textures[i], err = reencodeTexture(img, pr.opts); err != nil {
+			return nil, corrupt("texture image %d could not be decoded", i)
+		}
+	}
+	return textures, nil
 }
 
 // sortedExtensions is a sorted copy of used, never nil, so it is written as [].

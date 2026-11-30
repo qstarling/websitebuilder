@@ -36,11 +36,17 @@ func normalise(p *Parsed, textures []texture, webp bool) ([]byte, error) {
 			return nil, err
 		}
 	}
+	view := make([]int, len(doc.Images))
 	for i, img := range doc.Images {
-		bin = pad4(bin)
-		doc.BufferViews = append(doc.BufferViews, &gltf.BufferView{ByteOffset: len(bin), ByteLength: len(textures[i].data)})
-		bin = append(bin, textures[i].data...)
-		img.BufferView, img.URI, img.MimeType = gltf.Index(len(doc.BufferViews)-1), "", textures[i].mimeType
+		if src := p.SameAs[i]; src != i {
+			view[i] = view[src] // the same bytes are stored once
+		} else {
+			bin = pad4(bin)
+			doc.BufferViews = append(doc.BufferViews, &gltf.BufferView{ByteOffset: len(bin), ByteLength: len(textures[i].data)})
+			bin = append(bin, textures[i].data...)
+			view[i] = len(doc.BufferViews) - 1
+		}
+		img.BufferView, img.URI, img.MimeType = gltf.Index(view[i]), "", textures[i].mimeType
 	}
 	bin = pad4(bin)
 	if len(bin) == 0 {

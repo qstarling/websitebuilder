@@ -2,6 +2,7 @@ package model
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"image"
@@ -21,21 +22,35 @@ var textureFormats = []imaging.Format{imaging.PNG, imaging.JPEG, imaging.WebP}
 var ktx2Magic = []byte("\xABKTX 20\xBB\r\n\x1A\n")
 
 // loadImages loads every image's bytes, each probed like an uploaded image:
-// its format from its bytes and its size from its header, against the image
-// limits, before any pixels are decoded.
+// its format from its bytes and its size from its header, against the
+// texture limits, before any pixels are decoded. Images with the same bytes
+// are one source (p.SameAs), probed and counted once, and the pixels of all
+// sources together are capped, since each is decoded and encoded again.
 func (p *Parsed) loadImages(limits Limits) error {
 	p.Images = make([][]byte, len(p.Doc.Images))
+	p.SameAs = make([]int, len(p.Doc.Images))
+	first := map[[sha256.Size]byte]int{}
+	total := 0
 	for i, img := range p.Doc.Images {
 		data, err := imageBytes(p.Doc, img)
 		if err != nil {
 			return err
 		}
+		p.Images[i], p.SameAs[i] = data, i
+		key := sha256.Sum256(data)
+		if j, ok := first[key]; ok {
+			p.SameAs[i] = j
+			continue
+		}
+		first[key] = i
 		pixels, err := probeTexture(i, data, limits.Image)
 		if err != nil {
 			return err
 		}
-		p.Images[i] = data
 		p.TexturePixels = max(p.TexturePixels, pixels)
+		if total += pixels; total > limits.MaxTexturePixels {
+			return tooComplex("its textures have more than %d pixels together", limits.MaxTexturePixels)
+		}
 	}
 	return nil
 }
