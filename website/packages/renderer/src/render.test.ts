@@ -220,6 +220,17 @@ describe('renderPage: node types', () => {
     expect(transforms).toEqual(rotationFixture.cases.map((c) => c.transform));
   });
 
+  it('writes any rotation as an angle in (-180, 180], and nothing it cannot write as a number', () => {
+    const transforms = (shapes: unknown[]) => {
+      const html = renderPage(makeDoc([node('v', 'vector', 'home', { properties: { shapes } })]), 'home').html;
+      return [...html.matchAll(/transform="([^"]*)"/g)].map((match) => match[1]);
+    };
+    const rect = (extra: Record<string, unknown>) => ({ id: 'r', type: 'rect', width: 10, height: 10, ...extra });
+    expect(transforms([rect({ rotation: 405 }), rect({ rotation: -190 }), rect({ rotation: 360 })])).toEqual(['rotate(45 5 5)', 'rotate(170 5 5)']);
+    expect(transforms([rect({ rotation: 1e308 }), rect({ x: 1e308, rotation: 30 })]).every((t) => !/Infinity|NaN/.test(t ?? ''))).toBe(true);
+    expect(transforms([rect({ x: 1e308, rotation: 30 })])).toEqual([]);
+  });
+
   it('writes fill rules, line caps and joins, and drops unknown ones with a warning', () => {
     const shape = (extra: Record<string, unknown>) => ({ id: 's', type: 'path', d: 'M0 0 L1 1', ...extra });
     const result = renderPage(makeDoc([node('v', 'vector', 'home', { properties: { shapes: [

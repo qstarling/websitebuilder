@@ -138,13 +138,19 @@ function finite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
+/** Whether `formatNumber` writes `value` as a number: beyond about 1e305 its rounding overflows to Infinity. */
+const formattable = (value: number) => Number.isFinite(value * 1000);
+
 /**
  * SVG's `rotate(r cx cy)` for a shape turned `degrees` clockwise about `(cx, cy)`, the centre of its unrotated box
- * (the editor's solver turns it about the same centre; `test/vector-rotation.json` pins both). Nothing for no turn.
+ * (the vector geometry turns it about the same centre; `test/vector-rotation.json` pins both), with the angle
+ * brought into (-180, 180]. Nothing for no turn, or for a centre too far out to write.
  */
 function rotation(degrees: number | undefined, cx: number, cy: number): string | undefined {
-  if (degrees === undefined || formatNumber(degrees) === '0') return undefined;
-  return `rotate(${formatNumber(degrees)} ${formatNumber(cx)} ${formatNumber(cy)})`;
+  if (degrees === undefined || !formattable(cx) || !formattable(cy)) return undefined;
+  const turned = ((degrees % 360) + 360) % 360;
+  const angle = formatNumber(turned > 180 ? turned - 360 : turned);
+  return angle === '0' ? undefined : `rotate(${angle} ${formatNumber(cx)} ${formatNumber(cy)})`;
 }
 
 function pointPairs(value: unknown): [number, number][] | null {

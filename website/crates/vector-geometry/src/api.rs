@@ -226,6 +226,44 @@ mod tests {
         }
     }
 
+    /// Whether any number in `value` is missing where a box or point should have one: `null` inside an object.
+    fn has_null_field(value: &Value) -> bool {
+        match value {
+            Value::Object(map) => map.values().any(|v| v.is_null() || has_null_field(v)),
+            Value::Array(items) => items.iter().any(has_null_field),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn huge_numbers_never_come_back_as_null() {
+        let huge = json!([
+            { "id": "a", "type": "ellipse", "radius": 1e308 },
+            { "id": "b", "type": "ellipse", "cy": -1e308, "rx": 1, "ry": 1 },
+            { "id": "c", "type": "rect", "x": 9e8, "y": -9e8, "width": 9e8, "height": 9e8, "rotation": 1e9 },
+            { "id": "d", "type": "polygon", "points": [[1e300, 0], [0, 1], [1, 1]] }
+        ]);
+        let origin = json!({ "x": 0, "y": 0 });
+        for request in [
+            json!({ "op": "vectorBounds", "shapes": huge }),
+            json!({ "op": "vectorHitTest", "shapes": huge, "x": 0, "y": 0, "tolerance": 1 }),
+            json!({ "op": "vectorMarquee", "shapes": huge, "rect": { "x": -1e9, "y": -1e9, "width": 2e9, "height": 2e9 } }),
+            json!({ "op": "vectorTransform", "shapes": huge, "transform": { "type": "rotate", "degrees": 33, "origin": origin } }),
+            json!({ "op": "vectorToPath", "shape": huge[2] }),
+        ] {
+            let response = call(request.clone());
+            if response["ok"] == true {
+                assert!(!has_null_field(&response["value"]), "{request} gave {response}");
+            }
+        }
+        let bounds = call(json!({ "op": "vectorBounds", "shapes": huge }));
+        assert_eq!(
+            bounds["value"]["shapes"],
+            json!([null, null, bounds["value"]["shapes"][2], null])
+        );
+        assert!(bounds["value"]["union"]["width"].is_f64());
+    }
+
     #[test]
     fn errors_are_responses_not_panics() {
         assert_eq!(call(json!({ "op": "nope" }))["ok"], false);

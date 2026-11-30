@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::path::{parse_path, Anchor, PathModel, Point, SubPath};
-use crate::Box2;
+use crate::{Box2, MAX_COORDINATE};
 
 /// What a shape is, in viewBox units.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +65,30 @@ fn number(shape: &Map<String, Value>, key: &str) -> Option<f64> {
     shape.get(key).and_then(Value::as_f64).filter(|v| v.is_finite())
 }
 
+/// Every number a shape is read from. One beyond [`MAX_COORDINATE`] would overflow the arithmetic on it (and come
+/// back as `null` in JSON), so such a shape is skipped like any other the renderer cannot place.
+const NUMBER_FIELDS: [&str; 11] = [
+    "x",
+    "y",
+    "width",
+    "height",
+    "rx",
+    "ry",
+    "cx",
+    "cy",
+    "radius",
+    "rotation",
+    "strokeWidth",
+];
+
+fn in_range(value: f64) -> bool {
+    value.abs() <= MAX_COORDINATE
+}
+
+fn numbers_in_range(shape: &Map<String, Value>) -> bool {
+    NUMBER_FIELDS.iter().all(|key| number(shape, key).is_none_or(in_range))
+}
+
 /// A size: missing is 0, negative makes SVG skip the shape (so `None`).
 fn size(shape: &Map<String, Value>, key: &str) -> Option<f64> {
     match number(shape, key) {
@@ -81,8 +105,8 @@ fn points(shape: &Map<String, Value>) -> Option<Vec<Point>> {
         .iter()
         .map(|pair| {
             let pair = pair.as_array()?;
-            let x = pair.first()?.as_f64().filter(|v| v.is_finite())?;
-            let y = pair.get(1)?.as_f64().filter(|v| v.is_finite())?;
+            let x = pair.first()?.as_f64().filter(|v| v.is_finite() && in_range(*v))?;
+            let y = pair.get(1)?.as_f64().filter(|v| v.is_finite() && in_range(*v))?;
             Some(Point::new(x, y))
         })
         .collect()
@@ -160,7 +184,7 @@ fn read_geometry(shape: &Map<String, Value>) -> Option<Geometry> {
 
 /// Reads a shape the way the renderer does, or `None` if the renderer would skip it.
 pub fn read_shape(value: &Value) -> Option<Shape> {
-    let shape = value.as_object()?;
+    let shape = value.as_object().filter(|shape| numbers_in_range(shape))?;
     let geometry = read_geometry(shape)?;
     let stroke_width = number(shape, "strokeWidth").filter(|w| *w >= 0.0).unwrap_or(1.0);
     Some(Shape {
@@ -573,6 +597,10 @@ mod tests {
             json!({ "type": "path", "d": "M0 0 L" }),
             json!({ "type": "path" }),
             json!({ "type": "rect", "width": -1, "height": 5 }),
+            json!({ "type": "ellipse", "radius": 1e308 }),
+            json!({ "type": "ellipse", "cy": -1e308, "rx": 1 }),
+            json!({ "type": "rect", "width": 1, "height": 1, "rotation": 1e10 }),
+            json!({ "type": "line", "points": [[0, 0], [2e9, 0]] }),
         ] {
             assert_eq!(read_shape(&skipped), None, "{skipped}");
         }
