@@ -17,7 +17,6 @@ import {
   newShapeId,
   removeShapes,
   reorderShape,
-  round3,
   setShapes,
   shapesOf,
   updateShape,
@@ -586,7 +585,7 @@ export function createVectorEditor(deps: VectorDeps) {
       }
       return removeSelected();
     }
-    if (arrow && !mod) return nudge(round3(arrow[0]), round3(arrow[1]));
+    if (arrow && !mod) return nudge(arrow[0], arrow[1]);
     if (!mod) return false;
     const lower = event.key.toLowerCase();
     if (event.key === ']' || event.key === '}') return restack(event.shiftKey ? 'front' : 'forward');

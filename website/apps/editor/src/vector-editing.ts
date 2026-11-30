@@ -67,14 +67,18 @@ export function addShape(doc: SiteDocument, nodeId: string, shape: VectorShape):
   return setShapes(doc, nodeId, [...shapesOf(doc.nodes[nodeId]), shape]);
 }
 
+/** `shapes` with each of `changed` in place of the shape with its id. */
+export function replaceShapes(shapes: readonly VectorShape[], changed: readonly VectorShape[]): VectorShape[] {
+  const byId = new Map(changed.map((shape) => [shape.id, shape]));
+  return shapes.map((shape) => byId.get(shape.id) ?? shape);
+}
+
 /**
  * Puts changed shapes back by id, in place: what the geometry module's transforms return. A changed field set
  * to `undefined` is removed, so a shape can lose its rotation or become a path without the fields of a rect.
  */
 export function updateShapes(doc: SiteDocument, nodeId: string, changed: readonly VectorShape[]): SiteDocument {
-  const byId = new Map(changed.map((shape) => [shape.id, shape]));
-  const shapes = shapesOf(doc.nodes[nodeId]).map((shape) => byId.get(shape.id) ?? shape);
-  return setShapes(doc, nodeId, shapes);
+  return setShapes(doc, nodeId, replaceShapes(shapesOf(doc.nodes[nodeId]), changed));
 }
 
 /** Changes some fields of one shape; a field patched to `undefined` is removed. */
