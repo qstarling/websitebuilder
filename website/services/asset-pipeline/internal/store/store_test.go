@@ -58,6 +58,36 @@ func TestPutGet(t *testing.T) {
 	}
 }
 
+func TestPutGetModel(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := pipeline.File{Name: "chair.0123456789ab.glb", MimeType: "model/gltf-binary", Data: []byte("glTF")}
+	asset := pipeline.Asset{
+		ID: "mdl-0123456789abcdef", Type: pipeline.TypeModel, Hash: "sha256:00", File: file.Name,
+		MimeType: file.MimeType, Model: &pipeline.Model{File: file.Name, Bytes: 4, Extensions: []string{}},
+	}
+	if s.Complete(asset) {
+		t.Fatal("Complete before Put")
+	}
+	if err := s.Put(asset, []pipeline.File{file}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(asset.ID)
+	if err != nil || got.Type != pipeline.TypeModel || got.Model == nil || got.Model.File != file.Name || !s.Complete(got) {
+		t.Fatalf("Get = %+v, %v", got, err)
+	}
+	if _, err := s.FilePath(file.Name); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Chair.0123456789ab.glb", "chair.0123456789ab.gltf", "chair.0123456789ab.glb/x", "../chair.0123456789ab.glb"} {
+		if _, err := s.FilePath(name); !errors.Is(err, ErrNotFound) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
+
 func TestPutKeepsExistingFiles(t *testing.T) {
 	s, _ := Open(t.TempDir())
 	asset, files := sample()

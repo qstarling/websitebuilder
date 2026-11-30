@@ -2,10 +2,10 @@
 //
 // Layout under the root folder:
 //
-//	files/<variant file>   the encoded images, named by their content hash, never rewritten
+//	files/<file>           encoded images and models, named by their content hash, never rewritten
 //	assets/<id>.json       what each asset is made of (pipeline.Asset)
 //
-// Variant files are immutable: a name always means the same bytes, so they can
+// Files are immutable: a name always means the same bytes, so they can
 // be served with a year-long cache lifetime and copied into a published site.
 package store
 
@@ -120,12 +120,13 @@ func (s *Store) fillHashes(asset *pipeline.Asset) {
 
 // Complete reports whether every file the asset names is in the store.
 func (s *Store) Complete(asset pipeline.Asset) bool {
-	for _, v := range asset.Variants {
-		if _, err := s.FilePath(v.File); err != nil {
+	files := asset.Files()
+	for _, name := range files {
+		if _, err := s.FilePath(name); err != nil {
 			return false
 		}
 	}
-	return len(asset.Variants) > 0
+	return len(files) > 0
 }
 
 // Put writes an asset's files, then its record. Files are written to a
@@ -136,7 +137,7 @@ func (s *Store) Put(asset pipeline.Asset, files []pipeline.File) error {
 		return fmt.Errorf("invalid asset id %q", asset.ID)
 	}
 	for _, f := range files {
-		if !pipeline.FilePattern.MatchString(f.Name) {
+		if !pipeline.IsFileName(f.Name) {
 			return fmt.Errorf("invalid file name %q", f.Name)
 		}
 		target := filepath.Join(s.root, "files", f.Name)
@@ -157,7 +158,7 @@ func (s *Store) Put(asset pipeline.Asset, files []pipeline.File) error {
 // FilePath is where a variant file is on disk. Names that are not variant file
 // names (anything with a slash, `..`, or another shape) are never looked up.
 func (s *Store) FilePath(name string) (string, error) {
-	if !pipeline.FilePattern.MatchString(name) {
+	if !pipeline.IsFileName(name) {
 		return "", ErrNotFound
 	}
 	p := filepath.Join(s.root, "files", name)

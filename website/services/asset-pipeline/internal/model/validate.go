@@ -36,6 +36,8 @@ type Parsed struct {
 	Images    [][]byte
 	Triangles int
 	Vertices  int
+	// TexturePixels is the largest texture's width times height.
+	TexturePixels int
 }
 
 // Check parses and validates an untrusted glTF or GLB upload. It runs every
@@ -69,7 +71,7 @@ func Check(data []byte, limits Limits) (*Parsed, error) {
 	if err := p.checkGeometry(limits); err != nil {
 		return nil, err
 	}
-	if p.Images, err = loadImages(doc, limits); err != nil {
+	if err := p.loadImages(limits); err != nil {
 		return nil, err
 	}
 	if err := checkExtensions(doc); err != nil {

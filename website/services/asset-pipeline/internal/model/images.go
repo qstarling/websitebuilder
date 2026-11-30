@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image"
 	"slices"
 	"strings"
 
@@ -19,22 +20,24 @@ var textureFormats = []imaging.Format{imaging.PNG, imaging.JPEG, imaging.WebP}
 // ktx2Magic starts every KTX2 file.
 var ktx2Magic = []byte("\xABKTX 20\xBB\r\n\x1A\n")
 
-// loadImages returns every image's bytes, each probed like an uploaded image:
+// loadImages loads every image's bytes, each probed like an uploaded image:
 // its format from its bytes and its size from its header, against the image
 // limits, before any pixels are decoded.
-func loadImages(doc *gltf.Document, limits Limits) ([][]byte, error) {
-	images := make([][]byte, len(doc.Images))
-	for i, img := range doc.Images {
-		data, err := imageBytes(doc, img)
+func (p *Parsed) loadImages(limits Limits) error {
+	p.Images = make([][]byte, len(p.Doc.Images))
+	for i, img := range p.Doc.Images {
+		data, err := imageBytes(p.Doc, img)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if err := probeTexture(i, data, limits.Image); err != nil {
-			return nil, err
+		pixels, err := probeTexture(i, data, limits.Image)
+		if err != nil {
+			return err
 		}
-		images[i] = data
+		p.Images[i] = data
+		p.TexturePixels = max(p.TexturePixels, pixels)
 	}
-	return images, nil
+	return nil
 }
 
 func imageBytes(doc *gltf.Document, img *gltf.Image) ([]byte, error) {
@@ -45,9 +48,10 @@ func imageBytes(doc *gltf.Document, img *gltf.Image) ([]byte, error) {
 	return doc.Buffers[v.Buffer].Data[v.ByteOffset : v.ByteOffset+v.ByteLength], nil
 }
 
-func probeTexture(i int, data []byte, limits imaging.Limits) error {
+// probeTexture checks one texture image and returns its pixel count.
+func probeTexture(i int, data []byte, limits imaging.Limits) (int, error) {
 	if bytes.HasPrefix(data, ktx2Magic) {
-		return fmt.Errorf("%w: texture image %d is KTX2 (%s); export it with PNG, JPEG or WebP textures",
+		return 0, fmt.Errorf("%w: texture image %d is KTX2 (%s); export it with PNG, JPEG or WebP textures",
 			ErrUnsupportedExtension, i, extBasisu)
 	}
 	// Sniffed first, so bytes of any other format never reach its decoder.
@@ -55,15 +59,16 @@ func probeTexture(i int, data []byte, limits imaging.Limits) error {
 	if err == nil && !slices.Contains(textureFormats, format) {
 		err = imaging.ErrUnsupported
 	}
+	var cfg image.Config
 	if err == nil {
-		_, _, err = imaging.Probe(data, limits)
+		_, cfg, err = imaging.Probe(data, limits)
 	}
 	if errors.Is(err, imaging.ErrTooLarge) {
-		return tooComplex("texture image %d is too large: %s", i,
+		return 0, tooComplex("texture image %d is too large: %s", i,
 			strings.TrimPrefix(err.Error(), imaging.ErrTooLarge.Error()+": "))
 	}
 	if err != nil {
-		return corrupt("texture image %d is not a readable PNG, JPEG or WebP image", i)
+		return 0, corrupt("texture image %d is not a readable PNG, JPEG or WebP image", i)
 	}
-	return nil
+	return cfg.Width * cfg.Height, nil
 }
