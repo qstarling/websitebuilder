@@ -251,17 +251,17 @@ describe('renderPage: node types', () => {
     ]);
   });
 
-  it('renders a 3D model as a mount point for its scene', () => {
+  it('renders a 3D model as a figure for its scene (scene.test.ts has the rest)', () => {
     const doc = makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 'robot', label: 'Robot' } })], {
       scenes: { robot: { id: 'robot', modelAssetId: 'robot-model', camera: { type: 'perspective' } } },
       assets: { 'robot-model': { id: 'robot-model', type: 'model', url: 'https://cdn.example.com/robot.glb' } },
     });
     expect(renderPage(doc, 'home').html).toContain(
-      '<div data-node-id="m" class="pb-node pb-model3d" data-scene="robot" data-model-url="https://cdn.example.com/robot.glb" role="img" aria-label="Robot"></div>',
+      '<figure data-node-id="m" class="pb-node pb-model3d" data-pb-scene="robot" data-pb-model="https://cdn.example.com/robot.glb" aria-label="Robot">',
     );
     const missing = renderPage(makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 'ghost' } })]), 'home');
-    expect(codes(missing.warnings)).toEqual(['invalid-node']);
-    expect(missing.html).not.toContain('data-scene');
+    expect(codes(missing.warnings)).toEqual(['missing-scene']);
+    expect(missing.html).not.toContain('data-pb-scene');
   });
 
   it('renders a component instance as the component it names, sharing its CSS', () => {
@@ -700,7 +700,7 @@ describe('renderPage: basePath', () => {
     expect(html).toContain('href="/blog/about#team"');
     expect(html).toContain('src="/blog/img/photo.jpg"');
     expect(html).toContain('src="/blog/media/hero.webp"');
-    expect(html).toContain('data-model-url="/blog/models/robot.glb"');
+    expect(html).toContain('data-pb-model="/blog/models/robot.glb"');
   });
 
   it('leaves absolute, protocol-relative, relative and fragment URLs alone', () => {

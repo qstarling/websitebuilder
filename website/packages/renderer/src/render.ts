@@ -6,6 +6,7 @@ import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } fro
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
 import { LEAF_TYPES, isLinkBlock, renderElement, tag, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
+import { sceneCss } from './scene.js';
 import { resolveStyles } from './style.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
@@ -378,6 +379,8 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
     sheet: new Stylesheet(),
     motion,
     inViewNodes: motion.inView,
+    ...(options.sceneWasm === undefined ? {} : { sceneWasm: options.sceneWasm }),
+    scenes: { found: false },
     visited: new Set([pageId]),
     styledComponents: new Set(),
     expanding: [],
@@ -389,8 +392,17 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   run.sheet.add(0, selector, containChildren(selector, body.laidOut, run.sheet));
 
   const html = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
-  const css = [baseCss(root, tokens, mode), run.sheet.toCss(mode), motion.toCss()].filter(Boolean).join('\n');
-  return { html, css, warnings, ...(motion.inView.size > 0 ? { inView: true as const } : {}) };
+  const scenes = run.scenes!.found;
+  const css = [baseCss(root, tokens, mode), scenes ? sceneCss(`:where(${root})`) : '', run.sheet.toCss(mode), motion.toCss()]
+    .filter(Boolean)
+    .join('\n');
+  return {
+    html,
+    css,
+    warnings,
+    ...(motion.inView.size > 0 ? { inView: true as const } : {}),
+    ...(scenes ? { scenes: true as const } : {}),
+  };
 }
 
 /** A feed a page advertises in its head, so browsers and feed readers can find it. */
@@ -411,6 +423,11 @@ export interface HtmlDocumentOptions extends RenderOptions {
    * in front). Pages with `in-view` animations load it with a `<script src>` in their head; other pages do not.
    */
   inViewScript?: string;
+  /**
+   * Where the host serves the scene runtime's boot script (`assets/scene-boot.<h>.js`), used as given. Pages with a 3D
+   * scene load it as a module script (deferred, so it runs once the page is parsed); other pages do not.
+   */
+  sceneBootScript?: string;
 }
 
 /**
@@ -418,7 +435,7 @@ export interface HtmlDocumentOptions extends RenderOptions {
  * Uses the page's `title` and `description`, and the viewport meta that makes breakpoints meaningful on phones.
  */
 export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', feed, inViewScript, ...renderOptions } = options;
+  const { lang = 'en', feed, inViewScript, sceneBootScript, ...renderOptions } = options;
   const result = renderPage(doc, pageId, renderOptions);
   if (result.html === '') return result;
 
@@ -429,13 +446,21 @@ export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: H
     description: typeof page?.description === 'string' ? page.description : '',
     feed,
     script: result.inView ? inViewScript : undefined,
+    moduleScript: result.scenes ? sceneBootScript : undefined,
   });
 }
 
 /** Puts a rendered fragment and its CSS into a complete HTML document with a title and meta description. */
 export function wrapHtmlDocument(
   result: RenderResult,
-  meta: { lang: string; title: string; description?: string | null; feed?: FeedLink | undefined; script?: string | undefined },
+  meta: {
+    lang: string;
+    title: string;
+    description?: string | null;
+    feed?: FeedLink | undefined;
+    script?: string | undefined;
+    moduleScript?: string | undefined;
+  },
 ): RenderResult {
   const description = typeof meta.description === 'string' && meta.description !== ''
     ? `\n<meta name="description" content="${escapeHtml(meta.description)}">`
@@ -446,7 +471,9 @@ export function wrapHtmlDocument(
     : '';
   // Same-origin and external, so it runs under a `script-src 'self'` policy. Not deferred: see `IN_VIEW_SCRIPT`.
   const scriptUrl = meta.script === undefined ? null : sanitizeUrl(meta.script);
-  const script = scriptUrl === null ? '' : `\n<script src="${escapeHtml(scriptUrl)}"></script>`;
+  const moduleUrl = meta.moduleScript === undefined ? null : sanitizeUrl(meta.moduleScript);
+  const script = (scriptUrl === null ? '' : `\n<script src="${escapeHtml(scriptUrl)}"></script>`)
+    + (moduleUrl === null ? '' : `\n<script type="module" src="${escapeHtml(moduleUrl)}"></script>`);
   const html =
     `<!doctype html>\n<html lang="${escapeHtml(meta.lang)}">\n<head>\n<meta charset="utf-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +

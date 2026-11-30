@@ -17,7 +17,9 @@ export type RenderWarningCode =
   | 'missing-component'
   | 'nested-link'
   | 'missing-timeline'
-  | 'invalid-animation';
+  | 'invalid-animation'
+  | 'missing-scene'
+  | 'missing-asset';
 
 /** Something in the document that was skipped or degraded instead of rendered as written. */
 export interface RenderWarning {
@@ -66,6 +68,12 @@ export interface RenderOptions {
    * Throws a `TypeError` if it is not a valid time.
    */
   now?: number | string;
+  /**
+   * Where the host serves the scene-interaction Wasm (`assets/scene-interaction.<h>.wasm` from
+   * `@portfolio-blog/scene-runtime/files`), used as given: put any base path in front. 3D scenes write it into their
+   * data for the viewer. Left out, as in the editor's previews, they render with an empty one.
+   */
+  sceneWasm?: string;
 }
 
 export interface RenderResult {
@@ -80,4 +88,9 @@ export interface RenderResult {
    * `IN_VIEW_SCRIPT` (see `HtmlDocumentOptions.inViewScript`); without it they show without animating.
    */
   inView?: true;
+  /**
+   * Set when the page has a 3D scene the viewer can enhance. It only does so when the page loads the scene runtime's
+   * boot script (see `HtmlDocumentOptions.sceneBootScript`); without it the scene shows its poster and hotspot list.
+   */
+  scenes?: true;
 }
