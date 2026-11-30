@@ -39,17 +39,17 @@ export const ACTION_TYPES = ['frame', 'setView', 'resetCamera', 'toggleAutoRotat
 /** A `dispatch` action's name, as the schema allows. */
 export const DISPATCH_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
-/** The model3d node's scene id and label, when it has them. */
-export function model3dProperties(node: Node | null | undefined): { sceneId: string; label: string } | null {
+/** A 3D element's scene id (none while it waits for one) and label; null for any other node. */
+export function model3dProperties(node: Node | null | undefined): { sceneId: string | undefined; label: string } | null {
   if (node?.type !== 'model3d') return null;
   const { sceneId, label } = node.properties ?? {};
-  return { sceneId: typeof sceneId === 'string' ? sceneId : '', label: typeof label === 'string' ? label : '' };
+  return { sceneId: typeof sceneId === 'string' ? sceneId : undefined, label: typeof label === 'string' ? label : '' };
 }
 
 /** The scene a 3D element shows, if it exists. */
 export function sceneOfNode(doc: SiteDocument, node: Node | null | undefined): Scene3D | undefined {
-  const props = model3dProperties(node);
-  return props ? getScene(doc, props.sceneId) : undefined;
+  const sceneId = model3dProperties(node)?.sceneId;
+  return sceneId === undefined ? undefined : getScene(doc, sceneId);
 }
 
 function own(doc: SiteDocument, id: string | undefined): AssetRef | undefined {
@@ -86,16 +86,27 @@ function withNodeProperties(doc: SiteDocument, nodeId: string, patch: Record<str
 
 /**
  * Shows an uploaded model in a 3D element: the asset is added, and the element's scene gets it as its model, or,
- * when the element shows no scene yet (a new element is a placeholder), a new scene is made for it.
+ * when the element shows no scene yet (as a new element does), a new scene is made for it.
  */
 export function placeModel(doc: SiteDocument, nodeId: string, asset: AssetRef): SiteDocument {
   const node = doc.nodes[nodeId];
   if (!model3dProperties(node)) return doc;
   const withAsset = { ...doc, assets: { ...doc.assets, [asset.id]: asset } };
   const scene = sceneOfNode(doc, node);
-  // A new model has its own size and shape: a start view and limits chosen for the old one would not fit it.
-  if (scene) return updateScene(withAsset, scene.id, { modelAssetId: asset.id, camera: { type: scene.camera.type } });
+  if (scene) {
+    // A start view and limits chosen for another model would not fit this one's size and shape; a scene waiting for
+    // its first model keeps what it has.
+    const camera = scene.modelAssetId === undefined ? scene.camera : { type: scene.camera.type };
+    return updateScene(withAsset, scene.id, { modelAssetId: asset.id, camera });
+  }
   const added = addScene(withAsset, asset.id);
+  return withNodeProperties(added.document, nodeId, { sceneId: added.scene.id });
+}
+
+/** Starts a scene with no model yet for a 3D element, which shows it. */
+export function newScene(doc: SiteDocument, nodeId: string): SiteDocument {
+  if (!model3dProperties(doc.nodes[nodeId])) return doc;
+  const added = addScene(doc);
   return withNodeProperties(added.document, nodeId, { sceneId: added.scene.id });
 }
 
@@ -129,6 +140,15 @@ export function removePoster(doc: SiteDocument, sceneId: string): SiteDocument {
 /** Sets the description shown under the scene; empty text removes it. */
 export function setDescription(doc: SiteDocument, sceneId: string, text: string): SiteDocument {
   return text === '' ? withoutField(doc, sceneId, 'description') : updateScene(doc, sceneId, { description: text });
+}
+
+/** A scene reference issue as a sentence for the panel, naming the part of the scene it is about. */
+export function describeSceneIssue(issue: { path: string; message: string }, scene: Scene3D | undefined): string {
+  const [part, index] = issue.path.split('/').slice(3);
+  const hotspot = part === 'hotspots' ? scene?.hotspots?.[Number(index)] : undefined;
+  const where: Record<string, string> = { modelAssetId: 'Model', posterAssetId: 'Poster', camera: 'Camera limits', hotspots: hotspot ? `Hotspot “${hotspot.label}”` : 'A hotspot' };
+  const sentence = issue.message.charAt(0).toUpperCase() + issue.message.slice(1);
+  return part !== undefined && where[part] ? `${where[part]}: ${issue.message}.` : `${sentence}.`;
 }
 
 // =============================================================================

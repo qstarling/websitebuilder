@@ -6,6 +6,8 @@ import {
   checkKey,
   clearStartView,
   describeModel,
+  describeSceneIssue,
+  newScene,
   eyePosition,
   initialLimits,
   keyLabel,
@@ -45,7 +47,7 @@ const poster: AssetRef = { id: 'img-1', type: 'image', url: 'http://127.0.0.1:87
 function withModel3d(): SiteDocument {
   const doc = createEmptyDocument();
   doc.pages.home = { id: 'home', route: '/', title: 'Home' };
-  doc.nodes.m = { id: 'm', type: 'model3d', parentId: 'home', properties: { sceneId: '', label: '3D model' } };
+  doc.nodes.m = { id: 'm', type: 'model3d', parentId: 'home', properties: { label: '3D model' } };
   return doc;
 }
 
@@ -77,7 +79,7 @@ describe('models and scenes', () => {
 
   it('switches the scene an element shows, and ignores a scene that does not exist', () => {
     const { doc } = withScene();
-    const second = placeModel({ ...doc, nodes: { ...doc.nodes, n: { ...doc.nodes.m!, id: 'n', properties: { sceneId: '', label: 'x' } } } }, 'n', model('mdl-b'));
+    const second = placeModel({ ...doc, nodes: { ...doc.nodes, n: { ...doc.nodes.m!, id: 'n', properties: { label: 'x' } } } }, 'n', model('mdl-b'));
     const otherId = String(second.nodes.n!.properties!.sceneId);
     expect(showScene(second, 'm', otherId).nodes.m!.properties!.sceneId).toBe(otherId);
     expect(showScene(second, 'm', 'nope')).toBe(second);
@@ -92,6 +94,24 @@ describe('models and scenes', () => {
     const described = setDescription(doc, sceneId, 'An oak chair');
     expect(described.scenes[sceneId]!.description).toBe('An oak chair');
     expect('description' in setDescription(described, sceneId, '').scenes[sceneId]!).toBe(false);
+  });
+
+  it('starts a scene with no model for an element, which a model then fills', () => {
+    const started = newScene(withModel3d(), 'm');
+    const sceneId = String(started.nodes.m!.properties!.sceneId);
+    expect(started.scenes[sceneId]).toEqual({ id: sceneId, camera: { type: 'perspective' }, hotspots: [] });
+    valid(started);
+    const posed = setCamera(started, sceneId, { fov: 30 });
+    const filled = placeModel(posed, 'm', model('mdl-a'));
+    expect(filled.scenes[sceneId]).toMatchObject({ modelAssetId: 'mdl-a', camera: { type: 'perspective', fov: 30 } });
+  });
+
+  it('describes reference issues by the part of the scene they are about', () => {
+    const { doc, sceneId } = withScene();
+    const scene = placeHotspot(doc, sceneId, [9, 9, 9], undefined).document.scenes[sceneId];
+    expect(describeSceneIssue({ path: `/scenes/${sceneId}/hotspots/0/position`, message: 'is outside the model' }, scene)).toBe('Hotspot “Hotspot 1”: is outside the model.');
+    expect(describeSceneIssue({ path: `/scenes/${sceneId}/modelAssetId`, message: 'scene has no model' }, scene)).toBe('Model: scene has no model.');
+    expect(describeSceneIssue({ path: '/nodes/m/properties', message: '3D element has no scene' }, scene)).toBe('3D element has no scene.');
   });
 
   it('describes a model asset', () => {

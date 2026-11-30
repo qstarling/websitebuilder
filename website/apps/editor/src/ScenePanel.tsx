@@ -19,6 +19,7 @@ import {
   DEFAULT_CONTROLS,
   clearStartView,
   describeModel,
+  describeSceneIssue,
   initialLimits,
   model3dProperties,
   modelAsset,
@@ -30,6 +31,7 @@ import {
   setCamera,
   setDescription,
   setLimits,
+  newScene,
   setModelLabel,
   showScene,
 } from './scene-editing';
@@ -125,6 +127,12 @@ export default function ScenePanel(props: { api: InspectorApi; node: Node }) {
           </select>
         </label>
       </Show>
+      <Show when={!scene.scene()}>
+        <p class="layout-note">
+          This 3D element shows no scene yet. {scenes().length > 0 ? 'Pick one above, start a new one,' : 'Start a new one,'} or upload a model to make one.
+        </p>
+        <button class="button small" onClick={() => api.commit(newScene(api.document(), nodeId()))}>New scene</button>
+      </Show>
       <ModelUpload api={api} scene={scene} />
       <Show when={scene.scene()}>
         {(current) => (
@@ -138,7 +146,7 @@ export default function ScenePanel(props: { api: InspectorApi; node: Node }) {
             <CameraSection api={api} scene={scene} sceneId={current().id} />
             <ControlsSection api={api} scene={scene} sceneId={current().id} />
             <SceneHotspots api={api} scene={scene} sceneId={current().id} />
-            <SceneIssues api={api} sceneId={current().id} />
+            <SceneIssues api={api} sceneId={current().id} nodeId={nodeId()} />
             <Show when={scene.dialogOpen()}>
               <SceneDialog api={api} scene={scene} sceneId={current().id} />
             </Show>
@@ -351,12 +359,12 @@ function ControlsSection(props: SceneSectionProps) {
 }
 
 /** What does not hold in the scene's references: a missing model or poster, crossed limits, stray hotspots. */
-function SceneIssues(props: { api: InspectorApi; sceneId: string }) {
-  const issues = () => getSceneReferenceIssues(props.api.document()).filter((issue) => issue.sceneId === props.sceneId);
+function SceneIssues(props: { api: InspectorApi; sceneId: string; nodeId: string }) {
+  const issues = () => getSceneReferenceIssues(props.api.document()).filter((issue) => issue.sceneId === props.sceneId || issue.nodeId === props.nodeId);
   return (
     <Show when={issues().length > 0}>
       <ul class="scene-issues" aria-label="Problems with this scene">
-        <For each={issues()}>{(issue) => <li class="layout-note danger-note">{issue.path.split('/').slice(3).join(' ')} {issue.message}</li>}</For>
+        <For each={issues()}>{(issue) => <li class="layout-note danger-note">{describeSceneIssue(issue, props.api.document().scenes[props.sceneId])}</li>}</For>
       </ul>
     </Show>
   );

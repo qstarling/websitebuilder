@@ -31,6 +31,7 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
     const target = current();
     return target ? modelAsset(api.document(), target)?.url : undefined;
   });
+  const labels = createMemo(() => new Map(scene.hotspots().map((hotspot) => [hotspot.id, hotspot.label])));
   const projected = createMemo(() => new Map<string, ProjectedHotspot>(scene.projected().map((p) => [p.id, p])));
 
   onMount(() => {
@@ -180,8 +181,10 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
         onKeyDown={onStageKey}
         onClick={onStageClick}
       >
-        <For each={scene.hotspots()}>
-          {(hotspot) => <Marker scene={scene} id={hotspot.id} label={hotspot.label} at={projected().get(hotspot.id)} />}
+        {/* Keyed by id (a string compares by value), so a marker being dragged stays the same element, and keeps
+            its pointer capture, while its hotspot is redrawn under the pointer. */}
+        <For each={scene.hotspots().map((hotspot) => hotspot.id)}>
+          {(id) => <Marker scene={scene} id={id} label={labels().get(id) ?? id} at={projected().get(id)} />}
         </For>
         <Show when={scene.status() === 'loading' || (loading() && !loadError())}>
           <p class="scene-stage-note" role="status">Loading the 3D view…</p>

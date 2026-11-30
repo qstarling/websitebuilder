@@ -132,11 +132,14 @@ async function openView() {
 }
 
 const startView = () => page.getByTestId('start-view').textContent();
+/** Whether the top bar's Undo has nothing to undo (it is behind the dialog, so it is read, not clicked). */
+const topUndoDisabled = () => page.evaluate(() => (document.querySelector('.top-actions [aria-label="Undo"]') as HTMLButtonElement).disabled);
 
 describe('scene editor', () => {
   it('uploads a model to a new 3D element, and explains a model the pipeline refuses', async () => {
     await page.getByRole('button', { name: '+ 3D model' }).click();
-    await expect.poll(() => page.locator('.scene-panel').textContent()).toContain('Upload a glTF or GLB model');
+    await expect.poll(() => page.locator('.scene-panel').textContent()).toContain('This 3D element shows no scene yet');
+    expect(await page.getByRole('button', { name: 'New scene' }).isVisible()).toBe(true);
 
     uploads.push({ status: 422, body: { error: { code: 'unsupported-extension', message: 'KHR_draco_mesh_compression is not supported.' } } });
     await page.locator('input[name="model-file"]').setInputFiles({ name: 'chair.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('glTF') });
@@ -185,6 +188,30 @@ describe('scene editor', () => {
     await page.keyboard.press('Control+z');
     await expect.poll(() => hotspotItems().count()).toBe(0);
     expect(await dialog().locator('.scene-marker').count()).toBe(0);
+  });
+
+  it('drags a hotspot over the model, committing once on release', async () => {
+    await openSceneDocument(sceneDocument([{ id: 'front', position: [0, 0, 1], normal: [0, 0, 1], label: 'Front', type: 'info' }]));
+    await openView();
+    const marker = dialog().locator('.scene-marker');
+    const centre = async () => {
+      const box = (await marker.boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    const start = await centre();
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    for (let step = 1; step <= 5; step += 1) await page.mouse.move(start.x + step * 6, start.y + step * 4);
+    // A draft while held: the marker follows, and nothing is committed yet.
+    await expect.poll(async () => (await centre()).x - start.x).toBeGreaterThan(20);
+    expect(await topUndoDisabled()).toBe(true);
+    await page.mouse.up();
+    await expect.poll(topUndoDisabled).toBe(false);
+    await expect.poll(async () => (await centre()).x - start.x).toBeGreaterThan(20);
+    await dialog().getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => Math.abs((await centre()).x - start.x)).toBeLessThan(2);
+    // That was the only step: nothing is left to undo.
+    expect(await topUndoDisabled()).toBe(true);
   });
 
   it('places a hotspot from the keyboard, on the model in the middle of the view', async () => {
