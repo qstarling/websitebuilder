@@ -55,8 +55,8 @@ sandbox.
    - The format comes from the bytes: the GLB magic `glTF`, or a JSON object for a `.gltf`.
    - At most 50 MB (`-max-model-mb`). A GLB's header length must be the file's size, and its JSON and binary chunks
      must fill it exactly.
-   - The JSON is at most 4 MB (not counting a `.gltf`'s embedded data), and nests at most 64 levels deep, which is
-     checked before it is decoded.
+   - The JSON is at most 4 MB (not counting embedded `data:` URIs), nests at most 64 levels deep, and has at most
+     100,000 objects and arrays, all checked by a scan before it is decoded, so decoding takes at most about 100 MB.
    - Only embedded data: a `.gltf` must carry its buffers and images as `data:` URIs. Any other URI names a file that
      was not uploaded (or a server to fetch), and is refused. A `data:` URI must hold the bytes it claims before it is
      decoded.

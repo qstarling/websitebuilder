@@ -39,6 +39,10 @@ type Limits struct {
 	MaxJSONBytes int
 	// MaxDepth caps how deeply the JSON nests.
 	MaxDepth int
+	// MaxJSONContainers caps the JSON's objects and arrays, which bounds the
+	// memory decoding it takes (about 1 KB for each, at worst) before any
+	// count of nodes or meshes can be checked.
+	MaxJSONContainers int
 	// MaxTriangles caps the triangles of all meshes together.
 	MaxTriangles int
 	// MaxVertices caps the vertices of all meshes together.
@@ -53,19 +57,20 @@ type Limits struct {
 
 // DefaultLimits fit a detailed hero model for a web page.
 var DefaultLimits = Limits{
-	MaxBytes:     50 << 20,
-	MaxJSONBytes: 4 << 20,
-	MaxDepth:     64,
-	MaxTriangles: 2_000_000,
-	MaxVertices:  1_000_000,
-	MaxTextures:  64,
-	MaxNodes:     1000,
-	Image:        imaging.DefaultLimits,
+	MaxBytes:          50 << 20,
+	MaxJSONBytes:      4 << 20,
+	MaxDepth:          64,
+	MaxJSONContainers: 100_000,
+	MaxTriangles:      2_000_000,
+	MaxVertices:       1_000_000,
+	MaxTextures:       64,
+	MaxNodes:          1000,
+	Image:             imaging.DefaultLimits,
 }
 
 // Validate reports limits that cannot work.
 func (l Limits) Validate() error {
-	for _, v := range []int{l.MaxBytes, l.MaxJSONBytes, l.MaxDepth, l.MaxTriangles, l.MaxVertices,
+	for _, v := range []int{l.MaxBytes, l.MaxJSONBytes, l.MaxDepth, l.MaxJSONContainers, l.MaxTriangles, l.MaxVertices,
 		l.MaxTextures, l.MaxNodes, l.Image.MaxPixels, l.Image.MaxSide} {
 		if v <= 0 {
 			return errors.New("model limits must be positive")

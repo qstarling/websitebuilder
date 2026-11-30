@@ -59,11 +59,7 @@ func split(data []byte, limits Limits) (container, error) {
 	if format == GLTF {
 		return container{json: data}, nil
 	}
-	c, err := splitGLB(data)
-	if err == nil && len(c.json) > limits.MaxJSONBytes {
-		err = tooComplex("its JSON is larger than %d MB", limits.MaxJSONBytes>>20)
-	}
-	return c, err
+	return splitGLB(data)
 }
 
 // splitGLB reads a GLB's header and chunks. Every length must agree with the
@@ -112,33 +108,50 @@ func readChunk(data []byte, want uint32) (chunk, rest []byte, err error) {
 	return data[chunkHeader:end], data[end:], nil
 }
 
-// checkDepth refuses JSON nested deeper than max, without decoding it.
-func checkDepth(data []byte, max int) error {
-	depth := 0
-	inString, escaped := false, false
-	for _, c := range data {
+// scanJSON bounds what decoding the JSON can cost, before it is decoded: it
+// refuses JSON nested deeper than limits.MaxDepth, with more than
+// limits.MaxJSONContainers objects and arrays, or longer than
+// limits.MaxJSONBytes once string literals starting with "data:" (embedded
+// buffers and images) are left out. It does not check that the JSON is well
+// formed; decoding does.
+func scanJSON(data []byte, limits Limits) error {
+	depth, containers, embedded := 0, 0, 0
+	inString, escaped, isData := false, false, false
+	start := 0
+	for i, c := range data {
 		switch {
 		case inString && escaped:
 			escaped = false
 		case inString && c == '\\':
 			escaped = true
+		case inString && c == '"':
+			inString = false
+			if isData {
+				embedded += i + 1 - start
+			}
 		case inString:
-			inString = c != '"'
 		case c == '"':
-			inString = true
+			inString, start = true, i
+			isData = bytes.HasPrefix(data[i+1:], []byte("data:"))
 		case c == '{' || c == '[':
-			if depth++; depth > max {
-				return tooComplex("its JSON nests deeper than %d levels", max)
+			if depth++; depth > limits.MaxDepth {
+				return tooComplex("its JSON nests deeper than %d levels", limits.MaxDepth)
+			}
+			if containers++; containers > limits.MaxJSONContainers {
+				return tooComplex("its JSON has more than %d objects and arrays", limits.MaxJSONContainers)
 			}
 		case c == '}' || c == ']':
 			depth--
 		}
 	}
+	if len(data)-embedded > limits.MaxJSONBytes {
+		return tooComplex("its JSON is larger than %d MB, not counting embedded data", limits.MaxJSONBytes>>20)
+	}
 	return nil
 }
 
 func decodeDocument(c container, limits Limits) (*gltf.Document, error) {
-	if err := checkDepth(c.json, limits.MaxDepth); err != nil {
+	if err := scanJSON(c.json, limits); err != nil {
 		return nil, err
 	}
 	var doc gltf.Document
@@ -148,22 +161,7 @@ func decodeDocument(c container, limits Limits) (*gltf.Document, error) {
 	if !strings.HasPrefix(doc.Asset.Version, "2.") {
 		return nil, corrupt("it is glTF version %q; only glTF 2.0 is supported", doc.Asset.Version)
 	}
-	if n := len(c.json) - embeddedBytes(&doc); n > limits.MaxJSONBytes {
-		return nil, tooComplex("its JSON is larger than %d MB, not counting embedded data", limits.MaxJSONBytes>>20)
-	}
 	return &doc, nil
-}
-
-// embeddedBytes is the length of every data: URI in doc.
-func embeddedBytes(doc *gltf.Document) int {
-	n := 0
-	for _, b := range doc.Buffers {
-		n += len(b.URI)
-	}
-	for _, img := range doc.Images {
-		n += len(img.URI)
-	}
-	return n
 }
 
 // loadBuffers gives every buffer its bytes: a GLB's binary chunk for the first
