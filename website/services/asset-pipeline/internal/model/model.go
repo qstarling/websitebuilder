@@ -1,0 +1,75 @@
+// Package model turns an uploaded glTF model into one optimised GLB: it
+// validates the untrusted input, folds it into a self-contained GLB with its
+// textures re-encoded, shrinks the geometry with gltfpack (quantisation and
+// EXT_meshopt_compression, optionally simplified), and validates the result.
+package model
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
+)
+
+var (
+	// ErrTooLarge means the upload is larger than Limits.MaxBytes.
+	ErrTooLarge = errors.New("the model file is too large")
+	// ErrCorrupt means the bytes are not a well-formed, self-contained glTF 2.0 model.
+	ErrCorrupt = errors.New("the model could not be read")
+	// ErrTooComplex means the model is over one of the Limits.
+	ErrTooComplex = errors.New("the model is too complex")
+	// ErrUnsupportedExtension means the model needs a glTF extension the pipeline does not accept.
+	ErrUnsupportedExtension = errors.New("the model needs an unsupported glTF extension")
+)
+
+func corrupt(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{ErrCorrupt}, args...)...)
+}
+
+func tooComplex(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{ErrTooComplex}, args...)...)
+}
+
+// Limits bound what the pipeline accepts. Everything is checked before
+// gltfpack runs.
+type Limits struct {
+	// MaxBytes caps the upload.
+	MaxBytes int
+	// MaxJSONBytes caps the glTF JSON, not counting data: URIs in a .gltf.
+	MaxJSONBytes int
+	// MaxDepth caps how deeply the JSON nests.
+	MaxDepth int
+	// MaxTriangles caps the triangles of all meshes together.
+	MaxTriangles int
+	// MaxVertices caps the vertices of all meshes together.
+	MaxVertices int
+	// MaxTextures caps the textures, and the images.
+	MaxTextures int
+	// MaxNodes caps the nodes.
+	MaxNodes int
+	// Image bounds every texture image, as for uploaded images.
+	Image imaging.Limits
+}
+
+// DefaultLimits fit a detailed hero model for a web page.
+var DefaultLimits = Limits{
+	MaxBytes:     50 << 20,
+	MaxJSONBytes: 4 << 20,
+	MaxDepth:     64,
+	MaxTriangles: 2_000_000,
+	MaxVertices:  1_000_000,
+	MaxTextures:  64,
+	MaxNodes:     1000,
+	Image:        imaging.DefaultLimits,
+}
+
+// Validate reports limits that cannot work.
+func (l Limits) Validate() error {
+	for _, v := range []int{l.MaxBytes, l.MaxJSONBytes, l.MaxDepth, l.MaxTriangles, l.MaxVertices,
+		l.MaxTextures, l.MaxNodes, l.Image.MaxPixels, l.Image.MaxSide} {
+		if v <= 0 {
+			return errors.New("model limits must be positive")
+		}
+	}
+	return nil
+}

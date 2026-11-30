@@ -1,0 +1,203 @@
+package model
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"hash/crc32"
+	"image"
+	"image/png"
+	"strings"
+	"testing"
+
+	"github.com/qmuntal/gltf"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model/modeltest"
+)
+
+func texturedSphere(t testing.TB, segments int) *gltf.Document {
+	t.Helper()
+	doc := modeltest.Sphere(t, segments)
+	modeltest.AddTexture(t, doc, "image/png", modeltest.PNG(t, 64, 32))
+	return doc
+}
+
+func TestCheckAcceptsValidModels(t *testing.T) {
+	for name, data := range map[string][]byte{
+		"glb":          modeltest.GLB(t, modeltest.Sphere(t, 8)),
+		"textured glb": modeltest.GLB(t, texturedSphere(t, 8)),
+		"gltf":         modeltest.JSON(t, texturedSphere(t, 8)),
+	} {
+		p, err := Check(data, DefaultLimits)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if p.Triangles != 2*8*8 || p.Vertices != 9*9 {
+			t.Errorf("%s: %d triangles, %d vertices", name, p.Triangles, p.Vertices)
+		}
+	}
+}
+
+func TestSniff(t *testing.T) {
+	for data, want := range map[string]Format{"glTF\x02": GLB, " \n{\"asset\"": GLTF, "\xEF\xBB\xBF{": GLTF} {
+		if got, ok := Sniff([]byte(data)); !ok || got != want {
+			t.Errorf("Sniff(%q) = %q, %v", data, got, ok)
+		}
+	}
+	for _, data := range []string{"", "\x89PNG", "<svg", "[1]"} {
+		if _, ok := Sniff([]byte(data)); ok {
+			t.Errorf("Sniff(%q) claims a model", data)
+		}
+	}
+}
+
+// setUint32 overwrites a little-endian uint32 in a copy of data.
+func setUint32(data []byte, offset int, v uint32) []byte {
+	out := bytes.Clone(data)
+	binary.LittleEndian.PutUint32(out[offset:], v)
+	return out
+}
+
+// hugePNG is a valid PNG header that claims w×h pixels, with no pixels after it.
+func hugePNG(t *testing.T, w, h uint32) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Clone(buf.Bytes())
+	binary.BigEndian.PutUint32(data[16:], w)
+	binary.BigEndian.PutUint32(data[20:], h)
+	binary.BigEndian.PutUint32(data[29:], crc32.ChecksumIEEE(data[12:29]))
+	return data
+}
+
+// deepJSON nests a value depth arrays deep inside a .gltf's extras.
+func deepJSON(t *testing.T, depth int) []byte {
+	t.Helper()
+	data := modeltest.JSON(t, modeltest.Sphere(t, 2))
+	deep := strings.Repeat("[", depth) + strings.Repeat("]", depth)
+	return append([]byte(`{"extras":`+deep+`,`), data[1:]...)
+}
+
+func withDoc(t *testing.T, mutate func(*gltf.Document)) []byte {
+	t.Helper()
+	doc := texturedSphere(t, 4)
+	mutate(doc)
+	return modeltest.GLB(t, doc)
+}
+
+func withJSON(t *testing.T, mutate func(*gltf.Document)) []byte {
+	t.Helper()
+	doc := modeltest.Sphere(t, 4)
+	mutate(doc)
+	return modeltest.JSON(t, doc)
+}
+
+func TestCheckRefusesMalformedModels(t *testing.T) {
+	glb := modeltest.GLB(t, modeltest.Sphere(t, 4))
+	jsonLen := binary.LittleEndian.Uint32(glb[12:])
+	binHeader := 20 + int(jsonLen)
+	small := func(mutate func(*Limits)) Limits {
+		l := DefaultLimits
+		mutate(&l)
+		return l
+	}
+	cases := []struct {
+		name   string
+		data   []byte
+		limits Limits
+		want   error
+		says   string
+	}{
+		{"not a model", []byte("hello"), DefaultLimits, ErrCorrupt, "not a glTF"},
+		{"too large", glb, small(func(l *Limits) { l.MaxBytes = 100 }), ErrTooLarge, ""},
+		{"header shorter than file", setUint32(glb, 8, uint32(len(glb)-4)), DefaultLimits, ErrCorrupt, "header says"},
+		{"truncated chunk", setUint32(glb[:len(glb)-8], 8, uint32(len(glb)-8)), DefaultLimits, ErrCorrupt, "more than the file"},
+		{"JSON length overflow", setUint32(glb, 12, 0xFFFFFFFF), DefaultLimits, ErrCorrupt, "more than the file"},
+		{"BIN length overflow", setUint32(glb, binHeader, 0xFFFFFFF0), DefaultLimits, ErrCorrupt, "more than the file"},
+		{"bytes after the BIN chunk", setUint32(append(bytes.Clone(glb), 0, 0, 0, 0), 8, uint32(len(glb)+4)),
+			DefaultLimits, ErrCorrupt, "after its binary chunk"},
+		{"wrong version", setUint32(glb, 4, 1), DefaultLimits, ErrCorrupt, "version 1"},
+		{"JSON too large", glb, small(func(l *Limits) { l.MaxJSONBytes = 64 }), ErrTooComplex, "JSON is larger"},
+		{"deep JSON", deepJSON(t, 100), DefaultLimits, ErrTooComplex, "nests deeper"},
+		{"null node", bytes.Replace(modeltest.JSON(t, modeltest.Sphere(t, 2)), []byte(`"nodes":[{`), []byte(`"nodes":[null,{`), 1),
+			DefaultLimits, ErrCorrupt, "null"},
+		{"out-of-range accessor", withDoc(t, func(d *gltf.Document) { d.Accessors[0].ByteOffset = 1 << 20 }),
+			DefaultLimits, ErrCorrupt, "accessor 0 does not fit"},
+		{"accessor count overflow", withDoc(t, func(d *gltf.Document) { d.Accessors[1].Count = 1 << 40 }),
+			DefaultLimits, ErrCorrupt, "impossible count"},
+		{"missing bufferView", withDoc(t, func(d *gltf.Document) { d.Accessors[0].BufferView = gltf.Index(99) }),
+			DefaultLimits, ErrCorrupt, "bufferView 99"},
+		{"bufferView past its buffer", withDoc(t, func(d *gltf.Document) { d.BufferViews[0].ByteLength += 1 << 20 }),
+			DefaultLimits, ErrCorrupt, "bufferView 0 does not fit"},
+		{"missing mesh", withDoc(t, func(d *gltf.Document) { d.Nodes[0].Mesh = gltf.Index(5) }),
+			DefaultLimits, ErrCorrupt, "mesh 5"},
+		{"node cycle", withDoc(t, func(d *gltf.Document) {
+			d.Nodes = append(d.Nodes, &gltf.Node{Children: []int{0}})
+			d.Nodes[0].Children = []int{1}
+		}), DefaultLimits, ErrCorrupt, "own ancestor"},
+		{"external buffer", withJSON(t, func(d *gltf.Document) { d.Buffers[0].URI = "mesh.bin" }),
+			DefaultLimits, ErrCorrupt, `"mesh.bin"`},
+		{"remote buffer", withJSON(t, func(d *gltf.Document) { d.Buffers[0].URI = "https://example.com/x.bin" }),
+			DefaultLimits, ErrCorrupt, "example.com"},
+		{"external image", withDoc(t, func(d *gltf.Document) { d.Images[0].BufferView, d.Images[0].URI = nil, "../../etc/passwd" }),
+			DefaultLimits, ErrCorrupt, "passwd"},
+		{"data: URI shorter than it claims", withJSON(t, func(d *gltf.Document) {
+			d.Buffers[0].Data, d.Buffers[0].ByteLength = []byte{1, 2, 3, 4}, 40<<20
+		}), DefaultLimits, ErrCorrupt, "less than"},
+		{"data: URI claiming gigabytes", withJSON(t, func(d *gltf.Document) {
+			d.Buffers[0].URI = "data:application/octet-stream;base64," + base64.StdEncoding.EncodeToString(d.Buffers[0].Data)
+			d.Buffers[0].ByteLength = 1 << 32
+		}), DefaultLimits, ErrCorrupt, "impossible length"},
+		{"data: URI of another type", withJSON(t, func(d *gltf.Document) { d.Buffers[0].URI = "data:text/html;base64,PGI+" }),
+			DefaultLimits, ErrCorrupt, "not base64"},
+		{"unknown required extension", withDoc(t, func(d *gltf.Document) {
+			d.ExtensionsUsed = []string{"EXT_unheard_of"}
+			d.ExtensionsRequired = []string{"EXT_unheard_of"}
+		}), DefaultLimits, ErrUnsupportedExtension, "EXT_unheard_of"},
+		{"Draco", withDoc(t, func(d *gltf.Document) { d.ExtensionsUsed = []string{extDraco} }),
+			DefaultLimits, ErrUnsupportedExtension, "Draco"},
+		{"KTX2 texture", withDoc(t, func(d *gltf.Document) {
+			d.Images[0].BufferView, d.Images[0].URI = nil, "data:image/ktx2;base64,"+base64.StdEncoding.EncodeToString(ktx2Magic)
+		}), DefaultLimits, ErrUnsupportedExtension, "KTX2"},
+		{"triangle cap", glb, small(func(l *Limits) { l.MaxTriangles = 31 }), ErrTooComplex, "32 triangles"},
+		{"vertex cap", glb, small(func(l *Limits) { l.MaxVertices = 24 }), ErrTooComplex, "25 vertices"},
+		{"node cap", glb, small(func(l *Limits) { l.MaxNodes = 0 }), ErrTooComplex, "1 nodes"},
+		{"texture cap", modeltest.GLB(t, texturedSphere(t, 2)), small(func(l *Limits) { l.MaxTextures = 0 }), ErrTooComplex, "textures"},
+		{"texture claiming 100k pixels a side", withDoc(t, func(d *gltf.Document) {
+			d.Images[0].BufferView = nil
+			d.Images[0].URI = "data:image/png;base64," + base64.StdEncoding.EncodeToString(hugePNG(t, 100_000, 100_000))
+		}), DefaultLimits, ErrTooComplex, "100000x100000"},
+		{"texture that is not an image", withDoc(t, func(d *gltf.Document) {
+			d.Images[0].BufferView, d.Images[0].URI = nil, "data:image/png;base64,"+base64.StdEncoding.EncodeToString([]byte("<svg/>"))
+		}), DefaultLimits, ErrCorrupt, "texture image 0"},
+	}
+	for _, tc := range cases {
+		_, err := Check(tc.data, tc.limits)
+		if !errors.Is(err, tc.want) || !strings.Contains(fmtErr(err), tc.says) {
+			t.Errorf("%s: got %v, want %v saying %q", tc.name, err, tc.want, tc.says)
+		}
+	}
+}
+
+func fmtErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func FuzzValidateGLB(f *testing.F) {
+	f.Add(modeltest.GLB(f, modeltest.Sphere(f, 2)))
+	f.Add(modeltest.GLB(f, texturedSphere(f, 2)))
+	f.Add(modeltest.JSON(f, modeltest.Sphere(f, 1)))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		p, err := Check(data, DefaultLimits)
+		if err == nil && (p.Doc == nil || len(p.Images) != len(p.Doc.Images)) {
+			t.Fatalf("accepted without a full result")
+		}
+	})
+}
