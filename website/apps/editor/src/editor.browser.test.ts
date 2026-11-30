@@ -138,6 +138,9 @@ describe('editor', () => {
     await expect.poll(fontSize).toBe('60px');
     await page.getByRole('button', { name: 'Mobile' }).click();
     await expect.poll(fontSize).toBe('72px');
+    // The frame narrows with a transition from md's 768px, so the canvas shows base a frame before the editor's
+    // resize observer does: wait until the Style panel edits at base, at the final width.
+    await expect.poll(() => page.locator('.style-section h3 small').textContent()).toBe('Editing base · 390px');
     await size.fill('48');
     await expect.poll(fontSize).toBe('48px');
     await page.getByRole('button', { name: 'Desktop' }).click();
