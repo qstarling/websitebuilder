@@ -284,12 +284,12 @@ func Slug(name string) string { return SlugOr(name, "image") }
 
 // SlugOr is Slug, with fallback for a name with nothing readable in it.
 func SlugOr(name, fallback string) string {
-	base := strings.TrimSuffix(path.Base(strings.ReplaceAll(name, "\\", "/")), path.Ext(name))
+	base := strings.TrimSuffix(BaseName(name), path.Ext(name))
 	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(base), "-"), "-")
 	if len(slug) > 40 {
 		slug = strings.TrimRight(slug[:40], "-")
 	}
-	if slug == "" || slug == "." {
+	if slug == "" {
 		return fallback
 	}
 	return slug
