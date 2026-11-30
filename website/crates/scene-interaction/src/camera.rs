@@ -14,6 +14,8 @@ pub const POLE_MARGIN: f64 = 0.01;
 const DEFAULT_FOV: f64 = 45.0;
 /// The furthest a camera may be: far enough to fit the largest bounds at a 1° field of view.
 pub const MAX_DISTANCE: f64 = 1e9;
+/// The nearest, and the smallest zoom or view height: far above the subnormals that would overflow a quotient.
+pub const MIN_DISTANCE: f64 = 1e-6;
 /// The view a fitted camera starts from: in front of the model, a little above it.
 const FIT_AZIMUTH: f64 = 0.0;
 const FIT_POLAR: f64 = 75.0;
@@ -101,8 +103,8 @@ impl Limits {
             })
         };
         let fields = [
-            ("minDistance", self.min_distance, f64::MIN_POSITIVE, MAX_COORDINATE),
-            ("maxDistance", self.max_distance, f64::MIN_POSITIVE, MAX_COORDINATE),
+            ("minDistance", self.min_distance, MIN_DISTANCE, MAX_COORDINATE),
+            ("maxDistance", self.max_distance, MIN_DISTANCE, MAX_COORDINATE),
             ("minPolar", self.min_polar, 0.0, 180.0),
             ("maxPolar", self.max_polar, 0.0, 180.0),
             ("minAzimuth", self.min_azimuth, -180.0, 180.0),
@@ -192,7 +194,7 @@ pub struct ResolvedLimits {
 
 impl ResolvedLimits {
     fn check(&self) -> Result<(), String> {
-        let positive = |v: f64| v.is_finite() && v > 0.0;
+        let positive = |v: f64| (MIN_DISTANCE..=MAX_DISTANCE).contains(&v);
         if !(positive(self.min_distance) && positive(self.max_distance) && self.min_distance <= self.max_distance) {
             return Err("limits need 0 < minDistance <= maxDistance.".into());
         }
@@ -261,12 +263,12 @@ impl Viewport {
     pub fn check(&self) -> Result<(), String> {
         if [self.w, self.h]
             .iter()
-            .all(|v| v.is_finite() && *v > 0.0 && *v <= MAX_COORDINATE)
+            .all(|v| v.is_finite() && *v >= 1.0 && *v <= MAX_COORDINATE)
         {
             Ok(())
         } else {
             Err(format!(
-                "viewport needs a positive w and h (got {} × {}).",
+                "viewport needs a w and h of at least 1 (got {} × {}).",
                 show(self.w),
                 show(self.h)
             ))
@@ -330,7 +332,7 @@ impl View {
     pub fn check(&self) -> Result<(), String> {
         check_finite("view.azimuth", self.azimuth)?;
         check_finite("view.polar", self.polar)?;
-        if !(self.distance.is_finite() && self.distance > 0.0) {
+        if !(self.distance.is_finite() && self.distance > 0.0 && self.distance <= MAX_DISTANCE) {
             return Err(format!("view.distance must be positive (got {}).", show(self.distance)));
         }
         check_vec3("view.target", self.target).map(|_| ())
@@ -355,21 +357,33 @@ pub struct Camera {
 impl CameraState {
     pub fn check(&self) -> Result<(), String> {
         check_vec3("state.target", self.target)?;
+        // Each within a range whose products and quotients stay finite.
         for (name, value) in [
             ("state.radius", self.radius),
             ("state.zoom", self.zoom),
             ("state.height", self.height),
         ] {
-            if !(value.is_finite() && value > 0.0 && value <= MAX_DISTANCE) {
-                return Err(format!("{name} must be a positive number (got {}).", show(value)));
+            if !(MIN_DISTANCE..=MAX_DISTANCE).contains(&value) {
+                return Err(format!(
+                    "{name} must be from {} to {} (got {}).",
+                    show(MIN_DISTANCE),
+                    show(MAX_DISTANCE),
+                    show(value)
+                ));
             }
         }
-        if !(self.fov.is_finite() && self.fov > 0.0 && self.fov < 180.0) {
-            return Err(format!("state.fov must be between 0 and 180 (got {}).", show(self.fov)));
+        if !(1.0..=179.0).contains(&self.fov) {
+            return Err(format!("state.fov must be from 1 to 179 (got {}).", show(self.fov)));
         }
         check_finite("state.azimuth", self.azimuth)?;
         check_finite("state.polar", self.polar)?;
         let v = self.velocity;
+        if [v.azimuth, v.polar, v.zoom, v.pan[0], v.pan[1], v.pan[2]]
+            .iter()
+            .any(|x| x.abs() > MAX_DISTANCE)
+        {
+            return Err("state.velocity is out of range.".into());
+        }
         for value in [v.azimuth, v.polar, v.zoom, v.pan[0], v.pan[1], v.pan[2]] {
             check_finite("state.velocity", value)?;
         }

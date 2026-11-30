@@ -200,6 +200,8 @@ mod tests {
         for request in [
             json!({ "op": "sceneInit", "bounds": { "min": [1, 1, 1], "max": [0, 0, 0] }, "viewport": viewport }),
             json!({ "op": "sceneInit", "bounds": bounds, "viewport": { "w": 0, "h": 600 } }),
+            json!({ "op": "sceneInit", "bounds": bounds, "viewport": { "w": 5e-324, "h": 600 } }),
+            json!({ "op": "sceneStep", "state": state, "dt": 0.016, "viewport": { "w": 800, "h": 1e-300 } }),
             json!({ "op": "sceneInit", "bounds": bounds, "viewport": viewport, "camera": { "type": "fisheye" } }),
             json!({ "op": "sceneInit", "bounds": bounds, "viewport": viewport, "camera": { "type": "perspective", "fov": 200 } }),
             json!({ "op": "sceneInit", "bounds": { "min": [-1e7, 0, 0], "max": [0, 0, 0] }, "viewport": viewport }),
@@ -249,7 +251,10 @@ mod tests {
             zoom in -50f64..50.0,
             pan in prop::array::uniform2(-1e3f64..1e3),
             dt in 0f64..10.0,
-            damping in 0f64..=1.0,
+            damping in prop_oneof![Just(5e-324), Just(1e-320), Just(1e-4), 0f64..=1.0],
+            viewport in prop_oneof![Just([5e-324, 200.0]), Just([320.0, 1e-300]), Just([1.0, 1.0]), Just([320.0, 200.0])],
+            extreme in prop_oneof![Just(0.0), Just(1e308), Just(-1e308), Just(5e-324)],
+            fov in prop_oneof![Just(None), Just(Some(5e-324)), Just(Some(1e-300)), Just(Some(45.0))],
             reduced in any::<bool>(),
             speed in -90f64..=90.0,
             half in prop::array::uniform3(0f64..1e5),
@@ -267,13 +272,22 @@ mod tests {
             let mut state = init["value"].clone();
             for _ in 0..3 {
                 let goal = goal.map(|(azimuth, polar, distance)| json!({ "azimuth": azimuth, "polar": polar, "distance": distance, "target": centre }));
+                if let Some(fov) = fov {
+                    state["fov"] = json!(fov);
+                }
+                let input = json!({ "orbit": [orbit[0] + extreme, orbit[1]], "zoom": zoom + extreme, "pan": [pan[0], pan[1] - extreme] });
                 let stepped = call(json!({
-                    "op": "sceneStep", "state": state, "dt": dt, "viewport": { "w": 320, "h": 200 },
-                    "input": { "orbit": orbit, "zoom": zoom, "pan": pan }, "heldActions": ["orbitLeft", "zoomOut"],
+                    "op": "sceneStep", "state": state, "dt": dt, "viewport": { "w": viewport[0], "h": viewport[1] },
+                    "input": input, "heldActions": ["orbitLeft", "zoomOut"],
                     "options": { "damping": damping, "reducedMotion": reduced, "autoRotate": true, "autoRotateSpeed": speed },
                     "goal": goal, "hotspots": [{ "id": "h", "position": hotspot, "normal": [0, 1, 0] }]
                 }));
-                prop_assert_eq!(&stepped["ok"], &json!(true), "{}", stepped);
+                // A degenerate viewport or field of view is refused; anything accepted must come back finite.
+                let refused = viewport[0] < 1.0 || viewport[1] < 1.0 || fov.is_some_and(|f| f < 1.0);
+                prop_assert_eq!(&stepped["ok"], &json!(!refused), "{}", stepped);
+                if refused {
+                    break;
+                }
                 prop_assert!(!has_null(&stepped["value"]), "{}", stepped);
                 state = stepped["value"]["state"].clone();
             }

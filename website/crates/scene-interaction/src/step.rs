@@ -11,7 +11,7 @@ use crate::camera::{Camera, CameraState, Velocity, View};
 use crate::check_finite;
 use crate::json::{object, show, Reader};
 use crate::keys::Action;
-use crate::math::{add, cross, lerp, normalize, scale, spherical_direction, sub, wrap_degrees, Vec3};
+use crate::math::{add, clamp, cross, lerp, normalize, scale, spherical_direction, sub, wrap_degrees, Vec3};
 
 /// A frame after the tab was hidden can have a dt of minutes; it moves the camera as if 0.1 s had passed.
 pub const MAX_DT: f64 = 0.1;
@@ -98,9 +98,29 @@ impl StepOptions {
         Ok(())
     }
 
-    /// The damping rate per second, or `None` to apply input at once.
+    /// The damping rate per second, or `None` to apply input at once. Damping too small to see counts as none, so the
+    /// rate never overflows (3 / 5e-324 is infinite).
     fn rate(&self) -> Option<f64> {
-        (!self.reduced_motion && self.damping > 0.0).then(|| 3.0 / self.damping)
+        (!self.reduced_motion && self.damping >= MIN_DAMPING).then(|| 3.0 / self.damping)
+    }
+}
+
+/// Below this, damping settles within a frame anyway.
+const MIN_DAMPING: f64 = 1e-3;
+/// The most one frame's input may ask for, so that no product of it overflows: ten turns, a factor of e^50 in zoom,
+/// and a hundred view heights of pan. Anything beyond is clamped.
+const MAX_ORBIT: f64 = 3600.0;
+const MAX_ZOOM: f64 = 50.0;
+const MAX_PAN: f64 = 100.0;
+
+impl Input {
+    fn clamped(&self) -> Input {
+        let limit = |v: f64, max: f64| clamp(v, -max, max);
+        Input {
+            orbit: self.orbit.map(|v| limit(v, MAX_ORBIT)),
+            zoom: limit(self.zoom, MAX_ZOOM),
+            pan: self.pan.map(|v| limit(v, MAX_PAN)),
+        }
     }
 }
 
@@ -274,6 +294,7 @@ pub fn step(
         ));
     }
     let dt = dt.min(MAX_DT);
+    let input = &input.clamped();
     let held = held_input(held, dt);
     let moved = add_velocity(&displacement(&state, input), &displacement(&state, &held), 1.0);
     match options.rate() {
@@ -536,6 +557,46 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(panned.state.target[0], 1.5, "pan stops at the bounds grown by half");
+    }
+
+    #[test]
+    fn tiny_damping_and_huge_input_stay_finite() {
+        let state = cube_state("{}");
+        let tiny = StepOptions {
+            damping: 5e-324,
+            ..StepOptions::default()
+        };
+        let moved = step(
+            state,
+            &Input {
+                orbit: [10.0, 0.0],
+                ..Input::default()
+            },
+            &[],
+            0.016,
+            &tiny,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            moved.state.azimuth, 10.0,
+            "damping too small to see applies input at once"
+        );
+        assert_eq!(moved.state.velocity, Velocity::default());
+        let huge = Input {
+            orbit: [1e308, -1e308],
+            zoom: 1e308,
+            pan: [-1e308, 1e308],
+        };
+        let result = step(state, &huge, &[], 0.016, &StepOptions::default(), None).unwrap();
+        let v = result.state.velocity;
+        assert!([v.azimuth, v.polar, v.zoom, v.pan[0], v.pan[1], v.pan[2]]
+            .iter()
+            .all(|x| x.is_finite()));
+        assert!(result.camera.position.iter().all(|x| x.is_finite()));
+        let mut bad = state;
+        bad.fov = 5e-324;
+        assert!(step(bad, &Input::default(), &[], 0.016, &StepOptions::default(), None).is_err());
     }
 
     #[test]
