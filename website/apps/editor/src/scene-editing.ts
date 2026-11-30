@@ -16,7 +16,9 @@ import {
   type CameraSettings,
   type Hotspot,
   type HotspotAction,
+  type LightingSettings,
   type Node,
+  type PointLight,
   type Scene3D,
   type SceneAction,
   type SceneControls,
@@ -24,6 +26,7 @@ import {
   type SiteDocument,
   type Vec3,
 } from '@portfolio-blog/document';
+import type { SceneLighting } from '@portfolio-blog/renderer';
 import type { CameraState } from '@portfolio-blog/scene-runtime';
 
 /** What a new 3D element is called until it is given a label. */
@@ -126,7 +129,7 @@ export function placePoster(doc: SiteDocument, sceneId: string, asset: AssetRef)
 }
 
 /** The scene without a field; `updateScene` merges, so it cannot remove one. */
-function withoutField(doc: SiteDocument, sceneId: string, field: 'posterAssetId' | 'description' | 'controls' | 'keybindings'): SiteDocument {
+function withoutField(doc: SiteDocument, sceneId: string, field: 'posterAssetId' | 'description' | 'controls' | 'keybindings' | 'lighting'): SiteDocument {
   const scene = getScene(doc, sceneId);
   if (!scene) return doc;
   const { [field]: _removed, ...rest } = scene;
@@ -146,7 +149,7 @@ export function setDescription(doc: SiteDocument, sceneId: string, text: string)
 export function describeSceneIssue(issue: { path: string; message: string }, scene: Scene3D | undefined): string {
   const [part, index] = issue.path.split('/').slice(3);
   const hotspot = part === 'hotspots' ? scene?.hotspots?.[Number(index)] : undefined;
-  const where: Record<string, string> = { modelAssetId: 'Model', posterAssetId: 'Poster', camera: 'Camera limits', hotspots: hotspot ? `Hotspot “${hotspot.label}”` : 'A hotspot' };
+  const where: Record<string, string> = { modelAssetId: 'Model', posterAssetId: 'Poster', camera: 'Camera limits', lighting: 'Lights', hotspots: hotspot ? `Hotspot “${hotspot.label}”` : 'A hotspot' };
   const sentence = issue.message.charAt(0).toUpperCase() + issue.message.slice(1);
   return part !== undefined && where[part] ? `${where[part]}: ${issue.message}.` : `${sentence}.`;
 }
@@ -255,6 +258,78 @@ export function patchControls(doc: SiteDocument, sceneId: string, patch: Partial
   const controls = { ...DEFAULT_CONTROLS, ...scene.controls, ...patch };
   if (patch.autoRotate === true && controls.autoRotateSpeed === 0) controls.autoRotateSpeed = DEFAULT_ROTATE_SPEED;
   return updateScene(doc, sceneId, { controls });
+}
+
+// =============================================================================
+// Lights
+// =============================================================================
+
+/** The most point lights a scene may have (the schema's `maxItems`). */
+export const MAX_POINT_LIGHTS = 8;
+
+/**
+ * A scene's lights as the published viewer gets them (as the renderer writes them): null keeps the viewer's default
+ * lights, and an ambient light left out is none.
+ */
+export function sceneLighting(lighting: LightingSettings | undefined): SceneLighting | null {
+  if (!lighting || Object.keys(lighting).length === 0) return null;
+  return {
+    ambient: lighting.ambient ?? 0,
+    directional: lighting.directional ?? null,
+    pointLights: (lighting.pointLights ?? []).map(({ intensity, position }) => ({ intensity, position })),
+  };
+}
+
+/**
+ * The rig switching to the author's own lights starts from: about the viewer's defaults (a soft light from every
+ * side and a sun above, in front and to the right, shining at the model's centre), so the model does not go dark.
+ */
+export function initialLighting(bounds: { min: Vec3; max: Vec3 } | undefined): LightingSettings {
+  const radius = boundsRadius(bounds);
+  const centre: Vec3 = bounds ? [0, 1, 2].map((axis) => (bounds.min[axis]! + bounds.max[axis]!) / 2) as Vec3 : [0, 0, 0];
+  const position = roundVec([centre[0] + radius * 3, centre[1] + radius * 5, centre[2] + radius * 4]);
+  return { ambient: 1.5, directional: { intensity: 2, position, direction: [-3, -5, -4] } };
+}
+
+/** Sets the scene's own lights, or (with `undefined`) goes back to the viewer's defaults. */
+export function setLighting(doc: SiteDocument, sceneId: string, lighting: LightingSettings | undefined): SiteDocument {
+  return lighting === undefined ? withoutField(doc, sceneId, 'lighting') : updateScene(doc, sceneId, { lighting });
+}
+
+/** Changes the scene's own lights; `undefined` in the patch removes that light. */
+export function patchLighting(doc: SiteDocument, sceneId: string, patch: Partial<LightingSettings>): SiteDocument {
+  const lighting = getScene(doc, sceneId)?.lighting;
+  if (!lighting) return doc;
+  const next: Record<string, unknown> = { ...lighting, ...patch };
+  for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
+  return setLighting(doc, sceneId, next as LightingSettings);
+}
+
+/**
+ * A list of point lights as the generated type spells it: `maxItems` makes it a union of tuples. Callers keep to the
+ * limit ({@link MAX_POINT_LIGHTS}), and the commit path validates it anyway.
+ */
+const pointLightList = (lights: PointLight[]): LightingSettings['pointLights'] => lights as LightingSettings['pointLights'];
+
+/** Adds a point light above the model's top, with the first free id. */
+export function addPointLight(doc: SiteDocument, sceneId: string, bounds: { min: Vec3; max: Vec3 } | undefined): SiteDocument {
+  const lights: PointLight[] = getScene(doc, sceneId)?.lighting?.pointLights ?? [];
+  if (lights.length >= MAX_POINT_LIGHTS) return doc;
+  const taken = new Set(lights.map((light) => light.id));
+  let n = lights.length + 1;
+  while (taken.has(`light-${n}`)) n += 1;
+  const top: Vec3 = bounds ? [(bounds.min[0] + bounds.max[0]) / 2, bounds.max[1] + boundsRadius(bounds), (bounds.min[2] + bounds.max[2]) / 2] : [0, 2, 0];
+  return patchLighting(doc, sceneId, { pointLights: pointLightList([...lights, { id: `light-${n}`, intensity: 10, position: roundVec(top) }]) });
+}
+
+export function updatePointLight(doc: SiteDocument, sceneId: string, id: string, patch: Partial<Omit<PointLight, 'id'>>): SiteDocument {
+  const lights: PointLight[] = getScene(doc, sceneId)?.lighting?.pointLights ?? [];
+  return patchLighting(doc, sceneId, { pointLights: pointLightList(lights.map((light) => (light.id === id ? { ...light, ...patch } : light))) });
+}
+
+export function removePointLight(doc: SiteDocument, sceneId: string, id: string): SiteDocument {
+  const lights = (getScene(doc, sceneId)?.lighting?.pointLights ?? []).filter((light) => light.id !== id);
+  return patchLighting(doc, sceneId, { pointLights: lights.length > 0 ? pointLightList(lights) : undefined });
 }
 
 // =============================================================================

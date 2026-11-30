@@ -261,6 +261,59 @@ describe('scene editor', () => {
     await expect.poll(async () => (await camera()).every((value, i) => Math.abs(value - fitted[i]!) < 0.5), { timeout: 5000 }).toBe(true);
   });
 
+  it('lights the 3D view with the scene’s own lights', async () => {
+    /** How bright the model is in the middle of the view, 0 to 255. */
+    const brightness = () => dialog().locator('canvas').evaluate((source: HTMLCanvasElement) => {
+      const copy = document.createElement('canvas');
+      copy.width = source.width;
+      copy.height = source.height;
+      const context = copy.getContext('2d')!;
+      context.drawImage(source, 0, 0);
+      const [r, g, b, a] = context.getImageData(source.width / 2, source.height / 2, 1, 1).data;
+      return a === 0 ? -1 : (r! + g! + b!) / 3;
+    });
+    await openSceneDocument();
+    await openView();
+    await expect.poll(brightness).toBeGreaterThan(40);
+    await page.keyboard.press('Escape');
+
+    await page.locator('input[name="lighting-own"]').check();
+    await page.locator('input[name="lighting-sun"]').uncheck();
+    const ambient = page.locator('input[name="lighting-ambient"]');
+    await ambient.fill('0');
+    await ambient.press('Enter');
+    await expect.poll(() => page.getByRole('list', { name: 'Problems with this scene' }).textContent()).toContain('Lights: scene has no light');
+    await openView();
+    await expect.poll(brightness).toBe(0);
+
+    // A bulb in front of the cube lights it again.
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Add point light' }).click();
+    for (const [axis, value] of [['y', '0'], ['z', '3']] as const) {
+      const input = page.locator(`input[name="light-1-position-${axis}"]`);
+      await input.fill(value);
+      await input.press('Enter');
+    }
+    await openView();
+    await expect.poll(brightness).toBeGreaterThan(20);
+  });
+
+  it('gives a navigation hotspot the 3D view’s camera as its view', async () => {
+    const view = { azimuth: 0, polar: 90, distance: 5, target: [0, 0, 0] as [number, number, number] };
+    await openSceneDocument(sceneDocument([{ id: 'look', position: [0, 0, 1], label: 'Look', type: 'navigation', view }]));
+    await openView();
+    expect(await dialog().getByRole('button', { name: /^Use this view/ }).count()).toBe(0);
+    await dialog().locator('.scene-marker').click();
+    const use = dialog().getByRole('button', { name: 'Use this view for “Look”' });
+    await use.waitFor();
+    expect(await topUndoDisabled()).toBe(true);
+    await use.click();
+    await expect.poll(() => page.locator('.status').textContent()).toContain('Look now turns the camera to this view');
+    expect(await topUndoDisabled()).toBe(false);
+    await dialog().getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(topUndoDisabled).toBe(true);
+  });
+
   it('refuses a reserved key, and binds an allowed one', async () => {
     await openSceneDocument();
     const key = page.locator('input[name="scene-key"]');

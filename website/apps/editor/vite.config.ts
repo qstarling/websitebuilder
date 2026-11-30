@@ -14,7 +14,7 @@ export default defineConfig({
         // their chunks keeps them recognisable in the build output. So does three.js with the scene module's
         // Wasm, which only the 3D view of a scene loads (see scene-state.ts).
         manualChunks(id) {
-          if (/\/node_modules\/(?:\.pnpm\/three@[^/]+\/node_modules\/)?three\/|\/packages\/scene-runtime\/dist\/(?:editor|generated\/scene-interaction-wasm)\./.test(id)) return 'scene-3d';
+          if (/\/node_modules\/(?:\.pnpm\/three@[^/]+\/node_modules\/)?three\/|\/packages\/scene-runtime\/dist\/(?:editor|viewer\/lights|generated\/scene-interaction-wasm)\./.test(id)) return 'scene-3d';
           if (!id.includes('/packages/layout/')) return undefined;
           return /\/(vector-geometry|generated\/vector-wasm)\./.test(id) ? 'vector-geometry' : 'layout-solver';
         },

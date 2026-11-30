@@ -123,8 +123,8 @@ function HotspotFields(props: SceneSectionProps & { hotspot: Hotspot }) {
         />
         <FieldError field={field('description')} />
       </label>
-      <Show when={hotspot().type === 'navigation'}>
-        <button class="button small ghost" disabled={!scene.viewport()} onClick={() => replace({ ...hotspot(), view: scene.currentView() })}>Use the 3D view’s camera</button>
+      <Show when={hotspot().type === 'navigation' || action()?.type === 'setView'}>
+        <p class="layout-note">To choose the view it turns to, open the 3D view, pick its marker, move the camera and use “Use this view”.</p>
       </Show>
       <Show when={hotspot().type === 'button'}>
         <label>Action
@@ -132,9 +132,6 @@ function HotspotFields(props: SceneSectionProps & { hotspot: Hotspot }) {
             <For each={ACTION_TYPES}>{(type) => <option value={type}>{ACTION_TYPE_LABELS[type]}</option>}</For>
           </select>
         </label>
-        <Show when={action()?.type === 'setView'}>
-          <button class="button small ghost" disabled={!scene.viewport()} onClick={() => replace({ ...hotspot(), action: { type: 'setView', view: scene.currentView() } })}>Use the 3D view’s camera</button>
-        </Show>
         <Show when={action()?.type === 'dispatch' ? action() as Extract<HotspotAction, { type: 'dispatch' }> : undefined}>
           {(dispatch) => (
             <label>Event name <small>lowercase letters, digits and hyphens</small>

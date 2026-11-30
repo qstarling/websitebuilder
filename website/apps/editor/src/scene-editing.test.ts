@@ -2,32 +2,40 @@ import { createEmptyDocument, getDocumentErrors, type AssetRef, type SiteDocumen
 import { SCENE_ACTIONS as RUNTIME_ACTIONS, loadEditorSceneInteractionSync, type CameraState } from '@portfolio-blog/scene-runtime/editor';
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_POINT_LIGHTS,
   actionOfType,
+  addPointLight,
   checkKey,
   clearStartView,
   describeModel,
   describeSceneIssue,
   newScene,
   eyePosition,
+  initialLighting,
   initialLimits,
   keyLabel,
   nextHotspotLabel,
   patchControls,
+  patchLighting,
   placeHotspot,
   placeModel,
   placePoster,
+  removePointLight,
   removePoster,
   SCENE_ACTIONS,
   retypeHotspot,
+  sceneLighting,
   sceneOfNode,
   setCamera,
   setAzimuthRange,
   setDescription,
   setKeybinding,
+  setLighting,
   setLimits,
   setStartView,
   showScene,
   sortHotspots,
+  updatePointLight,
   viewOf,
 } from './scene-editing';
 
@@ -169,6 +177,42 @@ describe('limits and controls', () => {
     const next = patchControls(doc, sceneId, { autoRotate: true });
     expect(next.scenes[sceneId]!.controls).toEqual({ autoRotate: true, autoRotateSpeed: 15, damping: 0.5, load: 'visible' });
     valid(next);
+  });
+});
+
+describe('lights', () => {
+  it('passes the lights on as the renderer does: none set keeps the defaults, ambient left out is none', () => {
+    expect(sceneLighting(undefined)).toBeNull();
+    expect(sceneLighting({})).toBeNull();
+    expect(sceneLighting({ pointLights: [{ id: 'a', intensity: 5, position: [0, 1, 0] }] })).toEqual({
+      ambient: 0, directional: null, pointLights: [{ intensity: 5, position: [0, 1, 0] }],
+    });
+  });
+
+  it('starts the author’s rig like the defaults, with the sun above the model shining at it', () => {
+    const rig = initialLighting({ min: [-1, 0, -1], max: [1, 2, 1] });
+    expect(rig.ambient).toBe(1.5);
+    expect(rig.directional!.intensity).toBe(2);
+    expect(rig.directional!.position[1]).toBeGreaterThan(2);
+    expect(rig.directional!.direction).toEqual([-3, -5, -4]);
+  });
+
+  it('adds, changes and removes point lights, up to eight, and goes back to the defaults', () => {
+    const { doc, sceneId } = withScene();
+    const bounds = model('mdl-a').model!.bounds;
+    let next = setLighting(doc, sceneId, initialLighting(bounds));
+    for (let i = 0; i < MAX_POINT_LIGHTS + 1; i += 1) next = addPointLight(next, sceneId, bounds);
+    const lights = next.scenes[sceneId]!.lighting!.pointLights!;
+    expect(lights.map((light) => light.id)).toEqual(['light-1', 'light-2', 'light-3', 'light-4', 'light-5', 'light-6', 'light-7', 'light-8']);
+    expect(lights[0]!.position[1]).toBeGreaterThan(2);
+    valid(next);
+    next = updatePointLight(next, sceneId, 'light-2', { intensity: 40 });
+    expect(next.scenes[sceneId]!.lighting!.pointLights![1]!.intensity).toBe(40);
+    for (const light of lights) next = removePointLight(next, sceneId, light.id);
+    expect('pointLights' in next.scenes[sceneId]!.lighting!).toBe(false);
+    next = patchLighting(next, sceneId, { directional: undefined });
+    expect(next.scenes[sceneId]!.lighting).toEqual({ ambient: 1.5 });
+    expect('lighting' in setLighting(next, sceneId, undefined).scenes[sceneId]!).toBe(false);
   });
 });
 

@@ -7,7 +7,7 @@
 
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import type { InspectorApi } from './Inspector';
-import { DEFAULT_CONTROLS, model3dProperties, modelAsset } from './scene-editing';
+import { DEFAULT_CONTROLS, model3dProperties, modelAsset, sceneLighting } from './scene-editing';
 import type { SceneEditor } from './scene-state';
 import type { ProjectedHotspot } from './scene-viewport';
 
@@ -76,6 +76,7 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
       limits: target.camera.limits,
       damping: (target.controls ?? DEFAULT_CONTROLS).damping,
       keybindings: target.keybindings,
+      lighting: sceneLighting(target.lighting),
       hotspots: scene.hotspots(),
     };
   }
@@ -166,6 +167,13 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
         <button class="button small ghost" disabled={!scene.viewport() || loading() || scene.posterUploading()} onClick={() => void scene.capturePoster()}>
           {scene.posterUploading() ? 'Uploading poster…' : 'Capture poster'}
         </button>
+        <Show when={scene.hotspotWithView()}>
+          {(hotspot) => (
+            <button class="button small ghost" disabled={!scene.viewport() || loading()} onClick={scene.useViewForHotspot}>
+              Use this view for “{hotspot().label}”
+            </button>
+          )}
+        </Show>
         <button class="button small ghost" onClick={api.scene.undo}>Undo</button>
       </div>
       <div

@@ -10,6 +10,8 @@ export * as THREE from 'three';
 export { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 export { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 export * from './interaction.js';
+// The published viewer's lights, so the editor's 3D view is lit as the page will be.
+export { sceneLights } from './viewer/lights.js';
 
 let wasmModule: WebAssembly.Module | undefined;
 

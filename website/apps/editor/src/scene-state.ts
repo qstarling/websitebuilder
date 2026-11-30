@@ -19,6 +19,7 @@ import {
   placeHotspot,
   placeModel,
   placePoster,
+  replaceHotspot,
   sceneOfNode,
   setStartView,
   sortHotspots,
@@ -29,7 +30,7 @@ import type { ModelPoint, ProjectedHotspot, SceneViewport } from './scene-viewpo
 /** Whether three.js and the scene module, loaded when first needed, can be used yet. */
 export type SceneToolsStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
-/** The viewport the reading order is worked out for when the dialog is closed: a typical 16:9 stage. */
+/** The viewport the reading order is worked out for: a typical 16:9 stage. */
 const DEFAULT_VIEWPORT = { w: 1600, h: 900 };
 
 export interface SceneDeps {
@@ -210,7 +211,27 @@ export function createSceneEditor(deps: SceneDeps) {
 
   const cancelDrag = () => setDragDraft(null);
 
-  /** The camera now, as a view for a navigation hotspot or a "go to view" action; the fitted view without the dialog. */
+  /** The picked hotspot, when it turns the camera to a view: a navigation hotspot, or a button that goes to a view. */
+  const hotspotWithView = createMemo(() => {
+    const hotspot = (scene()?.hotspots ?? []).find((h) => h.id === selectedHotspot());
+    return hotspot && (hotspot.type === 'navigation' || (hotspot.type === 'button' && hotspot.action?.type === 'setView')) ? hotspot : null;
+  });
+
+  /** Gives the picked hotspot the 3D view's camera as the view it turns to: one undo step. */
+  function useViewForHotspot() {
+    const target = scene();
+    const hotspot = hotspotWithView();
+    const state = viewport()?.state;
+    if (!target || !hotspot || !state) return;
+    const view = viewOf(state);
+    const next = hotspot.type === 'navigation' ? { ...hotspot, view } : { ...hotspot, action: { type: 'setView' as const, view } };
+    if (deps.commit(replaceHotspot(deps.document(), target.id, next))) deps.setStatus(`${hotspot.label} now turns the camera to this view`);
+  }
+
+  /**
+   * A view to start a navigation hotspot or a "turn to a view" action with, picked in the panel: the model from the
+   * front and a little above. "Use this view" in the 3D view sets the real one.
+   */
   function currentView() {
     const state = viewport()?.state;
     if (state) return viewOf(state);
@@ -227,7 +248,10 @@ export function createSceneEditor(deps: SceneDeps) {
     return viewport()?.bounds ?? fromAsset ?? { min: [-1, -1, -1] as [number, number, number], max: [1, 1, 1] as [number, number, number] };
   }
 
-  /** Puts the hotspots in reading order (top to bottom, then left to right) as seen from the start view or the view now. */
+  /**
+   * Puts the hotspots in reading order (top to bottom, then left to right) as seen from the start view. The command is
+   * in the panel, which is inert while the 3D view is open, so there is no other view to see them from.
+   */
   async function sortInReadingOrder() {
     const target = scene();
     if (!target || (target.hotspots ?? []).length < 2) return;
@@ -239,15 +263,13 @@ export function createSceneEditor(deps: SceneDeps) {
       deps.setStatus('The 3D tools could not load, so the hotspots were not sorted. Reload the page to try again.');
       return;
     }
-    const view = viewport();
-    const size = view?.viewport ?? DEFAULT_VIEWPORT;
-    const state = view?.state ?? loadedTools.interaction.init({
+    const state = loadedTools.interaction.init({
       camera: target.camera,
       limits: target.camera.limits ?? null,
       bounds: sceneBounds(),
-      viewport: size,
+      viewport: DEFAULT_VIEWPORT,
     });
-    const ids = loadedTools.interaction.readingOrder(state, size, target.hotspots ?? []);
+    const ids = loadedTools.interaction.readingOrder(state, DEFAULT_VIEWPORT, target.hotspots ?? []);
     if (deps.commit(sortHotspots(deps.document(), target.id, ids))) deps.setStatus('Hotspots sorted in reading order');
   }
 
@@ -266,6 +288,8 @@ export function createSceneEditor(deps: SceneDeps) {
     hotspots,
     selectedHotspot,
     setSelectedHotspot,
+    hotspotWithView,
+    useViewForHotspot,
     dragging: () => dragDraft() !== null,
     dragTo,
     endDrag,

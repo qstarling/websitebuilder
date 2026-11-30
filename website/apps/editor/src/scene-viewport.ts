@@ -12,6 +12,7 @@ import {
   MeshoptDecoder,
   THREE,
   loadEditorSceneInteraction,
+  sceneLights,
   type CameraSettings,
   type CameraLimits,
   type CameraState,
@@ -25,15 +26,18 @@ import {
   type View,
   type Viewport,
 } from '@portfolio-blog/scene-runtime/editor';
+import type { SceneLighting } from '@portfolio-blog/renderer';
 
 export type { CameraState, HotspotPoint, ProjectedHotspot, SceneInteraction, Vec3 };
 
 // The decoder compiles its own Wasm on import; a failure shows when a compressed model is read, not as a rejection.
 MeshoptDecoder.ready?.catch(() => {});
 
-/** What the viewport shows of a scene: its authored camera and limits, damping, and hotspots. */
+/** What the viewport shows of a scene: its authored camera and limits, damping, lights and hotspots. */
 export interface ViewportScene {
   camera: CameraSettings;
+  /** The scene's own lights, as the published page gets them; null for the viewer's default lights. */
+  lighting: SceneLighting | null;
   limits?: CameraLimits;
   damping: number;
   keybindings?: Readonly<Record<string, string>>;
@@ -97,6 +101,9 @@ export class SceneViewport {
   #scene = new THREE.Scene();
   #camera: THREE.PerspectiveCamera | THREE.OrthographicCamera = new THREE.PerspectiveCamera();
   #model?: THREE.Object3D;
+  #lights: THREE.Object3D[] = [];
+  /** The lights `#lights` were made from, so an edit that does not change them keeps them. */
+  #lightingKey = '';
   #bounds: { min: Vec3; max: Vec3 } = { min: [-1, -1, -1], max: [1, 1, 1] };
   #data: ViewportScene;
   #state?: CameraState;
@@ -125,9 +132,7 @@ export class SceneViewport {
     this.#renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.#renderer.setClearColor(0x000000, 0);
     this.#renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    const sun = new THREE.DirectionalLight(0xffffff, 2);
-    sun.position.set(3, 5, 4);
-    this.#scene.add(new THREE.HemisphereLight(0xffffff, 0x555555, 1.5), sun);
+    this.#light(data.lighting);
     host.prepend(this.canvas);
     this.#measure();
     this.#resize = new ResizeObserver(() => {
@@ -164,6 +169,7 @@ export class SceneViewport {
   update(data: ViewportScene): void {
     const retyped = data.camera.type !== this.#data.camera.type;
     this.#data = data;
+    this.#light(data.lighting);
     if (retyped || !this.#state) this.goToStartView();
     else this.#state = { ...this.#state, limits: this.#init(data.camera).limits };
     this.wake();
@@ -181,6 +187,17 @@ export class SceneViewport {
   frameModel(): void {
     this.#goal = this.#viewOf(this.#init({ type: this.#data.camera.type, fov: this.#data.camera.fov }));
     this.wake();
+  }
+
+  /** The published viewer's lights for `lighting`, in place of the ones shown. */
+  #light(lighting: SceneLighting | null): void {
+    const key = JSON.stringify(lighting);
+    if (key === this.#lightingKey && this.#lights.length > 0) return;
+    this.#lightingKey = key;
+    this.#scene.remove(...this.#lights);
+    for (const light of this.#lights) if (light instanceof THREE.Light) light.dispose();
+    this.#lights = sceneLights(lighting);
+    if (this.#lights.length > 0) this.#scene.add(...this.#lights);
   }
 
   #init(camera: CameraSettings): CameraState {
