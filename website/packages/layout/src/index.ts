@@ -13,7 +13,7 @@
  * ```
  */
 
-export { LayoutSolver, LayoutSolverError, loadLayoutSolver, loadLayoutSolverSync, snapTargets } from './solver.js';
+export { LayoutSolver, LayoutSolverError, WasmJsonError, loadLayoutSolver, loadLayoutSolverSync, snapTargets } from './solver.js';
 export type { VectorGeometry } from './vector-geometry.js';
 export type {
   Anchor,

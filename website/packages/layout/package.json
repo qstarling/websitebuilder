@@ -15,7 +15,12 @@
     "./vector": {
       "types": "./dist/vector-geometry.d.ts",
       "default": "./dist/vector-geometry.js"
-    }
+    },
+    "./bridge": {
+      "types": "./dist/bridge.d.ts",
+      "default": "./dist/bridge.js"
+    },
+    "./scripts/build-wasm.mjs": "./scripts/build-wasm.mjs"
   },
   "scripts": {
     "build:wasm": "node scripts/build-wasm.mjs",
