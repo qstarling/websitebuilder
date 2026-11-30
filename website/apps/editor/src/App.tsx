@@ -140,11 +140,11 @@ export default function App() {
     commit,
     onKey,
     vector: {
-      draft: () => vector.draft(),
-      pagePress: (point, event) => vector.pagePress(point, event),
-      pageMove: (point, event) => vector.pageMove(point, event),
-      pageUp: (point, event) => vector.pageUp(point, event),
-      cancel: () => vector.cancel(),
+      draft: vector.draft,
+      pagePress: vector.pagePress,
+      pageMove: vector.pageMove,
+      pageUp: vector.pageUp,
+      cancel: vector.cancel,
       editVector(id) {
         sel.setSelectedNodeId(id);
         vector.enter();

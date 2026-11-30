@@ -13,7 +13,7 @@ import type { Point } from '@portfolio-blog/layout';
 import type { Rect } from './layout-editing';
 import { viewBoxOf } from './vector-editing';
 import type { VectorEditor } from './vector-state';
-import { HANDLES, anchorLabel, handlePosition, selectionBounds, type AnchorPart, type AnchorRef, type OverlayTarget } from './vector-tools';
+import { HANDLES, anchorLabel, handlePosition, selectionBounds, type AnchorPart, type AnchorRef, type Handle, type OverlayTarget } from './vector-tools';
 
 /** Handle sizes and distances, in screen px. */
 const HANDLE_PX = 8;
@@ -24,7 +24,7 @@ function targetOf(element: Element | null): OverlayTarget | null {
   const hit = element?.closest('[data-handle], [data-rotate], [data-anchor]');
   if (!hit) return null;
   const handle = hit.getAttribute('data-handle');
-  if (handle) return { kind: 'handle', handle: handle as Extract<OverlayTarget, { kind: 'handle' }>['handle'] };
+  if (handle) return { kind: 'handle', handle: handle as Handle };
   if (hit.hasAttribute('data-rotate')) return { kind: 'rotate' };
   const [subpath, index, part] = (hit.getAttribute('data-anchor') ?? '').split(':');
   return { kind: 'anchor', ref: { subpath: Number(subpath), index: Number(index), part: part as AnchorPart } };
