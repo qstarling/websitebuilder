@@ -64,7 +64,8 @@ sandbox.
      without any sum that could wrap. Every index must refer to something that exists, texture references inside
      material extensions (such as `KHR_materials_clearcoat`) included, every `texCoord` must be 0 to 15, and the nodes
      must form trees.
-   - At most 2M triangles, 1M vertices, 64 textures and 1000 nodes.
+   - At most 2M triangles stored, 4M triangles drawn by any scene (a mesh counts once for each node that shows it;
+     a scene must list each root node once), 1M vertices, 64 textures and 1000 nodes.
    - Every texture is PNG, JPEG or WebP by its bytes, and is probed like an uploaded image before any pixels are
      decoded: at most 4096 × 4096 pixels (or 8192 on a side) each, since textures are written at most 2048 on a side,
      and 128M pixels for all distinct images together, since each is decoded and encoded again. Images with the same

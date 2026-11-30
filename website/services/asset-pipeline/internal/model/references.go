@@ -3,12 +3,18 @@ package model
 import "github.com/qmuntal/gltf"
 
 // checkReferences checks that every index in the document refers to something
-// that exists, and that the nodes form trees.
+// that exists, that the nodes form trees, and that scenes list each tree's
+// root once. The checks run in order, and each relies on the ones before it.
 func checkReferences(doc *gltf.Document) error {
-	return first(
-		checkMeshes(doc), checkNodes(doc), checkScenes(doc), checkMaterials(doc),
-		checkTextures(doc), checkImages(doc), checkSkins(doc), checkAnimations(doc),
-	)
+	for _, check := range []func(*gltf.Document) error{
+		checkMeshes, checkNodes, checkScenes, checkMaterials,
+		checkTextures, checkImages, checkSkins, checkAnimations,
+	} {
+		if err := check(doc); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkMeshes(doc *gltf.Document) error {
@@ -100,18 +106,38 @@ func checkNodes(doc *gltf.Document) error {
 	return nil
 }
 
+// checkScenes checks that each scene lists existing nodes, each once, and
+// only roots: glTF forbids the rest, and a root listed many times would be
+// drawn (and walked) many times. It needs the nodes checked.
 func checkScenes(doc *gltf.Document) error {
 	if err := optional("scene", doc.Scene, len(doc.Scenes)); err != nil {
 		return err
 	}
+	child := hasParent(doc)
 	for _, s := range doc.Scenes {
+		listed := make(map[int]bool, len(s.Nodes))
 		for _, n := range s.Nodes {
 			if err := index("node", n, len(doc.Nodes)); err != nil {
 				return err
 			}
+			if listed[n] || child[n] {
+				return corrupt("a scene lists node %d twice, or though it has a parent", n)
+			}
+			listed[n] = true
 		}
 	}
 	return nil
+}
+
+// hasParent reports, for each node, whether another node lists it as a child.
+func hasParent(doc *gltf.Document) []bool {
+	child := make([]bool, len(doc.Nodes))
+	for _, n := range doc.Nodes {
+		for _, c := range n.Children {
+			child[c] = true
+		}
+	}
+	return child
 }
 
 func checkTextures(doc *gltf.Document) error {

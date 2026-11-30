@@ -164,24 +164,63 @@ func checkCounts(doc *gltf.Document, limits Limits) error {
 	return nil
 }
 
-// checkGeometry counts triangles and vertices against the limits.
+// checkGeometry counts triangles and vertices against the limits: as stored
+// (each mesh once), and as drawn (each mesh once for every node that shows it).
 func (p *Parsed) checkGeometry(limits Limits) error {
-	p.Triangles, p.Vertices = countGeometry(p.Doc)
+	perMesh, vertices := countGeometry(p.Doc)
+	p.Triangles, p.Vertices = 0, vertices
+	for _, n := range perMesh {
+		p.Triangles += n
+	}
 	switch {
 	case p.Triangles > limits.MaxTriangles:
 		return tooComplex("it has %d triangles (the limit is %d)", p.Triangles, limits.MaxTriangles)
 	case p.Vertices > limits.MaxVertices:
 		return tooComplex("it has %d vertices (the limit is %d)", p.Vertices, limits.MaxVertices)
 	}
+	if drawn := drawnTriangles(p.Doc, perMesh); drawn > limits.MaxDrawnTriangles {
+		return tooComplex("a scene draws %d triangles (the limit is %d)", drawn, limits.MaxDrawnTriangles)
+	}
 	return nil
 }
 
-// countGeometry counts the triangles of every mesh, and the vertices of every
-// distinct POSITION accessor. Meshes are counted once however many nodes use
-// them. It needs references already checked.
-func countGeometry(doc *gltf.Document) (triangles, vertices int) {
+// drawnTriangles is the most triangles any scene draws: every node's mesh,
+// once for each node. With no scenes, every root counts as one scene. It
+// needs the scenes checked, so each node is visited at most once per scene.
+func drawnTriangles(doc *gltf.Document, perMesh []int) int {
+	scenes := [][]int{sceneRoots(doc)}
+	if len(doc.Scenes) > 0 {
+		scenes = scenes[:0]
+		for _, s := range doc.Scenes {
+			scenes = append(scenes, s.Nodes)
+		}
+	}
+	most := 0
+	for _, roots := range scenes {
+		drawn := 0
+		var visit func(int)
+		visit = func(i int) {
+			if m := doc.Nodes[i].Mesh; m != nil {
+				drawn += perMesh[*m]
+			}
+			for _, c := range doc.Nodes[i].Children {
+				visit(c)
+			}
+		}
+		for _, r := range roots {
+			visit(r)
+		}
+		most = max(most, drawn)
+	}
+	return most
+}
+
+// countGeometry counts the triangles of each mesh, and the vertices of every
+// distinct POSITION accessor. It needs references already checked.
+func countGeometry(doc *gltf.Document) (perMesh []int, vertices int) {
 	seen := map[int]bool{}
-	for _, m := range doc.Meshes {
+	perMesh = make([]int, len(doc.Meshes))
+	for i, m := range doc.Meshes {
 		for _, prim := range m.Primitives {
 			pos, ok := prim.Attributes[gltf.POSITION]
 			if !ok {
@@ -197,11 +236,11 @@ func countGeometry(doc *gltf.Document) (triangles, vertices int) {
 			}
 			switch prim.Mode {
 			case gltf.PrimitiveTriangles:
-				triangles += n / 3
+				perMesh[i] += n / 3
 			case gltf.PrimitiveTriangleStrip, gltf.PrimitiveTriangleFan:
-				triangles += max(n-2, 0)
+				perMesh[i] += max(n-2, 0)
 			}
 		}
 	}
-	return triangles, vertices
+	return perMesh, vertices
 }

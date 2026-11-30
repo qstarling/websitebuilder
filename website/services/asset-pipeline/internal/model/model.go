@@ -43,8 +43,11 @@ type Limits struct {
 	// memory decoding it takes (about 1 KB for each, at worst) before any
 	// count of nodes or meshes can be checked.
 	MaxJSONContainers int
-	// MaxTriangles caps the triangles of all meshes together.
+	// MaxTriangles caps the triangles of all meshes together, each counted once.
 	MaxTriangles int
+	// MaxDrawnTriangles caps the triangles a scene draws: a mesh counts once
+	// for every node that shows it.
+	MaxDrawnTriangles int
 	// MaxVertices caps the vertices of all meshes together.
 	MaxVertices int
 	// MaxTextures caps the textures, and the images.
@@ -66,6 +69,7 @@ var DefaultLimits = Limits{
 	MaxDepth:          64,
 	MaxJSONContainers: 100_000,
 	MaxTriangles:      2_000_000,
+	MaxDrawnTriangles: 4_000_000,
 	MaxVertices:       1_000_000,
 	MaxTextures:       64,
 	MaxNodes:          1000,
@@ -80,7 +84,7 @@ var TextureLimits = imaging.Limits{MaxPixels: 4096 * 4096, MaxSide: 8192}
 
 // Validate reports limits that cannot work.
 func (l Limits) Validate() error {
-	for _, v := range []int{l.MaxBytes, l.MaxJSONBytes, l.MaxDepth, l.MaxJSONContainers, l.MaxTriangles, l.MaxVertices,
+	for _, v := range []int{l.MaxBytes, l.MaxJSONBytes, l.MaxDepth, l.MaxJSONContainers, l.MaxTriangles, l.MaxDrawnTriangles, l.MaxVertices,
 		l.MaxTextures, l.MaxNodes, l.Image.MaxPixels, l.Image.MaxSide, l.MaxTexturePixels} {
 		if v <= 0 {
 			return errors.New("model limits must be positive")

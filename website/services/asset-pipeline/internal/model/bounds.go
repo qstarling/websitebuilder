@@ -110,14 +110,8 @@ func sceneRoots(doc *gltf.Document) []int {
 		}
 		return doc.Scenes[scene].Nodes
 	}
-	hasParent := make([]bool, len(doc.Nodes))
-	for _, n := range doc.Nodes {
-		for _, c := range n.Children {
-			hasParent[c] = true
-		}
-	}
 	var roots []int
-	for i, child := range hasParent {
+	for i, child := range hasParent(doc) {
 		if !child {
 			roots = append(roots, i)
 		}

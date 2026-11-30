@@ -108,6 +108,38 @@ func wrappingImageView(t testing.TB) []byte {
 	})
 }
 
+// instances is a sphere of 2·segments² triangles drawn by n nodes, each a
+// root of the scene.
+func instances(t *testing.T, segments, n int) []byte {
+	t.Helper()
+	doc := modeltest.Sphere(t, segments)
+	doc.Scenes[0].Nodes = nil
+	for i := range n {
+		if i > 0 {
+			doc.Nodes = append(doc.Nodes, &gltf.Node{Mesh: gltf.Index(0), Translation: [3]float64{float64(i), 0, 0},
+				Rotation: [4]float64{0, 0, 0, 1}, Scale: [3]float64{1, 1, 1}, Matrix: [16]float64(identity)})
+		}
+		doc.Scenes[0].Nodes = append(doc.Scenes[0].Nodes, i)
+	}
+	return modeltest.GLB(t, doc)
+}
+
+func TestCheckCountsTrianglesPerScene(t *testing.T) {
+	// 2048 triangles drawn 1000 times: under 4M.
+	p, err := Check(instances(t, 32, 1000), DefaultLimits)
+	if err != nil || p.Triangles != 2048 {
+		t.Fatalf("%v, %+v", err, p)
+	}
+	// The most a scene draws counts, not the sum over scenes.
+	doc := modeltest.Sphere(t, 32)
+	doc.Scenes = append(doc.Scenes, &gltf.Scene{Nodes: []int{0}})
+	limits := DefaultLimits
+	limits.MaxDrawnTriangles = 2048
+	if _, err := Check(modeltest.GLB(t, doc), limits); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // withMaterialExtension is a textured model whose material has
 // KHR_materials_clearcoat set to ext.
 func withMaterialExtension(t *testing.T, ext string) []byte {
@@ -190,6 +222,13 @@ func TestCheckRefusesMalformedModels(t *testing.T) {
 		}), DefaultLimits, ErrCorrupt, "texCoord -1"},
 		{"material extension that is not an object", withMaterialExtension(t, `5`),
 			DefaultLimits, ErrCorrupt, "is not an object"},
+		{"scene listing a root twice", withDoc(t, func(d *gltf.Document) { d.Scenes[0].Nodes = []int{0, 0} }),
+			DefaultLimits, ErrCorrupt, "lists node 0 twice"},
+		{"scene listing a child", withDoc(t, func(d *gltf.Document) {
+			d.Nodes = append(d.Nodes, &gltf.Node{Children: []int{0}})
+			d.Scenes[0].Nodes = []int{1, 0}
+		}), DefaultLimits, ErrCorrupt, "lists node 0"},
+		{"one mesh drawn by many nodes", instances(t, 64, 1000), DefaultLimits, ErrTooComplex, "draws 8192000 triangles"},
 		{"node cycle", withDoc(t, func(d *gltf.Document) {
 			d.Nodes = append(d.Nodes, &gltf.Node{Children: []int{0}})
 			d.Nodes[0].Children = []int{1}
