@@ -7,7 +7,7 @@
 import { createSignal, type Accessor } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { createZip, fetchAsset, loadAssets, publishSite, type DeployInfo, type Fetcher, type PublishResult } from '@portfolio-blog/publisher';
-import { hasBundlableImages } from './assets.js';
+import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import {
   deployDocument,
@@ -87,7 +87,7 @@ export function createPublishState(deps: PublishDeps) {
     setDeployError(null);
     const doc = deps.document();
     const address = siteUrl().trim();
-    const bundleAssets = bundleImages() && hasBundlableImages(doc);
+    const bundleAssets = bundleImages() && hasBundlableAssets(doc);
     let runtime: Awaited<ReturnType<typeof sceneRuntimeOptions>>;
     try {
       runtime = await sceneRuntimeOptions(doc);
@@ -135,7 +135,7 @@ export function createPublishState(deps: PublishDeps) {
         const first = images.failures[0]!;
         setDownloadError(
           `${images.failures.length} image file(s) could not be fetched from the asset server, so nothing was downloaded ` +
-          `(first: ${first.asset.file}: ${first.reason}). Check that the asset server is running, or turn off "Include images".`,
+          `(first: ${first.asset.file}: ${first.reason}). Check that the asset server is running, or turn off "Include images and models".`,
         );
         return;
       }

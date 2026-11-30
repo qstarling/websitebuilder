@@ -910,7 +910,7 @@ describe('editor: posts', () => {
 
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     expect(await page.locator('.modal [name="bundle-images"]').isChecked()).toBe(true);
-    expect(await page.getByTestId('publish-files').locator('li').allTextContents()).toContain('assets/ (3 image files)');
+    expect(await page.getByTestId('publish-files').locator('li').allTextContents()).toContain('assets/ (3 files from the asset server)');
     const downloaded = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download site.zip' }).click();
     const zip = await (await downloaded).createReadStream().then(async (stream) => {

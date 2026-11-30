@@ -1,6 +1,6 @@
 /**
- * Talking to the asset pipeline (website/services/asset-pipeline): uploading an image and putting the reference
- * it returns into the document.
+ * Talking to the asset pipeline (website/services/asset-pipeline): uploading an image or a 3D model and putting the
+ * reference it returns into the document.
  */
 
 import type { AssetRef, SiteDocument } from '@portfolio-blog/document';
@@ -13,6 +13,9 @@ export const UPLOAD_HEADER = 'X-PB-Upload';
 
 /** The image types the pipeline accepts, for the file picker. */
 export const ACCEPTED_IMAGE_TYPES = 'image/jpeg,image/png,image/gif,image/webp,image/avif';
+
+/** The model files the pipeline accepts, for the file picker: browsers know few glTF types, so the extensions too. */
+export const ACCEPTED_MODEL_TYPES = '.glb,.gltf,model/gltf-binary,model/gltf+json';
 
 export interface AssetServerSettings {
   /** The server's address, e.g. `http://127.0.0.1:8787`. */
@@ -36,16 +39,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Whether the server's answer looks like an AssetRef for an image, so nothing odd lands in the document. */
-function isImageAsset(value: unknown): value is AssetRef {
-  return isRecord(value) && typeof value.id === 'string' && value.id !== '' && value.type === 'image' && typeof value.url === 'string';
+/** Whether the server's answer looks like an AssetRef of `type`, so nothing odd lands in the document. */
+function isAssetOfType(value: unknown, type: 'image' | 'model'): value is AssetRef {
+  if (!isRecord(value) || typeof value.id !== 'string' || value.id === '' || value.type !== type || typeof value.url !== 'string') return false;
+  // A model is only usable once the pipeline has processed it: its file name, hash and bounds are what scenes need.
+  return type === 'image' || (isRecord(value.model) && typeof value.model.file === 'string');
 }
 
 /**
- * Uploads `file` to the asset pipeline, which makes the responsive variants, and returns the asset to add to the
- * document. Never throws: every failure comes back as a message to show.
+ * What the pipeline's model error codes mean for the person uploading, put before the server's own message, which
+ * says exactly what it found. Other codes are explained well enough by the message alone.
  */
-export async function uploadImage(settings: AssetServerSettings, file: Blob, name: string, fetcher: Fetcher = fetch): Promise<UploadResult> {
+const MODEL_ERRORS: Record<string, string> = {
+  'corrupt-model': 'This model could not be read: the file is damaged or is not valid glTF.',
+  'model-too-complex': 'This model is too complex to optimise: reduce its triangles or texture sizes and try again.',
+  'unsupported-extension': 'This model uses a glTF extension the pipeline does not accept: export it again without that compression.',
+  'unsupported-format': 'That file is not a glTF model: upload a .glb, or a .gltf with its buffers and images embedded.',
+  'too-large': 'That model file is too large for the asset server.',
+};
+
+/** The message for a refused upload: the server's own words, after what a model error code means. */
+function refusal(status: number, body: unknown, type: 'image' | 'model'): string {
+  if (status === 401) return 'The asset server needs its upload token. Add it under Asset server.';
+  const error = isRecord(body) && isRecord(body.error) ? body.error : {};
+  const message = typeof error.message === 'string' ? error.message : undefined;
+  const meaning = type === 'model' && typeof error.code === 'string' ? MODEL_ERRORS[error.code] : undefined;
+  if (meaning) return message ? `${meaning} ${message}` : meaning;
+  return message ?? `The asset server answered ${status}.`;
+}
+
+/**
+ * Uploads `file` to the asset pipeline and returns the asset it made, of `type`. Never throws: every failure comes
+ * back as a message to show.
+ */
+async function uploadAsset(settings: AssetServerSettings, file: Blob, name: string, type: 'image' | 'model', fetcher: Fetcher): Promise<UploadResult> {
   const base = normalizeServerUrl(settings.url);
   if (base === null) return { ok: false, message: 'Set the asset server address first, e.g. http://127.0.0.1:8787.' };
   const form = new FormData();
@@ -67,13 +94,24 @@ export async function uploadImage(settings: AssetServerSettings, file: Blob, nam
   } catch {
     body = undefined;
   }
-  if (!response.ok) {
-    const error = isRecord(body) && isRecord(body.error) && typeof body.error.message === 'string' ? body.error.message : undefined;
-    if (response.status === 401) return { ok: false, message: 'The asset server needs its upload token. Add it under Asset server.' };
-    return { ok: false, message: error ?? `The asset server answered ${response.status}.` };
+  if (!response.ok) return { ok: false, message: refusal(response.status, body, type) };
+  if (!isAssetOfType(body, type)) {
+    return { ok: false, message: `The asset server sent back something that is not ${type === 'image' ? 'an image' : 'a processed model'} asset.` };
   }
-  if (!isImageAsset(body)) return { ok: false, message: 'The asset server sent back something that is not an image asset.' };
   return { ok: true, asset: body };
+}
+
+/**
+ * Uploads `file` to the asset pipeline, which makes the responsive variants, and returns the asset to add to the
+ * document. Never throws: every failure comes back as a message to show.
+ */
+export function uploadImage(settings: AssetServerSettings, file: Blob, name: string, fetcher: Fetcher = fetch): Promise<UploadResult> {
+  return uploadAsset(settings, file, name, 'image', fetcher);
+}
+
+/** Uploads a glTF or GLB model, which the pipeline checks and optimises into one GLB. Never throws. */
+export function uploadModel(settings: AssetServerSettings, file: Blob, name: string, fetcher: Fetcher = fetch): Promise<UploadResult> {
+  return uploadAsset(settings, file, name, 'model', fetcher);
 }
 
 /** The document with `asset` added (or replaced, for the same id) and shown by image node `nodeId`. */
@@ -124,10 +162,18 @@ export function thumbnailUrl(asset: AssetRef): string {
   return smallest?.url ?? asset.url;
 }
 
-/** Whether publishing should offer to bundle images: some image node shows an asset that has variants. */
-export function hasBundlableImages(doc: SiteDocument): boolean {
+/**
+ * Whether publishing should offer to bundle images and models: some image node shows an asset that has variants, or
+ * some 3D element shows a scene whose model the pipeline processed or whose poster has variants.
+ */
+export function hasBundlableAssets(doc: SiteDocument): boolean {
+  const own = (id: unknown) => (typeof id === 'string' && Object.hasOwn(doc.assets, id) ? doc.assets[id] : undefined);
+  const hasVariants = (id: unknown) => (own(id)?.variants?.length ?? 0) > 0;
   return Object.values(doc.nodes).some((node) => {
-    const id = node.type === 'image' ? node.properties?.assetId : undefined;
-    return typeof id === 'string' && Object.hasOwn(doc.assets, id) && (doc.assets[id]!.variants?.length ?? 0) > 0;
+    if (node.type === 'image') return hasVariants(node.properties?.assetId);
+    if (node.type !== 'model3d') return false;
+    const sceneId = node.properties?.sceneId;
+    const scene = typeof sceneId === 'string' && Object.hasOwn(doc.scenes, sceneId) ? doc.scenes[sceneId] : undefined;
+    return scene !== undefined && (own(scene.modelAssetId)?.model !== undefined || hasVariants(scene.posterAssetId));
   });
 }

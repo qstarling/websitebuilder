@@ -1,6 +1,6 @@
 import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 import { describe, expect, it } from 'vitest';
-import { clearImage, describeAsset, hasBundlableImages, normalizeServerUrl, placeAsset, thumbnailUrl, uploadImage } from './assets.js';
+import { clearImage, describeAsset, hasBundlableAssets, normalizeServerUrl, placeAsset, thumbnailUrl, uploadImage, uploadModel } from './assets.js';
 
 const asset: AssetRef = {
   id: 'img-0123456789abcdef',
@@ -72,12 +72,67 @@ describe('uploadImage', () => {
   });
 });
 
+describe('uploadModel', () => {
+  const file = new Blob([new Uint8Array([0x67, 0x6c, 0x54, 0x46])], { type: 'model/gltf-binary' });
+  const modelRef: AssetRef = {
+    id: 'mdl-0123456789abcdef',
+    type: 'model',
+    url: 'http://127.0.0.1:8787/files/chair.0123456789ab.glb',
+    model: {
+      file: 'chair.0123456789ab.glb', bytes: 4, sha256: '0'.repeat(64), triangles: 12, vertices: 8, textures: 0,
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] }, extensions: [],
+    },
+  };
+  const refused = (code: string, message: string) => fakeFetch(json({ error: { code, message } }, 422));
+
+  it('posts the model and returns the processed asset', async () => {
+    const calls: Call[] = [];
+    const result = await uploadModel({ url: 'http://127.0.0.1:8787', token: '' }, file, 'chair.glb', fakeFetch(json(modelRef, 201), calls));
+    expect(result).toEqual({ ok: true, asset: modelRef });
+    expect(((calls[0]!.init?.body as FormData).get('file') as File).name).toBe('chair.glb');
+  });
+
+  it.each([
+    ['corrupt-model', 'The GLB chunk lengths do not add up.', 'could not be read: the file is damaged or is not valid glTF. The GLB chunk lengths'],
+    ['model-too-complex', 'It has 3,000,000 triangles; the limit is 2,000,000.', 'too complex to optimise: reduce its triangles or texture sizes and try again. It has 3,000,000'],
+    ['unsupported-extension', 'KHR_draco_mesh_compression is not supported.', 'uses a glTF extension the pipeline does not accept: export it again without that compression. KHR_draco'],
+    ['unsupported-format', 'This is not a glTF or GLB file.', 'not a glTF model: upload a .glb'],
+  ])('explains the %s error code', async (code, message, expected) => {
+    const result = await uploadModel({ url: 'http://127.0.0.1:8787', token: '' }, file, 'x.glb', refused(code, message));
+    expect(result.ok ? '' : result.message).toContain(expected);
+  });
+
+  it('refuses an image, or a model the pipeline did not process', async () => {
+    for (const body of [asset, { ...modelRef, model: undefined }]) {
+      const result = await uploadModel({ url: 'http://127.0.0.1:8787', token: '' }, file, 'x.glb', fakeFetch(json(body)));
+      expect(result).toEqual({ ok: false, message: 'The asset server sent back something that is not a processed model asset.' });
+    }
+  });
+});
+
+describe('hasBundlableAssets', () => {
+  it('counts a 3D element whose scene has a processed model', () => {
+    const doc = docWithImages();
+    const pageId = Object.keys(doc.pages)[0]!;
+    doc.nodes.m = { id: 'm', type: 'model3d', parentId: pageId, properties: { sceneId: 's', label: 'Chair' } };
+    expect(hasBundlableAssets(doc)).toBe(false);
+    doc.assets['mdl-1'] = { id: 'mdl-1', type: 'model', url: 'https://x/m.glb' };
+    doc.scenes.s = { id: 's', modelAssetId: 'mdl-1', camera: { type: 'perspective' } };
+    expect(hasBundlableAssets(doc)).toBe(false);
+    doc.assets['mdl-1'].model = {
+      file: 'm.0123456789ab.glb', bytes: 1, sha256: '0'.repeat(64), triangles: 1, vertices: 3, textures: 0,
+      bounds: { min: [0, 0, 0], max: [1, 1, 1] }, extensions: [],
+    };
+    expect(hasBundlableAssets(doc)).toBe(true);
+  });
+});
+
 describe('placing and clearing images', () => {
   it('adds the asset and points the element at it', () => {
     const doc = placeAsset(docWithImages('pic'), 'pic', asset);
     expect(doc.assets[asset.id]).toEqual(asset);
     expect(doc.nodes.pic!.properties).toEqual({ alt: 'x', assetId: asset.id });
-    expect(hasBundlableImages(doc)).toBe(true);
+    expect(hasBundlableAssets(doc)).toBe(true);
   });
 
   it('removes an asset when the last element showing it is cleared', () => {
@@ -87,7 +142,7 @@ describe('placing and clearing images', () => {
     expect(doc.assets[asset.id]).toBeDefined();
     doc = clearImage(doc, 'b');
     expect(doc.assets).toEqual({});
-    expect(hasBundlableImages(doc)).toBe(false);
+    expect(hasBundlableAssets(doc)).toBe(false);
   });
 
   it('leaves the document alone for an unknown element', () => {
