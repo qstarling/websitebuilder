@@ -2,10 +2,12 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/qmuntal/gltf"
 
@@ -150,6 +152,28 @@ func TestModelTooComplexAndTooLarge(t *testing.T) {
 	}
 	if rec := do(s, multipartUpload(t, "file", "m.glb", testGLB(t))); rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("too large: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// A model takes gltfpack's whole memory cap from the budget, however small
+// it is, since a hostile one can use all of it. With half of a 1 GB budget
+// taken, a tiny model waits; once it is free, the model runs.
+func TestModelWaitsForTheMemoryBudget(t *testing.T) {
+	s := newServer(t, func(c *Config) { c.MemoryBudget = 1 << 30 })
+	held, err := s.memory.acquire(t.Context(), 512<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := modeltest.GLB(t, modeltest.Sphere(t, 2))
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	rec := do(s, multipartUpload(t, "file", "m.glb", data).WithContext(ctx))
+	if rec.Body.Len() != 0 {
+		t.Fatalf("the model did not wait: %d %s", rec.Code, rec.Body)
+	}
+	s.memory.release(held)
+	if rec := do(s, multipartUpload(t, "file", "m.glb", data)); rec.Code != http.StatusCreated {
+		t.Fatalf("after the budget was freed: %d %s", rec.Code, rec.Body)
 	}
 }
 

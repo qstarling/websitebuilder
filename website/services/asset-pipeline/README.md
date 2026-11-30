@@ -89,12 +89,14 @@ sandbox.
 
 gltfpack is compiled to WebAssembly (WASI) and run by [wazero](https://wazero.io), like the AVIF and WebP encoders, so
 the service still builds with plain `go build`, and a model that trips a bug in gltfpack can only reach the module's
-own memory. Each run gets a fresh instance with a memory cap (`-model-memory-mb`, default 1024), a deadline after
+own memory. Each run gets a fresh instance with a memory cap (`-model-memory-mb`, default 512), a deadline after
 which wazero stops it (`-model-timeout`, default 2m), a new temporary folder as its whole filesystem, and no
 environment, network, clock or randomness. A model over either limit is refused as too complex.
 
-A model waits for room in the same memory budget as images, weighed from its size and its largest texture: a 27 MB
-GLB of 1M triangles is put at 440 MB, and runs in a 128 MB gltfpack module.
+A model waits for room in the same memory budget as images, weighed from its size, its largest texture and the whole
+gltfpack memory cap, since a hostile model can use all of it: at least 576 MB, so the default 2 GB budget runs three
+models at once. The largest model the checks accept (56 MB, 2M triangles, simplified by half) needs between 320 and
+384 MB of it and takes 30 seconds.
 
 | Sample | In | Out | Time |
 | --- | --- | --- | --- |

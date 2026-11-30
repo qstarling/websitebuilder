@@ -379,6 +379,9 @@ func (s *Server) uploadModel(w http.ResponseWriter, r *http.Request, data []byte
 		return
 	}
 	opts := s.cfg.Models.Options()
+	// Check runs before the budget is taken, because the estimate needs what
+	// it finds. It is bounded on its own (the JSON is scanned before it is
+	// decoded, to at most about 100 MB), and at most MaxConcurrent run at once.
 	parsed, err := model.Check(data, opts.Limits)
 	if err != nil {
 		s.reject(w, name, data, err)

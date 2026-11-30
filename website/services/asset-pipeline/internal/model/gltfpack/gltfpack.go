@@ -65,10 +65,11 @@ type Limits struct {
 	MaxOutputBytes int64
 }
 
-// DefaultLimits leave generous room for the largest model the validator
-// accepts (2M triangles, 1M vertices): a 27 MB GLB of 1M triangles runs in a
-// 128 MB module, in about 7 seconds.
-var DefaultLimits = Limits{MemoryPages: 1 << 14, Timeout: 2 * time.Minute, MaxOutputBytes: 100 << 20}
+// DefaultLimits fit the largest model the validator accepts: a 56 MB GLB of
+// 2M triangles and 1M vertices, simplified by half, needs between 320 and
+// 384 MB and takes 30 seconds; a 27 MB GLB of 1M triangles runs in 128 MB in
+// about 7 seconds.
+var DefaultLimits = Limits{MemoryPages: 512 << 20 / PageSize, Timeout: 2 * time.Minute, MaxOutputBytes: 100 << 20}
 
 // MemoryBytes is the memory cap in bytes.
 func (l Limits) MemoryBytes() int64 { return int64(l.MemoryPages) * PageSize }
@@ -158,7 +159,7 @@ func (p *Packer) run(ctx context.Context, dir string, args []string) error {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return fmt.Errorf("%w (the limit is %s)", ErrTimeout, p.limits.Timeout)
-	case nearLimit(mod, p.limits):
+	case outOfMemory(log.String(), memorySize(mod), p.limits.MemoryBytes()):
 		return fmt.Errorf("%w (the limit is %d MB)", ErrMemory, p.limits.MemoryBytes()>>20)
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -166,11 +167,19 @@ func (p *Packer) run(ctx context.Context, dir string, args []string) error {
 	return fmt.Errorf("%w: %s", ErrFailed, failure(err, log.String()))
 }
 
-// nearLimit reports whether the module's memory has grown to within 1 MB of
-// its cap, which is what a failed allocation looks like from outside.
-func nearLimit(mod api.Module, limits Limits) bool {
-	mem := mod.Memory()
-	return mem != nil && int64(mem.Size())+1<<20 >= limits.MemoryBytes()
+// outOfMemory reports whether a failed run ran out of memory: C++ code
+// reports a failed allocation as bad_alloc (which aborts, as the module has no
+// exceptions), even when the memory is some way short of its cap because the
+// allocation was large; C code may run until the memory is within 1 MB of it.
+func outOfMemory(log string, used, limit int64) bool {
+	return strings.Contains(log, "bad_alloc") || strings.Contains(log, "out of memory") || used+1<<20 >= limit
+}
+
+func memorySize(mod api.Module) int64 {
+	if mem := mod.Memory(); mem != nil {
+		return int64(mem.Size())
+	}
+	return 0
 }
 
 // failure is the last line gltfpack printed, which is its error message, or

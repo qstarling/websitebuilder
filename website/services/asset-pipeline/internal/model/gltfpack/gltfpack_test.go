@@ -108,6 +108,26 @@ func TestPackMemoryLimit(t *testing.T) {
 	}
 }
 
+// A large allocation fails well short of the cap, as libc++'s bad_alloc,
+// which is running out of memory too.
+func TestOutOfMemory(t *testing.T) {
+	const limit = 64 << 20
+	for _, tc := range []struct {
+		log  string
+		used int64
+		want bool
+	}{
+		{"libc++abi: bad_alloc was thrown in -fno-exceptions mode", 20 << 20, true},
+		{"Error: out of memory", 20 << 20, true},
+		{"", limit - 1<<10, true},
+		{"Error loading /job/in.glb: data", 20 << 20, false},
+	} {
+		if got := outOfMemory(tc.log, tc.used, limit); got != tc.want {
+			t.Errorf("%q at %d: %v", tc.log, tc.used, got)
+		}
+	}
+}
+
 func TestPackOutputLimit(t *testing.T) {
 	limits := DefaultLimits
 	limits.MaxOutputBytes = 1 << 10
