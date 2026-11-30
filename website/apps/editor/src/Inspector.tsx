@@ -5,8 +5,8 @@
  * selection (duplicate, delete, detach...) are the editor's, passed in as `api`.
  */
 
-import { For, Show, type Accessor } from 'solid-js';
-import type { Node, Page, SiteDocument } from '@portfolio-blog/document';
+import { For, Show, Suspense, lazy, type Accessor } from 'solid-js';
+import type { Node, Page, SiteDocument, ValidationIssue } from '@portfolio-blog/document';
 import type { Frame } from '@portfolio-blog/layout';
 import { AnimationPanel } from './AnimationPanel';
 import { AssetPanel } from './AssetPanel';
@@ -22,6 +22,20 @@ import { StylePanel } from './StylePanel';
 import { VectorPanel } from './VectorPanel';
 import type { VectorEditor } from './vector-state';
 import { siblingIndex } from './tree-editing';
+
+// A chunk of its own, fetched the first time a 3D element is selected; three.js comes later still, with the 3D view.
+const ScenePanel = lazy(() => import('./ScenePanel'));
+
+/** What the 3D scene panel needs from the editor besides the rest of the inspector's API. */
+export interface SceneHost {
+  /** Applies an edit; returns why it was refused, or an empty list. */
+  tryCommit(next: SiteDocument): ValidationIssue[];
+  setStatus(status: string): void;
+  /** The 3D view opened or closed: the editor's own shortcuts wait while it is open. */
+  dialogChanged(open: boolean): void;
+  undo(): void;
+  redo(): void;
+}
 
 export interface InspectorApi {
   document: Accessor<SiteDocument>;
@@ -58,6 +72,7 @@ export interface InspectorApi {
   /** Shows the Theme panel in place of the properties. */
   openTheme(): void;
   vector: VectorEditor;
+  scene: SceneHost;
 }
 
 /** The active page's title, route and theme, shown when nothing is selected. */
@@ -215,6 +230,11 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       </Show>
       <Show when={node().type === 'vector'}>
         <VectorPanel api={api.contentApi} edits={api.edits} fields={api.fields} node={node()} vector={api.vector} />
+      </Show>
+      <Show when={node().type === 'model3d'}>
+        <Suspense fallback={<div class="property-section"><p class="layout-note">Loading the 3D scene tools…</p></div>}>
+          <ScenePanel api={api} node={node()} />
+        </Suspense>
       </Show>
       <AnimationPanel api={api.contentApi} node={node()} />
       <div class="property-section">

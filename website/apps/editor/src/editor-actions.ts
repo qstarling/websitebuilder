@@ -43,6 +43,8 @@ export const ADDABLE: { type: NodeType; label: string; properties: Record<string
   { type: 'button', label: 'button', properties: { label: 'Button', href: '' } },
   { type: 'interactive', label: 'link block', properties: { kind: 'link', label: 'Link block', href: '/' } },
   { type: 'vector', label: 'vector', properties: { label: 'Vector', viewBox: '0 0 100 100', shapes: [] } },
+  // Shows no scene until a model is uploaded in its panel, which makes one for it.
+  { type: 'model3d', label: '3D model', properties: { sceneId: '', label: '3D model' } },
 ];
 
 export interface EditorActionDeps {

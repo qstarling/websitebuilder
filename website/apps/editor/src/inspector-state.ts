@@ -15,7 +15,7 @@ import { patchFlow, patchRect, type FlowRule, type Rect } from './layout-editing
 import type { VectorStatus } from './vector-state';
 
 /** Properties edited by their own control (or not at all), not as a text field in Content. */
-export const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId', 'vector.viewBox', 'vector.label']);
+export const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId', 'vector.viewBox', 'vector.label', 'model3d.sceneId', 'model3d.label']);
 
 /** Starting properties for each interactive kind, filled in when the kind is switched to. */
 const KIND_DEFAULTS: Record<string, Record<string, unknown>> = {
@@ -32,6 +32,7 @@ export function typeIcon(node: Node): string {
     case 'button': return '▭';
     case 'component': return '◇';
     case 'vector': return '✎';
+    case 'model3d': return '◈';
     case 'interactive': return node.properties?.kind === 'disclosure' ? '▸' : '↗';
     default: return '□';
   }
@@ -68,6 +69,7 @@ export function vectorUnavailableNote(status: VectorStatus): string {
 /** What the Properties panel calls the selected element. */
 export function kindLabel(node: Node): string {
   if (node.type === 'component') return 'Component instance';
+  if (node.type === 'model3d') return '3D model';
   if (node.type === 'interactive') return node.properties?.kind === 'disclosure' ? 'Disclosure' : 'Link block';
   return node.type;
 }

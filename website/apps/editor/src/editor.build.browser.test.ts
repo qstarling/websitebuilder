@@ -1,16 +1,18 @@
 /**
  * The production build in a real browser: the layout solver, split out of the first chunk, loads
  * on its own after the editor starts, and the Layout section says so when it cannot; the vector
- * geometry loads only for a vector, and the editor carries on without it.
+ * geometry loads only for a vector, and the editor carries on without it; the first chunk stays under its budget, and
+ * three.js (with the scene module) loads only when a scene's 3D view opens.
  * editor.browser.test.ts drives the dev server, which serves every module on its own and so cannot
  * catch a broken chunk. Like that test, it needs Chromium, or SKIP_BROWSER=1 to skip.
  */
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
 import { build, preview, type PreviewServer } from 'vite';
+import { createEmptyDocument } from '@portfolio-blog/document';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -20,7 +22,8 @@ let outDir = '';
 
 beforeAll(async () => {
   try {
-    browser = await chromium.launch();
+    // WebGL in software, for the 3D view.
+    browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
   } catch (error) {
     if (process.env.SKIP_BROWSER === '1') return;
     throw new Error(`Chromium could not be launched; install it with \`pnpm exec playwright install chromium\`, or set SKIP_BROWSER=1. ${String(error)}`);
@@ -87,6 +90,46 @@ describe('editor build', () => {
     await page.getByRole('button', { name: 'Position freely' }).click();
     await page.locator('.layout-section input[type="number"]').first().waitFor();
     expect(await page.frameLocator('iframe[title="Page canvas"]').locator('svg.pb-vector').count()).toBe(1);
+    await page.context().close();
+  });
+
+  it('keeps the first chunk under 500 KB, with three.js and the scene panel in chunks of their own', async (context) => {
+    if (!browser) return context.skip();
+    const html = await readFile(join(outDir, 'index.html'), 'utf8');
+    const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
+    expect(entry).toBeDefined();
+    const size = (await stat(join(outDir, 'assets', entry!))).size;
+    expect(size).toBeLessThan(500_000);
+    const chunks = await readdir(join(outDir, 'assets'));
+    expect(chunks.some((name) => /^scene-3d-.*\.js$/.test(name))).toBe(true);
+    expect(chunks.some((name) => /^ScenePanel-.*\.js$/.test(name))).toBe(true);
+    // three.js is not in the first chunk.
+    expect(await readFile(join(outDir, 'assets', entry!), 'utf8')).not.toContain('WebGLRenderer');
+  });
+
+  it('fetches three.js only when a scene\'s 3D view opens', async (context) => {
+    if (!browser) return context.skip();
+    const { page, scripts, errors } = await openEditor();
+    const cube = await readFile(fileURLToPath(new URL('../../../packages/scene-runtime/test/fixtures/cube.glb', import.meta.url)));
+    await page.route('http://127.0.0.1:8787/**', (route) => route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: cube }));
+    const doc = {
+      ...createEmptyDocument(),
+      pages: { home: { id: 'home', route: '/', title: 'Home' } },
+      nodes: { cube: { id: 'cube', type: 'model3d', parentId: 'home', properties: { sceneId: 's', label: 'Cube' } } },
+      assets: { 'model-s': { id: 'model-s', type: 'model', url: 'http://127.0.0.1:8787/files/cube.glb' } },
+      scenes: { s: { id: 's', modelAssetId: 'model-s', camera: { type: 'perspective' } } },
+    };
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await page.locator('.modal textarea').fill(JSON.stringify(doc));
+    await page.getByRole('button', { name: 'Import as new project' }).click();
+    await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="cube"]').click();
+    await page.getByRole('button', { name: 'Open 3D view…' }).waitFor();
+    expect(scripts.some((path) => path.startsWith('/assets/ScenePanel-'))).toBe(true);
+    expect(scripts.some((path) => path.startsWith('/assets/scene-3d-'))).toBe(false);
+    await page.getByRole('button', { name: 'Open 3D view…' }).click();
+    await expect.poll(() => scripts.some((path) => path.startsWith('/assets/scene-3d-'))).toBe(true);
+    await expect.poll(() => page.locator('.scene-stage').getAttribute('data-scene-camera'), { timeout: 20_000 }).not.toBeNull();
+    expect(errors).toEqual([]);
     await page.context().close();
   });
 });
