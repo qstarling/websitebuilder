@@ -9,21 +9,19 @@ import type { AssetRef, Hotspot, Node, Scene3D } from '@portfolio-blog/schema-ts
 import { pictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
-import { imageSizes, tag, type NodeContext } from './nodes.js';
+import { imageSizes, own, tag, type NodeContext } from './nodes.js';
 import type { SceneData, SceneHotspotData, SceneLighting } from './scene-data.js';
 
-const MODEL_FILE = /^[a-z0-9][a-z0-9-]*\.[0-9a-f]{12}\.glb$/;
+/** A processed model's file name in the asset pipeline's store (`ModelInfo.file`), e.g. `chair.3f9a1c2b7d4e.glb`. */
+export const MODEL_FILE_PATTERN = /^[a-z0-9][a-z0-9-]*\.[0-9a-f]{12}\.glb$/;
 /** Addresses on another site: a scheme or a protocol-relative `//host`. */
 const EXTERNAL = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/)/;
 
-function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
-  return record && Object.hasOwn(record, key) ? record[key] : undefined;
-}
 
 /** Where the model's GLB is linked from: the bundled file when the site has its assets, else the asset's URL. */
 function modelUrl(asset: AssetRef, ctx: NodeContext): string | null {
   const file = asset.model?.file;
-  if (ctx.assetPath !== undefined && typeof file === 'string' && MODEL_FILE.test(file)) {
+  if (ctx.assetPath !== undefined && typeof file === 'string' && MODEL_FILE_PATTERN.test(file)) {
     return withBasePath(`${ctx.assetPath}/${file}`, ctx.basePath);
   }
   const url = sanitizeUrl(asset.url);
@@ -95,7 +93,7 @@ function sceneJson(data: SceneData): string {
 }
 
 /** The scene's lights for the viewer, or `null` for none set (an empty object too), which keeps its defaults. */
-function sceneLighting(lighting: Scene3D['lighting']): SceneLighting | null {
+export function sceneLighting(lighting: Scene3D['lighting']): SceneLighting | null {
   if (!lighting || Object.keys(lighting).length === 0) return null;
   return {
     ambient: lighting.ambient ?? 0,

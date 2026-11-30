@@ -1,6 +1,6 @@
 import type { AssetRef, Scene3D } from '@portfolio-blog/schema-ts';
 import { describe, expect, it } from 'vitest';
-import { renderHtmlDocument, renderPage, type SceneData } from './index.js';
+import { renderHtmlDocument, renderPage, sceneLighting, type SceneData } from './index.js';
 import { makeDoc, node } from './test/fixtures.js';
 
 const model: AssetRef = {
@@ -138,6 +138,7 @@ describe('3D scenes', () => {
   it('passes the scene lights on, and none for an empty lighting object', () => {
     expect(data(renderPage(doc(), 'home').html).lighting).toBeNull();
     expect(data(renderPage(doc((s) => ({ ...s, lighting: {} })), 'home').html).lighting).toBeNull();
+    expect(sceneLighting({ ambient: 0.5 })).toEqual({ ambient: 0.5, directional: null, pointLights: [] });
     const lit = doc((s) => ({
       ...s,
       lighting: {

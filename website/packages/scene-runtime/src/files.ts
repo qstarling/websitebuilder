@@ -19,9 +19,6 @@ export interface SceneRuntimeFile {
   contentType: string;
 }
 
-export const SCENE_BOOT_PATH = SCENE_BOOT.path;
-export const SCENE_VIEWER_PATH = SCENE_VIEWER.path;
-export const SCENE_WASM_PATH = SCENE_WASM.path;
 
 /** The boot script, the viewer and the Wasm module, in that order. */
 export function sceneRuntimeFiles(): SceneRuntimeFile[] {

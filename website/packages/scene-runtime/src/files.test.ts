@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { brotliCompressSync, constants } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { SCENE_BOOT_PATH, SCENE_VIEWER_PATH, SCENE_WASM_PATH, sceneRuntimeFiles } from './files.js';
+import { sceneRuntimeFiles } from './files.js';
 
 const files = sceneRuntimeFiles();
+const [SCENE_BOOT_PATH, SCENE_VIEWER_PATH, SCENE_WASM_PATH] = files.map((f) => f.path) as [string, string, string];
 const bytes = (content: string | Uint8Array) => (typeof content === 'string' ? Buffer.from(content) : Buffer.from(content));
 const brotli = (content: string | Uint8Array) =>
   brotliCompressSync(bytes(content), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
@@ -12,7 +13,9 @@ const file = (path: string) => files.find((f) => f.path === path)!;
 
 describe('scene runtime files', () => {
   it('names every file by the first 12 hex digits of its SHA-256', () => {
-    expect(files.map((f) => f.path)).toEqual([SCENE_BOOT_PATH, SCENE_VIEWER_PATH, SCENE_WASM_PATH]);
+    expect(SCENE_BOOT_PATH).toMatch(/^assets\/scene-boot\./);
+    expect(SCENE_VIEWER_PATH).toMatch(/^assets\/scene-viewer\./);
+    expect(SCENE_WASM_PATH).toMatch(/^assets\/scene-interaction\./);
     for (const { path, content } of files) {
       const digest = createHash('sha256').update(bytes(content)).digest('hex').slice(0, 12);
       expect(path).toMatch(/^assets\/scene-(boot|viewer|interaction)\.[0-9a-f]{12}\.(js|wasm)$/);
