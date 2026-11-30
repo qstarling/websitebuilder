@@ -69,14 +69,36 @@ function vectorDocument(): SiteDocument {
   return doc;
 }
 
+/** The logo, a second vector below it and a heading below that. */
+function twoVectorsDocument(): SiteDocument {
+  const doc = vectorDocument();
+  doc.nodes.badge = {
+    id: 'badge',
+    type: 'vector',
+    parentId: 'home',
+    order: 1,
+    layout: [{ breakpoint: 'base', x: 40, y: 180, width: 200, height: 100 }],
+    properties: { label: 'Badge', viewBox: '0 0 200 100', shapes: [{ id: 'dot', type: 'ellipse', cx: 100, cy: 50, rx: 30, ry: 30, fill: '#333' }] },
+  };
+  doc.nodes.note = {
+    id: 'note',
+    type: 'heading',
+    parentId: 'home',
+    order: 2,
+    layout: [{ breakpoint: 'base', x: 40, y: 320, width: 200, height: 40 }],
+    properties: { text: 'Note', level: 2 },
+  };
+  return doc;
+}
+
 const canvas = (): FrameLocator => page.frameLocator('iframe[title="Page canvas"]');
 const overlay = () => canvas().locator('svg.vector-overlay');
 const shapeIds = () => canvas().locator('[data-node-id="logo"] > *').count();
 
-async function openVectorDocument() {
+async function openVectorDocument(doc = vectorDocument()) {
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Import document' });
-  await dialog.locator('textarea').fill(JSON.stringify(vectorDocument()));
+  await dialog.locator('textarea').fill(JSON.stringify(doc));
   await dialog.getByRole('button', { name: 'Import as new project' }).click();
   await canvas().locator('[data-node-id="logo"]').waitFor();
 }
@@ -205,6 +227,38 @@ describe('vector editor', () => {
     const frame = (await page.locator('iframe[title="Page canvas"]').boundingBox())!;
     await page.mouse.click(frame.x + 80, frame.y + 80);
     await expect.poll(() => page.locator('.status').textContent()).toBe('Select or draw a vector first to use the pen.');
+  });
+
+  /** Draws two pen anchors in the logo and leaves the path unfinished. */
+  async function startPenPath() {
+    await openVectorDocument(twoVectorsDocument());
+    await editVector();
+    await page.keyboard.press('p');
+    for (const [x, y] of [[20, 70], [60, 90]] as const) {
+      const point = await at(x, y);
+      await page.mouse.click(point.x, point.y);
+    }
+    await canvas().locator('.vector-pen').waitFor();
+  }
+
+  it('finishes a pen path in the vector it was drawn in when another vector is selected, as one step', async () => {
+    await startPenPath();
+    const badge = () => canvas().locator('[data-node-id="badge"]').innerHTML();
+    const before = await badge();
+    await canvas().locator('[data-node-id="badge"] ellipse').click();
+    await expect.poll(async () => (await pathData()).length).toBe(2);
+    expect((await pathData())[1]).toBe('M20 70 L60 90');
+    expect(await badge()).toBe(before);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(async () => (await pathData()).length).toBe(1);
+    expect(await badge()).toBe(before);
+  });
+
+  it('finishes a pen path in its vector when an element that is not a vector is selected', async () => {
+    await startPenPath();
+    await canvas().locator('[data-node-id="note"]').click();
+    await expect.poll(async () => (await pathData()).length).toBe(2);
+    expect((await pathData())[1]).toBe('M20 70 L60 90');
   });
 
   it('resizes from a corner handle, and one Undo puts it back', async () => {

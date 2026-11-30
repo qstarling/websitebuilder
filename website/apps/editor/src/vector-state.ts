@@ -125,6 +125,11 @@ export function createVectorEditor(deps: VectorDeps) {
   const [guides, setGuides] = createSignal<Guide[]>([]);
   let active: Active | null = null;
   let penPulling = false;
+  /**
+   * The vector the pen path is drawn in, kept from its first anchor: the path is finished into it even when the
+   * selection has already moved to another element.
+   */
+  let penNode: string | null = null;
   /** The id of the vector a page drag is drawing, until it is committed. */
   let pendingNode: string | null = null;
   /** Screen px per viewBox unit, set by the overlay from its box. */
@@ -233,8 +238,7 @@ export function createVectorEditor(deps: VectorDeps) {
   }
 
   /** Commits an edit of the edited node, as one step (or one step per `group`); `null` is no edit. */
-  function commitEdit(edit: (doc: SiteDocument, id: string) => SiteDocument | null, group?: string): boolean {
-    const id = node()?.id;
+  function commitEdit(edit: (doc: SiteDocument, id: string) => SiteDocument | null, group?: string, id = node()?.id): boolean {
     const next = id ? edit(deps.document(), id) : null;
     return next !== null && deps.commit(next, { group, check: { node: id! } });
   }
@@ -330,6 +334,7 @@ export function createVectorEditor(deps: VectorDeps) {
 
   function penDown(toolEnv: ToolEnv, point: Point, mods: Modifiers): boolean {
     const anchors = pen() ?? [];
+    if (anchors.length === 0) penNode = node()?.id ?? null;
     if (penCloses(anchors, point, HIT_TOLERANCE_PX * 2 / scale)) {
       finishPen(true);
       return true;
@@ -451,15 +456,21 @@ export function createVectorEditor(deps: VectorDeps) {
   // Edits that are not gestures
   // ---------------------------------------------------------------------------
 
-  /** Finishes the pen path as a shape (closed or open), or drops it when it has fewer than two anchors. */
+  /**
+   * Finishes the pen path as a shape (closed or open) of the vector it was drawn in, or drops it when it has fewer
+   * than two anchors. The new shape is selected only while that vector still is.
+   */
   function finishPen(closed = false) {
     const anchors = pen();
+    const owner = penNode;
     setPen(null);
     penPulling = false;
+    penNode = null;
     const instance = geometry();
-    if (!anchors || !instance || !node()) return;
-    const shape = penShape(instance, newShapeId(shapesOf(node())), anchors, closed);
-    if (shape && commitEdit((doc, id) => addShape(doc, id, shape))) select([shape.id]);
+    const drawnIn = owner ? deps.document().nodes[owner] : undefined;
+    if (!anchors || !instance || !owner || !isVector(drawnIn)) return;
+    const shape = penShape(instance, newShapeId(shapesOf(drawnIn)), anchors, closed);
+    if (shape && commitEdit((doc, id) => addShape(doc, id, shape), undefined, owner) && node()?.id === owner) select([shape.id]);
   }
 
   function convertToPath(shapeId: string) {
