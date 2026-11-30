@@ -63,12 +63,18 @@ func Sphere(t testing.TB, segments int) *gltf.Document {
 // AddTexture stores img in doc's buffer and makes it the first material's base colour.
 func AddTexture(t testing.TB, doc *gltf.Document, mimeType string, img []byte) {
 	t.Helper()
+	doc.Materials[0].PBRMetallicRoughness.BaseColorTexture = &gltf.TextureInfo{Index: Texture(t, doc, mimeType, img)}
+}
+
+// Texture stores img in doc's buffer as a new texture, and returns its index.
+func Texture(t testing.TB, doc *gltf.Document, mimeType string, img []byte) int {
+	t.Helper()
 	source, err := modeler.WriteImage(doc, "texture", mimeType, bytes.NewReader(img))
 	if err != nil {
 		t.Fatal(err)
 	}
 	doc.Textures = append(doc.Textures, &gltf.Texture{Source: gltf.Index(source)})
-	doc.Materials[0].PBRMetallicRoughness.BaseColorTexture = &gltf.TextureInfo{Index: len(doc.Textures) - 1}
+	return len(doc.Textures) - 1
 }
 
 // PNG is a w×h opaque gradient.

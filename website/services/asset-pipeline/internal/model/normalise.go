@@ -7,13 +7,15 @@ import (
 	"slices"
 
 	"github.com/qmuntal/gltf"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
 )
 
 // normalise rewrites a checked model as one self-contained GLB: every buffer
 // with data is packed into the binary chunk (buffers that only stand in for
 // EXT_meshopt_compression data stay as they are), and every image is replaced
 // by its re-encoded texture, stored in the binary chunk too. It changes p.Doc.
-func normalise(p *Parsed, textures []texture, webp bool) ([]byte, error) {
+func normalise(p *Parsed, textures []texture) ([]byte, error) {
 	doc := p.Doc
 	var bin []byte
 	offset := make([]int, len(doc.Buffers))
@@ -54,7 +56,7 @@ func normalise(p *Parsed, textures []texture, webp bool) ([]byte, error) {
 	}
 	buffers[0] = &gltf.Buffer{ByteLength: len(bin), Data: bin}
 	doc.Buffers = buffers
-	if err := pointTextures(doc, webp); err != nil {
+	if err := pointTextures(doc); err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
@@ -90,9 +92,11 @@ func moveMeshopt(v *gltf.BufferView, offset, index []int) error {
 	return setExtension(&v.Extensions, extMeshopt, ext)
 }
 
-// pointTextures makes every texture show its image either through
-// EXT_texture_webp (webp) or as a plain source, and lists the extension to match.
-func pointTextures(doc *gltf.Document, webp bool) error {
+// pointTextures makes every texture show its image through EXT_texture_webp
+// when the image is WebP, or else as a plain source, and lists the extension
+// as used and required when any texture needs it.
+func pointTextures(doc *gltf.Document) error {
+	webp := false
 	for _, t := range doc.Textures {
 		source := t.Source
 		if s := webpSource(t); s != nil {
@@ -100,7 +104,8 @@ func pointTextures(doc *gltf.Document, webp bool) error {
 		}
 		delete(t.Extensions, extWebP)
 		t.Source = source
-		if webp && source != nil {
+		if source != nil && doc.Images[*source].MimeType == imaging.OutWebP.MimeType() {
+			webp = true
 			t.Source = nil
 			if err := setExtension(&t.Extensions, extWebP, map[string]int{"source": *source}); err != nil {
 				return err
@@ -109,7 +114,7 @@ func pointTextures(doc *gltf.Document, webp bool) error {
 	}
 	doc.ExtensionsUsed = slices.DeleteFunc(doc.ExtensionsUsed, isWebP)
 	doc.ExtensionsRequired = slices.DeleteFunc(doc.ExtensionsRequired, isWebP)
-	if webp && len(doc.Textures) > 0 {
+	if webp {
 		doc.ExtensionsUsed = append(doc.ExtensionsUsed, extWebP)
 		doc.ExtensionsRequired = append(doc.ExtensionsRequired, extWebP)
 	}

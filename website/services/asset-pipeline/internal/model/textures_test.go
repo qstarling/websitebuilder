@@ -40,7 +40,7 @@ func TestProcessReencodesEachDistinctImageOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	glb, err := normalise(p, textures, false)
+	glb, err := normalise(p, textures)
 	if err != nil {
 		t.Fatal(err)
 	}

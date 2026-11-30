@@ -112,7 +112,7 @@ func (pr *Processor) Process(ctx context.Context, p *Parsed, data []byte, name s
 	if err != nil {
 		return pipeline.Asset{}, nil, err
 	}
-	glb, err := normalise(p, textures, pr.opts.WebP)
+	glb, err := normalise(p, textures)
 	if err != nil {
 		return pipeline.Asset{}, nil, err
 	}
@@ -151,8 +151,16 @@ func (pr *Processor) Process(ctx context.Context, p *Parsed, data []byte, name s
 	return asset, []pipeline.File{{Name: file, MimeType: MimeType, Data: packed}}, nil
 }
 
-// reencodeTextures re-encodes each distinct image once, and stops when ctx is done.
+// reencodeTextures re-encodes each distinct image once, as data when any of
+// its copies is used for data, and stops when ctx is done.
 func (pr *Processor) reencodeTextures(ctx context.Context, p *Parsed) ([]texture, error) {
+	isData, err := dataImages(p.Doc)
+	if err != nil {
+		return nil, err
+	}
+	for i, src := range p.SameAs {
+		isData[src] = isData[src] || isData[i]
+	}
 	textures := make([]texture, len(p.Images))
 	for i, img := range p.Images {
 		if src := p.SameAs[i]; src != i {
@@ -162,8 +170,7 @@ func (pr *Processor) reencodeTextures(ctx context.Context, p *Parsed) ([]texture
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var err error
-		if textures[i], err = reencodeTexture(img, pr.opts); err != nil {
+		if textures[i], err = reencodeTexture(img, isData[i], pr.opts); err != nil {
 			return nil, corrupt("texture image %d could not be decoded", i)
 		}
 	}

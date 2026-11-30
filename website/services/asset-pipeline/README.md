@@ -73,9 +73,14 @@ sandbox.
      `KHR_mesh_quantization`, `EXT_meshopt_compression` and `EXT_texture_webp`. Draco (`KHR_draco_mesh_compression`)
      and KTX2 (`KHR_texture_basisu`) are refused by name, with a message saying how to export the model instead.
 2. **One GLB**: every buffer and image is packed into the binary chunk.
-3. **Textures** are re-encoded with the image code: at most 2048 px on a side, as JPEG (PNG when any pixel is
-   transparent) or, with `-model-webp`, as WebP through `EXT_texture_webp`. Only the pixels are kept, so EXIF and GPS
-   data go. EXIF orientation is not applied, because texture coordinates address the pixels as stored.
+3. **Textures** are re-encoded with the image code, at most 2048 px on a side. Only the pixels are kept, so EXIF and
+   GPS data go; EXIF orientation is not applied, because texture coordinates address the pixels as stored.
+   - Colour textures (base colour, emissive, sheen colour, specular colour) become JPEG, or PNG when any pixel is
+     transparent, or with `-model-webp` WebP through `EXT_texture_webp`.
+   - Every other slot (normals, metallic-roughness, occlusion, clearcoat and other extension maps) holds data that
+     lossy compression would distort. Such an image becomes PNG, or lossless WebP with `-model-webp`. A JPEG one that
+     needs no scaling keeps its image data as it is, without its metadata segments. An image used for both counts as
+     data.
 4. **Geometry**: [gltfpack](https://github.com/zeux/meshoptimizer/tree/master/gltf) quantises vertices
    (`KHR_mesh_quantization`) and compresses them with `EXT_meshopt_compression` (`-cc`), keeps named nodes (`-kn`)
    so a scene can address them, and with `-model-simplify 0.5` simplifies meshes towards half their triangles.
