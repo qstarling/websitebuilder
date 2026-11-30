@@ -57,3 +57,4 @@ export { TOKEN_CATEGORIES, tokenCategoryFor, tokenGroup, type TokenCategory } fr
 export { INTERACTIVE_KINDS, LEAF_TYPES, isLinkBlock, type InteractiveKind } from './nodes.js';
 export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
 export type { RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';
+export type { SceneData, SceneHotspotAction, SceneHotspotData, SceneVec3, SceneView } from './scene-data.js';
