@@ -7,8 +7,8 @@
 import { For, Show, type JSX } from 'solid-js';
 import type { Node, SiteDocument, VectorShape } from '@portfolio-blog/document';
 import type { ContentEditorApi } from './ContentEditor';
-import { REVERTED_MESSAGE, type FieldErrorState } from './field-errors';
-import { numberFrom, vectorUnavailableNote } from './inspector-state';
+import type { FieldErrorState } from './field-errors';
+import { vectorUnavailableNote, type InspectorEdits } from './inspector-state';
 import {
   fitViewBoxToContent,
   removeShapes,
@@ -35,7 +35,9 @@ function parsePoints(text: string): [number, number][] | null {
   return text.trim().split(/\s+/).map((pair) => pair.split(',').map(Number) as [number, number]);
 }
 
-export function VectorPanel(props: { api: ContentEditorApi; fields: FieldErrorState; node: Node; vector: VectorEditor }) {
+type NumberChange = InspectorEdits['numberChange'];
+
+export function VectorPanel(props: { api: ContentEditorApi; edits: InspectorEdits; fields: FieldErrorState; node: Node; vector: VectorEditor }) {
   const { api, fields, vector } = props;
   const { FieldError } = fields;
   const node = () => props.node;
@@ -46,15 +48,7 @@ export function VectorPanel(props: { api: ContentEditorApi; fields: FieldErrorSt
 
   const edit = (name: string, next: SiteDocument | null, rejection?: string) => api.editField(field(name), next, { node: id() }, rejection);
 
-  /** onChange for a number: commits a valid one, otherwise puts the saved one back and says so. */
-  function numberChange(name: string, saved: () => number | undefined, min: number, apply: (value: number) => SiteDocument) {
-    return (event: Event & { currentTarget: HTMLInputElement }) => {
-      const value = numberFrom(event.currentTarget.value, min);
-      if (value !== undefined && edit(name, apply(value))) return;
-      event.currentTarget.value = String(saved() ?? '');
-      fields.set({ field: field(name), message: REVERTED_MESSAGE });
-    };
-  }
+  const numberChange: NumberChange = (name, saved, min, apply) => props.edits.numberChange(field(name), saved, min, apply);
 
   const viewBoxField = (key: keyof ViewBox, label: string, min = -Infinity) => (
     <label>{label}
@@ -118,7 +112,7 @@ export function VectorPanel(props: { api: ContentEditorApi; fields: FieldErrorSt
       </ul>
 
       <Show when={selected()}>
-        {(shape) => <ShapeFields api={api} fields={fields} nodeId={id()} shape={shape()} vector={vector} numberChange={numberChange} edit={edit} />}
+        {(shape) => <ShapeFields api={api} fields={fields} nodeId={id()} field={field} shape={shape()} vector={vector} numberChange={numberChange} edit={edit} />}
       </Show>
     </div>
   );
@@ -128,9 +122,11 @@ interface ShapeFieldProps {
   api: ContentEditorApi;
   fields: FieldErrorState;
   nodeId: string;
+  /** The error key of one of the node's fields. */
+  field(name: string): string;
   shape: VectorShape;
   vector: VectorEditor;
-  numberChange(name: string, saved: () => number | undefined, min: number, apply: (value: number) => SiteDocument): (event: Event & { currentTarget: HTMLInputElement }) => void;
+  numberChange: NumberChange;
   edit(name: string, next: SiteDocument | null, rejection?: string): boolean;
 }
 
@@ -179,10 +175,10 @@ function ShapeFields(props: ShapeFieldProps) {
         name={`shape-${key}`}
         value={shape()[key] ?? ''}
         placeholder={placeholder}
-        aria-invalid={fields.isInvalid(`vector:${props.nodeId}:${name(key)}`)}
+        aria-invalid={fields.isInvalid(props.field(name(key)))}
         onInput={(event) => props.edit(name(key), patch({ [key]: event.currentTarget.value === '' ? undefined : event.currentTarget.value }))}
       />
-      <FieldError field={`vector:${props.nodeId}:${name(key)}`} />
+      <FieldError field={props.field(name(key))} />
     </label>
   );
 
@@ -204,7 +200,7 @@ function ShapeFields(props: ShapeFieldProps) {
       const { d } = geometry.normalizePath(input.value);
       if (props.edit(name('d'), patch({ d }))) input.value = d;
     } catch (error) {
-      fields.set({ field: `vector:${props.nodeId}:${name('d')}`, message: `Not saved: ${error instanceof Error ? error.message : String(error)}` });
+      fields.set({ field: props.field(name('d')), message: `Not saved: ${error instanceof Error ? error.message : String(error)}` });
       input.value = shape().d ?? '';
     }
   }
@@ -244,7 +240,7 @@ function ShapeFields(props: ShapeFieldProps) {
           <textarea name="shape-d" rows="3" value={shape().d ?? ''} disabled={vector.status() !== 'ready'} onChange={pathChange} />
         </label>
       </Show>
-      <FieldError field={`vector:${props.nodeId}:${shape().id}:`} prefix />
+      <FieldError field={props.field(`${shape().id}:`)} prefix />
       <div class="field-grid">
         {text('fill', 'Fill', 'black')}
         {text('stroke', 'Stroke', 'none')}

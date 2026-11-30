@@ -81,8 +81,13 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+function finite(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 function num(value: unknown): string | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? formatNumber(value) : undefined;
+  const number = finite(value);
+  return number === undefined ? undefined : formatNumber(number);
 }
 
 /** Text with newlines kept as line breaks. */
@@ -138,10 +143,6 @@ function paint(value: unknown): string | undefined {
 const FILL_RULES: readonly string[] = ['nonzero', 'evenodd'];
 const LINE_CAPS: readonly string[] = ['butt', 'round', 'square'];
 const LINE_JOINS: readonly string[] = ['miter', 'round', 'bevel'];
-
-function finite(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
 
 /** Whether `formatNumber` writes `value` as a number: beyond about 1e305 its rounding overflows to Infinity. */
 const formattable = (value: number) => Number.isFinite(value * 1000);
@@ -200,15 +201,12 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   // Only rects and ellipses keep a rotation; the editor turns other shapes by moving their points.
   const degrees = shape.type === 'rect' || shape.type === 'ellipse' ? checked('rotation', finite(shape.rotation)) : undefined;
   switch (shape.type) {
-    case 'rect': {
-      const [x, y] = [finite(shape.x) ?? 0, finite(shape.y) ?? 0];
-      const [width, height] = [finite(shape.width) ?? 0, finite(shape.height) ?? 0];
+    case 'rect':
       return tag('rect', {
         x: num(shape.x), y: num(shape.y), width: num(shape.width), height: num(shape.height),
         rx: num(shape.rx), ry: num(shape.ry), ...look,
-        transform: rotation(degrees, x + width / 2, y + height / 2),
+        transform: rotation(degrees, (finite(shape.x) ?? 0) + (finite(shape.width) ?? 0) / 2, (finite(shape.y) ?? 0) + (finite(shape.height) ?? 0) / 2),
       });
-    }
     case 'ellipse':
       return tag('ellipse', {
         cx: num(shape.cx), cy: num(shape.cy),

@@ -2,19 +2,22 @@
 
 `pb-assets` turns an uploaded image into the files a fast site needs: the same picture at several widths, in AVIF,
 WebP and a JPEG (or PNG, for images with transparency) fallback, each named by its content hash so it can be cached
-forever. It is written in Go, as `website/website_overview` plans, and has two commands:
+forever. It turns an uploaded 3D model (glTF or GLB) into one small, self-contained GLB (see [3D models](#3d-models)).
+It is written in Go, as `website/website_overview` plans, and has two commands:
 
 ```sh
 cd website/services/asset-pipeline
-go run ./cmd/pb-assets serve                 # the upload API the editor talks to, on http://127.0.0.1:8787
-go run ./cmd/pb-assets add photo.jpg logo.png # process files into the store and print their AssetRefs as JSON
+go run ./cmd/pb-assets serve                           # the upload API the editor talks to, on http://127.0.0.1:8787
+go run ./cmd/pb-assets add photo.jpg logo.png chair.glb # process files into the store and print their AssetRefs as JSON
 ```
 
 Both keep their output in a store folder (`-store`, default `./asset-store`):
 
 ```
 asset-store/files/hero-640w.3f9a1c2b7d4e.avif   encoded images, named <name>-<width>w.<first 12 hex of SHA-256>.<ext>
+asset-store/files/helmet.3a3c9a0f0fde.glb       optimised models, named <name>.<first 12 hex of SHA-256>.glb
 asset-store/assets/img-<16 hex>.json            what each uploaded image was turned into
+asset-store/assets/mdl-<16 hex>.json            what each uploaded model was turned into
 ```
 
 ## What happens to an upload
@@ -43,17 +46,117 @@ The AVIF and WebP encoders are libavif and libwebp compiled to WebAssembly and r
 system libraries. AVIF is the slow part, about 10 seconds for a 6-megapixel photo; when `libavif` and `libwebp` are
 installed, the same packages load them instead and run much faster.
 
+## 3D models
+
+A model upload is untrusted input to a C++ optimiser, so it is checked thoroughly first, and the optimiser runs in a
+sandbox.
+
+1. **Checks, all before the optimiser sees a byte** (`internal/model`, `model.Check`), in this order:
+   - The format comes from the bytes: the GLB magic `glTF`, or a JSON object for a `.gltf`.
+   - At most 50 MB (`-max-model-mb`). A GLB's header length must be the file's size, and its JSON and binary chunks
+     must fill it exactly.
+   - The JSON is at most 4 MB (not counting embedded `data:` URIs), nests at most 64 levels deep, and has at most
+     100,000 objects and arrays, all checked by a scan before it is decoded, so decoding takes at most about 100 MB.
+   - Only embedded data: a `.gltf` must carry its buffers and images as `data:` URIs. Any other URI names a file that
+     was not uploaded (or a server to fetch), and is refused. A `data:` URI must hold the bytes it claims before it is
+     decoded.
+   - Every buffer view must lie inside its buffer and every accessor (sparse ones included) inside its buffer view,
+     without any sum that could wrap. Every index must refer to something that exists, texture references inside
+     material extensions (such as `KHR_materials_clearcoat`) included, every `texCoord` must be 0 to 15, and the nodes
+     must form trees.
+   - At most 2M triangles stored, 4M triangles drawn by any scene (a mesh counts once for each node that shows it;
+     a scene must list each root node once), 1M vertices, 64 textures and 1000 nodes.
+   - Every texture is PNG, JPEG or WebP by its bytes, and is probed like an uploaded image before any pixels are
+     decoded: at most 4096 × 4096 pixels (or 8192 on a side) each, since textures are written at most 2048 on a side,
+     and 128M pixels for all distinct images together, since each is decoded and encoded again. Images with the same
+     bytes are counted, re-encoded and stored once.
+   - Every extension in `extensionsRequired` is on the allowlist: `KHR_materials_*`, `KHR_texture_transform`,
+     `KHR_mesh_quantization`, `EXT_meshopt_compression` and `EXT_texture_webp`. Draco (`KHR_draco_mesh_compression`)
+     and KTX2 (`KHR_texture_basisu`) are refused by name, with a message saying how to export the model instead.
+2. **One GLB**: every buffer and image is packed into the binary chunk.
+3. **Textures** are re-encoded with the image code, at most 2048 px on a side. Only the pixels are kept, so EXIF and
+   GPS data go; EXIF orientation is not applied, because texture coordinates address the pixels as stored.
+   - Colour textures (base colour, emissive, sheen colour, specular colour) become JPEG, or PNG when any pixel is
+     transparent, or with `-model-webp` WebP through `EXT_texture_webp`.
+   - Every other slot (normals, metallic-roughness, occlusion, clearcoat and other extension maps) holds data that
+     lossy compression would distort. Such an image becomes PNG, or lossless WebP with `-model-webp`. A JPEG one that
+     needs no scaling keeps its image data as it is, without its metadata segments. An image used for both counts as
+     data.
+4. **Geometry**: [gltfpack](https://github.com/zeux/meshoptimizer/tree/master/gltf) quantises vertices
+   (`KHR_mesh_quantization`) and compresses them with `EXT_meshopt_compression` (`-cc`), keeps named nodes (`-kn`)
+   so a scene can address them, and with `-model-simplify 0.5` simplifies meshes towards half their triangles.
+5. **The output is checked again**, as strictly as an upload.
+
+gltfpack is compiled to WebAssembly (WASI) and run by [wazero](https://wazero.io), like the AVIF and WebP encoders, so
+the service still builds with plain `go build`, and a model that trips a bug in gltfpack can only reach the module's
+own memory. Each run gets a fresh instance with a memory cap (`-model-memory-mb`, default 512), a deadline after
+which wazero stops it (`-model-timeout`, default 2m), a new temporary folder as its whole filesystem, and no
+environment, network, clock or randomness. A model over either limit is refused as too complex.
+
+**Accepted risk: disk writes in the sandbox are not capped.** Only gltfpack's output is capped (100 MB, when it is read
+back). A module that a model had taken over could keep writing files in its temporary folder until its deadline: at
+most the disk's write speed times `-model-timeout`, for each model being processed at once (`-concurrency`). Point
+`TMPDIR` at a size-limited filesystem, such as a tmpfs mounted with `size=`, or a volume of its own. The folder is
+removed after every run, whether it succeeded or not.
+
+A model waits for room in the same memory budget as images, weighed from its size, its largest texture and the whole
+gltfpack memory cap, since a hostile model can use all of it: at least 576 MB, so the default 2 GB budget runs three
+models at once. The largest model the checks accept (56 MB, 2M triangles, simplified by half) needs between 320 and
+384 MB of it and takes 30 seconds.
+
+| Sample | In | Out | Time |
+| --- | --- | --- | --- |
+| DamagedHelmet (Khronos sample; 15k triangles, five 2048² textures) | 3.77 MB | 2.47 MB, JPEG textures | 1.5 s |
+| the same, `-model-webp` | 3.77 MB | 1.41 MB | 9.4 s |
+| a UV sphere of 979k triangles, no textures | 27.5 MB | 2.85 MB | 6.8 s |
+
+The asset id is `mdl-` plus the first 16 hex digits of the upload's SHA-256, and its AssetRef carries a `model` object:
+
+```json
+{
+  "id": "mdl-a1e3b04de97b11de",
+  "type": "model",
+  "url": "http://127.0.0.1:8787/files/helmet.3a3c9a0f0fde.glb",
+  "hash": "sha256:a1e3b04de97b11de…",
+  "mimeType": "model/gltf-binary",
+  "model": {
+    "file": "helmet.3a3c9a0f0fde.glb", "bytes": 2472660, "sha256": "3a3c9a0f0fdec18f…",
+    "triangles": 15452, "vertices": 14342, "textures": 5,
+    "bounds": { "min": [-0.947, -0.901, -1.187], "max": [0.943, 0.901, 0.813] },
+    "extensions": ["EXT_meshopt_compression", "KHR_mesh_quantization", "KHR_texture_transform"]
+  },
+  "metadata": { "originalName": "helmet.glb", "originalFormat": "glb", "originalBytes": 3773916 }
+}
+```
+
+`bounds` is the default scene's axis-aligned box after node transforms (quantisation moves part of the geometry's
+scale into them), and every coordinate must lie within ±1,000,000. `extensions` are the GLB's `extensionsUsed`;
+gltfpack adds `KHR_texture_transform` when it quantises texture coordinates.
+
+### Where gltfpack.wasm comes from
+
+`internal/model/gltfpack/gltfpack.wasm` (324,544 bytes, SHA-256
+`f39ae7c20d4bebe4118d6c6cf78a3656a7752d8c8ede46115b61a784e6eae7df`) is built by `scripts/build-gltfpack.sh` from
+meshoptimizer's tag `v1.3` (commit `9e1f07b159d3cb777f1c67ed31fc11fd117986f4`, MIT licence, shipped next to it as
+`LICENSE.md`) with wasi-sdk 32 (`wasi-sdk-32.0-x86_64-linux.tar.gz`, SHA-256
+`55fc523ebfbc98f69d1034fcfcb83d1ff5610cd9ab7eceef6cd097a30ba4ef93`), the release meshoptimizer's own npm build uses.
+The build is reproducible: running the script again gives the same bytes, and a test pins the checksum. It differs
+from upstream's `gltf/library.wasm` only in being a WASI command (`_start`) that imports the standard
+`wasi_snapshot_preview1` functions. The `.wasm` in the gltfpack npm package does not run under wazero: it is a
+library that imports renamed WASI functions (`path_open32`, `fd_seek32`) only its own JavaScript host provides.
+
 ## The HTTP API
 
 | Request | Answer |
 | --- | --- |
-| `POST /v1/assets` with the image as the `file` field of a multipart form, or as the raw body (`?name=photo.jpg`), and the header `X-PB-Upload: 1` | `201` with the AssetRef, or `200` if the image was already there |
+| `POST /v1/assets` with the image or model as the `file` field of a multipart form, or as the raw body (`?name=photo.jpg`), and the header `X-PB-Upload: 1` | `201` with the AssetRef, or `200` if the file was already there |
 | `GET /v1/assets/{id}` | The AssetRef |
-| `GET /files/{name}` | The file, with `Cache-Control: public, max-age=31536000, immutable` and an `ETag` |
+| `GET /files/{name}` | The file, with `Cache-Control: public, max-age=31536000, immutable` and an `ETag`. A `.glb` also has `Access-Control-Allow-Origin: *`, since 3D viewers fetch it from whatever site it is published on. |
 | `GET /healthz` | `ok` |
 
 Errors are JSON, `{"error": {"code": "...", "message": "..."}}`, with codes `unsupported-format` (415), `too-large`
-(413), `too-many-pixels` and `corrupt` (422), `unauthorized` (401), `forbidden-origin` and `missing-upload-header`
+(413), `too-many-pixels` and `corrupt` (422), `corrupt-model`, `model-too-complex` and `unsupported-extension` (422,
+for models), `unauthorized` (401), `forbidden-origin` and `missing-upload-header`
 (403), `bad-host` (421) and `bad-request` (400). The messages are written to be shown to the person uploading.
 
 ```sh
@@ -122,6 +225,8 @@ checks a bundled copy against. Asset records stored before the field existed get
 | --- | --- |
 | `internal/imaging` | Format sniffing, bounded decoding, EXIF orientation, resizing, encoding |
 | `internal/pipeline` | One upload in, every variant out: the width ladder, file names, fingerprints, AssetRefs |
+| `internal/model` | glTF/GLB validation, normalising to one GLB, texture re-encoding, model AssetRefs |
+| `internal/model/gltfpack` | gltfpack in its wazero sandbox, and the embedded `.wasm` |
 | `internal/store` | The content-addressed folder: atomic writes, immutable files, per-asset locking |
 | `internal/server` | The HTTP API, CORS, the upload token and limits |
 | `cmd/pb-assets` | The command line |

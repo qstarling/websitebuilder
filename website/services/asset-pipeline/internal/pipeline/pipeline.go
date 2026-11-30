@@ -121,34 +121,76 @@ type Variant struct {
 // FileHash is the hex SHA-256 of a variant file.
 func FileHash(data []byte) string { return SourceHash(data) }
 
-// NameHash is the 12 hex digits a variant file name carries, or "" when name
-// is not a variant file name.
+// NameHash is the 12 hex digits a file name carries, or "" when name is not
+// a file name the pipeline makes.
 func NameHash(name string) string {
-	if !FilePattern.MatchString(name) {
+	if !IsFileName(name) {
 		return ""
 	}
 	parts := strings.Split(name, ".")
 	return parts[len(parts)-2]
 }
 
-// Asset is a processed image as the store keeps it. URLs are not stored: they
-// depend on where the store is served from, so they are added by Ref.
+// Asset is a processed image or model as the store keeps it. URLs are not
+// stored: they depend on where the store is served from, so they are added by
+// Ref.
 type Asset struct {
 	ID string `json:"id"`
+	// Type is TypeModel for a model; images, including records written before
+	// models existed, leave it empty.
+	Type string `json:"type,omitempty"`
 	// Hash is the SHA-256 of the uploaded bytes, as `sha256:<hex>`.
 	Hash string `json:"hash"`
-	// Width and Height are the upright source's size in pixels.
-	Width  int `json:"width"`
-	Height int `json:"height"`
-	// File is the default variant: the fallback format at the largest width.
+	// Width and Height are an image's upright size in pixels.
+	Width  int `json:"width,omitempty"`
+	Height int `json:"height,omitempty"`
+	// File is an image's default variant (the fallback format at the largest
+	// width), or a model's GLB.
 	File     string    `json:"file"`
 	MimeType string    `json:"mimeType"`
-	Variants []Variant `json:"variants"`
+	Variants []Variant `json:"variants,omitempty"`
+	// Model describes a model's GLB.
+	Model *Model `json:"model,omitempty"`
 
 	OriginalName   string `json:"originalName,omitempty"`
 	OriginalFormat string `json:"originalFormat"`
 	OriginalBytes  int    `json:"originalBytes"`
 	Fingerprint    string `json:"fingerprint"`
+}
+
+// TypeModel is the Asset.Type, and the AssetRef type, of a 3D model.
+const TypeModel = "model"
+
+// Model is a processed model's GLB: the AssetRef's `model` object.
+type Model struct {
+	File      string `json:"file"`
+	Bytes     int    `json:"bytes"`
+	SHA256    string `json:"sha256"`
+	Triangles int    `json:"triangles"`
+	Vertices  int    `json:"vertices"`
+	Textures  int    `json:"textures"`
+	// Bounds is the default scene's axis-aligned box, after node transforms.
+	Bounds Bounds `json:"bounds"`
+	// Extensions are the glTF extensions the GLB uses.
+	Extensions []string `json:"extensions"`
+}
+
+// Bounds is an axis-aligned box.
+type Bounds struct {
+	Min [3]float64 `json:"min"`
+	Max [3]float64 `json:"max"`
+}
+
+// Files are the names of every file the asset is made of.
+func (a Asset) Files() []string {
+	if a.Type == TypeModel {
+		return []string{a.File}
+	}
+	files := make([]string, len(a.Variants))
+	for i, v := range a.Variants {
+		files[i] = v.File
+	}
+	return files
 }
 
 // File is an encoded variant's bytes, ready to store.
@@ -168,13 +210,24 @@ func SourceHash(data []byte) string {
 // is the same asset.
 func IDFor(data []byte) string { return "img-" + SourceHash(data)[:16] }
 
-// IDPattern matches asset ids made by IDFor.
-var IDPattern = regexp.MustCompile(`^img-[0-9a-f]{16}$`)
+// ModelIDFor is the asset id for an uploaded model.
+func ModelIDFor(data []byte) string { return "mdl-" + SourceHash(data)[:16] }
+
+// IDPattern matches asset ids made by IDFor and ModelIDFor.
+var IDPattern = regexp.MustCompile(`^(?:img|mdl)-[0-9a-f]{16}$`)
 
 // FilePattern matches variant file names made by Process. The renderer's
 // ASSET_FILE_PATTERN (packages/renderer/src/assets.ts) is the same pattern
 // without the length caps; a test reads it and checks.
 var FilePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,47})-[0-9]{1,5}w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)$`)
+
+// ModelFilePattern matches model file names: `<slug>.<first 12 hex of SHA-256>.glb`.
+var ModelFilePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,47})\.[0-9a-f]{12}\.glb$`)
+
+// IsFileName reports whether name is an image variant or model file name.
+func IsFileName(name string) bool {
+	return FilePattern.MatchString(name) || ModelFilePattern.MatchString(name)
+}
 
 // Ladder is the widths to produce for an image `source` pixels wide: every
 // ladder width clearly smaller than the image (under 90% of it, so there are no
@@ -227,16 +280,29 @@ func (o Options) MemoryEstimate(w, h int) int64 {
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 // Slug turns an upload's file name into the readable part of its variants' names.
-func Slug(name string) string {
+func Slug(name string) string { return SlugOr(name, "image") }
+
+// SlugOr is Slug, with fallback for a name with nothing readable in it.
+func SlugOr(name, fallback string) string {
 	base := strings.TrimSuffix(path.Base(strings.ReplaceAll(name, "\\", "/")), path.Ext(name))
 	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(base), "-"), "-")
 	if len(slug) > 40 {
 		slug = strings.TrimRight(slug[:40], "-")
 	}
 	if slug == "" || slug == "." {
-		return "image"
+		return fallback
 	}
 	return slug
+}
+
+// BaseName is an upload's file name without its folders (from either kind of
+// slash), or "" when it has none.
+func BaseName(name string) string {
+	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
+	if base == "." || base == "/" {
+		return ""
+	}
+	return base
 }
 
 // Process decodes data and encodes every variant. It does not touch the store.
@@ -307,13 +373,10 @@ func Process(data []byte, name string, opts Options) (Asset, []File, error) {
 		Width:          width,
 		Height:         height,
 		MimeType:       fallback.MimeType(),
-		OriginalName:   path.Base(strings.ReplaceAll(name, "\\", "/")),
+		OriginalName:   BaseName(name),
 		OriginalFormat: string(format),
 		OriginalBytes:  len(data),
 		Fingerprint:    opts.Fingerprint(),
-	}
-	if asset.OriginalName == "." || asset.OriginalName == "/" {
-		asset.OriginalName = ""
 	}
 	files := make([]File, 0, len(jobs))
 	for i, j := range jobs {
@@ -343,9 +406,10 @@ type Ref struct {
 	URL      string         `json:"url"`
 	Hash     string         `json:"hash"`
 	MimeType string         `json:"mimeType"`
-	Width    int            `json:"width"`
-	Height   int            `json:"height"`
-	Variants []VariantRef   `json:"variants"`
+	Width    int            `json:"width,omitempty"`
+	Height   int            `json:"height,omitempty"`
+	Variants []VariantRef   `json:"variants,omitempty"`
+	Model    *Model         `json:"model,omitempty"`
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
@@ -359,6 +423,9 @@ type VariantRef struct {
 // base (for example `https://assets.example.com/files`).
 func (a Asset) Ref(base string) Ref {
 	base = strings.TrimRight(base, "/")
+	if a.Type == TypeModel {
+		return a.modelRef(base)
+	}
 	ref := Ref{
 		ID:       a.ID,
 		Type:     "image",
@@ -368,13 +435,30 @@ func (a Asset) Ref(base string) Ref {
 		Width:    a.Width,
 		Height:   a.Height,
 		Variants: make([]VariantRef, len(a.Variants)),
-		Metadata: map[string]any{"originalFormat": a.OriginalFormat, "originalBytes": a.OriginalBytes},
-	}
-	if a.OriginalName != "" {
-		ref.Metadata["originalName"] = a.OriginalName
+		Metadata: a.metadata(),
 	}
 	for i, v := range a.Variants {
 		ref.Variants[i] = VariantRef{URL: base + "/" + v.File, Variant: v}
 	}
 	return ref
+}
+
+func (a Asset) modelRef(base string) Ref {
+	return Ref{
+		ID:       a.ID,
+		Type:     TypeModel,
+		URL:      base + "/" + a.File,
+		Hash:     a.Hash,
+		MimeType: a.MimeType,
+		Model:    a.Model,
+		Metadata: a.metadata(),
+	}
+}
+
+func (a Asset) metadata() map[string]any {
+	m := map[string]any{"originalFormat": a.OriginalFormat, "originalBytes": a.OriginalBytes}
+	if a.OriginalName != "" {
+		m["originalName"] = a.OriginalName
+	}
+	return m
 }

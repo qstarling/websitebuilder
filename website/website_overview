@@ -3,7 +3,8 @@ Project Overview: Portfolio Blog Web Builder Platform
 Status: TARGET ARCHITECTURE. This document describes where the platform is headed, not what is built today.
 Built so far: the shared JSON schema and document model, the SolidJS editor shell, the TypeScript renderer and theme
 tokens, the Rust/Wasm layout solver, the TypeScript publisher (as a library, a CLI and the editor's download), the
-Go asset pipeline for images (website/services/asset-pipeline), the TypeScript host for deploys and previews
+Go asset pipeline for images and 3D models (website/services/asset-pipeline; models are validated and optimised into
+one meshopt-compressed GLB), the TypeScript host for deploys and previews
 (website/apps/host), keyframe animations (timelines played on load, on hover or when scrolled into view), which
 the renderer writes as plain CSS: they needed no Rust/Wasm animation solver, the vector editor, whose geometry
 (path data, bounds, hit testing, transforms) is a Rust/Wasm module of its own, loaded only when a vector is edited,

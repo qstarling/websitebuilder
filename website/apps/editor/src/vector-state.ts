@@ -7,7 +7,7 @@
  */
 
 import { createMemo, createResource, createSignal, type Accessor } from 'solid-js';
-import type { Node, SiteDocument, VectorShape } from '@portfolio-blog/document';
+import type { Node, SiteDocument } from '@portfolio-blog/document';
 import type { Anchor, Guide, LayoutSolver, PathModel, Point, VectorGeometry } from '@portfolio-blog/layout';
 import type { CommitOptions } from './history';
 import type { Rect } from './layout-editing';
@@ -17,9 +17,9 @@ import {
   newShapeId,
   removeShapes,
   reorderShape,
-  round3,
   setShapes,
   shapesOf,
+  updateShape,
   updateShapes,
   vectorNodeFromDrag,
   viewBoxOf,
@@ -30,8 +30,8 @@ import {
   DEFAULT_SIDES,
   HIT_TOLERANCE_PX,
   TOOL_KEYS,
-  anchorRefs,
   clampSides,
+  dragBox,
   drawnShape,
   gesturePreview,
   isDrawingTool,
@@ -54,7 +54,7 @@ import {
 } from './vector-tools';
 
 /** Whether the vector geometry, loaded on its own when first needed, can be used yet. */
-type VectorStatus = 'idle' | 'loading' | 'ready' | 'failed';
+export type VectorStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
 /** How far, in screen px, a point or box may be from a line and still snap to it. */
 const SNAP_PX = 6;
@@ -124,6 +124,11 @@ export function createVectorEditor(deps: VectorDeps) {
   const [guides, setGuides] = createSignal<Guide[]>([]);
   let active: Active | null = null;
   let penPulling = false;
+  /**
+   * The vector the pen path is drawn in, kept from its first anchor: the path is finished into it even when the
+   * selection has already moved to another element.
+   */
+  let penNode: string | null = null;
   /** The id of the vector a page drag is drawing, until it is committed. */
   let pendingNode: string | null = null;
   /** Screen px per viewBox unit, set by the overlay from its box. */
@@ -188,22 +193,24 @@ export function createVectorEditor(deps: VectorDeps) {
     return true;
   }
 
-  /** Leaves edit mode, dropping anything half done; the vector stays selected. */
-  function leave() {
+  /** Drops the gesture, finishes the pen path and clears the shape selection. */
+  function reset() {
     cancel();
     finishPen();
-    setEditing(false);
     setSelection([]);
     setAnchor(null);
+  }
+
+  /** Leaves edit mode, dropping anything half done; the vector stays selected. */
+  function leave() {
+    reset();
+    setEditing(false);
     if (tool() !== 'select' && !isDrawingTool(tool())) setToolSignal('select');
   }
 
   /** Called when the selected element changes: a different vector starts fresh, anything else leaves edit mode. */
   function selectedChanged() {
-    cancel();
-    finishPen();
-    setSelection([]);
-    setAnchor(null);
+    reset();
     if (node()) want();
     else setEditing(false);
   }
@@ -229,12 +236,14 @@ export function createVectorEditor(deps: VectorDeps) {
     announce(ids);
   }
 
-  /** Commits new shapes for the edited node, as one step (or one step per `group`). */
-  function commitShapes(next: readonly VectorShape[], group?: string): boolean {
-    const id = node()?.id;
-    if (!id) return false;
-    return deps.commit(setShapes(deps.document(), id, next), { group, check: { node: id } });
+  /** Commits an edit of the edited node, as one step (or one step per `group`); `null` is no edit. */
+  function commitEdit(edit: (doc: SiteDocument, id: string) => SiteDocument | null, group?: string, id = node()?.id): boolean {
+    const next = id ? edit(deps.document(), id) : null;
+    return next !== null && deps.commit(next, { group, check: { node: id! } });
   }
+
+  /** Commits new path data for one shape. */
+  const commitPath = (shapeId: string, d: string, group?: string) => commitEdit((doc, id) => updateShape(doc, id, shapeId, { d }), group);
 
   // ---------------------------------------------------------------------------
   // Snapping
@@ -247,36 +256,26 @@ export function createVectorEditor(deps: VectorDeps) {
     if (!instance || !current) return [];
     const others = shapes().filter((shape) => !moving.includes(shape.id));
     const boxes = instance.shapeBounds(others).shapes.filter((box): box is Rect => box !== null);
-    const model = directModel();
     const ref = anchor();
-    const points = model ? anchorRefs(model).filter((r) => !ref || r.subpath !== ref.subpath || r.index !== ref.index).map((r) => {
-      const a = model.subpaths[r.subpath]!.anchors[r.index]!;
-      return { x: a.x, y: a.y, width: 0, height: 0 };
-    }) : [];
-    return [viewBoxOf(current), ...boxes, ...points];
+    const points = (directModel()?.subpaths ?? []).flatMap((sub, s) => sub.anchors.filter((_, i) => s !== ref?.subpath || i !== ref.index));
+    return [viewBoxOf(current), ...boxes, ...points.map(({ x, y }) => ({ x, y, width: 0, height: 0 }))];
   }
 
   function env(instance: VectorGeometry): ToolEnv {
     const unit = 1 / scale;
     const solver = deps.solver();
     const snapping = loaded();
+    const guided = <T extends { guides: Guide[] }>(snapped: T): T => {
+      setGuides(snapped.guides);
+      return snapped;
+    };
     return {
       geometry: instance,
       shapes: shapesOf(node()),
       selection: selection(),
       unit,
-      snapBox(box, moving) {
-        if (!solver || !snapping) return box;
-        const snapped = snapping.snapBox(solver, box, snapTargets(moving), SNAP_PX * unit);
-        setGuides(snapped.guides);
-        return snapped.box;
-      },
-      snapPoint(point, moving) {
-        if (!solver || !snapping) return point;
-        const snapped = snapping.snapPoint(solver, point, snapTargets(moving), SNAP_PX * unit);
-        setGuides(snapped.guides);
-        return snapped.point;
-      },
+      snapBox: (box, moving) => (solver && snapping ? guided(snapping.snapBox(solver, box, snapTargets(moving), SNAP_PX * unit)).box : box),
+      snapPoint: (point, moving) => (solver && snapping ? guided(snapping.snapPoint(solver, point, snapTargets(moving), SNAP_PX * unit)).point : point),
     };
   }
 
@@ -286,12 +285,11 @@ export function createVectorEditor(deps: VectorDeps) {
 
   function overlayDown(point: Point, target: OverlayTarget | null, event: PointerEvent): boolean {
     const instance = geometry();
-    const current = node();
-    if (!instance || !current || !editing()) return false;
+    if (!instance || !node() || !editing()) return false;
     const toolEnv = env(instance);
     const mods = modifiers(event);
     const name = tool();
-    if (name === 'pen') return penDown(instance, point, mods);
+    if (name === 'pen') return penDown(toolEnv, point, mods);
     if (isShapeTool(name)) {
       active = { kind: 'tool', pointerId: event.pointerId, gesture: { kind: 'draw', start: point, tool: name, id: newShapeId(toolEnv.shapes), sides: sides() } };
       return true;
@@ -325,7 +323,7 @@ export function createVectorEditor(deps: VectorDeps) {
     // A press on the outline of the path being edited adds an anchor there.
     if (hit.part === 'stroke' && hit.subpath !== undefined && hit.segment !== undefined && hit.t !== undefined && hit.t > 0 && hit.t < 1) {
       const split = instance.splitSegment(shape.d ?? '', hit.subpath, hit.segment, hit.t);
-      if (commitShapes(toolEnv.shapes.map((s) => (s.id === shape.id ? { ...s, d: split.d } : s)))) {
+      if (commitPath(shape.id, split.d)) {
         setAnchor({ subpath: hit.subpath, index: split.anchor, part: 'anchor' });
         deps.setStatus('Added an anchor');
       }
@@ -333,13 +331,14 @@ export function createVectorEditor(deps: VectorDeps) {
     return true;
   }
 
-  function penDown(instance: VectorGeometry, point: Point, mods: Modifiers): boolean {
+  function penDown(toolEnv: ToolEnv, point: Point, mods: Modifiers): boolean {
     const anchors = pen() ?? [];
+    if (anchors.length === 0) penNode = node()?.id ?? null;
     if (penCloses(anchors, point, HIT_TOLERANCE_PX * 2 / scale)) {
       finishPen(true);
       return true;
     }
-    const at = penPoint(anchors, mods.mod ? point : env(instance).snapPoint(point, []), mods.shift);
+    const at = penPoint(anchors, mods.mod ? point : toolEnv.snapPoint(point, []), mods.shift);
     setPen(penAdd(anchors, at));
     penPulling = true;
     return true;
@@ -372,7 +371,7 @@ export function createVectorEditor(deps: VectorDeps) {
     const next = draft();
     cancel();
     if (finished.kind === 'marquee') announce(selection());
-    if (!next || !deps.commit(next, { check: { node: node()!.id } })) return;
+    if (!next || !commitEdit(() => next)) return;
     if (finished.kind === 'draw' && !sticky()) setToolSignal('select');
     if (converted.length > 0) {
       const many = converted.length > 1;
@@ -390,11 +389,9 @@ export function createVectorEditor(deps: VectorDeps) {
     }
     const shape = directShape();
     const model = directModel();
-    if (tool() !== 'direct' || target?.kind !== 'anchor' || !shape || !model) return;
-    const geometryNow = geometry();
-    if (!geometryNow) return;
-    const d = geometryNow.pathToD(toggleSmooth(model, target.ref));
-    commitShapes(shapes().map((s) => (s.id === shape.id ? { ...s, d } : s)));
+    const instance = geometry();
+    if (tool() !== 'direct' || target?.kind !== 'anchor' || !shape || !model || !instance) return;
+    commitPath(shape.id, instance.pathToD(toggleSmooth(model, target.ref)));
   }
 
   // ---------------------------------------------------------------------------
@@ -419,7 +416,6 @@ export function createVectorEditor(deps: VectorDeps) {
     if (active?.kind !== 'node' || active.pointerId !== event.pointerId) return;
     const name = tool();
     if (!isShapeTool(name)) return;
-    const mods = modifiers(event);
     active.last = { point, event };
     const { start, shapeId } = active;
     if (Math.hypot(point.x - start.x, point.y - start.y) < CLICK_DISTANCE) {
@@ -427,12 +423,12 @@ export function createVectorEditor(deps: VectorDeps) {
       return;
     }
     // The node is the box of the drag; the shape fills it (its viewBox is that box, in px).
-    const box = { x: Math.min(start.x, point.x), y: Math.min(start.y, point.y), width: Math.abs(point.x - start.x), height: Math.abs(point.y - start.y) };
+    const box = dragBox(start, point, { shift: false, alt: false, mod: false });
     const at = deps.insertAt();
     const origin = deps.originOf(at.parentId);
     const local = { ...box, x: box.x - origin.x, y: box.y - origin.y };
     const made = vectorNodeFromDrag(deps.document(), at, local, deps.breakpoint(), (viewBox) =>
-      drawnShape(name, shapeId, { x: 0, y: 0 }, { x: viewBox.width, y: viewBox.height }, { ...mods, alt: false }, sides())
+      drawnShape(name, shapeId, { x: 0, y: 0 }, { x: viewBox.width, y: viewBox.height }, { ...modifiers(event), alt: false }, sides())
       ?? { id: shapeId, type: 'rect', x: 0, y: 0, width: viewBox.width, height: viewBox.height });
     setDraft(made.document);
     pendingNode = made.nodeId;
@@ -444,7 +440,6 @@ export function createVectorEditor(deps: VectorDeps) {
     const next = draft();
     const id = pendingNode;
     cancel();
-    pendingNode = null;
     if (!next || !id) return true;
     if (deps.commit(next, { check: { node: id } })) {
       deps.setSelectedNodeId(id);
@@ -460,16 +455,21 @@ export function createVectorEditor(deps: VectorDeps) {
   // Edits that are not gestures
   // ---------------------------------------------------------------------------
 
-  /** Finishes the pen path as a shape (closed or open), or drops it when it has fewer than two anchors. */
+  /**
+   * Finishes the pen path as a shape (closed or open) of the vector it was drawn in, or drops it when it has fewer
+   * than two anchors. The new shape is selected only while that vector still is.
+   */
   function finishPen(closed = false) {
     const anchors = pen();
+    const owner = penNode;
     setPen(null);
     penPulling = false;
+    penNode = null;
     const instance = geometry();
-    const id = node()?.id;
-    if (!anchors || !instance || !id) return;
-    const shape = penShape(instance, newShapeId(shapesOf(node())), anchors, closed);
-    if (shape && deps.commit(addShape(deps.document(), id, shape), { check: { node: id } })) select([shape.id]);
+    const drawnIn = owner ? deps.document().nodes[owner] : undefined;
+    if (!anchors || !instance || !owner || !isVector(drawnIn)) return;
+    const shape = penShape(instance, newShapeId(shapesOf(drawnIn)), anchors, closed);
+    if (shape && commitEdit((doc, id) => addShape(doc, id, shape), undefined, owner) && node()?.id === owner) select([shape.id]);
   }
 
   function convertToPath(shapeId: string) {
@@ -480,28 +480,27 @@ export function createVectorEditor(deps: VectorDeps) {
       setTool('select');
       return;
     }
-    const id = node()!.id;
-    deps.commit(updateShapes(deps.document(), id, [instance.shapeToPath(shape)]), { check: { node: id } });
+    commitEdit((doc, id) => updateShapes(doc, id, [instance.shapeToPath(shape)]));
   }
 
+  const selectedShapes = () => shapesOf(node()).filter((s) => selection().includes(s.id));
+
   function removeSelected(): boolean {
-    const id = node()?.id;
+    if (!node()) return false;
     const instance = geometry();
-    if (!id) return false;
     const ref = anchor();
     const shape = directShape();
     const model = directModel();
     if (tool() === 'direct' && ref && shape && model && instance) {
       const next = removeAnchor(model, ref);
-      const remaining = next.subpaths.length === 0 ? removeShapes(deps.document(), id, [shape.id]) : null;
-      const committed = remaining
-        ? deps.commit(remaining, { check: { node: id } })
-        : commitShapes(shapesOf(node()).map((s) => (s.id === shape.id ? { ...s, d: instance.pathToD(next) } : s)));
+      const committed = next.subpaths.length === 0
+        ? commitEdit((doc, id) => removeShapes(doc, id, [shape.id]))
+        : commitPath(shape.id, instance.pathToD(next));
       if (committed) setAnchor(null);
       return true;
     }
     if (selection().length === 0) return false;
-    if (deps.commit(removeShapes(deps.document(), id, selection()), { check: { node: id } })) select([]);
+    if (commitEdit((doc, id) => removeShapes(doc, id, selection()))) select([]);
     return true;
   }
 
@@ -514,38 +513,34 @@ export function createVectorEditor(deps: VectorDeps) {
     const model = directModel();
     const group = `vector:${id}:nudge`;
     if (ref && shape && model) {
-      const d = instance.pathToD(nudgeAnchorPart(model, ref, dx, dy));
-      commitShapes(shapesOf(node()).map((s) => (s.id === shape.id ? { ...s, d } : s)), group);
+      commitPath(shape.id, instance.pathToD(nudgeAnchorPart(model, ref, dx, dy)), group);
       return true;
     }
-    const chosen = shapesOf(node()).filter((s) => selection().includes(s.id));
+    const chosen = selectedShapes();
     if (chosen.length === 0) return false;
     const moved = instance.transformShapes(chosen, { type: 'translate', dx, dy }).shapes;
-    deps.commit(updateShapes(deps.document(), id, moved), { group, check: { node: id } });
+    commitEdit((doc) => updateShapes(doc, id, moved), group);
     return true;
   }
 
   function restack(to: Restack): boolean {
-    const id = node()?.id;
     const [shapeId] = selection();
-    if (!id || selection().length !== 1 || !shapeId) return false;
-    const next = reorderShape(deps.document(), id, shapeId, to);
-    if (next) deps.commit(next, { check: { node: id } });
+    if (!node() || selection().length !== 1 || !shapeId) return false;
+    commitEdit((doc, id) => reorderShape(doc, id, shapeId, to));
     return true;
   }
 
   function duplicate(): boolean {
-    const id = node()?.id;
     const instance = geometry();
-    const chosen = shapesOf(node()).filter((s) => selection().includes(s.id));
-    if (!id || !instance || chosen.length === 0) return false;
+    const chosen = selectedShapes();
+    if (!node() || !instance || chosen.length === 0) return false;
     const taken = [...shapesOf(node())];
     const copies = instance.transformShapes(chosen, { type: 'translate', dx: DUPLICATE_OFFSET, dy: DUPLICATE_OFFSET }).shapes.map((shape) => {
       const copy = { ...shape, id: newShapeId(taken) };
       taken.push(copy);
       return copy;
     });
-    if (deps.commit(setShapes(deps.document(), id, taken), { check: { node: id } })) select(copies.map((c) => c.id));
+    if (commitEdit((doc, id) => setShapes(doc, id, taken))) select(copies.map((c) => c.id));
     return true;
   }
 
@@ -590,7 +585,7 @@ export function createVectorEditor(deps: VectorDeps) {
       }
       return removeSelected();
     }
-    if (arrow && !mod) return nudge(round3(arrow[0]), round3(arrow[1]));
+    if (arrow && !mod) return nudge(arrow[0], arrow[1]);
     if (!mod) return false;
     const lower = event.key.toLowerCase();
     if (event.key === ']' || event.key === '}') return restack(event.shiftKey ? 'front' : 'forward');
@@ -659,7 +654,6 @@ export function createVectorEditor(deps: VectorDeps) {
     select,
     anchor,
     setAnchor,
-    directShape,
     directModel,
     pen,
     marquee,
@@ -667,7 +661,6 @@ export function createVectorEditor(deps: VectorDeps) {
     draft,
     status,
     geometry: () => geometry() ?? null,
-    want,
     /** Whether a gesture is in progress: undo, redo and loading another tab's work wait until it ends. */
     busy: () => active !== null || penPulling,
     setScale(value: number) {
@@ -680,9 +673,7 @@ export function createVectorEditor(deps: VectorDeps) {
     pagePress,
     pageMove,
     pageUp,
-    finishPen,
     convertToPath,
-    commitShapes,
     key,
     cancel,
   };

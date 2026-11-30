@@ -8,7 +8,7 @@
 import type { VectorShape } from '@portfolio-blog/document';
 import type { Anchor, PathModel, Point, ShapeTransform, VectorGeometry } from '@portfolio-blog/layout';
 import type { Rect } from './layout-editing';
-import { round3 } from './vector-editing';
+import { replaceShapes, round3 } from './vector-editing';
 
 export type ToolName = 'select' | 'direct' | 'rect' | 'ellipse' | 'line' | 'polygon' | 'pen';
 type ShapeTool = 'rect' | 'ellipse' | 'line' | 'polygon';
@@ -199,8 +199,7 @@ export function isSmooth(anchor: Anchor): boolean {
   if (!anchor.in || !anchor.out) return false;
   const a = Math.atan2(anchor.in.y - anchor.y, anchor.in.x - anchor.x);
   const b = Math.atan2(anchor.out.y - anchor.y, anchor.out.x - anchor.x);
-  const turn = Math.abs(Math.abs(a - b) - Math.PI);
-  return turn < 0.02;
+  return Math.abs(Math.abs(a - b) - Math.PI) < 0.02;
 }
 
 function withAnchor(model: PathModel, ref: AnchorRef, change: (anchor: Anchor) => Anchor | null): PathModel {
@@ -358,17 +357,11 @@ export interface Preview {
 /** How close to the pointer (in screen px) an outline counts as hit. */
 export const HIT_TOLERANCE_PX = 4;
 
-const selectedShapes = (env: ToolEnv, ids: readonly string[]) => env.shapes.filter((shape) => ids.includes(shape.id));
-
-/** Puts `changed` shapes in place of their originals. */
-function merged(env: ToolEnv, changed: readonly VectorShape[]): VectorShape[] {
-  const byId = new Map(changed.map((shape) => [shape.id, shape]));
-  return env.shapes.map((shape) => byId.get(shape.id) ?? shape);
-}
+const selectedShapes = (env: Pick<ToolEnv, 'shapes'>, ids: readonly string[]) => env.shapes.filter((shape) => ids.includes(shape.id));
 
 /** The box around the selected shapes, or `null` when none has bounds. */
 export function selectionBounds(env: Pick<ToolEnv, 'geometry' | 'shapes'>, ids: readonly string[]): Rect | null {
-  const shapes = env.shapes.filter((shape) => ids.includes(shape.id));
+  const shapes = selectedShapes(env, ids);
   return shapes.length === 0 ? null : env.geometry.shapeBounds(shapes).union;
 }
 
@@ -390,6 +383,9 @@ export function selectDown(env: ToolEnv, point: Point, target: OverlayTarget | n
   const next = selection.includes(id) ? selection : [id];
   return { gesture: { kind: 'move', start: point, ids: next }, selection: next };
 }
+
+/** A draft that changed the shapes: releasing commits it. */
+const edited = (shapes: VectorShape[], selection: string[], converted: string[] = []): Preview => ({ shapes, selection, marquee: null, changed: true, converted });
 
 /** The draft a gesture makes with the pointer at `point`. */
 export function gesturePreview(env: ToolEnv, gesture: Gesture, point: Point, mods: Modifiers): Preview {
@@ -431,7 +427,7 @@ export function gesturePreview(env: ToolEnv, gesture: Gesture, point: Point, mod
       const start = snapping ? env.snapPoint(gesture.start, []) : gesture.start;
       const end = snapping ? env.snapPoint(point, []) : point;
       const shape = dragged ? drawnShape(gesture.tool, gesture.id, start, end, mods, gesture.sides, env.unit) : null;
-      return shape ? { shapes: [...env.shapes, shape], selection: [shape.id], marquee: null, changed: true, converted: [] } : unchanged;
+      return shape ? edited([...env.shapes, shape], [shape.id]) : unchanged;
     }
     case 'anchor': {
       if (!dragged) return unchanged;
@@ -441,12 +437,12 @@ export function gesturePreview(env: ToolEnv, gesture: Gesture, point: Point, mod
       const to = snapping ? env.snapPoint(target, [gesture.shapeId]) : target;
       const model = moveAnchorPart(gesture.model, gesture.ref, { x: round3(to.x), y: round3(to.y) }, mods.alt);
       const shapes = env.shapes.map((shape) => (shape.id === gesture.shapeId ? { ...shape, d: env.geometry.pathToD(model) } : shape));
-      return { shapes, selection: [gesture.shapeId], marquee: null, changed: true, converted: [] };
+      return edited(shapes, [gesture.shapeId]);
     }
   }
 }
 
 function transformed(env: ToolEnv, ids: readonly string[], transform: ShapeTransform): Preview {
   const result = env.geometry.transformShapes(selectedShapes(env, ids), transform);
-  return { shapes: merged(env, result.shapes), selection: [...ids], marquee: null, changed: true, converted: result.converted };
+  return edited(replaceShapes(env.shapes, result.shapes), [...ids], result.converted);
 }
