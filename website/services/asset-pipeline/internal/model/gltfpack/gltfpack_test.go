@@ -20,7 +20,7 @@ import (
 const moduleSHA256 = "f39ae7c20d4bebe4118d6c6cf78a3656a7752d8c8ede46115b61a784e6eae7df"
 
 func TestEmbeddedModuleChecksum(t *testing.T) {
-	sum := sha256.Sum256(Module())
+	sum := sha256.Sum256(module)
 	if got := hex.EncodeToString(sum[:]); got != moduleSHA256 {
 		t.Fatalf("gltfpack.wasm has SHA-256 %s, want %s", got, moduleSHA256)
 	}
