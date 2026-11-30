@@ -1,0 +1,147 @@
+/**
+ * @fileoverview The version 8 to 9 migration: 3D scenes reference a model asset and are checked.
+ *
+ * Version 8 scenes had a `modelUrl`, allowed any extra fields, and hotspots whose `action` could be any object. Nothing
+ * rendered them (a `model3d` node was an empty placeholder), so the migration keeps what a version 9 scene can use and
+ * drops the rest, without changing anything that was published.
+ */
+
+import { createUniqueId } from './ids.js';
+import { validator } from './schema-validators.js';
+
+type Raw = Record<string, unknown>;
+
+const isRecord = (value: unknown): value is Raw => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isValid = (value: unknown, def: string): boolean => validator.validateDef(value, 'SiteDocument', def);
+
+/** The schema's limits: `Vec3` coordinates, hotspots per scene, and a hotspot label's length. */
+const MAX_COORDINATE = 1_000_000;
+const MAX_HOTSPOTS = 32;
+const MAX_LABEL = 120;
+const HOTSPOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const KEY_CODE = /^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract|[0-9])|Home|End|PageUp|PageDown|Bracket(Left|Right))$/;
+
+/** A `Vec3` with each coordinate brought within ±1e6, or `undefined` when it is not three numbers. */
+function clampVec3(value: unknown): [number, number, number] | undefined {
+  if (!Array.isArray(value) || value.length !== 3 || !value.every((v) => typeof v === 'number' && Number.isFinite(v))) return undefined;
+  return value.map((v: number) => Math.min(MAX_COORDINATE, Math.max(-MAX_COORDINATE, v))) as [number, number, number];
+}
+
+/** A label of 1 to 120 characters. */
+function label(value: unknown, fallback: string): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return (text === '' ? fallback : text).slice(0, MAX_LABEL);
+}
+
+/** A hotspot id the schema accepts and no earlier hotspot of the scene has. */
+function hotspotId(value: unknown, taken: Set<string>): string {
+  let id = typeof value === 'string' ? value.replace(/[^A-Za-z0-9_-]/g, '-').replace(/^[_-]+/, '').slice(0, 64) : '';
+  if (!HOTSPOT_ID.test(id) || taken.has(id)) id = createUniqueId('hotspot', (candidate) => taken.has(candidate));
+  taken.add(id);
+  return id;
+}
+
+/**
+ * One hotspot as version 9 accepts it: a link without a URL or a navigation without a view becomes info, a button
+ * whose action is not one of the allowed ones frames the hotspot, and an unknown type becomes info.
+ */
+function migrateHotspot(hotspot: Raw, taken: Set<string>): Raw | undefined {
+  const position = clampVec3(hotspot.position);
+  if (!position) return undefined;
+  const next: Raw = { id: hotspotId(hotspot.id, taken), position, label: label(hotspot.label, 'Hotspot') };
+  const normal = clampVec3(hotspot.normal);
+  if (normal) next.normal = normal;
+  if (typeof hotspot.description === 'string') next.description = hotspot.description.slice(0, 1000);
+  const url = typeof hotspot.url === 'string' && hotspot.url !== '' ? hotspot.url : undefined;
+  const view = isValid(hotspot.view, 'SceneView') ? hotspot.view : undefined;
+  if (hotspot.type === 'link' && url) Object.assign(next, { type: 'link', url });
+  else if (hotspot.type === 'navigation' && view) Object.assign(next, { type: 'navigation', view });
+  else if (hotspot.type === 'button') {
+    next.type = 'button';
+    next.action = isValid(hotspot.action, 'HotspotAction') ? hotspot.action : { type: 'frame' };
+  } else next.type = 'info';
+  return next;
+}
+
+/** The scene's camera, keeping the fields that are valid. */
+function migrateCamera(camera: unknown): Raw {
+  if (!isRecord(camera)) return { type: 'perspective' };
+  const next: Raw = { type: camera.type === 'orthographic' ? 'orthographic' : 'perspective' };
+  if (typeof camera.fov === 'number' && camera.fov >= 1 && camera.fov <= 179) next.fov = camera.fov;
+  for (const key of ['position', 'target', 'up'] as const) {
+    const vec = clampVec3(camera[key]);
+    if (vec) next[key] = vec;
+  }
+  if (isValid(camera.limits, 'CameraLimits')) next.limits = camera.limits;
+  return next;
+}
+
+/** The scene's keybindings, without the keys and actions version 9 does not allow. */
+function migrateKeybindings(bindings: unknown): Raw | undefined {
+  if (!isRecord(bindings)) return undefined;
+  const kept = Object.entries(bindings).filter(([code, action]) => KEY_CODE.test(code) && isValid(action, 'SceneAction'));
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
+/**
+ * A scene as version 9 accepts it, or `undefined` when it has no model to show. A `modelUrl` becomes an asset of type
+ * `model` (`model-<scene id>`, made unique), which is not bundled: the publisher links to it and says so.
+ */
+function migrateScene(scene: Raw, key: string, assets: Raw): Raw | undefined {
+  let modelAssetId = typeof scene.modelAssetId === 'string' ? scene.modelAssetId : undefined;
+  if (modelAssetId === undefined && typeof scene.modelUrl === 'string') {
+    const preferred = `model-${key}`;
+    const id = Object.hasOwn(assets, preferred) ? createUniqueId(preferred, (candidate) => Object.hasOwn(assets, candidate)) : preferred;
+    const asset = { id, type: 'model', url: scene.modelUrl };
+    if (isValid(asset, 'AssetRef')) {
+      assets[id] = asset;
+      modelAssetId = id;
+    }
+  }
+  if (modelAssetId === undefined) return undefined;
+  const taken = new Set<string>();
+  const hotspots = (Array.isArray(scene.hotspots) ? scene.hotspots : [])
+    .filter(isRecord)
+    .map((hotspot) => migrateHotspot(hotspot, taken))
+    .filter((hotspot) => hotspot !== undefined)
+    .slice(0, MAX_HOTSPOTS);
+  const next: Raw = { id: key, modelAssetId, camera: migrateCamera(scene.camera), hotspots };
+  if (typeof scene.posterAssetId === 'string') next.posterAssetId = scene.posterAssetId;
+  if (typeof scene.description === 'string') next.description = scene.description.slice(0, 1000);
+  if (isValid(scene.controls, 'SceneControls')) next.controls = scene.controls;
+  if (isValid(scene.lighting, 'LightingSettings')) next.lighting = scene.lighting;
+  const keybindings = migrateKeybindings(scene.keybindings);
+  if (keybindings) next.keybindings = keybindings;
+  return next;
+}
+
+/**
+ * A `model3d` node gets the properties version 9 requires: a node without a scene id becomes the empty container it
+ * always rendered as, and one without a label gets "3D model".
+ */
+function migrateNode(node: unknown): unknown {
+  if (!isRecord(node) || node.type !== 'model3d') return node;
+  const properties = isRecord(node.properties) ? node.properties : {};
+  if (typeof properties.sceneId !== 'string') return { ...node, type: 'container' };
+  return { ...node, properties: { ...properties, label: label(properties.label, '3D model') } };
+}
+
+/**
+ * Version 9 checks 3D scenes: a scene names a `model` asset instead of a URL, its camera can have limits and its
+ * controls are set, hotspots are typed (a link needs a URL, a navigation a view, a button one of a closed set of
+ * actions) with at most 32 per scene, keybindings name allowed keys and actions, and coordinates stay within ±1e6.
+ * `model3d` nodes name their scene and label. Scenes allowed extra fields until now, so an older editor would load
+ * a version 9 scene and lose its model reference; the bump makes it refuse the document instead.
+ */
+export function v8ToV9(doc: Raw): Raw {
+  const assets: Raw = isRecord(doc.assets) ? { ...doc.assets } : {};
+  const scenes: Raw = {};
+  for (const [key, scene] of Object.entries(isRecord(doc.scenes) ? doc.scenes : {})) {
+    const migrated = isRecord(scene) ? migrateScene(scene, key, assets) : undefined;
+    if (migrated) scenes[key] = migrated;
+  }
+  const nodes = isRecord(doc.nodes)
+    ? Object.fromEntries(Object.entries(doc.nodes).map(([id, node]) => [id, migrateNode(node)]))
+    : doc.nodes;
+  return { ...doc, scenes, assets, nodes };
+}

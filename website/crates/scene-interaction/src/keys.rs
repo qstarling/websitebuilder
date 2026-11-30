@@ -181,6 +181,30 @@ mod tests {
     }
 
     #[test]
+    fn the_schema_lists_the_same_actions() {
+        let schema = include_str!("../../../schema/site-document.schema.json");
+        let schema = crate::parse::parse(schema.as_bytes()).unwrap();
+        let field = |value: &Json<'static>, key: &str| -> Json<'static> {
+            value
+                .as_object()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| k == key)
+                .unwrap()
+                .1
+                .clone()
+        };
+        let actions = field(&field(&field(&schema, "$defs"), "SceneAction"), "enum");
+        let names: Vec<&str> = actions
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a.as_str().unwrap())
+            .collect();
+        assert_eq!(names, Action::ALL.map(Action::name));
+    }
+
+    #[test]
     fn defaults_orbit_pan_zoom_and_reset() {
         assert_eq!(resolve_key(&press("ArrowLeft")).action, Some(Action::OrbitLeft));
         assert_eq!(

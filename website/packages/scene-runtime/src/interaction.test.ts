@@ -3,7 +3,7 @@ import { OrthographicCamera, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { loadEditorSceneInteractionSync } from './editor.js';
 import { SCENE_WASM_BASE64 } from './generated/scene-interaction-wasm.js';
-import { SceneInteraction, WasmJsonError, type CameraPose, type CameraState, type HotspotPoint, type Viewport } from './index.js';
+import { SCENE_ACTIONS, SceneInteraction, WasmJsonError, type CameraPose, type CameraState, type HotspotPoint, type Viewport } from './index.js';
 
 const scene = loadEditorSceneInteractionSync();
 const bounds = { min: [-1, -0.5, -2], max: [2, 1.5, 1] } as CameraState['bounds'];
@@ -55,6 +55,14 @@ describe('scene interaction', () => {
     expect(scene.readingOrder(state, viewport, [{ id: 'low', position: [0, -0.4, 0] }, { id: 'high', position: [0, 1, 0] }])).toEqual(['high', 'low']);
     expect(scene.validateLimits({ minPolar: 90, maxPolar: 10 })).toEqual([{ path: 'maxPolar', message: 'must not be less than minPolar (10 < 90).' }]);
     expect(() => scene.step({ state, dt: -1, viewport })).toThrow(WasmJsonError);
+  });
+
+  it('names the same actions as the crate (which a crate test checks against the schema)', () => {
+    for (const action of SCENE_ACTIONS) {
+      const resolved = scene.resolveKey({ code: 'KeyQ', shift: false, alt: false, ctrl: false, meta: false, keybindings: { KeyQ: action } });
+      expect(resolved.action).toBe(action);
+    }
+    expect(() => scene.resolveKey({ code: 'KeyQ', shift: false, alt: false, ctrl: false, meta: false, keybindings: { KeyQ: 'fly' } })).toThrow(WasmJsonError);
   });
 
   it('refuses a module that speaks another protocol, and recovers from a crash', () => {

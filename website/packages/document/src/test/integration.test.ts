@@ -88,7 +88,7 @@ describe('Document Integration Tests', () => {
     
     doc.scenes['scene1'] = {
       id: 'scene1',
-      modelUrl: 'https://example.com/model.glb',
+      modelAssetId: 'model1',
       camera: {
         type: 'perspective',
         fov: 60,
@@ -104,13 +104,14 @@ describe('Document Integration Tests', () => {
       url: 'https://example.com/image.png',
       mimeType: 'image/png',
     };
+    doc.assets['model1'] = { id: 'model1', type: 'model', url: 'https://example.com/model.glb' };
 
     const isValid = createAndValidateDocument(doc);
     
     expect(isValid).not.toBeNull();
     expect(isValid?.scenes['scene1']).toBeDefined();
     expect(isValid?.assets['asset1']).toBeDefined();
-    expect(isValid?.scenes['scene1'].modelUrl).toBe('https://example.com/model.glb');
+    expect(isValid?.scenes['scene1'].modelAssetId).toBe('model1');
   });
 
   it('should successfully create and validate a complex document with all components', () => {
@@ -145,7 +146,7 @@ describe('Document Integration Tests', () => {
     
     doc.scenes['scene1'] = {
       id: 'scene1',
-      modelUrl: 'https://example.com/model.glb',
+      modelAssetId: 'asset1',
       camera: {
         type: 'perspective',
         fov: 60,

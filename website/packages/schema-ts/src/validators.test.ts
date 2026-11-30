@@ -53,9 +53,12 @@ describe('SchemaValidator', () => {
 
   it('accepts every node type the editor model defines and rejects unknown ones', () => {
     const types = ['root', 'frame', 'section', 'container', 'text', 'heading', 'image', 'button', 'vector', 'model3d', 'component', 'interactive'];
+    // A model3d node must name its scene and label, which version 9 checks.
+    const properties = (type: string) => (type === 'model3d' ? { properties: { sceneId: 's', label: 'Model' } } : {});
     for (const type of types) {
-      expect(validator.validateDef({ id: 'n', type, parentId: null }, 'SiteDocument', 'Node'), type).toBe(true);
+      expect(validator.validateDef({ id: 'n', type, parentId: null, ...properties(type) }, 'SiteDocument', 'Node'), type).toBe(true);
     }
+    expect(validator.validateDef({ id: 'n', type: 'model3d', parentId: null }, 'SiteDocument', 'Node')).toBe(false);
     expect(validator.validateDef({ id: 'n', type: 'nope', parentId: null }, 'SiteDocument', 'Node')).toBe(false);
   });
 

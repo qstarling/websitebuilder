@@ -253,7 +253,8 @@ describe('renderPage: node types', () => {
 
   it('renders a 3D model as a mount point for its scene', () => {
     const doc = makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 'robot', label: 'Robot' } })], {
-      scenes: { robot: { id: 'robot', modelUrl: 'https://cdn.example.com/robot.glb', camera: { type: 'perspective' } } },
+      scenes: { robot: { id: 'robot', modelAssetId: 'robot-model', camera: { type: 'perspective' } } },
+      assets: { 'robot-model': { id: 'robot-model', type: 'model', url: 'https://cdn.example.com/robot.glb' } },
     });
     expect(renderPage(doc, 'home').html).toContain(
       '<div data-node-id="m" class="pb-node pb-model3d" data-scene="robot" data-model-url="https://cdn.example.com/robot.glb" role="img" aria-label="Robot"></div>',
@@ -684,8 +685,11 @@ describe('renderPage: basePath', () => {
         node('robot', 'model3d', 'home', { properties: { sceneId: 'robot' } }),
       ],
       {
-        assets: { 'hero-img': { id: 'hero-img', type: 'image', url: '/media/hero.webp' } },
-        scenes: { robot: { id: 'robot', modelUrl: '/models/robot.glb', camera: { type: 'perspective' } } },
+        assets: {
+          'hero-img': { id: 'hero-img', type: 'image', url: '/media/hero.webp' },
+          'robot-model': { id: 'robot-model', type: 'model', url: '/models/robot.glb' },
+        },
+        scenes: { robot: { id: 'robot', modelAssetId: 'robot-model', camera: { type: 'perspective' } } },
       },
     );
 

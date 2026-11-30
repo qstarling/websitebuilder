@@ -354,7 +354,8 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
       if (sceneId !== undefined && !scene) {
         ctx.warn({ code: 'invalid-node', message: `Model references missing scene "${sceneId}".`, nodeId: node.id });
       }
-      const modelUrl = scene ? siteUrl(scene.modelUrl, ctx) : null;
+      const model = scene ? own(ctx.doc.assets, scene.modelAssetId) : undefined;
+      const modelUrl = model ? siteUrl(model.url, ctx) : null;
       return tag('div', {
         ...common,
         'data-scene': scene ? sceneId : undefined,

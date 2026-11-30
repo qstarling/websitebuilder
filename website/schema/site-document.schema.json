@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 8,
+      "const": 9,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": { "$ref": "theme-tokens.schema.json" },
@@ -29,7 +29,7 @@
     },
     "scenes": {
       "type": "object",
-      "description": "3D scene configurations with hotspots, lighting, and camera settings.",
+      "description": "3D scenes, keyed by id: a model with its camera, controls and hotspots. `model3d` nodes show them.",
       "additionalProperties": { "$ref": "#/$defs/Scene3D" }
     },
     "assets": {
@@ -155,7 +155,11 @@
         }
       },
       "if": { "required": ["type"], "properties": { "type": { "const": "vector" } } },
-      "then": { "properties": { "properties": { "$ref": "#/$defs/VectorProperties" } } }
+      "then": { "properties": { "properties": { "$ref": "#/$defs/VectorProperties" } } },
+      "else": {
+        "if": { "required": ["type"], "properties": { "type": { "const": "model3d" } } },
+        "then": { "required": ["properties"], "properties": { "properties": { "$ref": "#/$defs/Model3DProperties" } } }
+      }
     },
     "AnimationTrigger": {
       "description": "What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), or the node first scrolling into view (`in-view`, which needs the small script the publisher adds; without it the node shows without animating).",
@@ -287,33 +291,116 @@
 
     "Vec3": {
       "type": "array",
-      "items": [{ "type": "number" }, { "type": "number" }, { "type": "number" }],
+      "description": "A point or direction: x, y and z, each within ±1,000,000.",
+      "items": [
+        { "type": "number", "minimum": -1000000, "maximum": 1000000 },
+        { "type": "number", "minimum": -1000000, "maximum": 1000000 },
+        { "type": "number", "minimum": -1000000, "maximum": 1000000 }
+      ],
       "minItems": 3,
       "additionalItems": false
     },
     "CameraSettings": {
       "type": "object",
+      "description": "The camera a scene starts with, orbiting `target` (default: the centre of the model). Without a `position` the viewer fits the model in view. The orbit always keeps +Y up, so `up` is not used.",
       "required": ["type"],
       "additionalProperties": false,
       "properties": {
         "type": { "enum": ["perspective", "orthographic"] },
-        "fov": { "type": "number", "description": "Vertical field of view in degrees (perspective cameras)." },
+        "fov": { "type": "number", "minimum": 1, "maximum": 179, "description": "Vertical field of view in degrees (perspective cameras). Default 45." },
         "position": { "$ref": "#/$defs/Vec3" },
         "target": { "$ref": "#/$defs/Vec3" },
-        "up": { "$ref": "#/$defs/Vec3" }
+        "up": { "$ref": "#/$defs/Vec3" },
+        "limits": { "$ref": "#/$defs/CameraLimits" }
       }
+    },
+    "CameraLimits": {
+      "type": "object",
+      "description": "How far visitors can move the camera. Angles are degrees: the polar angle from straight above (0) to straight below (180), the azimuth around the vertical axis from the front (+Z, 0) toward +X. An azimuth range with min greater than max runs the other way, through ±180.",
+      "required": ["minDistance", "maxDistance", "minPolar", "maxPolar", "pan", "zoom"],
+      "additionalProperties": false,
+      "properties": {
+        "minDistance": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000 },
+        "maxDistance": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000 },
+        "minPolar": { "type": "number", "minimum": 0, "maximum": 180 },
+        "maxPolar": { "type": "number", "minimum": 0, "maximum": 180 },
+        "minAzimuth": { "type": "number", "minimum": -180, "maximum": 180 },
+        "maxAzimuth": { "type": "number", "minimum": -180, "maximum": 180 },
+        "pan": { "type": "boolean", "description": "Whether visitors can move the point the camera orbits." },
+        "zoom": { "type": "boolean", "description": "Whether visitors can move the camera nearer or further." }
+      },
+      "dependencies": { "minAzimuth": ["maxAzimuth"], "maxAzimuth": ["minAzimuth"] }
+    },
+    "SceneControls": {
+      "type": "object",
+      "description": "How a published scene behaves.",
+      "required": ["autoRotate", "autoRotateSpeed", "damping", "load"],
+      "additionalProperties": false,
+      "properties": {
+        "autoRotate": { "type": "boolean", "description": "Turn slowly until the visitor interacts. Never for visitors who ask for reduced motion; a pause button is always shown." },
+        "autoRotateSpeed": { "type": "number", "minimum": 0, "maximum": 90, "description": "Degrees per second." },
+        "damping": { "type": "number", "minimum": 0, "maximum": 1, "description": "How long the camera keeps gliding after input: 0 stops at once." },
+        "load": { "enum": ["visible", "interaction"], "description": "`visible` loads the model as it nears the viewport; `interaction` waits for a \"View in 3D\" button." }
+      }
+    },
+    "SceneView": {
+      "type": "object",
+      "description": "Where the camera goes: angles in degrees as in `CameraLimits`, and a distance from `target`.",
+      "required": ["azimuth", "polar", "distance", "target"],
+      "additionalProperties": false,
+      "properties": {
+        "azimuth": { "type": "number", "minimum": -180, "maximum": 180 },
+        "polar": { "type": "number", "minimum": 0, "maximum": 180 },
+        "distance": { "type": "number", "exclusiveMinimum": 0, "maximum": 1000000 },
+        "target": { "$ref": "#/$defs/Vec3" }
+      }
+    },
+    "SceneAction": {
+      "description": "What a key can do in a published scene.",
+      "enum": ["orbitLeft", "orbitRight", "orbitUp", "orbitDown", "panLeft", "panRight", "panUp", "panDown", "zoomIn", "zoomOut", "reset", "toggleAutoRotate"]
+    },
+    "HotspotAction": {
+      "description": "What a `button` hotspot does: a closed set, so a published page never runs anything a document names. `dispatch` fires a `pb-scene-action` event on the page with this name.",
+      "oneOf": [
+        { "type": "object", "required": ["type"], "additionalProperties": false, "properties": { "type": { "const": "frame" } } },
+        {
+          "type": "object",
+          "required": ["type", "view"],
+          "additionalProperties": false,
+          "properties": { "type": { "const": "setView" }, "view": { "$ref": "#/$defs/SceneView" } }
+        },
+        { "type": "object", "required": ["type"], "additionalProperties": false, "properties": { "type": { "const": "resetCamera" } } },
+        { "type": "object", "required": ["type"], "additionalProperties": false, "properties": { "type": { "const": "toggleAutoRotate" } } },
+        {
+          "type": "object",
+          "required": ["type", "name"],
+          "additionalProperties": false,
+          "properties": { "type": { "const": "dispatch" }, "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" } }
+        }
+      ]
     },
     "Hotspot": {
       "type": "object",
+      "description": "A labelled point on a model, at `position` in the model's space (the default scene, after node transforms), optionally with the `normal` of the surface there, so it can fade when it faces away. In a published scene the hotspots are a list that works without JavaScript, in this order, which is also the tab order: a `link` is a link, an `info` hotspot shows its description, a `navigation` hotspot moves the camera to its `view`, and a `button` runs its `action`.",
       "required": ["id", "position", "label", "type"],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string" },
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$" },
         "position": { "$ref": "#/$defs/Vec3" },
-        "label": { "type": "string" },
+        "normal": { "$ref": "#/$defs/Vec3" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
         "type": { "enum": ["button", "link", "info", "navigation"] },
-        "url": { "type": "string" },
-        "action": { "type": "object", "additionalProperties": true }
+        "description": { "type": "string", "maxLength": 1000, "description": "Plain text. Shown by `info` hotspots." },
+        "url": { "type": "string", "description": "A `link` hotspot's address; relative addresses are allowed, and unsafe ones are dropped when rendering." },
+        "view": { "$ref": "#/$defs/SceneView" },
+        "action": { "$ref": "#/$defs/HotspotAction" }
+      },
+      "if": { "properties": { "type": { "const": "link" } } },
+      "then": { "required": ["url"] },
+      "else": {
+        "if": { "properties": { "type": { "const": "navigation" } } },
+        "then": { "required": ["view"] },
+        "else": { "if": { "properties": { "type": { "const": "button" } } }, "then": { "required": ["action"] } }
       }
     },
     "DirectionalLight": {
@@ -347,23 +434,65 @@
     },
     "Scene3D": {
       "type": "object",
-      "description": "3D scene configuration with hotspots, lighting, and keyboard controls.",
-      "required": ["id", "modelUrl", "camera"],
-      "additionalProperties": true,
+      "description": "A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it.",
+      "required": ["id", "modelAssetId", "camera"],
+      "additionalProperties": false,
       "properties": {
         "id": { "type": "string" },
-        "modelUrl": { "type": "string", "format": "uri" },
+        "modelAssetId": { "type": "string", "description": "Key of an asset of type `model` in the document's `assets`." },
+        "posterAssetId": { "type": "string", "description": "Key of an `image` asset shown before the model loads, and instead of it where it cannot load." },
+        "description": { "type": "string", "maxLength": 1000, "description": "Plain text shown under the scene." },
         "camera": { "$ref": "#/$defs/CameraSettings" },
-        "hotspots": { "type": "array", "items": { "$ref": "#/$defs/Hotspot" } },
+        "controls": { "$ref": "#/$defs/SceneControls" },
+        "hotspots": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/Hotspot" } },
         "lighting": { "$ref": "#/$defs/LightingSettings" },
         "keybindings": {
           "type": "object",
-          "description": "Maps a keyboard `event.code` (e.g. `KeyW`, `Space`) to an action name.",
-          "additionalProperties": { "type": "string" }
+          "description": "Maps a keyboard `event.code` to an action, on top of the defaults (arrows orbit, Shift and the arrows pan, plus and minus zoom, Home resets). Tab, Escape, Enter and Space, and keys with Ctrl, Meta or Alt, cannot be bound.",
+          "propertyNames": {
+            "pattern": "^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract|[0-9])|Home|End|PageUp|PageDown|Bracket(Left|Right))$"
+          },
+          "additionalProperties": { "$ref": "#/$defs/SceneAction" }
         }
       }
     },
+    "Model3DProperties": {
+      "type": "object",
+      "description": "The `properties` of a `model3d` node. Other keys are allowed, as on every node.",
+      "required": ["sceneId", "label"],
+      "additionalProperties": true,
+      "properties": {
+        "sceneId": { "type": "string", "description": "Key of the scene in the document's `scenes`." },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Accessible name of the scene (`aria-label`)." }
+      }
+    },
 
+    "ModelInfo": {
+      "type": "object",
+      "description": "A `model` asset the pipeline processed: one self-contained GLB, named by its content hash, and what is in it.",
+      "required": ["file", "bytes", "sha256", "triangles", "vertices", "textures", "bounds", "extensions"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*\\.[0-9a-f]{12}\\.glb$",
+          "description": "The file's name in the pipeline's store, e.g. `chair.3f9a1c2b7d4e.glb`. Publishing with bundled assets copies it to `assets/<file>`."
+        },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The file's full SHA-256; its first 12 hex digits are the hash in `file`." },
+        "triangles": { "type": "integer", "minimum": 0 },
+        "vertices": { "type": "integer", "minimum": 0 },
+        "textures": { "type": "integer", "minimum": 0 },
+        "bounds": {
+          "type": "object",
+          "description": "The default scene's axis-aligned box, after node transforms.",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": { "min": { "$ref": "#/$defs/Vec3" }, "max": { "$ref": "#/$defs/Vec3" } }
+        },
+        "extensions": { "type": "array", "items": { "type": "string" }, "description": "The glTF extensions the file uses (`extensionsUsed`)." }
+      }
+    },
     "AssetRef": {
       "type": "object",
       "description": "Reference to an asset stored in the asset pipeline (website/services/asset-pipeline). An image the pipeline processed lists its responsive variants; the renderer turns those into a <picture> with a srcset per format.",
@@ -382,6 +511,7 @@
           "description": "Encoded copies of the image at several widths and formats. Every file is named by its content hash, so it never changes and can be cached forever.",
           "items": { "$ref": "#/$defs/AssetVariant" }
         },
+        "model": { "$ref": "#/$defs/ModelInfo" },
         "metadata": { "type": "object", "additionalProperties": true }
       }
     },
