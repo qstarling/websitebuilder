@@ -14,15 +14,15 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const RUNTIME_FILE = /^assets\/scene-[a-z]+\.[0-9a-f]{12}\.(?:js|wasm)$/;
 
 /**
- * Whether the document has a 3D element showing a scene, so publishing needs the scene runtime. The CLI and the editor
- * ask this before importing `@portfolio-blog/scene-runtime/files`, which is large.
+ * Whether the document has a 3D element showing a scene with a model, so publishing needs the scene runtime. The CLI
+ * and the editor ask this before importing `@portfolio-blog/scene-runtime/files`, which is large.
  */
 export function needsSceneRuntime(doc: SiteDocument): boolean {
   const scenes = isRecord(doc.scenes) ? doc.scenes : {};
   return Object.values(isRecord(doc.nodes) ? doc.nodes : {}).some((node) => {
     if (!isRecord(node) || node.type !== 'model3d' || !isRecord(node.properties)) return false;
     const sceneId = node.properties.sceneId;
-    return typeof sceneId === 'string' && Object.hasOwn(scenes, sceneId);
+    return typeof sceneId === 'string' && Object.hasOwn(scenes, sceneId) && typeof scenes[sceneId]?.modelAssetId === 'string';
   });
 }
 

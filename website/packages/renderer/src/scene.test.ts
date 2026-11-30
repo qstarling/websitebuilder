@@ -155,6 +155,36 @@ describe('3D scenes', () => {
     expect(noModel.html).toContain('data-pb-hotspot-id="maker"');
   });
 
+  it('renders a scene with no model yet as its poster, label and hotspots, with nothing to load', () => {
+    const page = doc((s) => {
+      delete s.modelAssetId;
+      return s;
+    });
+    const { html, warnings, scenes } = renderPage(page, 'home');
+    expect(warnings.map((w) => w.message)).toEqual(['Scene "chair-scene" has no model yet; its poster and hotspots are shown.']);
+    expect(scenes).toBeUndefined();
+    expect(html).not.toContain('data-pb-scene');
+    expect(html).not.toContain('pb-scene-data');
+    expect(html).toContain('<picture class="pb-scene-poster">');
+    expect(html).toContain('<a href="/about">Maker</a>');
+    expect(renderHtmlDocument(page, 'home', { sceneBootScript: '/boot.js' }).html).not.toContain('<script');
+  });
+
+  it('renders a 3D element with no scene yet as its label', () => {
+    const { html, warnings } = renderPage(makeDoc([node('m', 'model3d', 'home', { properties: { label: 'Coming soon' } })]), 'home');
+    expect(warnings.map((w) => w.code)).toEqual(['missing-scene']);
+    expect(html).toContain('<figure data-node-id="m" class="pb-node pb-model3d" aria-label="Coming soon"><div class="pb-scene-stage"><div class="pb-scene-poster"></div></div></figure>');
+  });
+
+  it('drops a model with an unsafe URL, which the schema lets through as a URI reference', () => {
+    const page = doc();
+    page.assets.chair = { ...model, url: 'javascript:alert(1)' };
+    const { html, warnings } = renderPage(page, 'home');
+    expect(warnings.map((w) => w.code)).toEqual(['invalid-url']);
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('pb-scene-data');
+  });
+
   it('adds the boot script as a module only to pages with a scene', () => {
     const options = { sceneBootScript: '/assets/scene-boot.0123456789ab.js', inViewScript: '/assets/in-view.js' };
     const withScene = renderHtmlDocument(doc(), 'home', options).html;

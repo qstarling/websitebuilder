@@ -121,6 +121,15 @@ describe('publishing 3D scenes', () => {
     expect(linked.warnings[0]!.message).toMatch(/^Model "chair" is served from this computer \(localhost:8787\)/);
   });
 
+  it('publishes a scene with no model yet without the runtime', () => {
+    const doc = sceneDoc();
+    delete doc.scenes.s!.modelAssetId;
+    expect(needsSceneRuntime(doc)).toBe(false);
+    const result = publishSite(doc);
+    expect(result.ok).toBe(true);
+    expect(result.files.map((file) => file.path)).toEqual(['about/index.html', 'index.html']);
+  });
+
   it('says when a document needs the runtime', () => {
     expect(needsSceneRuntime(sceneDoc())).toBe(true);
     const noScene = sceneDoc();
