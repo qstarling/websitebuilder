@@ -214,7 +214,7 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
         <AssetPanel assets={api.assets} node={node()} document={api.document} />
       </Show>
       <Show when={node().type === 'vector'}>
-        <VectorPanel api={api.contentApi} fields={api.fields} node={node()} vector={api.vector} />
+        <VectorPanel api={api.contentApi} edits={api.edits} fields={api.fields} node={node()} vector={api.vector} />
       </Show>
       <AnimationPanel api={api.contentApi} node={node()} />
       <div class="property-section">
