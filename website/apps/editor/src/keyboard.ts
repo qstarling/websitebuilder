@@ -17,6 +17,12 @@ export interface ShortcutActions {
   duplicateSelected(): void;
   undo(): void;
   redo(): void;
+  /**
+   * The vector editor's keys, tried first (outside text fields and dialogs) so that, while a vector is edited,
+   * Escape leaves its edit mode before it clears the selection and Delete removes shapes, not the vector.
+   * Returns whether it used the key.
+   */
+  vectorKey?(event: KeyboardEvent): boolean;
 }
 
 /**
@@ -26,6 +32,11 @@ export interface ShortcutActions {
  */
 export function createShortcutHandler(actions: ShortcutActions): (event: KeyboardEvent) => void {
   return (event) => {
+    const inField = isElement(event.target) && event.target.closest('input, textarea, select, [contenteditable]') !== null;
+    if (!inField && !actions.dialogOpen() && actions.vectorKey?.(event)) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === 'Escape') {
       if (actions.closeDialog()) event.preventDefault();
       else if (actions.hasSelection()) {
@@ -34,8 +45,7 @@ export function createShortcutHandler(actions: ShortcutActions): (event: Keyboar
       } else if (actions.stopEditingComponent()) event.preventDefault();
       return;
     }
-    const target = isElement(event.target) ? event.target : null;
-    if (target?.closest('input, textarea, select, [contenteditable]')) return;
+    if (inField) return;
     // Shortcuts act on the canvas, not on whatever a dialog is showing.
     if (actions.dialogOpen()) return;
     if ((event.key === 'Delete' || event.key === 'Backspace') && !event.ctrlKey && !event.metaKey && !event.altKey) {

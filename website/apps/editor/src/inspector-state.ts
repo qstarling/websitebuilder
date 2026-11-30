@@ -14,7 +14,7 @@ import { REVERTED_MESSAGE, type FieldErrorState } from './field-errors';
 import { patchFlow, patchRect, type FlowRule, type Rect } from './layout-editing';
 
 /** Properties edited by their own control (or not at all), not as a text field in Content. */
-export const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId']);
+export const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId', 'vector.viewBox', 'vector.label']);
 
 /** Starting properties for each interactive kind, filled in when the kind is switched to. */
 const KIND_DEFAULTS: Record<string, Record<string, unknown>> = {
@@ -30,6 +30,7 @@ export function typeIcon(node: Node): string {
     case 'image': return '▨';
     case 'button': return '▭';
     case 'component': return '◇';
+    case 'vector': return '✎';
     case 'interactive': return node.properties?.kind === 'disclosure' ? '▸' : '↗';
     default: return '□';
   }
@@ -55,6 +56,12 @@ export function layoutUnavailableNote(status: SolverStatus): string {
   if (status === 'loading') return 'Loading layout tools…';
   if (status === 'failed') return 'Layout tools could not load, so elements cannot be positioned or dragged. Reload the page to try again.';
   return 'Not laid out on this page.';
+}
+
+/** What the Vector section says while the vector tools (loaded on their own, when first needed) cannot be used. */
+export function vectorUnavailableNote(status: 'idle' | 'loading' | 'ready' | 'failed'): string {
+  if (status === 'failed') return 'Vector tools could not load, so shapes cannot be drawn or edited on the canvas. The fields below still work. Reload the page to try again.';
+  return status === 'ready' ? '' : 'Loading vector tools…';
 }
 
 /** What the Properties panel calls the selected element. */

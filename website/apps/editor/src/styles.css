@@ -133,7 +133,7 @@ button { cursor: pointer; }
   font-weight: 800;
 }
 
-.workspace { min-width: 0; min-height: 0; display: grid; grid-template-rows: 47px 1fr; background: #dfe0dc; }
+.workspace { min-width: 0; min-height: 0; display: grid; grid-template-rows: 47px auto 1fr; background: #dfe0dc; }
 .canvas-toolbar {
   display: flex;
   align-items: center;
@@ -333,7 +333,7 @@ button { cursor: pointer; }
   font-size: 12px;
 }
 .component-banner .button.small { margin: 0; }
-.workspace:has(.component-banner) { grid-template-rows: 47px auto 1fr; }
+.workspace:has(.component-banner) { grid-template-rows: 47px auto auto 1fr; }
 
 .element-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 16px; }
 .element-actions .button.small { margin: 0; }
@@ -445,3 +445,18 @@ button { cursor: pointer; }
 .keyframe-heading, .keyframe-property { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
 .property-section .keyframe-property label { margin-bottom: 8px; text-transform: none; }
 .keyframe select { margin-bottom: 4px; }
+
+/* Vector tools: the row under the canvas toolbar, and the Vector section of the Properties panel. */
+.vector-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 10px; border-bottom: 1px solid #d1d2cd; background: #f7f7f3; }
+.vector-toolbar button { height: 25px; padding: 0 8px; border: 1px solid #deded8; border-radius: 5px; background: #fff; color: #66665f; font-size: 10px; font-weight: 700; }
+.vector-toolbar button.active { border-color: #2f7df6; color: #1b4fa8; background: #eaf1fe; }
+.vector-toolbar button.sticky { box-shadow: inset 0 -2px 0 #2f7df6; }
+.vector-toolbar .vector-edit { margin-left: auto; }
+.vector-sides { display: flex; align-items: center; gap: 4px; font-size: 10px; color: #66665f; }
+.vector-sides input { width: 48px; }
+.vector-shape-list { list-style: none; margin: 4px 0 10px; padding: 0; }
+.vector-shape-list li { display: flex; align-items: center; gap: 3px; }
+.vector-shape-list li.selected .vector-shape-name { background: #eaf1fe; border-color: #2f7df6; }
+.vector-shape-name { flex: 1; min-width: 0; height: 26px; border: 1px solid transparent; border-radius: 4px; background: transparent; text-align: left; font-size: 11px; }
+.vector-shape-name small { color: #8a8a82; }
+.vector-shape-fields textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 11px; }

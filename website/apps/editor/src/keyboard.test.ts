@@ -103,4 +103,28 @@ describe('keyboard shortcuts', () => {
     setup().onKey(nothing);
     expect(nothing.preventDefault).not.toHaveBeenCalled();
   });
+
+  it('gives the vector editor the first say, outside text fields and dialogs', () => {
+    const vectorKey = vi.fn((event: KeyboardEvent) => event.key === 'Escape' || event.key === 'Delete');
+    const actions = { ...setup({ selection: true }).actions, vectorKey };
+    const onKey = createShortcutHandler(actions);
+
+    // Escape leaves the vector's edit mode first: the element stays selected.
+    const escape = press('Escape');
+    onKey(escape);
+    expect(actions.clearSelection).not.toHaveBeenCalled();
+    expect(escape.preventDefault).toHaveBeenCalled();
+    onKey(press('Delete'));
+    expect(actions.deleteSelected).not.toHaveBeenCalled();
+
+    // A key it does not use goes on to the editor's own shortcuts.
+    onKey(press('z', { ctrl: true }));
+    expect(actions.undo).toHaveBeenCalledTimes(1);
+
+    // Typing in a field, or with a dialog open, never reaches it.
+    vectorKey.mockClear();
+    onKey(press('Delete', { inField: true }));
+    createShortcutHandler({ ...setup({ dialog: true }).actions, vectorKey })(press('Escape'));
+    expect(vectorKey).not.toHaveBeenCalled();
+  });
 });

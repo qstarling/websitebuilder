@@ -27,6 +27,9 @@ import { createPublishState } from './publish-state';
 import { createSaving, openStorage } from './saving';
 import { createSelection } from './selection';
 import { Sidebar } from './Sidebar';
+import { insertionPoint } from './tree-editing';
+import { createVectorEditor } from './vector-state';
+import { VectorToolbar } from './VectorToolbar';
 import { makeStarterDocument } from './starter-documents';
 import { ThemeEditor } from './ThemeEditor';
 
@@ -47,7 +50,7 @@ export default function App() {
     initial: initial.doc,
     setStatus,
     changed: () => saving.schedule(),
-    busy: () => canvas.dragging(),
+    busy: () => canvas.dragging() || vector.busy(),
     shown: (shown) => sel.keepValid(shown),
   });
   const { document, tryCommit, commit } = doc;
@@ -72,7 +75,7 @@ export default function App() {
     refreshProjects: menu.refresh,
     createProject: menu.createProject,
     replaceDocument: doc.replace,
-    busy: () => canvas.dragging(),
+    busy: () => canvas.dragging() || vector.busy(),
   });
   const actions = createEditorActions({ document, selection: sel, commit, setStatus });
   const importing = createImportState({
@@ -106,12 +109,27 @@ export default function App() {
     duplicateSelected: actions.duplicateSelected,
     undo: doc.undo,
     redo: doc.redo,
+    // Only while the page canvas is showing: a post or project open in its place has no vectors to draw on.
+    vectorKey: (event) => sel.contentSelection() === null && vector.key(event),
   });
   onMount(() => {
     window.addEventListener('keydown', onKey);
     onCleanup(() => window.removeEventListener('keydown', onKey));
   });
 
+  // Made before the canvas, which shows its drafts; what it needs from the canvas is reached when it is used.
+  const vector = createVectorEditor({
+    document,
+    selectedNode: sel.selectedNode,
+    setSelectedNodeId: sel.setSelectedNodeId,
+    commit,
+    setStatus,
+    solver: () => canvas.solver(),
+    insertAt: () => insertionPoint(document(), sel.selectedNodeId(), sel.insertionRoot()),
+    originOf: (parentId) => canvas.originOfParent(parentId),
+    breakpoint: () => canvas.breakpoint().name,
+    confirm: (message) => window.confirm(message),
+  });
   const canvas = createCanvas({
     document,
     viewOf: sel.viewOf,
@@ -121,7 +139,18 @@ export default function App() {
     selectedNode: sel.selectedNode,
     commit,
     onKey,
+    vector: {
+      draft: () => vector.draft(),
+      pagePress: (point, event) => vector.pagePress(point, event),
+      pageMove: (point, event) => vector.pageMove(point, event),
+      pageUp: (point, event) => vector.pageUp(point, event),
+      editVector(id) {
+        sel.setSelectedNodeId(id);
+        vector.enter();
+      },
+    },
   });
+  createEffect(on(sel.selectedNodeId, () => vector.selectedChanged(), { defer: true }));
 
   // Selecting an element or opening a post is asking to see its properties.
   createEffect(on([sel.selectedNodeId, sel.contentSelection], ([id, content]) => {
@@ -134,6 +163,7 @@ export default function App() {
   /** Shows `opened` as the open project, starting with a clean slate: no undo history, selection or drag. */
   function openInEditor(meta: ProjectMeta, opened: SiteDocument) {
     canvas.reset();
+    vector.leave();
     setProject(meta);
     doc.reset(opened);
     sel.reset(opened);
@@ -203,6 +233,7 @@ export default function App() {
     detachSelected: actions.detachSelected,
     deleteSelectedNode: actions.deleteSelectedNode,
     openTheme: () => setRightPanel('theme'),
+    vector,
   };
 
   const hasCanvasPage = () => Boolean(sel.editingComponent() || activePage());
@@ -264,6 +295,7 @@ export default function App() {
           </div>
           {viewportControls()}
         </div>
+        <VectorToolbar vector={vector} />
         <Show when={sel.editingComponent()}>
           {(id) => (
             <div class="component-banner" role="status">
@@ -273,7 +305,7 @@ export default function App() {
           )}
         </Show>
         <div class="canvas-stage">
-          <CanvasView canvas={canvas} previewWidth={previewWidth()} hasPage={hasCanvasPage()} />
+          <CanvasView canvas={canvas} vector={vector} previewWidth={previewWidth()} hasPage={hasCanvasPage()} />
         </div>
       </section>
 

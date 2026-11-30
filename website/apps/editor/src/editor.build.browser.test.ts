@@ -1,6 +1,7 @@
 /**
  * The production build in a real browser: the layout solver, split out of the first chunk, loads
- * on its own after the editor starts, and the Layout section says so when it cannot.
+ * on its own after the editor starts, and the Layout section says so when it cannot; the vector
+ * geometry loads only for a vector, and the editor carries on without it.
  * editor.browser.test.ts drives the dev server, which serves every module on its own and so cannot
  * catch a broken chunk. Like that test, it needs Chromium, or SKIP_BROWSER=1 to skip.
  */
@@ -37,13 +38,14 @@ afterAll(async () => {
 });
 
 /** A fresh page on the built editor, listing the scripts it requests and the errors it logs. */
-async function openEditor(options: { blockSolver?: boolean } = {}) {
+async function openEditor(options: { blockSolver?: boolean; blockVector?: boolean } = {}) {
   const page = await (await browser!.newContext()).newPage();
   const scripts: string[] = [];
   const errors: string[] = [];
   page.on('request', (request) => { if (request.resourceType() === 'script') scripts.push(new URL(request.url()).pathname); });
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   if (options.blockSolver) await page.route('**/assets/layout-solver-*.js', (route) => route.abort());
+  if (options.blockVector) await page.route('**/assets/vector-geometry-*.js', (route) => route.abort());
   await page.goto(server!.resolvedUrls!.local[0]!);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
   return { page, scripts, errors };
@@ -70,6 +72,21 @@ describe('editor build', () => {
     const { page } = await openEditor({ blockSolver: true });
     await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="name"]').click();
     await expect.poll(() => page.locator('.layout-section .layout-note').textContent()).toContain('Layout tools could not load');
+    await page.context().close();
+  });
+
+  it('fetches the vector tools only for a vector, and keeps the layout tools when they cannot load', async (context) => {
+    if (!browser) return context.skip();
+    const { page, scripts } = await openEditor({ blockVector: true });
+    await expect.poll(() => scripts.some((path) => path.startsWith('/assets/layout-solver-'))).toBe(true);
+    expect(scripts.some((path) => path.startsWith('/assets/vector-geometry-'))).toBe(false);
+    await page.getByRole('button', { name: '+ vector' }).click();
+    await expect.poll(() => scripts.some((path) => path.startsWith('/assets/vector-geometry-'))).toBe(true);
+    await expect.poll(() => page.locator('.vector-panel .layout-note').first().textContent()).toContain('Vector tools could not load');
+    // The rest of the editor carries on: the vector can still be placed and drawn by the renderer.
+    await page.getByRole('button', { name: 'Position freely' }).click();
+    await page.locator('.layout-section input[type="number"]').first().waitFor();
+    expect(await page.frameLocator('iframe[title="Page canvas"]').locator('svg.pb-vector').count()).toBe(1);
     await page.context().close();
   });
 });

@@ -22,3 +22,23 @@ html { touch-action: none; }
 /* The page's animations are held still, so the boxes the canvas measures and drags are where the layout puts them;
    the Animation panel plays one at a time (animation-preview.ts). */
 [data-node-id] { animation: none !important; }
+/* The vector editor's overlay, laid over the vector being edited (VectorOverlay.tsx). Lines keep their width at
+   any zoom: the overlay is in viewBox units. */
+.vector-overlay { position: absolute; overflow: visible; pointer-events: all; touch-action: none; cursor: crosshair; }
+.vector-overlay[data-tool="select"], .vector-overlay[data-tool="direct"] { cursor: default; }
+.vector-overlay * { vector-effect: non-scaling-stroke; }
+.vector-surface { fill: transparent; }
+.vector-outline, .vector-bounds, .vector-rotate-stem, .vector-handle-line, .vector-pen { fill: none; stroke: #2f7df6; stroke-width: 1.5px; pointer-events: none; }
+.vector-bounds { stroke-dasharray: 4 3; }
+.vector-handle, .vector-rotate, .vector-anchor, .vector-control, .vector-pen-anchor { fill: #fff; stroke: #2f7df6; stroke-width: 1.5px; }
+.vector-anchor.active, .vector-control.active { fill: #2f7df6; }
+.vector-anchor:focus-visible, .vector-control:focus-visible { outline: none; stroke: #ff5a36; stroke-width: 3px; }
+.vector-pen-anchor { pointer-events: none; }
+.vector-pen-anchor.first { fill: #eaf1fe; }
+.vector-rotate { cursor: grab; }
+[data-handle="n"], [data-handle="s"] { cursor: ns-resize; }
+[data-handle="e"], [data-handle="w"] { cursor: ew-resize; }
+[data-handle="ne"], [data-handle="sw"] { cursor: nesw-resize; }
+[data-handle="nw"], [data-handle="se"] { cursor: nwse-resize; }
+.vector-marquee { fill: rgba(47,125,246,.08); stroke: #2f7df6; stroke-width: 1px; pointer-events: none; }
+.vector-guide { stroke: #ff3b8d; stroke-width: 1px; pointer-events: none; }

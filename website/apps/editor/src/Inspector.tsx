@@ -19,6 +19,8 @@ import type { FieldErrorState } from './field-errors';
 import { HIDDEN_PROPERTIES, kindLabel, layoutUnavailableNote, propertyField, typeIcon, type InspectorEdits } from './inspector-state';
 import { LEAF_TYPES, clearRects, flowAt, rectAt, setFlowEnabled, type FlowRule } from './layout-editing';
 import { StylePanel } from './StylePanel';
+import { VectorPanel } from './VectorPanel';
+import type { VectorEditor } from './vector-state';
 import { siblingIndex } from './tree-editing';
 
 export interface InspectorApi {
@@ -55,6 +57,7 @@ export interface InspectorApi {
   deleteSelectedNode(): void;
   /** Shows the Theme panel in place of the properties. */
   openTheme(): void;
+  vector: VectorEditor;
 }
 
 /** The active page's title, route and theme, shown when nothing is selected. */
@@ -209,6 +212,9 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       />
       <Show when={node().type === 'image'}>
         <AssetPanel assets={api.assets} node={node()} document={api.document} />
+      </Show>
+      <Show when={node().type === 'vector'}>
+        <VectorPanel api={api.contentApi} fields={api.fields} node={node()} vector={api.vector} />
       </Show>
       <AnimationPanel api={api.contentApi} node={node()} />
       <div class="property-section">

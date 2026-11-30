@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadLayoutSolverSync, snapPoint } from './index.js';
+import { loadLayoutSolverSync, snapBox, snapPoint } from './index.js';
 
 describe('snapPoint', () => {
   const solver = loadLayoutSolverSync();
@@ -10,5 +10,13 @@ describe('snapPoint', () => {
     expect([result.dx, result.dy]).toEqual([-2, -3]);
     expect(result.guides.map((g) => [g.axis, g.at])).toEqual([['x', 10], ['y', 0]]);
     expect(snapPoint(solver, { x: 100, y: 100 }, [{ x: 0, y: 0 }], 3)).toMatchObject({ point: { x: 100, y: 100 }, guides: [] });
+  });
+
+  it('snaps a box without a page layout', () => {
+    expect(snapBox(solver, { x: 2, y: 40, width: 10, height: 10 }, [{ x: 0, y: 0, width: 100, height: 20 }], 3).box).toEqual({ x: 0, y: 40, width: 10, height: 10 });
+  });
+
+  it('snaps to the edges and centre of a target box', () => {
+    expect(snapPoint(solver, { x: 49, y: 22 }, [{ x: 0, y: 0, width: 100, height: 20 }], 3).point).toEqual({ x: 50, y: 20 });
   });
 });

@@ -42,6 +42,7 @@ export const ADDABLE: { type: NodeType; label: string; properties: Record<string
   { type: 'image', label: 'image', properties: { src: '', alt: '' } },
   { type: 'button', label: 'button', properties: { label: 'Button', href: '' } },
   { type: 'interactive', label: 'link block', properties: { kind: 'link', label: 'Link block', href: '/' } },
+  { type: 'vector', label: 'vector', properties: { label: 'Vector', viewBox: '0 0 100 100', shapes: [] } },
 ];
 
 export interface EditorActionDeps {

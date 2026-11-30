@@ -10,8 +10,12 @@ export default defineConfig({
     rollupOptions: {
       output: {
         // The layout solver (its Wasm inlined) is loaded on its own after the editor starts (see
-        // canvas-state.ts); naming its chunk keeps it recognisable in the build output.
-        manualChunks: (id) => (id.includes('/packages/layout/') ? 'layout-solver' : undefined),
+        // canvas-state.ts), and the vector geometry's Wasm only when a vector is edited; naming
+        // their chunks keeps them recognisable in the build output.
+        manualChunks(id) {
+          if (!id.includes('/packages/layout/')) return undefined;
+          return /\/(vector-geometry|generated\/vector-wasm)\./.test(id) ? 'vector-geometry' : 'layout-solver';
+        },
       },
     },
   },

@@ -14,7 +14,7 @@
  */
 
 export { LayoutSolver, LayoutSolverError, loadLayoutSolver, loadLayoutSolverSync, snapTargets } from './solver.js';
-export { snapPoint } from './snap-point.js';
+export { snapBox, snapPoint } from './snap-point.js';
 export type { VectorGeometry } from './vector-geometry.js';
 export type {
   Anchor,

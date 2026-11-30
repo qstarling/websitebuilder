@@ -1,4 +1,7 @@
 import { WasmJson, wasmBytes } from './bridge.js';
+
+// Snapping for vector editing, here too so that a page loading this entry on demand gets it with the geometry.
+export { snapBox, snapPoint } from './snap-point.js';
 import { VECTOR_WASM_BASE64 } from './generated/vector-wasm.js';
 import type {
   Box,

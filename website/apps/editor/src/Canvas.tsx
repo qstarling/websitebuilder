@@ -5,13 +5,15 @@ import CANVAS_CSS from './canvas.css?raw';
 import type { CanvasState } from './canvas-state';
 import { animationPreviewCss } from './animation-preview';
 import { PreviewFrame } from './PreviewFrame';
+import { VectorOverlay } from './VectorOverlay';
+import type { VectorEditor } from './vector-state';
 
 export type PreviewWidth = 'desktop' | 'tablet' | 'mobile';
 
 /** A number for display: whole pixels unless there is a fraction worth showing. */
 const px = (value: number) => String(Math.round(value * 10) / 10);
 
-export function CanvasView(props: { canvas: CanvasState; previewWidth: PreviewWidth; hasPage: boolean }) {
+export function CanvasView(props: { canvas: CanvasState; vector: VectorEditor; previewWidth: PreviewWidth; hasPage: boolean }) {
   const canvas = props.canvas;
   return (
     <article
@@ -47,6 +49,8 @@ export function CanvasView(props: { canvas: CanvasState; previewWidth: PreviewWi
             )}
           </Show>
         </div>
+        {/* Not under the aria-hidden layer: its anchors and handles are controls. */}
+        <VectorOverlay vector={props.vector} box={canvas.selectedBox()} />
       </PreviewFrame>
       <Show when={!props.hasPage}>
         <div class="empty-copy">Create a page to begin.</div>

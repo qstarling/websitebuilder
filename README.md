@@ -15,9 +15,11 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/packages/document/` | `@portfolio-blog/document` | The `SiteDocument` model: factories, node and post/project helpers, validation, (de)serialization and migrations. |
 | `website/packages/renderer/` | `@portfolio-blog/renderer` | Renders a page to HTML and CSS: design tokens as custom properties, per-breakpoint layout as media queries. Also renders post and project pages (Markdown bodies), their listing pages, and a page per tag, and animations as CSS keyframes. |
 | `website/crates/layout-solver/` | (Rust crate) | Computes where every node's box lands at any width, using the same rules the renderer writes as CSS. |
-| `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping. |
+| `website/crates/vector-geometry/` | (Rust crate) | The vector editor's geometry: SVG path data, bounds, hit testing and transforms of a vector's shapes. |
+| `website/crates/wasm-json-bridge/` | (Rust crate) | The Wasm exports both crates above answer JSON requests through. |
+| `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping; and the vector geometry as a second module (`@portfolio-blog/layout/vector`), loaded on demand. |
 | `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small in-view animation script only to sites that use it. |
-| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), write blog posts and portfolio projects, preview, and download the published site. |
+| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), write blog posts and portfolio projects, preview, and download the published site. |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host. |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
@@ -120,6 +122,34 @@ In the editor, the **Animation** section of an element's properties adds a new o
 starts it, and opens the timeline to edit its type, timing and keyframes. The canvas holds the page's animations
 still while you edit; **Play**, and every change to a timeline, plays it on the selected element. A timeline can
 play on many elements; deleting it removes it from all of them.
+
+## Vectors
+
+A `vector` node is an SVG drawing: a `viewBox` and a list of `shapes` (see `VectorShape` in
+`website/schema/site-document.schema.json`), back to front: rects and ellipses (which can keep a `rotation`), lines,
+polygons and paths, each with a fill, a stroke, a fill rule and line caps and joins. The renderer draws it as an
+inline `<svg>`, and skips, with a warning, any shape or value it cannot draw safely.
+
+In the editor, the tools above the canvas draw: **Select** (V), **Edit points** (A), **Rectangle** (R), **Ellipse**
+(O), **Line** (L), **Polygon** (Y; the arrow keys change its sides while dragging) and **Pen** (P). Dragging with a
+shape tool on the page draws a new vector holding that shape; a tool goes back to Select after one shape unless its
+button was double-clicked. Double-click a vector (or select it and press Enter) to edit its shapes:
+
+- Select moves, resizes (8 handles) and rotates (the handle above) the selected shapes, and drags a marquee. Shift
+  keeps proportions, or snaps rotation to 15°; **Alt resizes from the centre**; and **Ctrl/Cmd turns snapping off**
+  while held (elsewhere on the canvas Alt does that).
+- Edit points drags anchors and handles; Alt breaks a smooth anchor's mirrored handles, a double-click makes an
+  anchor smooth or a corner, a click on the outline adds an anchor, and Delete removes one. A rect, ellipse, line or
+  polygon becomes a path first, after asking.
+- The pen adds a corner per click and a smooth anchor per drag, closes on a click on its first anchor, and finishes
+  with Enter or Escape; Backspace takes back the last anchor, and Shift keeps to 45°.
+- Arrows nudge by 1 (Shift: 10), Ctrl/Cmd+] and [ restack (with Shift: to the front or back), Ctrl/Cmd+D
+  duplicates, Ctrl/Cmd+A selects every shape, Tab steps through the anchors, and Escape steps out one level at a time.
+
+Each gesture is one undo step. The Vector section of the Properties panel does everything without a pointer: the
+label and viewBox (with Fit to content), the list of shapes, and every field of the selected shape, path data
+included. The geometry is a Rust/Wasm module of its own (`website/crates/vector-geometry`), fetched the first time a
+vector is selected or a drawing tool picked.
 
 ## Images
 

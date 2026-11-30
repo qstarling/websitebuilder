@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type Accessor } from 'solid-js';
 import type { Node, SiteDocument } from '@portfolio-blog/document';
-import type { Frame, Guide, PageLayout } from '@portfolio-blog/layout';
+import type { Frame, Guide, LayoutSolver, PageLayout, Point } from '@portfolio-blog/layout';
 import { renderPage } from '@portfolio-blog/renderer';
 import type { CommitOptions } from './history';
 import { activeBreakpoint, setRect, type Rect } from './layout-editing';
@@ -61,6 +61,19 @@ function canvasClick(event: MouseEvent) {
   if (isElement(event.target) && event.target.closest('a, summary')) event.preventDefault();
 }
 
+/** What the vector editor (`vector-state.ts`) needs from presses on the canvas, outside its own overlay. */
+export interface CanvasVectorHooks {
+  /** The vector editor's unsaved draft, shown in place of the document while it has one. */
+  draft(): SiteDocument | null;
+  /** A press on the page, in page coordinates: whether the vector editor took it (to draw a new vector). */
+  pagePress(point: Point, event: PointerEvent): boolean;
+  pageMove(point: Point, event: PointerEvent): void;
+  /** Whether the vector editor took the release. */
+  pageUp(point: Point, event: PointerEvent): boolean;
+  /** A double-click on a vector node, which starts editing its shapes. */
+  editVector(id: string): void;
+}
+
 export interface CanvasDeps {
   document: Accessor<SiteDocument>;
   /** The document as the canvas shows it (the page, or the component being edited), and the page id to render. */
@@ -72,6 +85,7 @@ export interface CanvasDeps {
   commit(next: SiteDocument, options?: CommitOptions): boolean;
   /** The editor's shortcuts, which also apply while focus is in the canvas frame. */
   onKey(event: KeyboardEvent): void;
+  vector?: CanvasVectorHooks;
 }
 
 export type CanvasState = ReturnType<typeof createCanvas>;
@@ -79,7 +93,7 @@ export type CanvasState = ReturnType<typeof createCanvas>;
 export function createCanvas(deps: CanvasDeps) {
   // While an element is dragged, the canvas shows this unsaved copy; it is committed on release.
   const [draft, setDraft] = createSignal<SiteDocument | null>(null);
-  const shownView = createMemo(() => deps.viewOf(draft() ?? deps.document()));
+  const shownView = createMemo(() => deps.viewOf(deps.vector?.draft() ?? draft() ?? deps.document()));
 
   // The canvas shows exactly what the shared renderer produces, in a sandboxed frame as wide as the
   // Desktop, Tablet or Mobile button says, so the page's breakpoints are measured against it.
@@ -124,9 +138,24 @@ export function createCanvas(deps: CanvasDeps) {
    */
   function originOf(id: string): { x: number; y: number } {
     const parent = parentElementOf(id);
-    if (!parent) return { x: 0, y: 0 };
-    const box = boxOf(parent);
-    return { x: box.x + parent.clientLeft, y: box.y + parent.clientTop };
+    return parent ? paddingCorner(parent) : { x: 0, y: 0 };
+  }
+
+  function paddingCorner(element: HTMLElement): Point {
+    const box = boxOf(element);
+    return { x: box.x + element.clientLeft, y: box.y + element.clientTop };
+  }
+
+  /** Where a new child of `parentId` (a node or the page) has its rect measured from, relative to the page. */
+  function originOfParent(parentId: string): Point {
+    const parent = nodeElement(parentId) ?? pageElement();
+    return parent ? paddingCorner(parent) : { x: 0, y: 0 };
+  }
+
+  /** A pointer event's position relative to the page. */
+  function pointOnPage(event: PointerEvent): Point {
+    const page = pageElement()?.getBoundingClientRect();
+    return { x: event.clientX - (page?.x ?? 0), y: event.clientY - (page?.y ?? 0) };
   }
 
   function readWidths() {
@@ -194,6 +223,13 @@ export function createCanvas(deps: CanvasDeps) {
 
   function pointerDown(event: PointerEvent) {
     if (event.button !== 0 || !isElement(event.target)) return;
+    // The vector overlay handles its own presses.
+    if (event.target.closest('.vector-overlay')) return;
+    if (deps.vector?.pagePress(pointOnPage(event), event)) {
+      event.preventDefault();
+      (event.currentTarget as Element).setPointerCapture(event.pointerId);
+      return;
+    }
     const id = canvasTarget(event.target);
     deps.setSelectedNodeId(id);
     const current = layout();
@@ -219,6 +255,7 @@ export function createCanvas(deps: CanvasDeps) {
   }
 
   function pointerMove(event: PointerEvent) {
+    deps.vector?.pageMove(pointOnPage(event), event);
     const instance = solver();
     if (!drag || !instance) return;
     const dx = event.clientX - drag.startX;
@@ -237,7 +274,8 @@ export function createCanvas(deps: CanvasDeps) {
     setDraft(setRect(deps.document(), drag.id, drag.breakpoint, { ...snapped.box }));
   }
 
-  function pointerUp() {
+  function pointerUp(event: PointerEvent) {
+    if (deps.vector?.pageUp(pointOnPage(event), event)) return;
     const finished = drag;
     const next = draft();
     reset();
@@ -251,6 +289,15 @@ export function createCanvas(deps: CanvasDeps) {
     setGuides([]);
   }
 
+  /** A double-click on a vector starts editing its shapes. */
+  function doubleClick(event: MouseEvent) {
+    // A press that started a drag captured the pointer, which sends the click to the frame's root: look under it.
+    const under = canvasDoc()?.elementFromPoint(event.clientX, event.clientY) ?? null;
+    if (!isElement(under) || under.closest('.vector-overlay')) return;
+    const id = canvasTarget(under);
+    if (id && deps.document().nodes[id]?.type === 'vector') deps.vector?.editVector(id);
+  }
+
   // The canvas frame is a document of its own: presses and keys there are handled here.
   createEffect(() => {
     const doc = canvasDoc();
@@ -261,6 +308,7 @@ export function createCanvas(deps: CanvasDeps) {
     root.addEventListener('pointerup', pointerUp);
     root.addEventListener('pointercancel', pointerUp);
     root.addEventListener('click', canvasClick);
+    root.addEventListener('dblclick', doubleClick);
     // After a press on the canvas, focus is in the frame; shortcuts still apply.
     doc.addEventListener('keydown', deps.onKey);
     onCleanup(() => {
@@ -269,6 +317,7 @@ export function createCanvas(deps: CanvasDeps) {
       root.removeEventListener('pointerup', pointerUp);
       root.removeEventListener('pointercancel', pointerUp);
       root.removeEventListener('click', canvasClick);
+      root.removeEventListener('dblclick', doubleClick);
       doc.removeEventListener('keydown', deps.onKey);
     });
   });
@@ -304,6 +353,9 @@ export function createCanvas(deps: CanvasDeps) {
     breakpoint,
     selectedFrame,
     positionFreely,
+    originOfParent,
+    /** The layout solver, once it has loaded; snapping in the vector editor uses it too. */
+    solver: (): LayoutSolver | null => solver() ?? null,
     /** Whether an element is being dragged: undo, redo and loading another tab's work wait until it is dropped. */
     dragging: () => drag !== null,
     reset,
