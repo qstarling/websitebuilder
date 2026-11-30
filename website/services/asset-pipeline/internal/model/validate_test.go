@@ -82,11 +82,21 @@ func deepJSON(t *testing.T, depth int) []byte {
 	return append([]byte(`{"extras":`+deep+`,`), data[1:]...)
 }
 
-func withDoc(t *testing.T, mutate func(*gltf.Document)) []byte {
+func withDoc(t testing.TB, mutate func(*gltf.Document)) []byte {
 	t.Helper()
 	doc := texturedSphere(t, 4)
 	mutate(doc)
 	return modeltest.GLB(t, doc)
+}
+
+// wrappingImageView is a textured model whose image's bufferView has an
+// offset and a length of 2⁶², whose sum wraps past the largest int64.
+func wrappingImageView(t testing.TB) []byte {
+	t.Helper()
+	return withDoc(t, func(d *gltf.Document) {
+		v := d.BufferViews[*d.Images[0].BufferView]
+		v.ByteOffset, v.ByteLength = 1<<62, 1<<62
+	})
 }
 
 func withJSON(t *testing.T, mutate func(*gltf.Document)) []byte {
@@ -129,6 +139,16 @@ func TestCheckRefusesMalformedModels(t *testing.T) {
 			DefaultLimits, ErrCorrupt, "accessor 0 does not fit"},
 		{"accessor count overflow", withDoc(t, func(d *gltf.Document) { d.Accessors[1].Count = 1 << 40 }),
 			DefaultLimits, ErrCorrupt, "impossible count"},
+		{"accessor count that wraps when multiplied", withDoc(t, func(d *gltf.Document) { d.Accessors[1].Count = 1 << 60 }),
+			DefaultLimits, ErrCorrupt, "impossible count"},
+		{"image bufferView whose end wraps", wrappingImageView(t), DefaultLimits, ErrCorrupt, "does not fit"},
+		{"accessor offset whose end wraps", withDoc(t, func(d *gltf.Document) { d.Accessors[0].ByteOffset = 1 << 62 }),
+			DefaultLimits, ErrCorrupt, "accessor 0 does not fit"},
+		{"sparse offset whose end wraps", withDoc(t, func(d *gltf.Document) {
+			d.Accessors[0].Sparse = &gltf.Sparse{Count: 1,
+				Indices: gltf.SparseIndices{BufferView: 0, ByteOffset: 1 << 62, ComponentType: gltf.ComponentUshort},
+				Values:  gltf.SparseValues{BufferView: 0}}
+		}), DefaultLimits, ErrCorrupt, "sparse data does not fit"},
 		{"missing bufferView", withDoc(t, func(d *gltf.Document) { d.Accessors[0].BufferView = gltf.Index(99) }),
 			DefaultLimits, ErrCorrupt, "bufferView 99"},
 		{"bufferView past its buffer", withDoc(t, func(d *gltf.Document) { d.BufferViews[0].ByteLength += 1 << 20 }),
@@ -194,6 +214,7 @@ func FuzzValidateGLB(f *testing.F) {
 	f.Add(modeltest.GLB(f, modeltest.Sphere(f, 2)))
 	f.Add(modeltest.GLB(f, texturedSphere(f, 2)))
 	f.Add(modeltest.JSON(f, modeltest.Sphere(f, 1)))
+	f.Add(wrappingImageView(f))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p, err := Check(data, DefaultLimits)
 		if err == nil && (p.Doc == nil || len(p.Images) != len(p.Doc.Images)) {

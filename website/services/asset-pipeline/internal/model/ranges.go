@@ -3,7 +3,8 @@ package model
 import "github.com/qmuntal/gltf"
 
 // checkRanges checks that every buffer view lies inside its buffer and every
-// accessor inside its buffer view, in 64-bit arithmetic so no length can wrap.
+// accessor inside its buffer view. Offsets and lengths come from the JSON and
+// can be anything up to 2⁶³, so no check adds two of them.
 func checkRanges(doc *gltf.Document, limits Limits) error {
 	for i, v := range doc.BufferViews {
 		if err := checkBufferView(doc, i, v); err != nil {
@@ -18,11 +19,17 @@ func checkRanges(doc *gltf.Document, limits Limits) error {
 	return nil
 }
 
+// fits reports whether length bytes at offset lie inside size bytes, without
+// an addition that could wrap.
+func fits(offset, length, size int64) bool {
+	return offset >= 0 && length >= 0 && length <= size && offset <= size-length
+}
+
 func checkBufferView(doc *gltf.Document, i int, v *gltf.BufferView) error {
 	if err := index("buffer", v.Buffer, len(doc.Buffers)); err != nil {
 		return err
 	}
-	if v.ByteOffset < 0 || v.ByteLength <= 0 || int64(v.ByteOffset)+int64(v.ByteLength) > int64(doc.Buffers[v.Buffer].ByteLength) {
+	if v.ByteLength <= 0 || !fits(int64(v.ByteOffset), int64(v.ByteLength), int64(doc.Buffers[v.Buffer].ByteLength)) {
 		return corrupt("bufferView %d does not fit in its buffer", i)
 	}
 	if s := v.ByteStride; s != 0 && (s < 4 || s > 252 || s%4 != 0) {
@@ -45,10 +52,12 @@ func checkBufferView(doc *gltf.Document, i int, v *gltf.BufferView) error {
 		return err
 	}
 	data := doc.Buffers[meshopt.Buffer].Data
-	if meshopt.ByteOffset < 0 || meshopt.ByteLength <= 0 || meshopt.ByteOffset+meshopt.ByteLength > int64(len(data)) {
+	if meshopt.ByteLength <= 0 || !fits(meshopt.ByteOffset, meshopt.ByteLength, int64(len(data))) {
 		return corrupt("bufferView %d's compressed data does not fit in its buffer", i)
 	}
-	if meshopt.ByteStride <= 0 || meshopt.Count <= 0 || meshopt.ByteStride*meshopt.Count != int64(v.ByteLength) {
+	// Both are bounded before they are multiplied.
+	if meshopt.ByteStride <= 0 || meshopt.ByteStride > 256 || meshopt.Count <= 0 || meshopt.Count > int64(v.ByteLength) ||
+		meshopt.ByteStride*meshopt.Count != int64(v.ByteLength) {
 		return corrupt("bufferView %d's compressed data does not match its length", i)
 	}
 	return nil
@@ -59,7 +68,7 @@ func checkAccessor(doc *gltf.Document, i int, a *gltf.Accessor, limits Limits) e
 	if size == 0 {
 		return corrupt("accessor %d has an unknown type", i)
 	}
-	if a.Count <= 0 || int64(a.Count)*size > int64(limits.MaxBytes) {
+	if a.Count <= 0 || int64(a.Count) > int64(limits.MaxBytes)/size {
 		return corrupt("accessor %d has an impossible count %d", i, a.Count)
 	}
 	if a.BufferView != nil {
@@ -71,8 +80,9 @@ func checkAccessor(doc *gltf.Document, i int, a *gltf.Accessor, limits Limits) e
 		if stride == 0 {
 			stride = size
 		}
-		end := int64(a.ByteOffset) + stride*int64(a.Count-1) + size
-		if a.ByteOffset < 0 || a.ByteOffset%a.ComponentType.ByteSize() != 0 || stride < size || end > int64(v.ByteLength) {
+		// Count is at most MaxBytes and stride at most 252, so span cannot wrap.
+		span := stride*int64(a.Count-1) + size
+		if a.ByteOffset%a.ComponentType.ByteSize() != 0 || stride < size || !fits(int64(a.ByteOffset), span, int64(v.ByteLength)) {
 			return corrupt("accessor %d does not fit in its bufferView", i)
 		}
 	}
@@ -103,7 +113,8 @@ func checkSparse(doc *gltf.Document, i int, a *gltf.Accessor, size int64) error 
 		if err := index("bufferView", part.view, len(doc.BufferViews)); err != nil {
 			return err
 		}
-		if part.offset < 0 || int64(part.offset)+int64(s.Count)*part.size > int64(doc.BufferViews[part.view].ByteLength) {
+		// s.Count is at most a.Count, so the product cannot wrap.
+		if !fits(int64(part.offset), int64(s.Count)*part.size, int64(doc.BufferViews[part.view].ByteLength)) {
 			return corrupt("accessor %d's sparse data does not fit in its bufferView", i)
 		}
 	}
