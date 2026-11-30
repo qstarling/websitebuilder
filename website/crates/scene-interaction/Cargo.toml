@@ -1,0 +1,18 @@
+[package]
+name = "scene-interaction"
+version = "0.1.0"
+description = "The interaction maths of published 3D scenes (orbit camera, keys, hotspot projection), compiled to WebAssembly; three.js does the rendering."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib for the .wasm module, rlib for native tests.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json = "1.0.154"
+wasm-json-bridge = { path = "../wasm-json-bridge" }
+
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
