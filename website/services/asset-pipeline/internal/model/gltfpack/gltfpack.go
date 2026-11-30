@@ -10,6 +10,14 @@
 //     as its whole filesystem;
 //   - no environment, network, clock or randomness (the module imports none).
 //
+// Accepted risk: writes inside the run's folder are not capped. Only the
+// output is (Limits.MaxOutputBytes, when it is read back). A module that a
+// model had taken over could keep writing files until its deadline: at most
+// the disk's write speed times Limits.Timeout, for each run at once. Operators
+// should point TMPDIR at a size-limited filesystem, such as a tmpfs mounted
+// with size=, or a volume of its own. The folder is removed after every run,
+// whether it succeeded or not.
+//
 // gltfpack.wasm is built by scripts/build-gltfpack.sh from meshoptimizer v1.3
 // (commit 9e1f07b159d3cb777f1c67ed31fc11fd117986f4) with wasi-sdk 32, and is
 // distributed under the MIT licence in LICENSE.md next to it. The checksum

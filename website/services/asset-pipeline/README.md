@@ -93,6 +93,12 @@ own memory. Each run gets a fresh instance with a memory cap (`-model-memory-mb`
 which wazero stops it (`-model-timeout`, default 2m), a new temporary folder as its whole filesystem, and no
 environment, network, clock or randomness. A model over either limit is refused as too complex.
 
+**Accepted risk: disk writes in the sandbox are not capped.** Only gltfpack's output is capped (100 MB, when it is read
+back). A module that a model had taken over could keep writing files in its temporary folder until its deadline: at
+most the disk's write speed times `-model-timeout`, for each model being processed at once (`-concurrency`). Point
+`TMPDIR` at a size-limited filesystem, such as a tmpfs mounted with `size=`, or a volume of its own. The folder is
+removed after every run, whether it succeeded or not.
+
 A model waits for room in the same memory budget as images, weighed from its size, its largest texture and the whole
 gltfpack memory cap, since a hostile model can use all of it: at least 576 MB, so the default 2 GB budget runs three
 models at once. The largest model the checks accept (56 MB, 2M triangles, simplified by half) needs between 320 and
