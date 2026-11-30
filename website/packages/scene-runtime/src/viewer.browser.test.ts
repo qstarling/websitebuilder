@@ -1,0 +1,339 @@
+/**
+ * Published pages with 3D scenes in a real browser: the site is published with the real runtime, served over HTTP
+ * under a Content Security Policy, and driven with Playwright's Chromium, which draws WebGL2 in software
+ * (SwiftShader). Needs Chromium (`pnpm exec playwright install chromium`); without it every test fails, saying how
+ * to install it, unless SKIP_BROWSER=1 is set.
+ */
+import { readFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { createEmptyDocument, type Scene3D, type SiteDocument } from '@portfolio-blog/document';
+import { publishSite } from '@portfolio-blog/publisher';
+import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { cubeGlb } from '../test/fixtures/cube.js';
+import { sceneRuntimeFiles } from './files.js';
+
+// The policies the README documents: only scripts are restricted, as the published pages keep their CSS inline.
+const WASM_CSP = "script-src 'self' 'wasm-unsafe-eval'";
+const STRICT_CSP = "script-src 'self'";
+
+const skipBrowser = process.env.SKIP_BROWSER === '1';
+let browser: Browser | undefined;
+let launchError: unknown;
+let server: Server;
+let origin = '';
+/** What the server answers: path to body and type. The CSP is chosen per request with `?csp=strict` on the page. */
+const site = new Map<string, { body: string | Uint8Array; type: string }>();
+
+/** The cube: an info hotspot on its front face and a link on its top, a navigation and a button. */
+function scene(id: string, overrides: Partial<Scene3D> = {}): Scene3D {
+  return {
+    id,
+    modelAssetId: 'cube',
+    camera: { type: 'perspective', fov: 45, position: [0, 1, 6], limits: { minDistance: 2, maxDistance: 20, minPolar: 5, maxPolar: 175, pan: true, zoom: true } },
+    controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0.2, load: 'visible' },
+    hotspots: [
+      { id: 'about', type: 'link', label: 'About the cube', url: '/about', position: [0, 1, 0], normal: [0, 1, 0] },
+      { id: 'front', type: 'info', label: 'Front face', description: 'It is blue.', position: [0, 0, 1], normal: [0, 0, 1] },
+      { id: 'side', type: 'navigation', label: 'Look at the side', position: [1, 0, 0], normal: [1, 0, 0], view: { azimuth: 90, polar: 90, distance: 5, target: [0, 0, 0] } },
+      { id: 'ping', type: 'button', label: 'Ping', position: [-1, 0, 0], normal: [-1, 0, 0], action: { type: 'dispatch', name: 'cube-ping' } },
+    ],
+    ...overrides,
+  };
+}
+
+/** A document whose home page has a tall spacer, then one model3d node per scene, each 300px tall. */
+function siteDoc(scenes: Scene3D[], model = '/models/cube.glb'): SiteDocument {
+  const doc = createEmptyDocument();
+  doc.pages = { home: { id: 'home', route: '/', title: 'Scenes' }, about: { id: 'about', route: '/about', title: 'About' } };
+  doc.assets = { cube: { id: 'cube', type: 'model', url: model }, broken: { id: 'broken', type: 'model', url: '/models/broken.glb' } };
+  doc.nodes = {
+    spacer: { id: 'spacer', type: 'container', parentId: 'home', order: 0, style: { height: 1500 } },
+  };
+  scenes.forEach((s, index) => {
+    doc.scenes[s.id] = s;
+    doc.nodes[`m-${s.id}`] = {
+      id: `m-${s.id}`, type: 'model3d', parentId: 'home', order: index + 1,
+      properties: { sceneId: s.id, label: `Cube ${s.id}` }, style: { height: 300, width: 400 },
+    };
+  });
+  return doc;
+}
+
+/** Publishes `doc` with the real runtime and serves it. */
+function serve(doc: SiteDocument): void {
+  const result = publishSite(doc, { sceneRuntime: sceneRuntimeFiles() });
+  if (!result.ok) throw new Error(result.errors.map((error) => error.message).join('\n'));
+  site.clear();
+  // Pages at their routes, as a host serves them: `about/index.html` at /about.
+  for (const file of result.files) site.set(`/${file.path.replace(/\/?index\.html$/, '')}`, { body: file.content, type: file.contentType });
+  site.set('/models/cube.glb', { body: cubeGlb(), type: 'model/gltf-binary' });
+  site.set('/models/broken.glb', { body: new TextEncoder().encode('glTF but not really'), type: 'model/gltf-binary' });
+}
+
+beforeAll(async () => {
+  try {
+    browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+  } catch (error) {
+    launchError = error;
+    if (skipBrowser) console.warn('\n[viewer.browser.test] SKIPPED: Chromium could not be launched and SKIP_BROWSER=1 is set.\n');
+    return;
+  }
+  server = createServer((request, response) => {
+    const url = new URL(request.url ?? '/', 'http://localhost');
+    const file = site.get(url.pathname);
+    if (!file) {
+      response.writeHead(404).end();
+      return;
+    }
+    const strict = (request.headers.referer ?? request.url ?? '').includes('csp=strict');
+    response.writeHead(200, {
+      'content-type': file.type,
+      'content-length': String(typeof file.body === 'string' ? Buffer.byteLength(file.body) : file.body.length),
+      'content-security-policy': strict ? STRICT_CSP : WASM_CSP,
+    });
+    response.end(file.body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
+});
+
+beforeEach((context) => {
+  if (browser) return;
+  if (skipBrowser) {
+    context.skip();
+    return;
+  }
+  throw new Error(
+    'Chromium could not be launched, so the published-scene tests cannot run. Install it with '
+    + '`pnpm exec playwright install chromium`, or set SKIP_BROWSER=1 to skip them.\n'
+    + `Launch error: ${launchError instanceof Error ? launchError.message : String(launchError)}`,
+  );
+});
+
+interface Opened {
+  page: Page;
+  errors: string[];
+  warnings: string[];
+}
+
+/** Opens the home page in a fresh context, collecting uncaught errors and console warnings. */
+async function open(options: BrowserContextOptions = {}, query = ''): Promise<Opened> {
+  const context = await browser!.newContext({ viewport: { width: 800, height: 600 }, ...options });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+    if (message.type() === 'warning') warnings.push(message.text());
+  });
+  await page.goto(`${origin}/${query}`);
+  return { page, errors, warnings };
+}
+
+const figure = (page: Page, id = 'a') => page.locator(`[data-pb-scene="${id}"]`);
+const camera = (page: Page, id = 'a') => figure(page, id).getAttribute('data-pb-camera');
+const status = (page: Page, id = 'a') => figure(page, id).getAttribute('data-pb-scene-status');
+
+/** Scrolls the scene into view and waits until it is live. */
+async function ready(page: Page, id = 'a'): Promise<void> {
+  await figure(page, id).scrollIntoViewIfNeeded();
+  await expect.poll(() => status(page, id), { timeout: 20_000 }).toBe('ready');
+}
+
+describe('published 3D scenes', () => {
+  it('shows the poster first, and the canvas once the scene scrolls near', async () => {
+    serve(siteDoc([scene('a')]));
+    const { page, errors } = await open();
+    await page.waitForTimeout(300);
+    expect(await figure(page).locator('canvas').count()).toBe(0);
+    expect(await status(page)).toBeNull();
+    await ready(page);
+    expect(await figure(page).locator('canvas.pb-scene-canvas[aria-hidden="true"]').count()).toBe(1);
+    const stage = figure(page).locator('.pb-scene-stage');
+    expect(await stage.getAttribute('aria-roledescription')).toBe('3D viewer');
+    expect(await stage.getAttribute('tabindex')).toBe('0');
+    expect(await page.locator(`#${await stage.getAttribute('aria-describedby')}`).textContent()).toContain('arrow keys');
+    // The button hotspots, hidden without JavaScript, are now shown.
+    expect(await figure(page).locator('[data-pb-hotspot-id="ping"]').isVisible()).toBe(true);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('moves the camera with the arrow keys while the stage has focus', async () => {
+    serve(siteDoc([scene('a')]));
+    const { page, errors } = await open();
+    await ready(page);
+    const stage = figure(page).locator('.pb-scene-stage');
+    await stage.focus();
+    expect(await stage.getAttribute('role')).toBe('application');
+    const before = await camera(page);
+    await page.keyboard.down('ArrowLeft');
+    await page.waitForTimeout(250);
+    await page.keyboard.up('ArrowLeft');
+    await expect.poll(() => camera(page)).not.toBe(before);
+    const [azimuthBefore] = before!.split(' ').map(Number);
+    await page.waitForTimeout(1500);
+    const [azimuthAfter] = (await camera(page))!.split(' ').map(Number);
+    expect(azimuthAfter).toBeLessThan(azimuthBefore!);
+    // A page scroll key does nothing to the page while the stage handles it.
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('tabs from the stage through the hotspots in order, framing each, and Escape goes back', async () => {
+    serve(siteDoc([scene('a')]));
+    const { page } = await open();
+    await ready(page);
+    await figure(page).locator('.pb-scene-stage').focus();
+    const before = await camera(page);
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('About the cube');
+    await expect.poll(() => camera(page)).not.toBe(before);
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Front face');
+    // Opening the info panel, then Escape closes it and leaves focus on its summary.
+    await page.keyboard.press('Enter');
+    expect(await figure(page).locator('details').getAttribute('open')).toBe('');
+    await page.keyboard.press('Escape');
+    expect(await figure(page).locator('details').getAttribute('open')).toBeNull();
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Front face');
+    // Escape on a hotspot goes back to the stage.
+    await page.keyboard.press('Escape');
+    expect(await page.evaluate(() => document.activeElement?.classList.contains('pb-scene-stage'))).toBe(true);
+    // Shift+Tab from the stage leaves the scene: no trap.
+    await page.keyboard.press('Shift+Tab');
+    expect(await page.evaluate(() => document.activeElement?.closest('[data-pb-scene]'))).toBeNull();
+    await page.context().close();
+  });
+
+  it('follows a link hotspot with Enter, and dispatches a button action as an event', async () => {
+    serve(siteDoc([scene('a')]));
+    const { page } = await open();
+    await ready(page);
+    await page.evaluate(() => {
+      document.addEventListener('pb-scene-action', (event) => {
+        (window as unknown as { actions: unknown[] }).actions = [(event as CustomEvent).detail];
+      });
+    });
+    await figure(page).locator('[data-pb-hotspot-id="ping"] button').click();
+    expect(await page.evaluate(() => (window as unknown as { actions?: unknown[] }).actions)).toEqual([
+      { sceneId: 'a', hotspotId: 'ping', name: 'cube-ping' },
+    ]);
+    await figure(page).locator('[data-pb-hotspot-id="about"] a').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForURL(`${origin}/about`);
+    await page.context().close();
+  });
+
+  it('turns by itself, with a pause button, unless the visitor asks for reduced motion', async () => {
+    const turning = { controls: { autoRotate: true, autoRotateSpeed: 60, damping: 0.2, load: 'visible' as const } };
+    serve(siteDoc([scene('a', turning)]));
+    const moving = await open();
+    await ready(moving.page);
+    const first = await camera(moving.page);
+    await expect.poll(() => camera(moving.page)).not.toBe(first);
+    const pause = figure(moving.page).locator('.pb-scene-pause');
+    expect(await pause.textContent()).toBe('Pause rotation');
+    await pause.click();
+    expect(await pause.getAttribute('aria-pressed')).toBe('true');
+    await moving.page.context().close();
+
+    const still = await open({ reducedMotion: 'reduce' });
+    await ready(still.page);
+    const at = await camera(still.page);
+    await still.page.waitForTimeout(800);
+    expect(await camera(still.page)).toBe(at);
+    expect(await figure(still.page).locator('.pb-scene-pause').count()).toBe(0);
+    await still.page.context().close();
+  });
+
+  it('shows the static list when WebGL2 is not available', async () => {
+    serve(siteDoc([scene('a')]));
+    const context = await browser!.newContext();
+    await context.addInitScript(() => {
+      const getContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return type === 'webgl2' ? null : (getContext as (...args: unknown[]) => unknown).call(this, type, ...rest);
+      } as typeof getContext;
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`${origin}/`);
+    await figure(page).scrollIntoViewIfNeeded();
+    await expect.poll(() => status(page)).toBe('poster');
+    expect(await figure(page).locator('canvas').count()).toBe(0);
+    expect(await figure(page).getAttribute('class')).not.toContain('pb-scene-live');
+    expect(await figure(page).locator('[data-pb-hotspot-id="about"] a').isVisible()).toBe(true);
+    expect(await figure(page).locator('[data-pb-hotspot-id="ping"]').isHidden()).toBe(true);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("falls back to the static list under a CSP without 'wasm-unsafe-eval', with one warning and no errors", async () => {
+    serve(siteDoc([scene('a'), scene('b')]));
+    const { page, errors, warnings } = await open({}, '?csp=strict');
+    await figure(page, 'b').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(1000);
+    expect(await page.locator('canvas').count()).toBe(0);
+    expect(await figure(page).locator('[data-pb-hotspot-id="about"] a').isVisible()).toBe(true);
+    expect(errors).toEqual([]);
+    expect(warnings.filter((text) => text.includes('[pb-scene]'))).toHaveLength(1);
+    await page.context().close();
+  });
+
+  it('works as a list of links without JavaScript', async () => {
+    serve(siteDoc([scene('a')]));
+    const { page } = await open({ javaScriptEnabled: false });
+    const link = figure(page).locator('[data-pb-hotspot-id="about"] a');
+    expect(await link.isVisible()).toBe(true);
+    expect(await figure(page).locator('[data-pb-hotspot-id="side"]').isHidden()).toBe(true);
+    await link.click();
+    await page.waitForURL(`${origin}/about`);
+    await page.context().close();
+  });
+
+  it('keeps at most four WebGL contexts alive, sending the oldest back to its poster', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    serve(siteDoc(ids.map((id) => scene(id))));
+    const { page, errors } = await open();
+    for (const id of ids) await ready(page, id);
+    await page.waitForTimeout(300);
+    const live = await page.locator('[data-pb-scene].pb-scene-ready canvas').count();
+    expect(live).toBeLessThanOrEqual(4);
+    expect(await page.locator('[data-pb-scene-status="poster"]').count()).toBeGreaterThanOrEqual(2);
+    // The scene seen longest ago went first.
+    expect(await status(page, 'a')).toBe('poster');
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('shows an error, and keeps the poster and list, for a model that will not load', async () => {
+    serve(siteDoc([scene('a', { modelAssetId: 'broken' })]));
+    const { page } = await open();
+    await figure(page).scrollIntoViewIfNeeded();
+    await expect.poll(() => status(page), { timeout: 20_000 }).toBe('error');
+    expect(await figure(page).locator('.pb-scene-status').textContent()).toBe('The 3D model could not be read.');
+    expect(await figure(page).locator('.pb-scene-poster').isVisible()).toBe(true);
+    expect(await figure(page).locator('[data-pb-hotspot-id="about"] a').isVisible()).toBe(true);
+    expect(await figure(page).getAttribute('aria-busy')).toBeNull();
+    await page.context().close();
+  });
+});
+
+describe('the cube fixture', () => {
+  it('is the GLB its generator writes, under 2 KB', () => {
+    const committed = readFileSync(new URL('../test/fixtures/cube.glb', import.meta.url));
+    expect(Buffer.from(cubeGlb()).equals(committed)).toBe(true);
+    expect(committed.length).toBeLessThan(2048);
+  });
+});

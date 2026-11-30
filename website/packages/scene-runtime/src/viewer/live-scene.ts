@@ -158,6 +158,7 @@ export class LiveScene {
     this.#renderer = this.#scene = this.#camera = this.#depth = undefined;
     restoreStatic(this.parts);
     this.status = 'poster';
+    this.parts.figure.dataset.pbSceneStatus = 'poster';
   }
 
   async #loadInteraction(): Promise<SceneInteraction> {
@@ -340,7 +341,8 @@ export class LiveScene {
       if (!item) continue;
       const x = Math.min(this.#viewport.w, Math.max(0, hotspot.x));
       const y = Math.min(this.#viewport.h, Math.max(0, hotspot.y));
-      item.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+      // Centred on the point: the list item is laid out from the stage's top left.
+      item.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
       // Out of view or facing away is dimmed until the settled camera's depth pass says more.
       if (!hotspot.inFrustum || !hotspot.facing) item.dataset.pbDim = '';
       else delete item.dataset.pbDim;
