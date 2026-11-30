@@ -144,6 +144,7 @@ export default function App() {
       pagePress: (point, event) => vector.pagePress(point, event),
       pageMove: (point, event) => vector.pageMove(point, event),
       pageUp: (point, event) => vector.pageUp(point, event),
+      cancel: () => vector.cancel(),
       editVector(id) {
         sel.setSelectedNodeId(id);
         vector.enter();

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { loadLayoutSolverSync, snapBox, snapPoint } from './index.js';
+import { loadLayoutSolverSync } from './index.js';
+import { snapBox, snapPoint } from './snap-point.js';
 
 describe('snapPoint', () => {
   const solver = loadLayoutSolverSync();

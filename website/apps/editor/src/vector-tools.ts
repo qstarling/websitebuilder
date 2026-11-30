@@ -11,7 +11,7 @@ import type { Rect } from './layout-editing';
 import { round3 } from './vector-editing';
 
 export type ToolName = 'select' | 'direct' | 'rect' | 'ellipse' | 'line' | 'polygon' | 'pen';
-export type ShapeTool = 'rect' | 'ellipse' | 'line' | 'polygon';
+type ShapeTool = 'rect' | 'ellipse' | 'line' | 'polygon';
 
 /** The key that picks each tool, as in most drawing apps. */
 export const TOOL_KEYS: Readonly<Record<string, ToolName>> = { v: 'select', a: 'direct', r: 'rect', o: 'ellipse', l: 'line', y: 'polygon', p: 'pen' };
@@ -53,7 +53,7 @@ export const clampSides = (sides: number): number => Math.min(MAX_SIDES, Math.ma
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /** `to`, moved onto the nearest multiple of `step` degrees around `from`, at the same distance. */
-export function snapAngle(from: Point, to: Point, step = 45): Point {
+function snapAngle(from: Point, to: Point, step = 45): Point {
   const length = distance(from, to);
   const angle = (Math.round((Math.atan2(to.y - from.y, to.x - from.x) * 180) / Math.PI / step) * step * Math.PI) / 180;
   return { x: from.x + Math.cos(angle) * length, y: from.y + Math.sin(angle) * length };
@@ -154,7 +154,7 @@ export function rotationAngle(centre: Point, start: Point, current: Point, shift
 }
 
 /** How far a move goes; Shift keeps it on the axis it mostly follows. */
-export function moveDelta(start: Point, current: Point, shift: boolean): Point {
+function moveDelta(start: Point, current: Point, shift: boolean): Point {
   const dx = current.x - start.x;
   const dy = current.y - start.y;
   if (!shift) return { x: dx, y: dy };
@@ -180,12 +180,12 @@ export function anchorRefs(model: PathModel): AnchorRef[] {
   return model.subpaths.flatMap((sub, subpath) => sub.anchors.map((_, index) => ({ subpath, index, part: 'anchor' as const })));
 }
 
-export function anchorAt(model: PathModel, ref: AnchorRef): Anchor | undefined {
+function anchorAt(model: PathModel, ref: AnchorRef): Anchor | undefined {
   return model.subpaths[ref.subpath]?.anchors[ref.index];
 }
 
 /** The position of an anchor or one of its handles. */
-export function partPosition(model: PathModel, ref: AnchorRef): Point | undefined {
+function partPosition(model: PathModel, ref: AnchorRef): Point | undefined {
   const anchor = anchorAt(model, ref);
   if (!anchor) return undefined;
   return ref.part === 'anchor' ? { x: anchor.x, y: anchor.y } : anchor[ref.part];
@@ -351,6 +351,8 @@ export interface Preview {
   marquee: Rect | null;
   /** Whether releasing commits: something changed beyond a click. */
   changed: boolean;
+  /** Ids of turned rects and ellipses that a stretch made into paths, to say so. */
+  converted: string[];
 }
 
 /** How close to the pointer (in screen px) an outline counts as hit. */
@@ -391,7 +393,7 @@ export function selectDown(env: ToolEnv, point: Point, target: OverlayTarget | n
 
 /** The draft a gesture makes with the pointer at `point`. */
 export function gesturePreview(env: ToolEnv, gesture: Gesture, point: Point, mods: Modifiers): Preview {
-  const unchanged: Preview = { shapes: [...env.shapes], selection: [...env.selection], marquee: null, changed: false };
+  const unchanged: Preview = { shapes: [...env.shapes], selection: [...env.selection], marquee: null, changed: false, converted: [] };
   const dragged = distance(gesture.start, point) >= CLICK_DISTANCE * env.unit;
   const snapping = !mods.mod;
   switch (gesture.kind) {
@@ -413,7 +415,11 @@ export function gesturePreview(env: ToolEnv, gesture: Gesture, point: Point, mod
     }
     case 'resize': {
       if (!dragged) return unchanged;
-      const end = snapping ? env.snapPoint(point, gesture.ids) : point;
+      // The press may be off the handle's centre: snap where the edge goes, then move the pointer by as much.
+      const grip = handlePosition(gesture.box, gesture.handle);
+      const edge = { x: grip.x + point.x - gesture.start.x, y: grip.y + point.y - gesture.start.y };
+      const snapped = snapping ? env.snapPoint(edge, gesture.ids) : edge;
+      const end = { x: gesture.start.x + snapped.x - grip.x, y: gesture.start.y + snapped.y - grip.y };
       return transformed(env, gesture.ids, resizeTransform(gesture.box, gesture.handle, gesture.start, end, mods));
     }
     case 'rotate': {
@@ -425,7 +431,7 @@ export function gesturePreview(env: ToolEnv, gesture: Gesture, point: Point, mod
       const start = snapping ? env.snapPoint(gesture.start, []) : gesture.start;
       const end = snapping ? env.snapPoint(point, []) : point;
       const shape = dragged ? drawnShape(gesture.tool, gesture.id, start, end, mods, gesture.sides, env.unit) : null;
-      return shape ? { shapes: [...env.shapes, shape], selection: [shape.id], marquee: null, changed: true } : unchanged;
+      return shape ? { shapes: [...env.shapes, shape], selection: [shape.id], marquee: null, changed: true, converted: [] } : unchanged;
     }
     case 'anchor': {
       if (!dragged) return unchanged;
@@ -435,12 +441,12 @@ export function gesturePreview(env: ToolEnv, gesture: Gesture, point: Point, mod
       const to = snapping ? env.snapPoint(target, [gesture.shapeId]) : target;
       const model = moveAnchorPart(gesture.model, gesture.ref, { x: round3(to.x), y: round3(to.y) }, mods.alt);
       const shapes = env.shapes.map((shape) => (shape.id === gesture.shapeId ? { ...shape, d: env.geometry.pathToD(model) } : shape));
-      return { shapes, selection: [gesture.shapeId], marquee: null, changed: true };
+      return { shapes, selection: [gesture.shapeId], marquee: null, changed: true, converted: [] };
     }
   }
 }
 
 function transformed(env: ToolEnv, ids: readonly string[], transform: ShapeTransform): Preview {
   const result = env.geometry.transformShapes(selectedShapes(env, ids), transform);
-  return { shapes: merged(env, result.shapes), selection: [...ids], marquee: null, changed: true };
+  return { shapes: merged(env, result.shapes), selection: [...ids], marquee: null, changed: true, converted: result.converted };
 }

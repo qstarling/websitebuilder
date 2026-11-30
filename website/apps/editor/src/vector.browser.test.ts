@@ -154,7 +154,8 @@ describe('vector editor', () => {
   it('can be edited with the keyboard alone: Tab to an anchor, nudge it, undo', async () => {
     await openVectorDocument();
     await page.locator('.layer-item', { hasText: 'Logo' }).click();
-    await page.keyboard.press('Enter');
+    // Enter on a focused button is the button's: here it starts editing the shapes.
+    await page.getByRole('button', { name: 'Edit shapes' }).press('Enter');
     await overlay().waitFor();
     await page.keyboard.press('Control+a');
     await expect.poll(() => page.locator('.status').textContent()).toBe('Selected 2 shapes');
@@ -182,6 +183,127 @@ describe('vector editor', () => {
       const over = (await overlay().boundingBox())!;
       return Math.max(Math.abs(drawn.x - over.x), Math.abs(drawn.y - over.y), Math.abs(drawn.width - over.width), Math.abs(drawn.height - over.height));
     }).toBeLessThanOrEqual(1);
+  });
+
+  it('picks tools by letter only with a vector selected, and Escape puts a tool down', async () => {
+    const pressed = (name: string) => page.getByRole('button', { name, exact: true }).getAttribute('aria-pressed');
+    await openVectorDocument();
+    await page.locator('body').press('r');
+    expect(await pressed('Rectangle')).toBe('false');
+    await page.locator('.layer-item', { hasText: 'Logo' }).click();
+    await page.keyboard.press('r');
+    expect(await pressed('Rectangle')).toBe('true');
+    await page.keyboard.press('Escape');
+    expect(await pressed('Select')).toBe('true');
+    // Enter on a focused button stays the button's own.
+    await page.getByRole('button', { name: 'Delete element' }).press('Enter');
+    await expect.poll(() => canvas().locator('[data-node-id="logo"]').count()).toBe(0);
+  });
+
+  it('says what the pen needs when there is no vector to draw in', async () => {
+    await page.getByRole('button', { name: 'Pen', exact: true }).click();
+    const frame = (await page.locator('iframe[title="Page canvas"]').boundingBox())!;
+    await page.mouse.click(frame.x + 80, frame.y + 80);
+    await expect.poll(() => page.locator('.status').textContent()).toBe('Select or draw a vector first to use the pen.');
+  });
+
+  it('resizes from a corner handle, and one Undo puts it back', async () => {
+    await openVectorDocument();
+    await editVector();
+    const rect = canvas().locator('[data-node-id="logo"] rect');
+    await page.mouse.click((await at(40, 30)).x, (await at(40, 30)).y);
+    await canvas().locator('[data-handle="se"]').waitFor();
+    await drag(await at(70, 50), await at(90, 60));
+    await expect.poll(() => rect.getAttribute('width')).toBe('80');
+    expect(await rect.getAttribute('height')).toBe('50');
+    expect([await rect.getAttribute('x'), await rect.getAttribute('y')]).toEqual(['10', '10']);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => rect.getAttribute('width')).toBe('60');
+  });
+
+  it('rotates with the rotate handle in 15° steps with Shift', async () => {
+    await openVectorDocument();
+    await editVector();
+    await page.mouse.click((await at(40, 30)).x, (await at(40, 30)).y);
+    await canvas().locator('[data-rotate]').waitFor();
+    // From straight above the centre (40, 30) to a little below its right: a quarter turn, snapped.
+    await page.keyboard.down('Shift');
+    await drag(await at(40, -12), await at(80, 33));
+    await page.keyboard.up('Shift');
+    await expect.poll(() => canvas().locator('[data-node-id="logo"] rect').getAttribute('transform')).toBe('rotate(90 40 30)');
+  });
+
+  it('selects every shape a marquee touches', async () => {
+    await openVectorDocument();
+    await editVector();
+    await drag(await at(3, 3), await at(195, 95));
+    await expect.poll(() => page.locator('.status').textContent()).toBe('Selected 2 shapes');
+  });
+
+  it('turns a rect into a path to edit its points, only when that is accepted', async () => {
+    await openVectorDocument();
+    await editVector();
+    const point = await at(40, 30);
+    page.once('dialog', (dialog) => void dialog.dismiss());
+    await page.mouse.dblclick(point.x, point.y);
+    await expect.poll(() => page.getByRole('button', { name: 'Select', exact: true }).getAttribute('aria-pressed')).toBe('true');
+    expect(await canvas().locator('[data-node-id="logo"] rect').count()).toBe(1);
+
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.mouse.dblclick(point.x, point.y);
+    await expect.poll(() => canvas().locator('[data-node-id="logo"] rect').count()).toBe(0);
+    expect((await pathData())[0]).toBe('M10 10 L70 10 L70 50 L10 50 Z');
+  });
+
+  it('makes an anchor smooth with a double-click', async () => {
+    await openVectorDocument();
+    await editVector();
+    await page.mouse.click((await at(140, 20)).x, (await at(140, 20)).y);
+    await page.keyboard.press('a');
+    await canvas().locator('.vector-anchor').first().waitFor();
+    const corner = await at(180, 20);
+    await page.mouse.dblclick(corner.x, corner.y);
+    await expect.poll(async () => (await pathData())[0]).toMatch(/^M100 20 C/);
+  });
+
+  it('duplicates and restacks shapes with the keyboard', async () => {
+    await openVectorDocument();
+    await editVector();
+    const tags = () => canvas().locator('[data-node-id="logo"] > *').evaluateAll((els) => els.map((el) => el.tagName.toLowerCase()));
+    await page.mouse.click((await at(40, 30)).x, (await at(40, 30)).y);
+    await page.keyboard.press('Control+]');
+    await expect.poll(tags).toEqual(['path', 'rect']);
+    await page.keyboard.press('Control+d');
+    await expect.poll(tags).toEqual(['path', 'rect', 'rect']);
+    await page.keyboard.press('Control+Shift+[');
+    await expect.poll(tags).toEqual(['rect', 'path', 'rect']);
+  });
+
+  it('drops a drag when Escape is pressed in the middle of it', async () => {
+    await openVectorDocument();
+    await editVector();
+    const rect = canvas().locator('[data-node-id="logo"] rect');
+    const from = await at(40, 30);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 30, from.y + 20, { steps: 5 });
+    await expect.poll(() => rect.getAttribute('x')).not.toBe('10');
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect.poll(() => rect.getAttribute('x')).toBe('10');
+    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true);
+  });
+
+  it('changes a polygon\u2019s sides with the arrow keys while it is drawn on the page', async () => {
+    await page.getByRole('button', { name: 'Polygon', exact: true }).click();
+    const frame = (await page.locator('iframe[title="Page canvas"]').boundingBox())!;
+    await page.mouse.move(frame.x + 60, frame.y + 60);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + 160, frame.y + 160, { steps: 5 });
+    await page.keyboard.press('ArrowUp');
+    await page.mouse.up();
+    const points = await canvas().locator('svg.pb-vector polygon').getAttribute('points');
+    expect(points?.split(' ')).toHaveLength(7);
   });
 
   it('keeps a 45° rotation after a reload', async () => {

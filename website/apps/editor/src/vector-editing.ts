@@ -14,8 +14,8 @@ export type ViewBox = Rect;
 /** The renderer's default, used when a vector has no valid viewBox. */
 export const DEFAULT_VIEW_BOX: ViewBox = { x: 0, y: 0, width: 100, height: 100 };
 
-/** The renderer's (and the schema's) viewBox pattern. */
-const VIEW_BOX = /^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}$/;
+/** The renderer's (and the schema's) viewBox pattern; a test checks it against the renderer's. */
+export const VIEW_BOX = /^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}$/;
 
 /** Numbers as shapes store them: three decimals, like the geometry module writes them. */
 export const round3 = (value: number): number => Math.round(value * 1000) / 1000 || 0;

@@ -29,8 +29,8 @@ const LINE_JOINS = ['miter', 'round', 'bevel'] as const;
 const POINTS_TEXT = /^\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?)*\s*$/;
 
 /** A polygon's points as `x,y x,y …`, and back; `null` for text that is not a list of points. */
-export const pointsText = (points: VectorShape['points']): string => (points ?? []).map(([x, y]) => `${round3(x)},${round3(y)}`).join(' ');
-export function parsePoints(text: string): [number, number][] | null {
+const pointsText = (points: VectorShape['points']): string => (points ?? []).map(([x, y]) => `${round3(x)},${round3(y)}`).join(' ');
+function parsePoints(text: string): [number, number][] | null {
   if (!POINTS_TEXT.test(text)) return null;
   return text.trim().split(/\s+/).map((pair) => pair.split(',').map(Number) as [number, number]);
 }

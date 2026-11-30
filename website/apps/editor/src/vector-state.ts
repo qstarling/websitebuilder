@@ -54,7 +54,7 @@ import {
 } from './vector-tools';
 
 /** Whether the vector geometry, loaded on its own when first needed, can be used yet. */
-export type VectorStatus = 'idle' | 'loading' | 'ready' | 'failed';
+type VectorStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
 /** How far, in screen px, a point or box may be from a line and still snap to it. */
 const SNAP_PX = 6;
@@ -62,8 +62,9 @@ const SNAP_PX = 6;
 const NUDGE = 1;
 /** Duplicates land this far (in viewBox units) from their originals, so they can be seen. */
 const DUPLICATE_OFFSET = 10;
+const PEN_NEEDS_A_VECTOR = 'Select or draw a vector first to use the pen.';
 
-export interface VectorDeps {
+interface VectorDeps {
   document: Accessor<SiteDocument>;
   selectedNode: Accessor<Node | null>;
   setSelectedNodeId(id: string | null): void;
@@ -83,10 +84,24 @@ export interface VectorDeps {
 
 export type VectorEditor = ReturnType<typeof createVectorEditor>;
 
+/** Where the pointer last was during a gesture, so a key (a polygon's sides) can redraw it without a move. */
+interface LastPointer {
+  point: Point;
+  event: PointerEvent;
+}
+
 /** A gesture with the pointer: a tool's own, or drawing a new vector node on the page. */
 type Active =
-  | { kind: 'tool'; gesture: Gesture; pointerId: number }
-  | { kind: 'node'; start: Point; pointerId: number; shapeId: string };
+  | { kind: 'tool'; gesture: Gesture; pointerId: number; last?: LastPointer; converted?: string[] }
+  | { kind: 'node'; start: Point; pointerId: number; shapeId: string; last?: LastPointer };
+
+/** Controls that Enter and Space act on themselves; the vector editor leaves those keys to them. */
+const CONTROLS = 'button, a[href], [role="button"], summary, input, select, textarea';
+
+function onControl(event: KeyboardEvent): boolean {
+  const target = event.target as Element | null;
+  return typeof target?.closest === 'function' && target.closest(CONTROLS) !== null && target.closest('.vector-overlay') === null;
+}
 
 const modifiers = (event: { shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): Modifiers => ({
   shift: event.shiftKey,
@@ -193,8 +208,11 @@ export function createVectorEditor(deps: VectorDeps) {
     else setEditing(false);
   }
 
+  /** Drops the gesture in progress and its draft, committing nothing. */
   function cancel() {
     active = null;
+    penPulling = false;
+    pendingNode = null;
     setDraft(null);
     setMarquee(null);
     setGuides([]);
@@ -336,7 +354,9 @@ export function createVectorEditor(deps: VectorDeps) {
     }
     if (!active || active.kind !== 'tool' || active.pointerId !== event.pointerId) return;
     if (active.gesture.kind === 'draw') active.gesture = { ...active.gesture, sides: sides() };
+    active.last = { point, event };
     const preview = gesturePreview(env(instance), active.gesture, point, modifiers(event));
+    active.converted = preview.converted;
     setSelection(preview.selection);
     setMarquee(preview.marquee);
     const id = node()?.id;
@@ -348,10 +368,16 @@ export function createVectorEditor(deps: VectorDeps) {
     if (!active || active.kind !== 'tool' || active.pointerId !== event.pointerId) return;
     overlayMove(point, event);
     const finished = active.gesture;
+    const converted = active.converted ?? [];
     const next = draft();
     cancel();
     if (finished.kind === 'marquee') announce(selection());
-    if (next && deps.commit(next, { check: { node: node()!.id } }) && finished.kind === 'draw' && !sticky()) setToolSignal('select');
+    if (!next || !deps.commit(next, { check: { node: node()!.id } })) return;
+    if (finished.kind === 'draw' && !sticky()) setToolSignal('select');
+    if (converted.length > 0) {
+      const many = converted.length > 1;
+      deps.setStatus(`Turned ${converted.length} rotated ${many ? 'shapes' : 'shape'} into ${many ? 'paths' : 'a path'} to stretch ${many ? 'them' : 'it'}`);
+    }
   }
 
   /** A double-click: on a shape with the select tool, edits its points; on an anchor, makes it smooth or a corner. */
@@ -377,7 +403,14 @@ export function createVectorEditor(deps: VectorDeps) {
 
   /** A press on the page with a shape tool and no vector in edit mode starts drawing a new vector. */
   function pagePress(point: Point, event: PointerEvent): boolean {
-    if (event.button !== 0 || !isShapeTool(tool()) || (editing() && node())) return false;
+    if (event.button !== 0 || (editing() && node())) return false;
+    // The pen draws inside a vector: it starts editing the selected one, or says what it needs.
+    if (tool() === 'pen') {
+      if (node()) enter();
+      else deps.setStatus(PEN_NEEDS_A_VECTOR);
+      return true;
+    }
+    if (!isShapeTool(tool())) return false;
     active = { kind: 'node', start: point, pointerId: event.pointerId, shapeId: newShapeId([]) };
     return true;
   }
@@ -387,6 +420,7 @@ export function createVectorEditor(deps: VectorDeps) {
     const name = tool();
     if (!isShapeTool(name)) return;
     const mods = modifiers(event);
+    active.last = { point, event };
     const { start, shapeId } = active;
     if (Math.hypot(point.x - start.x, point.y - start.y) < CLICK_DISTANCE) {
       setDraft(null);
@@ -525,6 +559,7 @@ export function createVectorEditor(deps: VectorDeps) {
     const current = node();
     const inEditMode = editing() && current !== null && status() === 'ready';
     if (event.key === 'Escape') return escape();
+    if ((event.key === 'Enter' || event.key === ' ') && onControl(event)) return false;
     if (event.key === 'Enter') {
       if (pen()) {
         finishPen();
@@ -532,10 +567,18 @@ export function createVectorEditor(deps: VectorDeps) {
       }
       return !inEditMode && current !== null ? enter() : false;
     }
-    if (!mod && !event.altKey && event.key.length === 1) {
+    // Tool letters only with a vector selected; with nothing selected a letter is just a letter.
+    if (current !== null && !mod && !event.altKey && event.key.length === 1) {
       const picked = TOOL_KEYS[event.key.toLowerCase()];
       if (!picked) return false;
       setTool(picked);
+      return true;
+    }
+    const step = event.shiftKey ? NUDGE * 10 : NUDGE;
+    const arrows: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    const arrow = arrows[event.key];
+    if (arrow && !mod && drawingPolygon()) {
+      changeSides(arrow[1] < 0 || arrow[0] > 0 ? 1 : -1);
       return true;
     }
     if (!inEditMode) return false;
@@ -547,16 +590,7 @@ export function createVectorEditor(deps: VectorDeps) {
       }
       return removeSelected();
     }
-    const step = event.shiftKey ? NUDGE * 10 : NUDGE;
-    const arrows: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-    const arrow = arrows[event.key];
-    if (arrow && !mod) {
-      if (active?.kind === 'tool' && active.gesture.kind === 'draw' && active.gesture.tool === 'polygon') {
-        setSides(clampSides(sides() + (arrow[1] < 0 || arrow[0] > 0 ? 1 : -1)));
-        return true;
-      }
-      return nudge(round3(arrow[0]), round3(arrow[1]));
-    }
+    if (arrow && !mod) return nudge(round3(arrow[0]), round3(arrow[1]));
     if (!mod) return false;
     const lower = event.key.toLowerCase();
     if (event.key === ']' || event.key === '}') return restack(event.shiftKey ? 'front' : 'forward');
@@ -569,6 +603,21 @@ export function createVectorEditor(deps: VectorDeps) {
     return false;
   }
 
+  /** Whether a polygon is being drawn, in the vector or as a new one on the page. */
+  function drawingPolygon(): boolean {
+    if (tool() !== 'polygon' || !active) return false;
+    return active.kind === 'node' || active.gesture.kind === 'draw';
+  }
+
+  /** Changes a polygon's sides while it is drawn, and redraws it where the pointer is. */
+  function changeSides(delta: number) {
+    setSides(clampSides(sides() + delta));
+    const last = active?.last;
+    if (!last) return;
+    if (active?.kind === 'node') pageMove(last.point, last.event);
+    else overlayMove(last.point, last.event);
+  }
+
   /** Escape steps out one level: the pen path, the gesture, the tool, the shape selection, then edit mode. */
   function escape(): boolean {
     if (pen()) {
@@ -579,11 +628,12 @@ export function createVectorEditor(deps: VectorDeps) {
       cancel();
       return true;
     }
-    if (!editing() || !node()) return false;
+    // A drawing tool is put down first, so a keyboard user always has a way back to Select.
     if (tool() !== 'select') {
       setTool('select');
       return true;
     }
+    if (!editing() || !node()) return false;
     if (selection().length > 0) {
       select([]);
       return true;

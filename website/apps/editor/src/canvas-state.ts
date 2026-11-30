@@ -70,6 +70,8 @@ export interface CanvasVectorHooks {
   pageMove(point: Point, event: PointerEvent): void;
   /** Whether the vector editor took the release. */
   pageUp(point: Point, event: PointerEvent): boolean;
+  /** Drops what a press on the page started, committing nothing. */
+  cancel(): void;
   /** A double-click on a vector node, which starts editing its shapes. */
   editVector(id: string): void;
 }
@@ -282,6 +284,12 @@ export function createCanvas(deps: CanvasDeps) {
     if (finished?.moved && next) deps.commit(next, { check: { node: finished.id } });
   }
 
+  /** A cancelled press (the browser took the pointer) commits nothing. */
+  function pointerCancel() {
+    deps.vector?.cancel();
+    reset();
+  }
+
   /** Drops any drag in progress, without committing it. */
   function reset() {
     drag = null;
@@ -306,7 +314,7 @@ export function createCanvas(deps: CanvasDeps) {
     root.addEventListener('pointerdown', pointerDown);
     root.addEventListener('pointermove', pointerMove);
     root.addEventListener('pointerup', pointerUp);
-    root.addEventListener('pointercancel', pointerUp);
+    root.addEventListener('pointercancel', pointerCancel);
     root.addEventListener('click', canvasClick);
     root.addEventListener('dblclick', doubleClick);
     // After a press on the canvas, focus is in the frame; shortcuts still apply.
@@ -315,7 +323,7 @@ export function createCanvas(deps: CanvasDeps) {
       root.removeEventListener('pointerdown', pointerDown);
       root.removeEventListener('pointermove', pointerMove);
       root.removeEventListener('pointerup', pointerUp);
-      root.removeEventListener('pointercancel', pointerUp);
+      root.removeEventListener('pointercancel', pointerCancel);
       root.removeEventListener('click', canvasClick);
       root.removeEventListener('dblclick', doubleClick);
       doc.removeEventListener('keydown', deps.onKey);

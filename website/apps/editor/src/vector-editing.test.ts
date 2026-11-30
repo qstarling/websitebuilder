@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createEmptyDocument, validateNode, type Node, type SiteDocument, type VectorShape } from '@portfolio-blog/document';
 import {
   DEFAULT_VIEW_BOX,
+  VIEW_BOX,
   addShape,
   fitViewBoxToContent,
   formatViewBox,
@@ -34,6 +36,13 @@ describe('reading a vector', () => {
     expect(viewBoxOf(docWith([], '0 0 <script>').nodes.v)).toEqual(DEFAULT_VIEW_BOX);
     expect(viewBoxOf(docWith([], 7).nodes.v)).toEqual(DEFAULT_VIEW_BOX);
     expect(shapesOf(undefined)).toEqual([]);
+  });
+
+  it('reads the viewBox by the renderer’s own pattern', () => {
+    const nodes = readFileSync(new URL('../../../packages/renderer/src/nodes.ts', import.meta.url), 'utf8');
+    const renderer = /const VIEWBOX = \/(.+)\/;/.exec(nodes)?.[1];
+    expect(renderer, 'packages/renderer/src/nodes.ts no longer defines VIEWBOX as a regex literal').toBeDefined();
+    expect(VIEW_BOX.source).toBe(renderer);
   });
 
   it('writes a viewBox with three decimals and no negative size', () => {
