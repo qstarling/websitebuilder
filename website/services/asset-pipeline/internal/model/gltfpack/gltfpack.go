@@ -65,8 +65,9 @@ type Limits struct {
 	MaxOutputBytes int64
 }
 
-// DefaultLimits leave room for the largest model the validator accepts (2M
-// triangles, 1M vertices), which takes gltfpack about 400 MB.
+// DefaultLimits leave generous room for the largest model the validator
+// accepts (2M triangles, 1M vertices): a 27 MB GLB of 1M triangles runs in a
+// 128 MB module, in about 7 seconds.
 var DefaultLimits = Limits{MemoryPages: 1 << 14, Timeout: 2 * time.Minute, MaxOutputBytes: 100 << 20}
 
 // MemoryBytes is the memory cap in bytes.

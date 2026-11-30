@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
 )
@@ -43,8 +45,13 @@ func newServer(t *testing.T, mutate func(*Config)) *Server {
 	opts := pipeline.DefaultOptions()
 	opts.Widths = []int{64, 128}
 	opts.Modern = []imaging.Output{imaging.OutWebP}
+	models, err := model.NewProcessor(context.Background(), model.DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = models.Close(context.Background()) })
 	cfg := Config{
-		Store: st, Options: opts, PublicURL: "https://assets.example.com/",
+		Store: st, Options: opts, Models: models, PublicURL: "https://assets.example.com/",
 		AllowedOrigins: []string{"http://localhost:5173"},
 		// httptest.NewRequest's default Host.
 		AllowedHosts: []string{"example.com"},

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model/modeltest"
 )
 
 func noEnv(string) string { return "" }
@@ -54,6 +56,34 @@ func TestAddPrintsAssetRefs(t *testing.T) {
 	}
 }
 
+func TestAddModel(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "Robot.glb")
+	_ = os.WriteFile(src, modeltest.GLB(t, modeltest.Sphere(t, 8)), 0o644)
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"add", "-store", filepath.Join(dir, "store"), "-model-simplify", "0.5", src},
+		&stdout, &stderr, noEnv)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	var refs map[string]struct {
+		Type  string
+		URL   string
+		Model struct{ File string }
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &refs); err != nil || len(refs) != 1 {
+		t.Fatalf("%v: %s", err, stdout.String())
+	}
+	for id, ref := range refs {
+		if !strings.HasPrefix(id, "mdl-") || ref.Type != "model" || !strings.HasPrefix(ref.Model.File, "robot.") {
+			t.Fatalf("%s: %+v", id, ref)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "store", "files", ref.Model.File)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestAddReportsBadFiles(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "notes.txt")
@@ -76,8 +106,10 @@ func TestUsageErrors(t *testing.T) {
 		"public token":      {"serve", "-addr", "0.0.0.0:0"},
 		"bad public url":    {"serve", "-public-url", "ftp://x"},
 		// H1: with *, every website could upload; it needs a token.
-		"any origin, no token": {"serve", "-allow-origin", "*"},
-		"no memory budget":     {"serve", "-memory-budget-mb", "0"},
+		"any origin, no token":  {"serve", "-allow-origin", "*"},
+		"no memory budget":      {"serve", "-memory-budget-mb", "0"},
+		"bad simplify":          {"add", "-model-simplify", "2", "x.glb"},
+		"too much model memory": {"add", "-model-memory-mb", "5000", "x.glb"},
 	}
 	for name, args := range cases {
 		var stdout, stderr bytes.Buffer

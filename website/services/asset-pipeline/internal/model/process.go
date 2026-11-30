@@ -67,13 +67,17 @@ func (o Options) Fingerprint() string {
 
 // MemoryEstimate is roughly the most memory, in bytes, that processing a
 // checked model of size bytes takes, for weighing it against a memory budget:
-// copies of the file as it is parsed, normalised and packed, its largest
-// texture decoded and encoded (one at a time), and gltfpack's memory cap.
+// copies of the file as it is parsed, normalised and packed; its largest
+// texture decoded (12 bytes a pixel) and encoded (40 bytes a pixel of at most
+// 2048²; textures go one at a time); and gltfpack's module, up to 8 bytes per
+// byte of input, at most its memory cap. Measured: a 27 MB GLB of 1M
+// triangles runs in a 128 MB module, and the test process holding it (with
+// earlier runs) reached 470 MB of Go heap; this puts the model at 440 MB.
 func (o Options) MemoryEstimate(p *Parsed, size int) int64 {
 	const base = 64 << 20
 	pixels := int64(p.TexturePixels)
-	textures := 12*pixels + 25*min(pixels, MaxTextureSide*MaxTextureSide)
-	return base + 6*int64(size) + textures + o.Pack.MemoryBytes()
+	textures := 12*pixels + 40*min(pixels, MaxTextureSide*MaxTextureSide)
+	return base + 6*int64(size) + textures + min(8*int64(size), o.Pack.MemoryBytes())
 }
 
 // Processor optimises models. It is safe for concurrent use.
