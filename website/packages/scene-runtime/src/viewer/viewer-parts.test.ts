@@ -1,7 +1,42 @@
 import { describe, expect, it } from 'vitest';
 import { ContextPool, LoadQueue, contextLimit } from './budget.js';
+import { readSceneData } from './data.js';
 import { HeldKeys, MIN_HOLD_MS, isContinuous, reducedMotionStep } from './held-keys.js';
 import { DEPTH_SIZE, hiddenHotspots, linearDepth, unpackDepth } from './occlusion.js';
+
+describe('scene data', () => {
+  const figure = (data: unknown) => ({ querySelector: () => ({ textContent: JSON.stringify(data) }) }) as unknown as Element;
+  const base = { version: 1, sceneId: 's', model: '/m.glb', wasm: '/w.wasm', controls: {}, camera: null, limits: null, keybindings: {} };
+  const view = { azimuth: 0, polar: 90, distance: 4, target: [0, 0, 0] };
+
+  it('keeps only the actions of the closed set, well formed', () => {
+    const actions = [
+      { type: 'frame' },
+      { type: 'setView', view },
+      { type: 'setView', view: { ...view, distance: 'far' } },
+      { type: 'dispatch', name: 'spin' },
+      { type: 'dispatch', name: 'Bad Name' },
+      { type: 'eval', code: 'alert(1)' },
+      { type: 'resetCamera', extra: true },
+    ];
+    const data = readSceneData(figure({ ...base, hotspots: actions.map((action, i) => ({ id: `h${i}`, position: [0, 0, 0], action })) }));
+    expect(data!.hotspots.map((h) => h.action)).toEqual([
+      { type: 'frame' },
+      { type: 'setView', view },
+      undefined,
+      { type: 'dispatch', name: 'spin' },
+      undefined,
+      undefined,
+      { type: 'resetCamera' },
+    ]);
+  });
+
+  it('refuses data it cannot use', () => {
+    expect(readSceneData(figure({ ...base, version: 2, hotspots: [] }))).toBeUndefined();
+    expect(readSceneData(figure({ ...base, hotspots: [{ id: 'h', position: [0, 0] }] }))).toBeUndefined();
+    expect(readSceneData({ querySelector: () => ({ textContent: '{' }) } as unknown as Element)).toBeUndefined();
+  });
+});
 
 describe('load queue', () => {
   it('runs at most two loads at once, in order', async () => {

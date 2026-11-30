@@ -39,13 +39,14 @@ import type {
 import type { SceneData, SceneHotspotData } from './data.js';
 import { HeldKeys, isContinuous, reducedMotionStep } from './held-keys.js';
 import { DepthPass, hiddenHotspots } from './occlusion.js';
-import { enhanceStage, restoreStatic, statusLine, type StageParts } from './stage.js';
+import { enhanceStage, restoreStatic, showStatic, statusLine, type StageParts } from './stage.js';
 
 // The decoder compiles its own Wasm as soon as it is imported. Where the CSP refuses that, the boot script has
 // already stopped; this keeps the refusal from surfacing as an unhandled rejection anyway.
 MeshoptDecoder.ready?.catch(() => {});
 
-export type SceneStatus = 'poster' | 'loading' | 'ready' | 'error';
+/** `lost`: the WebGL context was lost; the static markup shows until the browser restores it. */
+export type SceneStatus = 'poster' | 'loading' | 'ready' | 'error' | 'lost';
 
 /** What every scene on the page shares. */
 export interface ViewerHost {
@@ -65,8 +66,9 @@ class LoadError extends Error {}
 class StaticFallback extends Error {}
 
 const WHEEL_ZOOM = 0.0015;
-/** The names a `dispatch` action may carry, as the schema allows. */
-const DISPATCH_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+/** CSS pixels per wheel line (`deltaMode` 1, as Firefox reports a mouse wheel). A page is the stage's height. */
+const WHEEL_LINE = 16;
+
 /** Degrees of orbit per CSS pixel dragged, relative to the stage's height. */
 const DRAG_DEGREES = 180;
 
@@ -212,9 +214,10 @@ export class LiveScene {
     canvas.setAttribute('aria-hidden', 'true');
     const context = canvas.getContext('webgl2', { antialias: true, alpha: true, powerPreference: 'low-power' });
     if (!context) throw new StaticFallback('WebGL2 is not available');
-    this.host.acquire(this);
     this.#interaction = interaction;
     this.#renderer = new WebGLRenderer({ canvas, context, antialias: true, alpha: true });
+    // Only once the renderer exists: dispose() releases the slot with it, so a failed start leaves none behind.
+    this.host.acquire(this);
     this.#renderer.setClearColor(0x000000, 0);
     this.#renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.#scene = new Scene();
@@ -445,7 +448,8 @@ export class LiveScene {
     if (document.activeElement !== this.parts.stage && !event.ctrlKey) return;
     event.preventDefault();
     this.#interact();
-    this.#addInput({ zoom: -event.deltaY * WHEEL_ZOOM });
+    const unit = event.deltaMode === 1 ? WHEEL_LINE : event.deltaMode === 2 ? this.#viewport.h : 1;
+    this.#addInput({ zoom: -event.deltaY * unit * WHEEL_ZOOM });
   };
 
   readonly #keyDown = (event: KeyboardEvent): void => {
@@ -537,7 +541,7 @@ export class LiveScene {
         this.#toggleAutoRotate();
         break;
       case 'dispatch':
-        if (!DISPATCH_NAME.test(action.name)) break;
+
         this.parts.figure.dispatchEvent(new CustomEvent('pb-scene-action', {
           detail: { sceneId: this.data.sceneId, hotspotId: hotspot.id, name: action.name },
           bubbles: true,
@@ -584,18 +588,27 @@ export class LiveScene {
     this.wake();
   }
 
+  /**
+   * Asks for the context back, and until it comes shows the static markup. `lost` is a state of its own, so a scene
+   * scrolled away and back is not loaded a second time on top of this one.
+   */
   readonly #contextLost = (event: Event): void => {
-    // Asking for the context back; until it comes, the page shows the static markup.
     event.preventDefault();
     this.sleep();
-    this.parts.figure.classList.remove('pb-scene-ready');
-    this.status = 'poster';
+    this.#held.clear();
+    this.#pointers.clear();
+    showStatic(this.parts);
+    this.#setStatus('lost', '');
     this.host.warnStatic('the WebGL context was lost');
   };
 
+  /** three sets its own state up again on the new context; the scene only needs to be live and drawn again. */
   readonly #contextRestored = (): void => {
+    if (this.status !== 'lost') return;
+    enhanceStage(this.parts);
     this.parts.figure.classList.add('pb-scene-ready');
-    this.status = 'ready';
+    this.#showPause();
+    this.#setStatus('ready', '');
     this.#lastTime = 0;
     this.wake();
   };

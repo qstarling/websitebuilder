@@ -256,6 +256,70 @@ describe('published 3D scenes', () => {
     await still.page.context().close();
   });
 
+  it('shows the static list while the context is lost, and comes back live when it is restored', async () => {
+    serve(siteDoc([scene('a')]));
+    const { page, errors } = await open();
+    await ready(page);
+    const lose = (method: 'loseContext' | 'restoreContext') => page.evaluate((call) => {
+      const holder = window as unknown as { lose?: WEBGL_lose_context };
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-pb-scene="a"] canvas')!;
+      const extension = (holder.lose ??= canvas.getContext('webgl2')!.getExtension('WEBGL_lose_context')!);
+      extension[call]();
+    }, method);
+    await lose('loseContext');
+    await expect.poll(() => status(page)).toBe('lost');
+    const classes = await figure(page).getAttribute('class');
+    expect(classes).not.toContain('pb-scene-live');
+    expect(classes).not.toContain('pb-scene-ready');
+    expect(await figure(page).locator('[data-pb-hotspot-id="about"]').evaluate((el) => getComputedStyle(el).position)).toBe('static');
+    expect(await figure(page).locator('[data-pb-hotspot-id="ping"]').isHidden()).toBe(true);
+
+    // Scrolled away and back while lost: not loaded a second time.
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForTimeout(200);
+    await figure(page).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    expect(await status(page)).toBe('lost');
+    expect(await figure(page).locator('canvas').count()).toBe(1);
+
+    await lose('restoreContext');
+    await expect.poll(() => status(page)).toBe('ready');
+    expect(await figure(page).locator('canvas').count()).toBe(1);
+    expect(await figure(page).locator('.pb-scene-help').count()).toBe(1);
+    const stage = figure(page).locator('.pb-scene-stage');
+    await stage.focus();
+    const before = await camera(page);
+    await page.keyboard.down('ArrowLeft');
+    await page.waitForTimeout(250);
+    await page.keyboard.up('ArrowLeft');
+    await expect.poll(() => camera(page)).not.toBe(before);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('zooms as far for a wheel that scrolls in lines as for one in pixels', async () => {
+    serve(siteDoc([scene('a', { controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' } })]));
+    const { page } = await open();
+    await ready(page);
+    await figure(page).locator('.pb-scene-stage').focus();
+    const distance = async () => Number((await camera(page))!.split(' ')[2]);
+    const wheel = (deltaY: number, deltaMode: number) => figure(page).locator('.pb-scene-stage').evaluate((el, [y, mode]) => {
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: y, deltaMode: mode, bubbles: true, cancelable: true }));
+    }, [deltaY, deltaMode]);
+    await expect.poll(() => camera(page)).not.toBeNull();
+    const start = await distance();
+    // Scrolling up zooms in.
+    await wheel(-48, 0);
+    await expect.poll(distance).toBeLessThan(start);
+    const afterPixels = await distance();
+    await wheel(-3, 1);
+    await expect.poll(distance).toBeLessThan(afterPixels);
+    const afterLines = await distance();
+    // Three lines of 16px zoom as much as 48 pixels: the same ratio each time.
+    expect(afterLines / afterPixels).toBeCloseTo(afterPixels / start, 3);
+    await page.context().close();
+  });
+
   it('shows the static list when WebGL2 is not available', async () => {
     serve(siteDoc([scene('a')]));
     const context = await browser!.newContext();
