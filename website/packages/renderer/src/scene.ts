@@ -93,7 +93,7 @@ function sceneJson(data: SceneData): string {
 }
 
 /** The scene's lights for the viewer, or `null` for none set (an empty object too), which keeps its defaults. */
-function sceneLighting(lighting: Scene3D['lighting']): SceneLighting | null {
+export function sceneLighting(lighting: Scene3D['lighting']): SceneLighting | null {
   if (!lighting || Object.keys(lighting).length === 0) return null;
   return {
     ambient: lighting.ambient ?? 0,
