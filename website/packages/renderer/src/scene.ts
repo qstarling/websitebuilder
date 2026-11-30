@@ -126,8 +126,13 @@ export function renderScene(node: Node, ctx: NodeContext, rects: readonly Resolv
   if (sceneId !== undefined && !scene) {
     ctx.warn({ code: 'missing-scene', message: `Model references missing scene "${sceneId}".`, nodeId: node.id });
   }
-  const asset = scene ? own(ctx.doc.assets, scene.modelAssetId) : undefined;
-  if (scene && (!asset || asset.type !== 'model')) {
+  if (sceneId === undefined) {
+    ctx.warn({ code: 'missing-scene', message: 'This 3D element has no scene yet; only its label is shown.', nodeId: node.id });
+  }
+  const asset = scene?.modelAssetId === undefined ? undefined : own(ctx.doc.assets, scene.modelAssetId);
+  if (scene && scene.modelAssetId === undefined) {
+    ctx.warn({ code: 'missing-asset', message: `Scene "${scene.id}" has no model yet; its poster and hotspots are shown.`, nodeId: node.id });
+  } else if (scene && (!asset || asset.type !== 'model')) {
     ctx.warn({ code: 'missing-asset', message: `Scene "${scene.id}" references missing model "${scene.modelAssetId}".`, nodeId: node.id });
   }
   const model = asset && asset.type === 'model' ? modelUrl(asset, ctx) : null;

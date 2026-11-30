@@ -434,12 +434,12 @@
     },
     "Scene3D": {
       "type": "object",
-      "description": "A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it.",
-      "required": ["id", "modelAssetId", "camera"],
+      "description": "A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it. A scene with no model yet is published as its poster, label and hotspot list.",
+      "required": ["id", "camera"],
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string" },
-        "modelAssetId": { "type": "string", "description": "Key of an asset of type `model` in the document's `assets`." },
+        "modelAssetId": { "type": "string", "description": "Key of an asset of type `model` in the document's `assets`. Left out until a model is uploaded." },
         "posterAssetId": { "type": "string", "description": "Key of an `image` asset shown before the model loads, and instead of it where it cannot load." },
         "description": { "type": "string", "maxLength": 1000, "description": "Plain text shown under the scene." },
         "camera": { "$ref": "#/$defs/CameraSettings" },
@@ -459,10 +459,10 @@
     "Model3DProperties": {
       "type": "object",
       "description": "The `properties` of a `model3d` node. Other keys are allowed, as on every node.",
-      "required": ["sceneId", "label"],
+      "required": ["label"],
       "additionalProperties": true,
       "properties": {
-        "sceneId": { "type": "string", "description": "Key of the scene in the document's `scenes`." },
+        "sceneId": { "type": "string", "description": "Key of the scene in the document's `scenes`. Left out until one is chosen; the node then shows only its label." },
         "label": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Accessible name of the scene (`aria-label`)." }
       }
     },
@@ -501,7 +501,11 @@
       "properties": {
         "id": { "type": "string" },
         "type": { "enum": ["image", "model", "font", "audio", "video"] },
-        "url": { "type": "string", "format": "uri", "description": "The default file: for a processed image, the JPEG or PNG fallback at its largest width." },
+        "url": {
+          "type": "string",
+          "format": "uri-reference",
+          "description": "The default file: for a processed image, the JPEG or PNG fallback at its largest width. May be relative, like a model a version 8 document linked by path. Renderers still check every URL: an unsafe one (`javascript:`) is dropped when rendering, not here."
+        },
         "hash": { "type": "string", "description": "Content hash used for cache busting and asset identity. The pipeline writes `sha256:<hex>` of the uploaded file." },
         "mimeType": { "type": "string" },
         "width": { "type": "integer", "minimum": 1, "description": "Width of the original image in px, upright." },

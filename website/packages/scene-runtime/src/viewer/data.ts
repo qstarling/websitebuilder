@@ -17,12 +17,34 @@ function vec3(value: unknown): Vec3 | undefined {
   return Array.isArray(value) && value.length === 3 && value.every(isNumber) ? (value as Vec3) : undefined;
 }
 
-export function readView(value: unknown): View | undefined {
+function readView(value: unknown): View | undefined {
   if (!isObject(value)) return undefined;
   const target = vec3(value.target);
   const { azimuth, polar, distance } = value;
   if (!target || !isNumber(azimuth) || !isNumber(polar) || !isNumber(distance)) return undefined;
   return { azimuth, polar, distance, target };
+}
+
+/** The names a `dispatch` action may carry, as the schema allows. */
+export const DISPATCH_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** A button hotspot's action, if it is one of the closed set and well formed; anything else is dropped. */
+function readAction(value: unknown): SceneHotspotData['action'] {
+  if (!isObject(value)) return undefined;
+  switch (value.type) {
+    case 'frame':
+    case 'resetCamera':
+    case 'toggleAutoRotate':
+      return { type: value.type };
+    case 'setView': {
+      const view = readView(value.view);
+      return view ? { type: 'setView', view } : undefined;
+    }
+    case 'dispatch':
+      return typeof value.name === 'string' && DISPATCH_NAME.test(value.name) ? { type: 'dispatch', name: value.name } : undefined;
+    default:
+      return undefined;
+  }
 }
 
 function readHotspot(value: unknown): SceneHotspotData | undefined {
@@ -34,7 +56,8 @@ function readHotspot(value: unknown): SceneHotspotData | undefined {
   const hotspot: SceneHotspotData = { id: value.id, position };
   if (normal) hotspot.normal = normal;
   if (view) hotspot.view = view;
-  if (isObject(value.action)) hotspot.action = value.action as SceneHotspotData['action'];
+  const action = readAction(value.action);
+  if (action) hotspot.action = action;
   return hotspot;
 }
 

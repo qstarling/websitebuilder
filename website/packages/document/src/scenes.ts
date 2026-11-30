@@ -14,7 +14,10 @@ import { pointer } from './pointer.js';
 export interface SceneReferenceIssue {
   path: string;
   message: string;
-  sceneId: string;
+  /** The scene it is about, or the missing scene a node names. */
+  sceneId?: string;
+  /** The `model3d` node it is about. */
+  nodeId?: string;
 }
 
 /** How far outside its model's bounds a hotspot may sit, as a fraction of the bounds' size. */
@@ -50,8 +53,9 @@ function limitIssues(scene: Scene3D, key: string): SceneReferenceIssue[] {
 function sceneIssues(doc: SiteDocument, key: string, scene: Scene3D): SceneReferenceIssue[] {
   const issues: SceneReferenceIssue[] = [];
   const issue = (path: string, message: string) => issues.push({ path, message, sceneId: key });
-  const model = getAsset(doc, scene.modelAssetId);
-  if (!model) issue(pointer('scenes', key, 'modelAssetId'), `asset "${scene.modelAssetId}" does not exist`);
+  const model = scene.modelAssetId === undefined ? undefined : getAsset(doc, scene.modelAssetId);
+  if (scene.modelAssetId === undefined) issue(pointer('scenes', key, 'modelAssetId'), 'scene has no model');
+  else if (!model) issue(pointer('scenes', key, 'modelAssetId'), `asset "${scene.modelAssetId}" does not exist`);
   else if (model.type !== 'model') issue(pointer('scenes', key, 'modelAssetId'), `asset "${scene.modelAssetId}" is not a model`);
   if (scene.posterAssetId !== undefined) {
     const poster = getAsset(doc, scene.posterAssetId);
@@ -72,19 +76,20 @@ function sceneIssues(doc: SiteDocument, key: string, scene: Scene3D): SceneRefer
 }
 
 /**
- * Every scene reference that does not hold, in scene id order: a missing model or poster asset, or one of the wrong
- * type; hotspot ids used twice; hotspots outside the model's bounds grown by 10%; limits whose minimum is above their
- * maximum; and `model3d` nodes naming a scene the document does not have (`sceneId` is then the missing id). None of
- * these make the document invalid; they are for an editor to point out.
+ * Every scene reference that does not hold, in scene id order: a scene with no model yet, a missing model or poster
+ * asset, or one of the wrong type; hotspot ids used twice; hotspots outside the model's bounds grown by 10%; limits
+ * whose minimum is above their maximum; then `model3d` nodes with no scene yet, or naming a scene the document does
+ * not have. None of these make the document invalid; they are for an editor to point out.
  */
 export function getSceneReferenceIssues(doc: SiteDocument): SceneReferenceIssue[] {
   const issues = Object.keys(doc.scenes).sort().flatMap((key) => sceneIssues(doc, key, doc.scenes[key]!));
   for (const key of Object.keys(doc.nodes).sort()) {
     const node = doc.nodes[key]!;
-    const sceneId = node.type === 'model3d' ? node.properties?.sceneId : undefined;
-    if (typeof sceneId === 'string' && !getScene(doc, sceneId)) {
-      issues.push({ path: pointer('nodes', key, 'properties', 'sceneId'), message: `scene "${sceneId}" does not exist`, sceneId });
-    }
+    if (node.type !== 'model3d') continue;
+    const sceneId = node.properties?.sceneId;
+    const path = pointer('nodes', key, 'properties', 'sceneId');
+    if (typeof sceneId !== 'string') issues.push({ path, message: '3D element has no scene', nodeId: key });
+    else if (!getScene(doc, sceneId)) issues.push({ path, message: `scene "${sceneId}" does not exist`, sceneId, nodeId: key });
   }
   return issues;
 }
@@ -96,10 +101,13 @@ export function scenesUsingAsset(doc: SiteDocument, assetId: string): string[] {
     .filter((key) => doc.scenes[key]!.modelAssetId === assetId || doc.scenes[key]!.posterAssetId === assetId);
 }
 
-/** Adds a scene showing the model asset, with a perspective camera fitted to the model and no hotspots. */
-export function addScene(doc: SiteDocument, modelAssetId: string): { document: SiteDocument; scene: Scene3D } {
+/**
+ * Adds a scene with a perspective camera fitted to the model and no hotspots, showing the model asset, or without a
+ * model for one to be uploaded later.
+ */
+export function addScene(doc: SiteDocument, modelAssetId?: string): { document: SiteDocument; scene: Scene3D } {
   const id = createUniqueId('scene', (candidate) => Object.hasOwn(doc.scenes, candidate));
-  const scene: Scene3D = { id, modelAssetId, camera: { type: 'perspective' }, hotspots: [] };
+  const scene: Scene3D = { id, ...(modelAssetId === undefined ? {} : { modelAssetId }), camera: { type: 'perspective' }, hotspots: [] };
   return { document: { ...doc, scenes: { ...doc.scenes, [id]: scene } }, scene };
 }
 

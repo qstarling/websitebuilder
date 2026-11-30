@@ -93,10 +93,27 @@ describe('scenes in the schema', () => {
     expect(errorPaths(sceneDoc({ hotspots: [hotspot] as Scene3D['hotspots'] }))).not.toEqual([]);
   });
 
-  it('rejects a model3d node without a scene, and a model asset with a malformed file name', () => {
+  it('accepts a scene without a model and a model3d node without a scene, but not one without a label', () => {
+    const unfinished = sceneDoc({ modelAssetId: undefined });
+    delete unfinished.scenes.s1!.modelAssetId;
+    unfinished.nodes.m!.properties = { label: 'A chair' };
+    expect(getDocumentErrors(unfinished)).toEqual([]);
+    unfinished.nodes.m!.properties = { sceneId: 's1' };
+    expect(errorPaths(unfinished)).toContain('/nodes/m/properties');
+  });
+
+  it('accepts relative asset URLs, leaving unsafe ones for the renderer to drop', () => {
+    for (const url of ['/models/chair.glb', 'models/chair.glb', 'javascript:alert(1)']) {
+      const doc = sceneDoc();
+      doc.assets.chair = { id: 'chair', type: 'model', url };
+      expect(getDocumentErrors(doc), url).toEqual([]);
+    }
+  });
+
+  it('rejects a model asset with a malformed file name', () => {
     const doc = sceneDoc();
     doc.nodes.m!.properties = { label: 'A chair' };
-    expect(errorPaths(doc)).toContain('/nodes/m/properties');
+    expect(errorPaths(doc)).toEqual([]);
     const bad = sceneDoc();
     bad.assets.chair = { ...model, model: { ...model.model!, file: 'chair.glb' } };
     expect(errorPaths(bad)).toContain('/assets/chair/model/file');
@@ -119,6 +136,7 @@ describe('scene reference issues', () => {
       ],
     });
     doc.nodes.other = { id: 'other', type: 'model3d', parentId: 'home', properties: { sceneId: 'gone', label: 'x' } };
+    doc.nodes.waiting = { id: 'waiting', type: 'model3d', parentId: 'home', properties: { label: 'x' } };
     expect(getSceneReferenceIssues(doc).map(({ path, message }) => `${path}: ${message}`)).toEqual([
       '/scenes/s1/modelAssetId: asset "chair-poster" is not a model',
       '/scenes/s1/posterAssetId: asset "nope" does not exist',
@@ -126,7 +144,11 @@ describe('scene reference issues', () => {
       '/scenes/s1/camera/limits/maxDistance: is less than minDistance',
       '/scenes/s1/camera/limits/maxPolar: is less than minPolar',
       '/nodes/other/properties/sceneId: scene "gone" does not exist',
+      '/nodes/waiting/properties/sceneId: 3D element has no scene',
     ]);
+    const unfinished = sceneDoc();
+    delete unfinished.scenes.s1!.modelAssetId;
+    expect(getSceneReferenceIssues(unfinished)).toEqual([{ path: '/scenes/s1/modelAssetId', message: 'scene has no model', sceneId: 's1' }]);
   });
 
   it('allows hotspots up to 10% outside the model, and no further', () => {
@@ -143,6 +165,7 @@ describe('scene helpers', () => {
     start.assets.chair = model;
     const { document, scene } = addScene(start, 'chair');
     expect(scene).toEqual({ id: scene.id, modelAssetId: 'chair', camera: { type: 'perspective' }, hotspots: [] });
+    expect(addScene(start).scene).toEqual({ id: expect.any(String), camera: { type: 'perspective' }, hotspots: [] });
     expect(start.scenes).toEqual({});
     let doc = updateScene(document, scene.id, { description: 'Chair' });
     const first = addHotspot(doc, scene.id, { type: 'info', label: 'One', position: [0, 0, 0] });
@@ -208,7 +231,19 @@ describe('version 8 to 9: scenes reference a model asset and are checked', () =>
     });
     // model-s1 was taken, so the new asset gets a unique id after it.
     expect(scene.modelAssetId).toMatch(/^model-s1-[a-z0-9]{6}$/);
-    expect(doc!.assets[scene.modelAssetId]).toEqual({ id: scene.modelAssetId, type: 'model', url: 'https://cdn.example.com/chair.glb' });
+    expect(doc!.assets[scene.modelAssetId!]).toEqual({ id: scene.modelAssetId, type: 'model', url: 'https://cdn.example.com/chair.glb' });
+  });
+
+  it('keeps relative model URLs', () => {
+    const doc = migrateDocument(v8({
+      a: { id: 'a', modelUrl: '/models/cube.glb', camera: { type: 'perspective' }, hotspots: [{ id: 'h', type: 'info', label: 'Top', position: [0, 1, 0] }] },
+      b: { id: 'b', modelUrl: 'models/cube.glb', camera: { type: 'orthographic' } },
+    }));
+    expect(doc).not.toBeNull();
+    expect(doc!.assets['model-a']).toEqual({ id: 'model-a', type: 'model', url: '/models/cube.glb' });
+    expect(doc!.assets['model-b']).toEqual({ id: 'model-b', type: 'model', url: 'models/cube.glb' });
+    expect(doc!.scenes.a!.hotspots).toHaveLength(1);
+    expect(doc!.scenes.b!.camera.type).toBe('orthographic');
   });
 
   it('makes hotspots valid: bad actions frame, links without URLs and navigations without views become info', () => {
@@ -225,6 +260,7 @@ describe('version 8 to 9: scenes reference a model asset and are checked', () =>
           { id: 'b', type: 'info', label: 'Dup', position: [5e6, 0, 0] },
           { id: 'x y', type: 'info', label: 'Spaced', position: [0, 0, 0] },
           { id: 'bad', type: 'info', label: 'No position' },
+          { id: 'half', type: 'info', label: 'Half a position', position: [3, 'x', -2e7] },
         ],
         keybindings: { Tab: 'reset', KeyQ: 'explode', KeyW: 'orbitUp', 'Ctrl+K': 'reset' },
       },
@@ -240,24 +276,34 @@ describe('version 8 to 9: scenes reference a model asset and are checked', () =>
       ['info', 'Nav', undefined],
       ['info', 'Dup', undefined],
       ['info', 'Spaced', undefined],
+      ['info', 'No position', undefined],
+      ['info', 'Half a position', undefined],
     ]);
+    expect(hotspots[6]!.position).toEqual([0, 0, 0]);
+    expect(hotspots[7]!.position).toEqual([3, 0, -1e6]);
     expect(hotspots[4]!.id).not.toBe('b');
     expect(hotspots[4]!.position).toEqual([1e6, 0, 0]);
     expect(hotspots[5]!.id).toBe('x-y');
     expect(scene.keybindings).toEqual({ KeyW: 'orbitUp' });
   });
 
-  it('drops a scene with no model, and turns a model3d node without a scene into a container', () => {
+  it('keeps a scene with no model, and a model3d node without a scene, labelled', () => {
     const doc = migrateDocument(v8(
-      { empty: { id: 'empty', camera: { type: 'perspective' } } },
+      { empty: { id: 'empty', camera: { type: 'perspective' }, hotspots: [{ id: 'h', type: 'link', label: 'Shop', url: '/shop', position: [0, 0, 0] }] } },
       {
-        a: { id: 'a', type: 'model3d', parentId: 'home', properties: {} },
-        b: { id: 'b', type: 'model3d', parentId: 'home', properties: { sceneId: 'empty' } },
+        a: { id: 'a', type: 'model3d', parentId: 'home', properties: { sceneId: 7 } },
+        b: { id: 'b', type: 'model3d', parentId: 'home', properties: { sceneId: 'empty', label: '' } },
+        c: { id: 'c', type: 'model3d', parentId: 'home', name: 'Chair', properties: {} },
       },
     ));
     expect(doc).not.toBeNull();
-    expect(doc!.scenes).toEqual({});
-    expect(doc!.nodes.a!.type).toBe('container');
+    expect(doc!.scenes.empty).toEqual({
+      id: 'empty', camera: { type: 'perspective' },
+      hotspots: [{ id: 'h', type: 'link', label: 'Shop', url: '/shop', position: [0, 0, 0] }],
+    });
+    expect(doc!.nodes.a).toMatchObject({ type: 'model3d', properties: { label: '3D model' } });
+    expect(doc!.nodes.a!.properties).not.toHaveProperty('sceneId');
     expect(doc!.nodes.b!.properties).toEqual({ sceneId: 'empty', label: '3D model' });
+    expect(doc!.nodes.c!.properties).toEqual({ label: 'Chair' });
   });
 });

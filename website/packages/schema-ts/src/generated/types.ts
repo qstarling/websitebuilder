@@ -471,7 +471,7 @@ export interface Keyframe {
   };
 }
 /**
- * A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it.
+ * A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it. A scene with no model yet is published as its poster, label and hotspot list.
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "Scene3D".
@@ -479,9 +479,9 @@ export interface Keyframe {
 export interface Scene3D {
   id: string;
   /**
-   * Key of an asset of type `model` in the document's `assets`.
+   * Key of an asset of type `model` in the document's `assets`. Left out until a model is uploaded.
    */
-  modelAssetId: string;
+  modelAssetId?: string;
   /**
    * Key of an `image` asset shown before the model loads, and instead of it where it cannot load.
    */
@@ -642,7 +642,7 @@ export interface AssetRef {
   id: string;
   type: "image" | "model" | "font" | "audio" | "video";
   /**
-   * The default file: for a processed image, the JPEG or PNG fallback at its largest width.
+   * The default file: for a processed image, the JPEG or PNG fallback at its largest width. May be relative, like a model a version 8 document linked by path. Renderers still check every URL: an unsafe one (`javascript:`) is dropped when rendering, not here.
    */
   url: string;
   /**
@@ -894,9 +894,9 @@ export interface VectorShape {
  */
 export interface Model3DProperties {
   /**
-   * Key of the scene in the document's `scenes`.
+   * Key of the scene in the document's `scenes`. Left out until one is chosen; the node then shows only its label.
    */
-  sceneId: string;
+  sceneId?: string;
   /**
    * Accessible name of the scene (`aria-label`).
    */

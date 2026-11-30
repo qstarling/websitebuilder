@@ -30,6 +30,7 @@
         "../../crates/scene-interaction/**"
       ],
       "passThroughEnv": [
+        "SCENE_BENCH",
         "CI",
         "PLAYWRIGHT_BROWSERS_PATH"
       ]

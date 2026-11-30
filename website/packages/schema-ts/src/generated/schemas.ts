@@ -1014,10 +1014,9 @@ export const siteDocumentSchema = {
     },
     "Scene3D": {
       "type": "object",
-      "description": "A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it.",
+      "description": "A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it. A scene with no model yet is published as its poster, label and hotspot list.",
       "required": [
         "id",
-        "modelAssetId",
         "camera"
       ],
       "additionalProperties": false,
@@ -1027,7 +1026,7 @@ export const siteDocumentSchema = {
         },
         "modelAssetId": {
           "type": "string",
-          "description": "Key of an asset of type `model` in the document's `assets`."
+          "description": "Key of an asset of type `model` in the document's `assets`. Left out until a model is uploaded."
         },
         "posterAssetId": {
           "type": "string",
@@ -1070,14 +1069,13 @@ export const siteDocumentSchema = {
       "type": "object",
       "description": "The `properties` of a `model3d` node. Other keys are allowed, as on every node.",
       "required": [
-        "sceneId",
         "label"
       ],
       "additionalProperties": true,
       "properties": {
         "sceneId": {
           "type": "string",
-          "description": "Key of the scene in the document's `scenes`."
+          "description": "Key of the scene in the document's `scenes`. Left out until one is chosen; the node then shows only its label."
         },
         "label": {
           "type": "string",
@@ -1178,8 +1176,8 @@ export const siteDocumentSchema = {
         },
         "url": {
           "type": "string",
-          "format": "uri",
-          "description": "The default file: for a processed image, the JPEG or PNG fallback at its largest width."
+          "format": "uri-reference",
+          "description": "The default file: for a processed image, the JPEG or PNG fallback at its largest width. May be relative, like a model a version 8 document linked by path. Renderers still check every URL: an unsafe one (`javascript:`) is dropped when rendering, not here."
         },
         "hash": {
           "type": "string",

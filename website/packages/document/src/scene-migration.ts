@@ -27,6 +27,16 @@ function clampVec3(value: unknown): [number, number, number] | undefined {
   return value.map((v: number) => Math.min(MAX_COORDINATE, Math.max(-MAX_COORDINATE, v))) as [number, number, number];
 }
 
+/**
+ * A hotspot's position, never dropped: its label, link and description are worth more than where it was. Numbers
+ * are clamped within ±1e6, anything else in a coordinate becomes 0, and a value that is not three entries becomes
+ * the origin. The out-of-bounds reference issue then points such a hotspot out.
+ */
+function hotspotPosition(value: unknown): [number, number, number] {
+  if (!Array.isArray(value) || value.length !== 3) return [0, 0, 0];
+  return value.map((v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(MAX_COORDINATE, Math.max(-MAX_COORDINATE, v)) : 0)) as [number, number, number];
+}
+
 /** A label of 1 to 120 characters. */
 function label(value: unknown, fallback: string): string {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -45,10 +55,8 @@ function hotspotId(value: unknown, taken: Set<string>): string {
  * One hotspot as version 9 accepts it: a link without a URL or a navigation without a view becomes info, a button
  * whose action is not one of the allowed ones frames the hotspot, and an unknown type becomes info.
  */
-function migrateHotspot(hotspot: Raw, taken: Set<string>): Raw | undefined {
-  const position = clampVec3(hotspot.position);
-  if (!position) return undefined;
-  const next: Raw = { id: hotspotId(hotspot.id, taken), position, label: label(hotspot.label, 'Hotspot') };
+function migrateHotspot(hotspot: Raw, taken: Set<string>): Raw {
+  const next: Raw = { id: hotspotId(hotspot.id, taken), position: hotspotPosition(hotspot.position), label: label(hotspot.label, 'Hotspot') };
   const normal = clampVec3(hotspot.normal);
   if (normal) next.normal = normal;
   if (typeof hotspot.description === 'string') next.description = hotspot.description.slice(0, 1000);
@@ -84,10 +92,11 @@ function migrateKeybindings(bindings: unknown): Raw | undefined {
 }
 
 /**
- * A scene as version 9 accepts it, or `undefined` when it has no model to show. A `modelUrl` becomes an asset of type
- * `model` (`model-<scene id>`, made unique), which is not bundled: the publisher links to it and says so.
+ * A scene as version 9 accepts it. A `modelUrl`, absolute or relative, becomes an asset of type `model`
+ * (`model-<scene id>`, made unique), which is not bundled: the publisher links to it and says so. A scene with no
+ * model URL is kept without a model, as one the editor has not finished.
  */
-function migrateScene(scene: Raw, key: string, assets: Raw): Raw | undefined {
+function migrateScene(scene: Raw, key: string, assets: Raw): Raw {
   let modelAssetId = typeof scene.modelAssetId === 'string' ? scene.modelAssetId : undefined;
   if (modelAssetId === undefined && typeof scene.modelUrl === 'string') {
     const preferred = `model-${key}`;
@@ -98,14 +107,12 @@ function migrateScene(scene: Raw, key: string, assets: Raw): Raw | undefined {
       modelAssetId = id;
     }
   }
-  if (modelAssetId === undefined) return undefined;
   const taken = new Set<string>();
   const hotspots = (Array.isArray(scene.hotspots) ? scene.hotspots : [])
     .filter(isRecord)
     .map((hotspot) => migrateHotspot(hotspot, taken))
-    .filter((hotspot) => hotspot !== undefined)
     .slice(0, MAX_HOTSPOTS);
-  const next: Raw = { id: key, modelAssetId, camera: migrateCamera(scene.camera), hotspots };
+  const next: Raw = { id: key, ...(modelAssetId === undefined ? {} : { modelAssetId }), camera: migrateCamera(scene.camera), hotspots };
   if (typeof scene.posterAssetId === 'string') next.posterAssetId = scene.posterAssetId;
   if (typeof scene.description === 'string') next.description = scene.description.slice(0, 1000);
   if (isValid(scene.controls, 'SceneControls')) next.controls = scene.controls;
@@ -116,14 +123,17 @@ function migrateScene(scene: Raw, key: string, assets: Raw): Raw | undefined {
 }
 
 /**
- * A `model3d` node gets the properties version 9 requires: a node without a scene id becomes the empty container it
- * always rendered as, and one without a label gets "3D model".
+ * A `model3d` node gets the label version 9 requires: its own, its name, or "3D model". A scene id that is not a
+ * string is dropped; the node stays a 3D element waiting for a scene.
  */
 function migrateNode(node: unknown): unknown {
   if (!isRecord(node) || node.type !== 'model3d') return node;
-  const properties = isRecord(node.properties) ? node.properties : {};
-  if (typeof properties.sceneId !== 'string') return { ...node, type: 'container' };
-  return { ...node, properties: { ...properties, label: label(properties.label, '3D model') } };
+  const { sceneId, ...properties } = isRecord(node.properties) ? node.properties : {};
+  const name = typeof node.name === 'string' ? node.name : '3D model';
+  return {
+    ...node,
+    properties: { ...properties, ...(typeof sceneId === 'string' ? { sceneId } : {}), label: label(properties.label, label(name, '3D model')) },
+  };
 }
 
 /**
@@ -137,8 +147,8 @@ export function v8ToV9(doc: Raw): Raw {
   const assets: Raw = isRecord(doc.assets) ? { ...doc.assets } : {};
   const scenes: Raw = {};
   for (const [key, scene] of Object.entries(isRecord(doc.scenes) ? doc.scenes : {})) {
-    const migrated = isRecord(scene) ? migrateScene(scene, key, assets) : undefined;
-    if (migrated) scenes[key] = migrated;
+    // Even a scene that is not an object keeps its key, so the nodes that show it still find a scene.
+    scenes[key] = migrateScene(isRecord(scene) ? scene : {}, key, assets);
   }
   const nodes = isRecord(doc.nodes)
     ? Object.fromEntries(Object.entries(doc.nodes).map(([id, node]) => [id, migrateNode(node)]))

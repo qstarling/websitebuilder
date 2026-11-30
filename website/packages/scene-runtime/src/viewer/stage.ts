@@ -42,15 +42,18 @@ export function statusLine(parts: StageParts): HTMLElement {
   return status;
 }
 
-/** Makes the stage a focusable 3D viewer with its help text, and the hotspots live controls. */
+/** Makes the stage a focusable 3D viewer with its help text, and the hotspots live controls. Safe to repeat. */
 export function enhanceStage(parts: StageParts): void {
   const { stage } = parts;
-  helpCount += 1;
-  const help = document.createElement('span');
-  help.id = `pb-scene-help-${helpCount}`;
-  help.className = 'pb-scene-help';
-  help.textContent = HELP_TEXT;
-  stage.append(help);
+  let help = stage.querySelector<HTMLElement>('.pb-scene-help');
+  if (!help) {
+    helpCount += 1;
+    help = document.createElement('span');
+    help.id = `pb-scene-help-${helpCount}`;
+    help.className = 'pb-scene-help';
+    help.textContent = HELP_TEXT;
+    stage.append(help);
+  }
   stage.tabIndex = 0;
   stage.setAttribute('role', 'group');
   stage.setAttribute('aria-roledescription', '3D viewer');
@@ -65,14 +68,15 @@ export function enhanceStage(parts: StageParts): void {
   parts.figure.classList.add('pb-scene-live');
 }
 
-/** Puts the markup back as the renderer wrote it: the poster, and the list of hotspots in the page's flow. */
-export function restoreStatic(parts: StageParts): void {
+/**
+ * Shows the markup as the renderer wrote it, the poster and the list of hotspots in the page's flow, while keeping
+ * the canvas and help text for a context that may come back.
+ */
+export function showStatic(parts: StageParts): void {
   const { stage, figure } = parts;
   figure.classList.remove('pb-scene-live', 'pb-scene-ready');
   figure.removeAttribute('aria-busy');
   for (const name of ['tabindex', 'role', 'aria-roledescription', 'aria-describedby', 'aria-label']) stage.removeAttribute(name);
-  stage.querySelector('.pb-scene-help')?.remove();
-  stage.querySelector('.pb-scene-canvas')?.remove();
   figure.querySelector('.pb-scene-pause')?.remove();
   for (const item of parts.items.values()) {
     item.style.transform = '';
@@ -82,5 +86,12 @@ export function restoreStatic(parts: StageParts): void {
       delete item.dataset.pbRevealed;
     }
   }
+}
+
+/** Puts the markup back as the renderer wrote it, removing everything the viewer added. */
+export function restoreStatic(parts: StageParts): void {
+  showStatic(parts);
+  parts.stage.querySelector('.pb-scene-help')?.remove();
+  parts.stage.querySelector('.pb-scene-canvas')?.remove();
 }
 
