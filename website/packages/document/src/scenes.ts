@@ -39,40 +39,30 @@ function nearBounds(position: Vec3, bounds: { min: Vec3; max: Vec3 }): boolean {
   });
 }
 
-function limitIssues(scene: Scene3D, key: string): SceneReferenceIssue[] {
-  const limits = scene.camera.limits;
-  if (!limits) return [];
-  const issues: SceneReferenceIssue[] = [];
-  const at = (field: string) => pointer('scenes', key, 'camera', 'limits', field);
-  if (limits.minDistance > limits.maxDistance) issues.push({ path: at('maxDistance'), message: 'is less than minDistance', sceneId: key });
-  if (limits.minPolar > limits.maxPolar) issues.push({ path: at('maxPolar'), message: 'is less than minPolar', sceneId: key });
-  return issues;
-}
-
 /** Problems with one scene's model, poster and hotspots. */
 function sceneIssues(doc: SiteDocument, key: string, scene: Scene3D): SceneReferenceIssue[] {
   const issues: SceneReferenceIssue[] = [];
-  const issue = (path: string, message: string) => issues.push({ path, message, sceneId: key });
+  const issue = (message: string, ...path: string[]) => issues.push({ path: pointer('scenes', key, ...path), message, sceneId: key });
   const model = scene.modelAssetId === undefined ? undefined : getAsset(doc, scene.modelAssetId);
-  if (scene.modelAssetId === undefined) issue(pointer('scenes', key, 'modelAssetId'), 'scene has no model');
-  else if (!model) issue(pointer('scenes', key, 'modelAssetId'), `asset "${scene.modelAssetId}" does not exist`);
-  else if (model.type !== 'model') issue(pointer('scenes', key, 'modelAssetId'), `asset "${scene.modelAssetId}" is not a model`);
+  if (scene.modelAssetId === undefined) issue('scene has no model', 'modelAssetId');
+  else if (!model) issue(`asset "${scene.modelAssetId}" does not exist`, 'modelAssetId');
+  else if (model.type !== 'model') issue(`asset "${scene.modelAssetId}" is not a model`, 'modelAssetId');
   if (scene.posterAssetId !== undefined) {
     const poster = getAsset(doc, scene.posterAssetId);
-    if (!poster) issue(pointer('scenes', key, 'posterAssetId'), `asset "${scene.posterAssetId}" does not exist`);
-    else if (poster.type !== 'image') issue(pointer('scenes', key, 'posterAssetId'), `asset "${scene.posterAssetId}" is not an image`);
+    if (!poster) issue(`asset "${scene.posterAssetId}" does not exist`, 'posterAssetId');
+    else if (poster.type !== 'image') issue(`asset "${scene.posterAssetId}" is not an image`, 'posterAssetId');
   }
   const seen = new Set<string>();
+  const bounds = model?.model?.bounds;
   (scene.hotspots ?? []).forEach((hotspot, index) => {
-    if (seen.has(hotspot.id)) issue(pointer('scenes', key, 'hotspots', String(index), 'id'), `id "${hotspot.id}" is used by another hotspot`);
+    if (seen.has(hotspot.id)) issue(`id "${hotspot.id}" is used by another hotspot`, 'hotspots', String(index), 'id');
     seen.add(hotspot.id);
-    const bounds = model?.model?.bounds;
-    if (bounds && !nearBounds(hotspot.position, bounds)) {
-      issue(pointer('scenes', key, 'hotspots', String(index), 'position'), 'is outside the model');
-    }
+    if (bounds && !nearBounds(hotspot.position, bounds)) issue('is outside the model', 'hotspots', String(index), 'position');
   });
-  issues.push(...limitIssues(scene, key));
-  if (scene.lighting && !hasLight(scene.lighting)) issue(pointer('scenes', key, 'lighting'), 'scene has no light');
+  const limits = scene.camera.limits;
+  if (limits && limits.minDistance > limits.maxDistance) issue('is less than minDistance', 'camera', 'limits', 'maxDistance');
+  if (limits && limits.minPolar > limits.maxPolar) issue('is less than minPolar', 'camera', 'limits', 'maxPolar');
+  if (scene.lighting && !hasLight(scene.lighting)) issue('scene has no light', 'lighting');
   return issues;
 }
 
