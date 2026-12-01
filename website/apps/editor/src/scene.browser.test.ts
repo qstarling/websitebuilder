@@ -50,6 +50,9 @@ beforeAll(async () => {
     root: fileURLToPath(new URL('..', import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
     logLevel: 'error',
+    // A dependency cache of its own: the browser test files run at once, each with a dev server, and servers
+    // sharing one cache replace each other's optimized dependencies while pages are loading them.
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-scene-test', import.meta.url)),
     server: { port: 0, strictPort: false, host: '127.0.0.1' },
   });
   await server.listen();
@@ -63,6 +66,8 @@ afterAll(async () => {
 
 /** Uploads the asset server answered, in order: what the next POST gets back. */
 let uploads: { status: number; body: unknown }[] = [];
+/** What went wrong on the page (errors logged, uncaught, failed requests, reloads), for a failure's message. */
+let trouble: string[] = [];
 
 beforeEach(async (context) => {
   if (!browser) {
@@ -74,7 +79,13 @@ beforeEach(async (context) => {
     );
   }
   uploads = [];
+  trouble = [];
   page = await (await browser.newContext()).newPage();
+  page.on('console', (message) => { if (message.type() === 'error') trouble.push(`console: ${message.text()}`); });
+  page.on('pageerror', (error) => trouble.push(`uncaught: ${error.message}`));
+  page.on('requestfailed', (request) => trouble.push(`request failed: ${request.url()} ${request.failure()?.errorText ?? ''}`));
+  page.on('response', (response) => { if (response.status() >= 500) trouble.push(`HTTP ${response.status()}: ${response.url()}`); });
+  page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) trouble.push(`navigated: ${frame.url()}`); });
   await page.route(`${ASSET_SERVER}/**`, async (route) => {
     const request = route.request();
     const headers = { 'Access-Control-Allow-Origin': '*' };
@@ -123,12 +134,16 @@ async function openSceneDocument(doc = sceneDocument()) {
   await page.locator('.scene-panel').waitFor();
 }
 
-/** Opens the 3D view and waits for its first frame of the model. */
+/** Opens the 3D view and waits for its first frame of the model; failing, says what the page went through. */
 async function openView() {
   await page.getByRole('button', { name: 'Open 3D view…' }).click();
-  await dialog().waitFor();
-  await expect.poll(() => dialog().locator('.scene-stage').getAttribute('data-scene-camera'), { timeout: 20_000 }).not.toBeNull();
-  await expect.poll(() => dialog().getByRole('button', { name: 'Place hotspot' }).isEnabled()).toBe(true);
+  try {
+    await dialog().locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
+    await dialog().locator('.scene-dialog-toolbar button:not([disabled])', { hasText: 'Place hotspot' }).waitFor({ timeout: 5_000 });
+  } catch (error) {
+    const shown = await dialog().textContent().catch(() => '(no dialog)');
+    throw new Error(`The 3D view did not show the model.\nDialog: ${shown}\nPage: ${trouble.join('\n') || '(nothing)'}\n${String(error)}`);
+  }
 }
 
 const startView = () => page.getByTestId('start-view').textContent();
@@ -147,12 +162,14 @@ const topUndoDisabled = () => page.evaluate(() => (document.querySelector('.top-
 describe('scene editor', () => {
   it('uploads a model to a new 3D element, and explains a model the pipeline refuses', async () => {
     await page.getByRole('button', { name: '+ 3D model' }).click();
-    await expect.poll(() => page.locator('.scene-panel').textContent()).toContain('This 3D element shows no scene yet');
+    // The panel is a chunk of its own, which a cold dev server takes a while to serve.
+    await page.locator('.scene-panel', { hasText: 'This 3D element shows no scene yet' }).waitFor();
     expect(await page.getByRole('button', { name: 'New scene' }).isVisible()).toBe(true);
 
     uploads.push({ status: 422, body: { error: { code: 'unsupported-extension', message: 'KHR_draco_mesh_compression is not supported.' } } });
     await page.locator('input[name="model-file"]').setInputFiles({ name: 'chair.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('glTF') });
-    await expect.poll(() => page.getByTestId('model-error').textContent()).toContain('uses a glTF extension the asset pipeline does not accept');
+    await page.getByTestId('model-error').waitFor();
+    expect(await page.getByTestId('model-error').textContent()).toContain('uses a glTF extension the asset pipeline does not accept');
     expect(await page.getByTestId('model-error').textContent()).toContain('KHR_draco_mesh_compression');
 
     uploads.push({ status: 201, body: CUBE_ASSET });
@@ -161,7 +178,9 @@ describe('scene editor', () => {
     const request = await posted;
     expect(request.headers()['x-pb-upload']).toBe('1');
     expect(request.postDataBuffer()?.includes('filename="cube.glb"')).toBe(true);
-    await expect.poll(() => page.getByTestId('scene-model').textContent()).toBe('cube.glb · 12 triangles · 0 textures');
+    // Waits for the upload's answer and the edit it makes, however long a loaded machine takes.
+    await page.getByTestId('scene-model').waitFor();
+    expect(await page.getByTestId('scene-model').textContent()).toBe('cube.glb · 12 triangles · 0 textures');
     expect(await page.getByTestId('model-error').count()).toBe(0);
     expect(await page.getByRole('button', { name: 'Open 3D view…' }).isEnabled()).toBe(true);
     // The canvas shows the element as the published page does without JavaScript: a figure with its label.
@@ -265,9 +284,9 @@ describe('scene editor', () => {
     // In the 3D view: turn the camera with the arrows, then move the hotspot to the middle of the view.
     await page.getByRole('button', { name: 'Open 3D view…' }).focus();
     await page.keyboard.press('Enter');
-    await expect.poll(() => dialog().locator('.scene-stage').getAttribute('data-scene-camera'), { timeout: 20_000 }).not.toBeNull();
+    await dialog().locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
     const move = dialog().getByRole('button', { name: 'Move “Front” to the middle of the view' });
-    await expect.poll(() => move.isEnabled()).toBe(true);
+    await dialog().locator('.scene-dialog-toolbar button:not([disabled])', { hasText: 'Move “Front” to the middle of the view' }).waitFor();
     const camera = () => dialog().locator('.scene-stage').getAttribute('data-scene-camera');
     const before = await camera();
     for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
@@ -401,7 +420,7 @@ describe('scene editor', () => {
     expect(await page.evaluate(() => document.activeElement !== document.body && document.activeElement?.closest('.scene-panel') !== null)).toBe(true);
     // The editor's own redo works again, and brings back the scene without reopening the view.
     await page.keyboard.press('Control+Shift+z');
-    await expect.poll(() => page.getByTestId('scene-model').count()).toBe(1);
+    await page.getByTestId('scene-model').waitFor();
     expect(await dialog().count()).toBe(0);
   });
 
@@ -410,7 +429,8 @@ describe('scene editor', () => {
     doc.assets[CUBE_ASSET.id] = { ...CUBE_ASSET, url: `${ASSET_SERVER}/files/missing.0123456789ab.glb` };
     await openSceneDocument(doc);
     await page.getByRole('button', { name: 'Open 3D view…' }).click();
-    await expect.poll(() => dialog().getByRole('alert').textContent()).toContain('could not be loaded');
+    // After three.js and the model's request, both of which can be slow on a cold dev server.
+    await dialog().getByRole('alert').filter({ hasText: 'could not be loaded' }).waitFor({ timeout: 20_000 });
     for (const name of ['Place hotspot', 'Set start view', 'Frame model', 'Go to start view', 'Capture poster']) {
       expect(await dialog().getByRole('button', { name }).isDisabled()).toBe(true);
     }
@@ -427,7 +447,7 @@ describe('scene editor', () => {
     await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
     await openSceneDocument();
     await page.getByRole('button', { name: 'Open 3D view…' }).click();
-    await expect.poll(() => dialog().getByRole('alert').textContent()).toContain('WebGL is not available');
+    await dialog().getByRole('alert').filter({ hasText: 'WebGL is not available' }).waitFor({ timeout: 20_000 });
     expect(await dialog().getByRole('button', { name: 'Place hotspot' }).isDisabled()).toBe(true);
     await page.keyboard.press('Escape');
     await expect.poll(() => dialog().count()).toBe(0);
@@ -489,7 +509,8 @@ describe('scene editor', () => {
     expect(start).toBeGreaterThan(0);
     expect(body.length - start).toBeGreaterThan(2000);
     await page.keyboard.press('Escape');
-    await expect.poll(() => page.getByTestId('scene-poster').textContent()).toBe('cube-scene-poster.png');
+    await page.getByTestId('scene-poster').waitFor();
+    expect(await page.getByTestId('scene-poster').textContent()).toBe('cube-scene-poster.png');
   });
 
   it('forgets the start view and limits for a new model, and keeps the lens', async () => {
@@ -503,7 +524,7 @@ describe('scene editor', () => {
     expect(await page.locator('input[name="limits-on"]').isChecked()).toBe(true);
     uploads.push({ status: 201, body: { ...CUBE_ASSET, id: 'mdl-another000000000', metadata: { originalName: 'other.glb' } } });
     await page.locator('input[name="model-file"]').setInputFiles({ name: 'other.glb', mimeType: 'model/gltf-binary', buffer: CUBE });
-    await expect.poll(() => page.getByTestId('scene-model').textContent()).toContain('other.glb');
+    await page.getByTestId('scene-model').filter({ hasText: 'other.glb' }).waitFor();
     expect(await startView()).toContain('Starts fitted to the model');
     expect(await page.locator('input[name="limits-on"]').isChecked()).toBe(false);
     expect(await page.locator('select[name="camera-type"]').inputValue()).toBe('orthographic');
@@ -561,7 +582,8 @@ describe('scene editor', () => {
     await openSceneDocument(sceneDocument([{ id: 'top', position: [0, 1, 0], label: 'Top', type: 'info', description: 'The lid' }]));
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     const files = page.getByTestId('publish-files').locator('li');
-    await expect.poll(() => files.allTextContents()).toContain('assets/ (1 files from the asset server)');
+    // Publishing first fetches its engine and the scene runtime's files, large modules for a cold dev server.
+    await files.filter({ hasText: 'assets/ (1 files from the asset server)' }).waitFor({ timeout: 20_000 });
     const listed = await files.allTextContents();
     expect(listed.some((file) => /^assets\/scene-boot\.[0-9a-f]{12}\.js$/.test(file))).toBe(true);
     expect(listed.some((file) => /^assets\/scene-viewer\.[0-9a-f]{12}\.js$/.test(file))).toBe(true);

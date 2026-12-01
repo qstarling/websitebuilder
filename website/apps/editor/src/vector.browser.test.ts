@@ -25,6 +25,9 @@ beforeAll(async () => {
     root: fileURLToPath(new URL('..', import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
     logLevel: 'error',
+    // A dependency cache of its own: the browser test files run at once, each with a dev server, and servers
+    // sharing one cache replace each other's optimized dependencies while pages are loading them.
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-vector-test', import.meta.url)),
     server: { port: 0, strictPort: false, host: '127.0.0.1' },
   });
   await server.listen();
