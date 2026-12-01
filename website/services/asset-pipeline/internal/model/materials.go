@@ -35,12 +35,12 @@ func textureSlots(m *gltf.Material, textures int) ([]textureSlot, error) {
 			return nil, corrupt("a material's %s is not an object", truncate(name, 64))
 		}
 	}
-	raw, err := json.Marshal(m)
-	if err != nil {
-		return nil, corrupt("a material could not be read: %v", err)
-	}
 	var tree map[string]any
-	if err := json.Unmarshal(raw, &tree); err != nil {
+	raw, err := json.Marshal(m)
+	if err == nil {
+		err = json.Unmarshal(raw, &tree)
+	}
+	if err != nil {
 		return nil, corrupt("a material could not be read: %v", err)
 	}
 	var slots []textureSlot

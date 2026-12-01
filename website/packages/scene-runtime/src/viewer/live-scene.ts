@@ -28,7 +28,6 @@ import type {
   SceneAction,
   SceneInteraction,
   StepInput,
-  StepOptions,
   StepResult,
   Vec3,
   View,
@@ -182,13 +181,13 @@ export class LiveScene {
     }
     const total = Number(response.headers.get('content-length')) || 0;
     const reader = response.body.getReader();
-    const chunks: Uint8Array[] = [];
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
     let received = 0;
     let shown = -1;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      chunks.push(value);
+      chunks.push(value as Uint8Array<ArrayBuffer>);
       received += value.length;
       const percent = total > 0 ? Math.min(99, Math.floor((received / total) * 100)) : -1;
       // Every tenth is enough for a polite live region.
@@ -197,13 +196,7 @@ export class LiveScene {
         statusLine(this.parts).textContent = `Loading the 3D model, ${percent}%…`;
       }
     }
-    const bytes = new Uint8Array(received);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
-    }
-    return bytes.buffer;
+    return new Blob(chunks).arrayBuffer();
   }
 
   #start(interaction: SceneInteraction, model: Object3D): void {
@@ -229,15 +222,21 @@ export class LiveScene {
     this.#home = viewOf(this.#state);
     this.#camera = this.#state.projection === 'orthographic' ? new OrthographicCamera() : new PerspectiveCamera();
     this.parts.stage.prepend(canvas);
-    enhanceStage(this.parts);
     this.#listen(canvas);
-    this.#showPause();
-    this.parts.figure.classList.add('pb-scene-ready');
-    this.#setStatus('ready', '');
+    this.#goLive();
     if (this.parts.figure.dataset.pbFocus !== undefined) {
       delete this.parts.figure.dataset.pbFocus;
       this.parts.stage.focus();
     }
+  }
+
+  /** Shows the canvas over the poster, makes the stage and hotspots live, and draws. */
+  #goLive(): void {
+    enhanceStage(this.parts);
+    this.#showPause();
+    this.parts.figure.classList.add('pb-scene-ready');
+    this.#setStatus('ready', '');
+    this.#lastTime = 0;
     this.wake();
   }
 
@@ -294,19 +293,14 @@ export class LiveScene {
   #step(dt: number): StepResult {
     const input = this.#input;
     this.#input = { orbit: [0, 0], zoom: 0, pan: [0, 0] };
+    const { damping, autoRotateSpeed } = this.data.controls;
     const reducedMotion = this.host.reducedMotion();
-    const options: StepOptions = {
-      damping: this.data.controls.damping,
-      reducedMotion,
-      autoRotate: this.#autoRotate && !reducedMotion,
-      autoRotateSpeed: this.data.controls.autoRotateSpeed,
-    };
     return this.#interaction!.step({
       state: this.#state!,
       input,
       heldActions: this.#held.active(performance.now()),
       dt,
-      options,
+      options: { damping, reducedMotion, autoRotate: this.#autoRotate && !reducedMotion, autoRotateSpeed },
       goal: this.#goal,
       viewport: this.#viewport,
       hotspots: this.data.hotspots,
@@ -346,10 +340,9 @@ export class LiveScene {
       if (!hotspot.inFrustum || !hotspot.facing) item.dataset.pbDim = '';
       else delete item.dataset.pbDim;
     }
-    const state = result.state;
-    const distance = state.projection === 'orthographic' ? state.radius / state.zoom : state.radius;
+    const { azimuth, polar, distance } = viewOf(result.state);
     // For tests and debugging: where the camera is, in the crate's terms.
-    this.parts.figure.dataset.pbCamera = `${state.azimuth.toFixed(2)} ${state.polar.toFixed(2)} ${distance.toFixed(3)}`;
+    this.parts.figure.dataset.pbCamera = `${azimuth.toFixed(2)} ${polar.toFixed(2)} ${distance.toFixed(3)}`;
   }
 
   /** Dims the hotspots the model hides, now that the camera has stopped. */
@@ -501,7 +494,7 @@ export class LiveScene {
     const hotspot = this.#hotspotOf(event.target);
     if (!hotspot || !this.#state) return;
     this.#interact();
-    this.#goal = this.#interaction!.frameHotspot(this.#state, hotspot.position, hotspot.normal);
+    this.#frameHotspot(hotspot);
     this.wake();
   };
 
@@ -525,7 +518,7 @@ export class LiveScene {
     const action = hotspot.action!;
     switch (action.type) {
       case 'frame':
-        this.#goal = this.#interaction!.frameHotspot(this.#state!, hotspot.position, hotspot.normal);
+        this.#frameHotspot(hotspot);
         break;
       case 'setView':
         this.#goal = action.view;
@@ -543,6 +536,10 @@ export class LiveScene {
         }));
         break;
     }
+  }
+
+  #frameHotspot(hotspot: SceneHotspotData): void {
+    this.#goal = this.#interaction!.frameHotspot(this.#state!, hotspot.position, hotspot.normal);
   }
 
   #hotspotOf(target: EventTarget | null): SceneHotspotData | undefined {
@@ -599,13 +596,7 @@ export class LiveScene {
 
   /** three sets its own state up again on the new context; the scene only needs to be live and drawn again. */
   readonly #contextRestored = (): void => {
-    if (this.status !== 'lost') return;
-    enhanceStage(this.parts);
-    this.parts.figure.classList.add('pb-scene-ready');
-    this.#showPause();
-    this.#setStatus('ready', '');
-    this.#lastTime = 0;
-    this.wake();
+    if (this.status === 'lost') this.#goLive();
   };
 }
 

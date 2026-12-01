@@ -68,7 +68,7 @@ export function tag(name: string, attributes: Record<string, string | undefined>
   return VOID_ELEMENTS.has(name) ? `${open}>` : `${open}>${inner}</${name}>`;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

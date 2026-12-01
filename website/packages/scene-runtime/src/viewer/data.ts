@@ -26,7 +26,7 @@ function readView(value: unknown): View | undefined {
 }
 
 /** The names a `dispatch` action may carry, as the schema allows. */
-export const DISPATCH_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+const DISPATCH_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
 /** A button hotspot's action, if it is one of the closed set and well formed; anything else is dropped. */
 function readAction(value: unknown): SceneHotspotData['action'] {
@@ -53,12 +53,8 @@ function readHotspot(value: unknown): SceneHotspotData | undefined {
   if (!position) return undefined;
   const normal = vec3(value.normal);
   const view = readView(value.view);
-  const hotspot: SceneHotspotData = { id: value.id, position };
-  if (normal) hotspot.normal = normal;
-  if (view) hotspot.view = view;
   const action = readAction(value.action);
-  if (action) hotspot.action = action;
-  return hotspot;
+  return { id: value.id, position, ...(normal && { normal }), ...(view && { view }), ...(action && { action }) };
 }
 
 const intensity = (value: unknown): number => (isNumber(value) ? Math.min(100, Math.max(0, value)) : 0);

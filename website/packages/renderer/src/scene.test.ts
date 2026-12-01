@@ -158,6 +158,44 @@ describe('3D scenes', () => {
     expect(html).toContain('data-pb-load="interaction"');
   });
 
+  it('renders malformed scene data as far as it can, without throwing', () => {
+    const page = (scene: unknown, assets: Record<string, unknown> = { chair: model }) =>
+      makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 's', label: 'Chair' } })], {
+        scenes: { s: scene } as never,
+        assets: assets as never,
+      });
+    for (const scene of [null, 5, 'scene', []]) {
+      const { html, warnings } = renderPage(page(scene), 'home');
+      expect(warnings.map((w) => w.code), JSON.stringify(scene)).toEqual(['missing-scene']);
+      expect(html).not.toContain('pb-scene-data');
+    }
+    const messy = renderPage(page({
+      id: 's',
+      modelAssetId: 'chair',
+      camera: null,
+      hotspots: [null, 'x', { id: 7, type: 'info', label: 'No id' }, { id: 'ok', type: 'link', label: 5, url: 3, position: [0, 0, 0] }],
+      lighting: { pointLights: 4, directional: 'sun' },
+      controls: 'fast',
+      keybindings: 9,
+      description: { text: 'no' },
+      posterAssetId: 12,
+    }), 'home');
+    expect(messy.warnings.map((w) => w.code)).toEqual(['invalid-url']);
+    expect(messy.html).toContain('<li class="pb-scene-hotspot" data-pb-hotspot-id="ok"><span></span></li>');
+    expect(messy.html).not.toContain('figcaption');
+    const json = /class="pb-scene-data">(.*?)<\/script>/s.exec(messy.html)![1]!;
+    expect(JSON.parse(json)).toMatchObject({
+      camera: { type: 'perspective' },
+      limits: null,
+      controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0.5, load: 'visible' },
+      keybindings: {},
+      lighting: { ambient: 0, directional: null, pointLights: [] },
+      hotspots: [{ id: 'ok', position: [0, 0, 0] }],
+    });
+    const badAsset = renderPage(page({ id: 's', modelAssetId: 'chair', camera: { type: 'perspective' } }, { chair: null }), 'home');
+    expect(badAsset.warnings.map((w) => w.code)).toEqual(['missing-asset']);
+  });
+
   it('warns about a missing scene, model or poster, and renders no data to load', () => {
     const missingScene = renderPage(makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 'gone', label: 'Gone' } })]), 'home');
     expect(missingScene.warnings.map((w) => w.code)).toEqual(['missing-scene']);

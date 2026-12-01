@@ -45,9 +45,6 @@ import (
 //go:embed gltfpack.wasm
 var module []byte
 
-// Module is the embedded gltfpack.wasm.
-func Module() []byte { return module }
-
 // Version is the meshoptimizer release the module is built from.
 const Version = "1.3"
 
@@ -116,9 +113,6 @@ func New(ctx context.Context, limits Limits) (*Packer, error) {
 	return &Packer{runtime: rt, compiled: compiled, limits: limits}, nil
 }
 
-// Limits are the packer's limits.
-func (p *Packer) Limits() Limits { return p.limits }
-
 // Close releases the runtime.
 func (p *Packer) Close(ctx context.Context) error { return p.runtime.Close(ctx) }
 
@@ -158,10 +152,7 @@ func (p *Packer) run(ctx context.Context, dir string, args []string) error {
 	defer mod.Close(context.WithoutCancel(ctx))
 	_, err = mod.ExportedFunction("_start").Call(ctx)
 	var exit *sys.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 0 {
-		err = nil
-	}
-	if err == nil {
+	if err == nil || errors.As(err, &exit) && exit.ExitCode() == 0 {
 		return nil
 	}
 	switch {

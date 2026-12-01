@@ -237,8 +237,6 @@ func (s *Server) authorised(r *http.Request) bool {
 	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.Token)) == 1
 }
 
-// readUpload returns the image bytes and file name from a multipart form
-// (field "file") or a raw body (name from the `name` query parameter).
 // maxUploadBytes is the largest upload of any kind.
 func (s *Server) maxUploadBytes() int64 {
 	if s.cfg.Models == nil {
@@ -255,6 +253,8 @@ func (s *Server) uploadLimit(data []byte) int64 {
 	return s.cfg.MaxUploadBytes
 }
 
+// readUpload returns the uploaded bytes and file name from a multipart form
+// (field "file") or a raw body (name from the `name` query parameter).
 func (s *Server) readUpload(w http.ResponseWriter, r *http.Request) ([]byte, string, error) {
 	// The form has some overhead beyond the file itself.
 	r.Body = http.MaxBytesReader(w, r.Body, s.maxUploadBytes()+64<<10)

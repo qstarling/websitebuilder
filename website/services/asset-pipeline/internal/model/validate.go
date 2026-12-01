@@ -1,7 +1,6 @@
 package model
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -87,16 +86,14 @@ func checkExtensions(doc *gltf.Document) error {
 	for _, ext := range doc.ExtensionsUsed {
 		switch ext {
 		case extDraco:
-			return fmt.Errorf("%w: it uses Draco mesh compression (%s); export it without Draco, and the pipeline compresses it with meshopt",
-				ErrUnsupportedExtension, ext)
+			return unsupported("it uses Draco mesh compression (%s); export it without Draco, and the pipeline compresses it with meshopt", ext)
 		case extBasisu:
-			return fmt.Errorf("%w: it uses KTX2 textures (%s); export it with PNG, JPEG or WebP textures",
-				ErrUnsupportedExtension, ext)
+			return unsupported("it uses KTX2 textures (%s); export it with PNG, JPEG or WebP textures", ext)
 		}
 	}
 	for _, ext := range doc.ExtensionsRequired {
 		if !requiredAllowed(ext) {
-			return fmt.Errorf("%w: it requires %s", ErrUnsupportedExtension, truncate(ext, 64))
+			return unsupported("it requires %s", truncate(ext, 64))
 		}
 	}
 	return nil
@@ -167,8 +164,8 @@ func checkCounts(doc *gltf.Document, limits Limits) error {
 // checkGeometry counts triangles and vertices against the limits: as stored
 // (each mesh once), and as drawn (each mesh once for every node that shows it).
 func (p *Parsed) checkGeometry(limits Limits) error {
-	perMesh, vertices := countGeometry(p.Doc)
-	p.Triangles, p.Vertices = 0, vertices
+	var perMesh []int
+	perMesh, p.Vertices = countGeometry(p.Doc)
 	for _, n := range perMesh {
 		p.Triangles += n
 	}
@@ -188,12 +185,12 @@ func (p *Parsed) checkGeometry(limits Limits) error {
 // once for each node. With no scenes, every root counts as one scene. It
 // needs the scenes checked, so each node is visited at most once per scene.
 func drawnTriangles(doc *gltf.Document, perMesh []int) int {
-	scenes := [][]int{sceneRoots(doc)}
-	if len(doc.Scenes) > 0 {
-		scenes = scenes[:0]
-		for _, s := range doc.Scenes {
-			scenes = append(scenes, s.Nodes)
-		}
+	var scenes [][]int
+	for _, s := range doc.Scenes {
+		scenes = append(scenes, s.Nodes)
+	}
+	if len(scenes) == 0 {
+		scenes = [][]int{sceneRoots(doc)}
 	}
 	most := 0
 	for _, roots := range scenes {

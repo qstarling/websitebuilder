@@ -199,9 +199,9 @@ func (pr *Processor) packOptions() []string {
 func packError(err error) error {
 	switch {
 	case errors.Is(err, gltfpack.ErrTimeout), errors.Is(err, gltfpack.ErrMemory):
-		return fmt.Errorf("%w: %v", ErrTooComplex, err)
+		return tooComplex("%v", err)
 	case errors.Is(err, gltfpack.ErrFailed):
-		return fmt.Errorf("%w: %v", ErrCorrupt, err)
+		return corrupt("%v", err)
 	}
 	return err
 }

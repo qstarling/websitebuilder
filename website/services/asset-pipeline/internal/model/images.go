@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"image"
 	"slices"
 	"strings"
@@ -66,8 +65,7 @@ func imageBytes(doc *gltf.Document, img *gltf.Image) ([]byte, error) {
 // probeTexture checks one texture image and returns its pixel count.
 func probeTexture(i int, data []byte, limits imaging.Limits) (int, error) {
 	if bytes.HasPrefix(data, ktx2Magic) {
-		return 0, fmt.Errorf("%w: texture image %d is KTX2 (%s); export it with PNG, JPEG or WebP textures",
-			ErrUnsupportedExtension, i, extBasisu)
+		return 0, unsupported("texture image %d is KTX2 (%s); export it with PNG, JPEG or WebP textures", i, extBasisu)
 	}
 	// Sniffed first, so bytes of any other format never reach its decoder.
 	format, err := imaging.Sniff(data)

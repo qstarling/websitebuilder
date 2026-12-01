@@ -23,10 +23,18 @@ const MAX_POINT_LIGHTS = 8;
 const HOTSPOT_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const KEY_CODE = /^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract|[0-9])|Home|End|PageUp|PageDown|Bracket(Left|Right))$/;
 
+/** A number brought within `min`..`max`, or `undefined` for one that is not a finite number. */
+function clamped(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : undefined;
+}
+
+const coordinate = (value: unknown): number | undefined => clamped(value, -MAX_COORDINATE, MAX_COORDINATE);
+
 /** A `Vec3` with each coordinate brought within ±1e6, or `undefined` when it is not three numbers. */
 function clampVec3(value: unknown): [number, number, number] | undefined {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every((v) => typeof v === 'number' && Number.isFinite(v))) return undefined;
-  return value.map((v: number) => Math.min(MAX_COORDINATE, Math.max(-MAX_COORDINATE, v))) as [number, number, number];
+  if (!Array.isArray(value) || value.length !== 3) return undefined;
+  const vec = value.map(coordinate);
+  return vec.every((v) => v !== undefined) ? (vec as [number, number, number]) : undefined;
 }
 
 /**
@@ -36,7 +44,7 @@ function clampVec3(value: unknown): [number, number, number] | undefined {
  */
 function hotspotPosition(value: unknown): [number, number, number] {
   if (!Array.isArray(value) || value.length !== 3) return [0, 0, 0];
-  return value.map((v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(MAX_COORDINATE, Math.max(-MAX_COORDINATE, v)) : 0)) as [number, number, number];
+  return value.map((v: unknown) => coordinate(v) ?? 0) as [number, number, number];
 }
 
 /** A label of 1 to 120 characters. */
@@ -87,9 +95,7 @@ function migrateCamera(camera: unknown): Raw {
 }
 
 /** An intensity within the schema's 0 to 100, or `undefined` for one that is not a number. */
-function intensity(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.min(MAX_INTENSITY, Math.max(0, value)) : undefined;
-}
+const intensity = (value: unknown): number | undefined => clamped(value, 0, MAX_INTENSITY);
 
 /**
  * The scene's lights as version 9 accepts them: intensities clamped to 0–100, at most 8 point lights, and only a

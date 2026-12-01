@@ -35,15 +35,15 @@ func checkBufferView(doc *gltf.Document, i int, v *gltf.BufferView) error {
 	if s := v.ByteStride; s != 0 && (s < 4 || s > 252 || s%4 != 0) {
 		return corrupt("bufferView %d has an invalid byteStride %d", i, s)
 	}
+	if _, ok := v.Extensions[extMeshopt]; !ok {
+		return nil
+	}
 	var meshopt struct {
 		Buffer     int   `json:"buffer"`
 		ByteOffset int64 `json:"byteOffset"`
 		ByteLength int64 `json:"byteLength"`
 		ByteStride int64 `json:"byteStride"`
 		Count      int64 `json:"count"`
-	}
-	if _, ok := v.Extensions[extMeshopt]; !ok {
-		return nil
 	}
 	if !decodeExtension(v.Extensions, extMeshopt, &meshopt) {
 		return corrupt("bufferView %d has an invalid %s", i, extMeshopt)
@@ -97,9 +97,7 @@ func checkSparse(doc *gltf.Document, i int, a *gltf.Accessor, size int64) error 
 	if s.Count <= 0 || s.Count > a.Count {
 		return corrupt("accessor %d has an impossible sparse count %d", i, s.Count)
 	}
-	switch s.Indices.ComponentType {
-	case gltf.ComponentUbyte, gltf.ComponentUshort, gltf.ComponentUint:
-	default:
+	if !isUnsigned(s.Indices.ComponentType) {
 		return corrupt("accessor %d's sparse indices are not unsigned integers", i)
 	}
 	parts := []struct {

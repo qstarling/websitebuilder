@@ -19,12 +19,11 @@ export interface SceneRuntimeFile {
   contentType: string;
 }
 
-
 /** The boot script, the viewer and the Wasm module, in that order. */
 export function sceneRuntimeFiles(): SceneRuntimeFile[] {
   return [
-    { path: SCENE_BOOT.path, content: SCENE_BOOT.content, contentType: 'text/javascript; charset=utf-8' },
-    { path: SCENE_VIEWER.path, content: SCENE_VIEWER.content, contentType: 'text/javascript; charset=utf-8' },
+    { ...SCENE_BOOT, contentType: 'text/javascript; charset=utf-8' },
+    { ...SCENE_VIEWER, contentType: 'text/javascript; charset=utf-8' },
     { path: SCENE_WASM.path, content: wasmBytes(SCENE_WASM.base64), contentType: 'application/wasm' },
   ];
 }

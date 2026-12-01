@@ -123,19 +123,15 @@ impl Limits {
                 );
             }
         }
-        if let (Some(min), Some(max)) = (self.min_distance, self.max_distance) {
-            if min > max {
+        let ranges = [
+            ("minDistance", "maxDistance", self.min_distance, self.max_distance),
+            ("minPolar", "maxPolar", self.min_polar, self.max_polar),
+        ];
+        for (min_name, max_name, min, max) in ranges {
+            if let Some((min, max)) = min.zip(max).filter(|(min, max)| min > max) {
                 issue(
-                    "maxDistance",
-                    format!("must not be less than minDistance ({} < {}).", show(max), show(min)),
-                );
-            }
-        }
-        if let (Some(min), Some(max)) = (self.min_polar, self.max_polar) {
-            if min > max {
-                issue(
-                    "maxPolar",
-                    format!("must not be less than minPolar ({} < {}).", show(max), show(min)),
+                    max_name,
+                    format!("must not be less than {min_name} ({} < {}).", show(max), show(min)),
                 );
             }
         }

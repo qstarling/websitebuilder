@@ -18,7 +18,6 @@ func checkReferences(doc *gltf.Document) error {
 }
 
 func checkMeshes(doc *gltf.Document) error {
-	accessors := len(doc.Accessors)
 	for _, m := range doc.Meshes {
 		if len(m.Primitives) == 0 {
 			return corrupt("a mesh has no primitives")
@@ -32,10 +31,10 @@ func checkMeshes(doc *gltf.Document) error {
 					return err
 				}
 			}
-			if err := optional("material", p.Material, len(doc.Materials)); err != nil {
-				return err
-			}
-			if err := optional("accessor", p.Indices, accessors); err != nil {
+			if err := first(
+				optional("material", p.Material, len(doc.Materials)),
+				optional("accessor", p.Indices, len(doc.Accessors)),
+			); err != nil {
 				return err
 			}
 			if p.Indices != nil && !isIndexAccessor(doc.Accessors[*p.Indices]) {
@@ -62,11 +61,12 @@ func checkAttributes(doc *gltf.Document, attrs gltf.PrimitiveAttributes) error {
 }
 
 func isIndexAccessor(a *gltf.Accessor) bool {
-	switch a.ComponentType {
-	case gltf.ComponentUbyte, gltf.ComponentUshort, gltf.ComponentUint:
-		return a.Type == gltf.AccessorScalar
-	}
-	return false
+	return a.Type == gltf.AccessorScalar && isUnsigned(a.ComponentType)
+}
+
+// isUnsigned reports whether c is an unsigned integer type, as indices must be.
+func isUnsigned(c gltf.ComponentType) bool {
+	return c == gltf.ComponentUbyte || c == gltf.ComponentUshort || c == gltf.ComponentUint
 }
 
 // checkNodes checks each node's references, and that no node has two parents

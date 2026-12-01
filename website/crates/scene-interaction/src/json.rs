@@ -289,13 +289,11 @@ impl<'a> Reader<'a> {
 
 /// Exactly `N` numbers in an array.
 pub fn numbers<const N: usize>(value: &Json, name: &str) -> Result<[f64; N], String> {
-    let items = value.as_array().filter(|items| items.len() == N);
+    let error = || format!("{name} must be {N} numbers.");
+    let items = value.as_array().filter(|items| items.len() == N).ok_or_else(error)?;
     let mut out = [0.0; N];
-    for (slot, item) in out.iter_mut().zip(items.into_iter().flatten()) {
-        *slot = item.as_f64().ok_or_else(|| format!("{name} must be {N} numbers."))?;
-    }
-    if items.is_none() {
-        return Err(format!("{name} must be {N} numbers."));
+    for (slot, item) in out.iter_mut().zip(items) {
+        *slot = item.as_f64().ok_or_else(error)?;
     }
     Ok(out)
 }
