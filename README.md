@@ -203,10 +203,11 @@ right as seen from the start view.
 maths): drag to orbit, Shift+drag to pan, scroll to zoom, or use the scene's keys. **Set start view** saves the view
 as the one visitors start with, **Frame model** fits the model again, and **Capture poster** uploads the view as the
 poster. With **Place hotspot**, a click on the model adds a hotspot there, with the surface's direction, so it can fade
-when it faces away; Enter places one in the middle of the view. Dragging a hotspot moves it over the model, and for
-a hotspot that turns the camera, **Use this view** makes the view shown the one it turns to. Each of
-these is one undo step, as is a run of typing in one field. The dialog keeps the keyboard inside it: Tab and
-Shift+Tab go round its controls, Escape leaves place mode and then closes it, and Ctrl+Z undoes.
+when it faces away; Enter places one in the middle of the view. Dragging a hotspot moves it over the model; without
+a pointer, pick it and use **Move to the middle of the view**, or type its position in the panel. For a hotspot that
+turns the camera, **Use this view** makes the view shown the one it turns to. Each of these is one undo step, as is a
+run of typing in one field. The dialog keeps the keyboard inside it: Tab and Shift+Tab go round its controls, Escape
+cancels a drag, leaves place mode and then closes it, and Ctrl+Z undoes.
 
 three.js and the scene module are a chunk of their own (about 840 KB) that the editor fetches only when a 3D view
 opens or the hotspots are sorted; the panel itself is a small chunk fetched when a 3D element is first selected. The
