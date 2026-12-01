@@ -93,18 +93,20 @@ describe('editor build', () => {
     await page.context().close();
   });
 
-  it('keeps the first chunk under 500 KB, with three.js and the scene panel in chunks of their own', async (context) => {
+  it('keeps the first chunk under 450 KB, with three.js, the scene panel and publishing in chunks of their own', async (context) => {
     if (!browser) return context.skip();
     const html = await readFile(join(outDir, 'index.html'), 'utf8');
     const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
     expect(entry).toBeDefined();
     const size = (await stat(join(outDir, 'assets', entry!))).size;
-    expect(size).toBeLessThan(500_000);
+    expect(size).toBeLessThan(450_000);
     const chunks = await readdir(join(outDir, 'assets'));
     expect(chunks.some((name) => /^scene-3d-.*\.js$/.test(name))).toBe(true);
     expect(chunks.some((name) => /^ScenePanel-.*\.js$/.test(name))).toBe(true);
-    // three.js is not in the first chunk.
-    expect(await readFile(join(outDir, 'assets', entry!), 'utf8')).not.toContain('WebGLRenderer');
+    // three.js is not in the first chunk, nor the publishing engine (publishSite's errors name this code).
+    const first = await readFile(join(outDir, 'assets', entry!), 'utf8');
+    expect(first).not.toContain('WebGLRenderer');
+    expect(first).not.toContain('missing-scene-runtime');
   });
 
   it('fetches three.js only when a scene\'s 3D view opens', async (context) => {

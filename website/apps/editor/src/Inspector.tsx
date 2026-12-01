@@ -5,7 +5,7 @@
  * selection (duplicate, delete, detach...) are the editor's, passed in as `api`.
  */
 
-import { For, Show, Suspense, lazy, type Accessor } from 'solid-js';
+import { For, Show, createSignal, untrack, type Accessor, type JSX } from 'solid-js';
 import type { Node, Page, SiteDocument, ValidationIssue } from '@portfolio-blog/document';
 import type { Frame } from '@portfolio-blog/layout';
 import { AnimationPanel } from './AnimationPanel';
@@ -23,8 +23,28 @@ import { VectorPanel } from './VectorPanel';
 import type { VectorEditor } from './vector-state';
 import { siblingIndex } from './tree-editing';
 
-// A chunk of its own, fetched the first time a 3D element is selected; three.js comes later still, with the 3D view.
-const ScenePanel = lazy(() => import('./ScenePanel'));
+type ScenePanelComponent = (props: { api: InspectorApi; node: Node }) => JSX.Element;
+
+/**
+ * The scene panel is a chunk of its own, fetched the first time a 3D element is selected; three.js comes later still,
+ * with the 3D view. A signal filled by the import rather than `lazy` and `Suspense`, which would add their code to
+ * the editor's first chunk.
+ */
+const [scenePanel, setScenePanel] = createSignal<ScenePanelComponent | 'loading' | 'failed' | null>(null);
+
+function loadScenePanel(): ScenePanelComponent | 'loading' | 'failed' {
+  const current = scenePanel();
+  if (current !== null) return current;
+  setScenePanel('loading');
+  import('./ScenePanel').then(
+    (module) => setScenePanel(() => module.default),
+    (error: unknown) => {
+      console.error('The 3D scene tools did not load.', error);
+      setScenePanel('failed');
+    },
+  );
+  return 'loading';
+}
 
 /** What the 3D scene panel needs from the editor besides the rest of the inspector's API. */
 export interface SceneHost {
@@ -231,10 +251,16 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       <Show when={node().type === 'vector'}>
         <VectorPanel api={api.contentApi} edits={api.edits} fields={api.fields} node={node()} vector={api.vector} />
       </Show>
-      <Show when={node().type === 'model3d'}>
-        <Suspense fallback={<div class="property-section"><p class="layout-note">Loading the 3D scene tools…</p></div>}>
-          <ScenePanel api={api} node={node()} />
-        </Suspense>
+      {/* Keyed, so the panel replaces the loading note when its chunk arrives. */}
+      <Show when={node().type === 'model3d' && loadScenePanel()} keyed>
+        {(loaded) => {
+          if (typeof loaded === 'function') return untrack(() => loaded({ api, get node() { return node(); } }));
+          return (
+            <div class="property-section">
+              <p class="layout-note">{loaded === 'failed' ? 'The 3D scene tools could not load. Reload the page to try again.' : 'Loading the 3D scene tools…'}</p>
+            </div>
+          );
+        }}
       </Show>
       <AnimationPanel api={api.contentApi} node={node()} />
       <div class="property-section">

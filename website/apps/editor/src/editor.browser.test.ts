@@ -74,6 +74,11 @@ afterEach(async () => {
 const contentInput = (key: string) => page.locator(`.property-section input[name="${key}"]`);
 /** The page canvas: the sandboxed frame the rendered page is shown in. */
 const canvas = () => page.frameLocator('iframe[title="Page canvas"]');
+/** The files the publish dialog lists, once publishing (which fetches its engine first) has reported. */
+async function publishedFiles(): Promise<string[]> {
+  await page.getByTestId('publish-files').locator('li').first().waitFor();
+  return page.getByTestId('publish-files').locator('li').allTextContents();
+}
 const focusedValue = () => page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.value ?? null);
 
 describe('editor', () => {
@@ -757,7 +762,7 @@ describe('editor: posts', () => {
 
     // A draft is not published...
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    let files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    let files = await publishedFiles();
     expect(files).toContain('blog/index.html');
     expect(files).not.toContain('blog/hello-world/index.html');
     await page.getByRole('button', { name: 'Close' }).first().click();
@@ -766,7 +771,7 @@ describe('editor: posts', () => {
     await field('published').check();
     await expect.poll(() => preview().locator('time').count()).toBe(1);
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    files = await publishedFiles();
     expect(files).toEqual(expect.arrayContaining(['blog/index.html', 'blog/hello-world/index.html', 'index.html']));
   });
 
@@ -819,7 +824,7 @@ describe('editor: posts', () => {
     expect(await preview().locator('a.pb-tag').first().getAttribute('href')).toBe('/blog/tags/rust');
 
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    let files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    let files = await publishedFiles();
     expect(files).toEqual(expect.arrayContaining(['blog/tags/index.html', 'blog/tags/rust/index.html', 'blog/tags/web-dev/index.html']));
     expect(files).not.toContain('feed.xml');
 
@@ -833,7 +838,7 @@ describe('editor: posts', () => {
     await page.getByRole('button', { name: 'Close' }).first().click();
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     expect(await address.inputValue()).toBe('https://me.example');
-    files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    files = await publishedFiles();
     expect(files).toContain('feed.xml');
   });
 
@@ -910,7 +915,7 @@ describe('editor: posts', () => {
 
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     expect(await page.locator('.modal [name="bundle-images"]').isChecked()).toBe(true);
-    expect(await page.getByTestId('publish-files').locator('li').allTextContents()).toContain('assets/ (3 files from the asset server)');
+    expect(await publishedFiles()).toContain('assets/ (3 files from the asset server)');
     const downloaded = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download site.zip' }).click();
     const zip = await (await downloaded).createReadStream().then(async (stream) => {
