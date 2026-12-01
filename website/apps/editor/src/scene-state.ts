@@ -8,18 +8,21 @@
  */
 
 import { createMemo, createResource, createSignal, type Accessor } from 'solid-js';
-import type { Hotspot, Node, Scene3D, SiteDocument, ValidationIssue } from '@portfolio-blog/document';
+import type { Hotspot, Node, Scene3D, SiteDocument, ValidationIssue, Vec3 } from '@portfolio-blog/document';
 import { moveHotspot } from '@portfolio-blog/document';
 import { uploadImage, uploadModel, type AssetServerSettings } from './assets.js';
 import { describeIssues } from './editor-state';
 import type { CommitOptions } from './history';
 import {
+  boundsCentre,
+  boundsRadius,
   modelAsset,
   model3dProperties,
   placeHotspot,
   placeModel,
   placePoster,
   replaceHotspot,
+  roundVec,
   sceneOfNode,
   setStartView,
   sortHotspots,
@@ -28,12 +31,12 @@ import {
 import type { ModelPoint, ProjectedHotspot, SceneViewport } from './scene-viewport';
 
 /** Whether three.js and the scene module, loaded when first needed, can be used yet. */
-export type SceneToolsStatus = 'idle' | 'loading' | 'ready' | 'failed';
+type SceneToolsStatus = 'idle' | 'loading' | 'ready' | 'failed';
 
 /** The viewport the reading order is worked out for: a typical 16:9 stage. */
 const DEFAULT_VIEWPORT = { w: 1600, h: 900 };
 
-export interface SceneDeps {
+interface SceneDeps {
   document: Accessor<SiteDocument>;
   selectedNode: Accessor<Node | null>;
   commit(next: SiteDocument, options?: CommitOptions): boolean;
@@ -82,8 +85,13 @@ export function createSceneEditor(deps: SceneDeps) {
   const [dialogOpen, setDialogOpen] = createSignal(false);
   const [placing, setPlacing] = createSignal(false);
   const [projected, setProjected] = createSignal<readonly ProjectedHotspot[]>([]);
-  /** The hotspot being dragged and where it is now, shown until the drag is released and committed. */
-  const [dragDraft, setDragDraft] = createSignal<{ id: string; point: ModelPoint } | null>(null);
+  /**
+   * The drag in progress: the hotspot and, once the pointer has been over the model, where it is now. Shown until the
+   * drag is released and committed, or cancelled. A drag is named by a number, so a marker still held after Escape
+   * cancelled its drag cannot bring it back.
+   */
+  const [drag, setDrag] = createSignal<{ token: number; id: string; point: ModelPoint | null } | null>(null);
+  let dragTokens = 0;
   const [viewport, setViewport] = createSignal<SceneViewport | null>(null);
   /** The hotspot whose fields the panel shows: picked in the list, or on its marker in the view. */
   const [selectedHotspot, setSelectedHotspot] = createSignal<string | null>(null);
@@ -95,8 +103,9 @@ export function createSceneEditor(deps: SceneDeps) {
 
   /** The hotspots as the view shows them: the document's, with a dragged one where the pointer is. */
   const hotspots = createMemo<Hotspot[]>(() => {
-    const draft = dragDraft();
-    return (scene()?.hotspots ?? []).map((h) => (h.id === draft?.id ? { ...h, position: draft.point.position, normal: draft.point.normal } : h));
+    const draft = drag();
+    const point = draft?.point;
+    return (scene()?.hotspots ?? []).map((h) => (point && h.id === draft.id ? { ...h, position: point.position, normal: point.normal } : h));
   });
 
   function openDialog() {
@@ -109,7 +118,7 @@ export function createSceneEditor(deps: SceneDeps) {
   function closeDialog() {
     if (!dialogOpen()) return;
     setPlacing(false);
-    setDragDraft(null);
+    setDrag(null);
     setDialogOpen(false);
     deps.dialogChanged(false);
   }
@@ -196,20 +205,45 @@ export function createSceneEditor(deps: SceneDeps) {
     }
   }
 
-  function dragTo(id: string, point: ModelPoint | null) {
-    if (point) setDragDraft({ id, point });
+  /** Starts dragging a hotspot; the number names this drag in `dragTo` and `endDrag`. */
+  function startDrag(id: string): number {
+    dragTokens += 1;
+    setDrag({ token: dragTokens, id, point: null });
+    return dragTokens;
+  }
+
+  /** Moves the dragged hotspot to a point on the model; off the model, it stays where it last was. */
+  function dragTo(token: number, point: ModelPoint | null) {
+    const current = drag();
+    if (current?.token === token && point) setDrag({ ...current, point });
   }
 
   /** Releasing a dragged hotspot commits where it ended: the whole drag is one undo step. */
-  function endDrag() {
-    const draft = dragDraft();
+  function endDrag(token: number) {
+    const current = drag();
     const target = scene();
-    setDragDraft(null);
-    if (!draft || !target) return;
-    deps.commit(moveHotspot(deps.document(), target.id, draft.id, draft.point.position, draft.point.normal));
+    if (current?.token !== token) return;
+    setDrag(null);
+    if (!current.point || !target) return;
+    deps.commit(moveHotspot(deps.document(), target.id, current.id, roundVec(current.point.position), current.point.normal && roundVec(current.point.normal)));
   }
 
-  const cancelDrag = () => setDragDraft(null);
+  const cancelDrag = () => setDrag(null);
+
+  /** Moves the picked hotspot to the model in the middle of the view: dragging, from the keyboard. One undo step. */
+  function moveToCentre() {
+    const target = scene();
+    const hotspot = (target?.hotspots ?? []).find((h) => h.id === selectedHotspot());
+    const view = viewport();
+    if (!target || !hotspot || !view) return;
+    const point = view.pickCentre();
+    if (!point) {
+      deps.setStatus('No model in the middle of the view: turn the camera to the model first.');
+      return;
+    }
+    const moved = moveHotspot(deps.document(), target.id, hotspot.id, roundVec(point.position), point.normal && roundVec(point.normal));
+    if (deps.commit(moved)) deps.setStatus(`Moved ${hotspot.label}`);
+  }
 
   /** The picked hotspot, when it turns the camera to a view: a navigation hotspot, or a button that goes to a view. */
   const hotspotWithView = createMemo(() => {
@@ -236,16 +270,18 @@ export function createSceneEditor(deps: SceneDeps) {
     const state = viewport()?.state;
     if (state) return viewOf(state);
     const bounds = sceneBounds();
-    const centre: [number, number, number] = [0, 1, 2].map((axis) => (bounds.min[axis]! + bounds.max[axis]!) / 2) as [number, number, number];
-    const size = Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]) || 1;
-    return { azimuth: 0, polar: 75, distance: size * 1.5, target: centre };
+    return { azimuth: 0, polar: 75, distance: boundsRadius(bounds) * 3, target: boundsCentre(bounds) };
+  }
+
+  /** The model's bounds as the asset pipeline measured them, when the scene has a processed model. */
+  function modelBounds() {
+    const target = scene();
+    return target ? modelAsset(deps.document(), target)?.model?.bounds : undefined;
   }
 
   /** The model's bounds: the loaded model's while the dialog shows it, else what the pipeline measured. */
-  function sceneBounds() {
-    const target = scene();
-    const fromAsset = target ? modelAsset(deps.document(), target)?.model?.bounds : undefined;
-    return viewport()?.bounds ?? fromAsset ?? { min: [-1, -1, -1] as [number, number, number], max: [1, 1, 1] as [number, number, number] };
+  function sceneBounds(): { min: Vec3; max: Vec3 } {
+    return viewport()?.bounds ?? modelBounds() ?? { min: [-1, -1, -1], max: [1, 1, 1] };
   }
 
   /**
@@ -276,6 +312,7 @@ export function createSceneEditor(deps: SceneDeps) {
   return {
     node,
     scene,
+    modelBounds,
     status,
     tools: () => loaded() ?? null,
     dialogOpen,
@@ -290,10 +327,12 @@ export function createSceneEditor(deps: SceneDeps) {
     setSelectedHotspot,
     hotspotWithView,
     useViewForHotspot,
-    dragging: () => dragDraft() !== null,
+    dragging: () => drag() !== null,
+    startDrag,
     dragTo,
     endDrag,
     cancelDrag,
+    moveToCentre,
     viewport,
     setViewport,
     place,

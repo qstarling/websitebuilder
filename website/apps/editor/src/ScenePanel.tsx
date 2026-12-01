@@ -8,83 +8,36 @@
  * Loaded on its own chunk (Inspector.tsx uses `lazy`) the first time a 3D element is selected.
  */
 
-import { For, Show, onCleanup, type JSX } from 'solid-js';
-import { getSceneReferenceIssues, type CameraLimits, type LightingSettings, type Node, type SceneControls, type SiteDocument, type Vec3 } from '@portfolio-blog/document';
+import { For, Show, onCleanup } from 'solid-js';
+import { getSceneReferenceIssues, type CameraLimits, type Node, type SceneControls } from '@portfolio-blog/document';
+import { DEFAULT_SCENE_CONTROLS } from '@portfolio-blog/renderer';
 import { ACCEPTED_IMAGE_TYPES, ACCEPTED_MODEL_TYPES, describeAsset, thumbnailUrl } from './assets.js';
-import { REVERTED_MESSAGE } from './field-errors';
 import type { InspectorApi } from './Inspector';
-import { numberFrom } from './inspector-state';
 import { SceneDialog } from './SceneDialog';
+import { SceneNumber, type SceneSectionProps } from './scene-fields';
 import {
-  DEFAULT_CONTROLS,
-  MAX_POINT_LIGHTS,
-  addPointLight,
   clearStartView,
   describeModel,
   describeSceneIssue,
-  initialLighting,
   initialLimits,
   model3dProperties,
   modelAsset,
   patchControls,
-  patchLighting,
   patchLimits,
   posterAsset,
-  removePointLight,
   removePoster,
   setAzimuthRange,
   setCamera,
   setDescription,
-  setLighting,
   setLimits,
   newScene,
   setModelLabel,
   showScene,
-  updatePointLight,
 } from './scene-editing';
 import { SceneHotspots } from './SceneHotspots';
-import { cameraGroup, createSceneEditor, sceneField, type SceneEditor } from './scene-state';
+import { LightingSection } from './SceneLighting';
+import { createSceneEditor, sceneField, type SceneEditor } from './scene-state';
 
-/** What the scene's sections need: the editor, the panel's API, and how to name and edit a field. */
-export interface SceneSectionProps {
-  api: InspectorApi;
-  scene: SceneEditor;
-  sceneId: string;
-}
-
-/**
- * A number field of the scene. A value that is not a number, or that the document refuses (out of its range), is put
- * back to what is saved, with the reason beside the field.
- */
-export function SceneNumber(props: {
-  api: InspectorApi;
-  label: string;
-  name: string;
-  field: string;
-  value: number | undefined;
-  step?: string;
-  apply(value: number): SiteDocument | null;
-}): JSX.Element {
-  const { api } = props;
-  return (
-    <label>{props.label}
-      <input
-        type="number"
-        name={props.name}
-        step={props.step ?? 'any'}
-        value={props.value ?? ''}
-        aria-invalid={api.fields.isInvalid(props.field)}
-        onChange={(event) => {
-          const input = event.currentTarget;
-          const value = numberFrom(input.value);
-          if (value !== undefined && api.contentApi.editField(props.field, props.apply(value))) return;
-          input.value = String(props.value ?? '');
-          if (value === undefined) api.fields.set({ field: props.field, message: REVERTED_MESSAGE });
-        }}
-      />
-    </label>
-  );
-}
 
 export default function ScenePanel(props: { api: InspectorApi; node: Node }) {
   const { api } = props;
@@ -266,10 +219,7 @@ function CameraSection(props: SceneSectionProps) {
   const camera = () => api.document().scenes[id()]?.camera;
   const limits = () => camera()?.limits;
   const field = (name: string) => sceneField(id(), name);
-  const bounds = () => {
-    const current = api.document().scenes[id()];
-    return current ? modelAsset(api.document(), current)?.model?.bounds : undefined;
-  };
+  const bounds = props.scene.modelBounds;
   const limitNumber = (key: keyof Omit<CameraLimits, 'pan' | 'zoom'>, label: string) => (
     <SceneNumber api={api} label={label} name={`limit-${key}`} field={field(`limits:${key}`)} value={limits()?.[key]} apply={(value) => patchLimits(api.document(), id(), { [key]: value })} />
   );
@@ -282,7 +232,7 @@ function CameraSection(props: SceneSectionProps) {
           <select
             name="camera-type"
             value={camera()?.type ?? 'perspective'}
-            onChange={(event) => api.commit(setCamera(api.document(), id(), { type: event.currentTarget.value === 'orthographic' ? 'orthographic' : 'perspective' }), { group: cameraGroup(id()) })}
+            onChange={(event) => api.commit(setCamera(api.document(), id(), { type: event.currentTarget.value === 'orthographic' ? 'orthographic' : 'perspective' }))}
           >
             <option value="perspective">Perspective</option>
             <option value="orthographic">Orthographic</option>
@@ -295,7 +245,7 @@ function CameraSection(props: SceneSectionProps) {
         {camera()?.position ? `Starts at ${camera()!.position!.map((v) => v.toFixed(2)).join(', ')}, looking at ${(camera()!.target ?? [0, 0, 0]).map((v) => v.toFixed(2)).join(', ')}.` : 'Starts fitted to the model. Set another start view in the 3D view.'}
       </p>
       <Show when={camera()?.position}>
-        <button class="button small ghost" onClick={() => api.commit(clearStartView(api.document(), id()), { group: cameraGroup(id()) })}>Fit to the model instead</button>
+        <button class="button small ghost" onClick={() => api.commit(clearStartView(api.document(), id()))}>Fit to the model instead</button>
       </Show>
       <label class="checkbox">
         <input type="checkbox" name="limits-on" checked={limits() !== undefined} onChange={(event) => api.commit(setLimits(api.document(), id(), event.currentTarget.checked ? initialLimits(bounds()) : undefined))} />
@@ -341,7 +291,7 @@ function ControlsSection(props: SceneSectionProps) {
   const { api } = props;
   const { FieldError } = api.fields;
   const id = () => props.sceneId;
-  const controls = (): SceneControls => api.document().scenes[id()]?.controls ?? DEFAULT_CONTROLS;
+  const controls = (): SceneControls => api.document().scenes[id()]?.controls ?? DEFAULT_SCENE_CONTROLS;
   const field = (name: string) => sceneField(id(), `controls:${name}`);
   const patch = (change: Partial<SceneControls>) => patchControls(api.document(), id(), change);
   return (
@@ -366,111 +316,6 @@ function ControlsSection(props: SceneSectionProps) {
   );
 }
 
-/** Three number fields for a point or direction; `apply` gets the whole vector with one axis changed. */
-function Vec3Fields(props: { api: InspectorApi; label: string; name: string; field: string; value: Vec3; apply(value: Vec3): SiteDocument | null }) {
-  const axis = (index: 0 | 1 | 2, letter: string) => (
-    <SceneNumber
-      api={props.api}
-      label={`${props.label} ${letter}`}
-      name={`${props.name}-${letter.toLowerCase()}`}
-      field={props.field}
-      value={props.value[index]}
-      apply={(value) => {
-        const next = [...props.value] as Vec3;
-        next[index] = value;
-        return props.apply(next);
-      }}
-    />
-  );
-  return <div class="field-grid field-grid-3">{axis(0, 'X')}{axis(1, 'Y')}{axis(2, 'Z')}</div>;
-}
-
-/**
- * The scene's own lights, which replace the viewer's defaults on the published page and in the 3D view: light from
- * every side, a sun, and up to eight bulbs, all in the model's space.
- */
-function LightingSection(props: SceneSectionProps) {
-  const { api } = props;
-  const { FieldError } = api.fields;
-  const id = () => props.sceneId;
-  const lighting = (): LightingSettings | undefined => api.document().scenes[id()]?.lighting;
-  const field = (name: string) => sceneField(id(), `lighting:${name}`);
-  const bounds = () => {
-    const current = api.document().scenes[id()];
-    return current ? modelAsset(api.document(), current)?.model?.bounds : undefined;
-  };
-  const patch = (change: Partial<LightingSettings>) => patchLighting(api.document(), id(), change);
-  return (
-    <div class="scene-lighting">
-      <h3>Lights</h3>
-      <label class="checkbox">
-        <input
-          type="checkbox"
-          name="lighting-own"
-          checked={lighting() !== undefined}
-          onChange={(event) => api.commit(setLighting(api.document(), id(), event.currentTarget.checked ? initialLighting(bounds()) : undefined))}
-        />
-        Use the scene’s own lights instead of the default sky and sun
-      </label>
-      <Show when={lighting()}>
-        {(rig) => (
-          <>
-            <SceneNumber api={api} label="Light from every side (0–100)" name="lighting-ambient" field={field('ambient')} value={rig().ambient ?? 0} apply={(ambient) => patch({ ambient })} />
-            <label class="checkbox">
-              <input
-                type="checkbox"
-                name="lighting-sun"
-                checked={rig().directional !== undefined}
-                onChange={(event) => api.commit(patch({ directional: event.currentTarget.checked ? initialLighting(bounds()).directional : undefined }))}
-              />
-              A sun: parallel light from one direction
-            </label>
-            <Show when={rig().directional}>
-              {(sun) => (
-                <>
-                  <SceneNumber api={api} label="Sun strength (0–100)" name="sun-intensity" field={field('sun')} value={sun().intensity} apply={(intensity) => patch({ directional: { ...sun(), intensity } })} />
-                  <Vec3Fields api={api} label="From" name="sun-position" field={field('sun')} value={sun().position} apply={(position) => patch({ directional: { ...sun(), position } })} />
-                  <Vec3Fields api={api} label="Shining" name="sun-direction" field={field('sun')} value={sun().direction} apply={(direction) => patch({ directional: { ...sun(), direction } })} />
-                </>
-              )}
-            </Show>
-            {/* Keyed by id (a string compares by value), so editing a light keeps its fields, and focus, in place. */}
-            <ul class="scene-lights" aria-label="Point lights">
-              <For each={(rig().pointLights ?? []).map((light) => light.id)}>
-                {(lightId) => {
-                  const light = () => (lighting()?.pointLights ?? []).find((l) => l.id === lightId);
-                  return (
-                    <Show when={light()}>
-                      {(bulb) => (
-                        <li>
-                          <div class="scene-light-heading">
-                            <strong>{lightId}</strong>
-                            <button class="button small ghost" aria-label={`Remove ${lightId}`} onClick={() => api.commit(removePointLight(api.document(), id(), lightId))}>✕</button>
-                          </div>
-                          <SceneNumber api={api} label="Strength (candela, 0–100)" name={`${lightId}-intensity`} field={field(lightId)} value={bulb().intensity} apply={(intensity) => updatePointLight(api.document(), id(), lightId, { intensity })} />
-                          <Vec3Fields api={api} label="At" name={`${lightId}-position`} field={field(lightId)} value={bulb().position} apply={(position) => updatePointLight(api.document(), id(), lightId, { position })} />
-                        </li>
-                      )}
-                    </Show>
-                  );
-                }}
-              </For>
-            </ul>
-            <button
-              class="button small ghost"
-              disabled={(rig().pointLights ?? []).length >= MAX_POINT_LIGHTS}
-              onClick={() => api.commit(addPointLight(api.document(), id(), bounds()))}
-            >Add point light</button>
-            <Show when={Object.keys(rig()).length === 0}>
-              <p class="layout-note">No lights set, so the default sky and sun are used.</p>
-            </Show>
-            <FieldError field={field('')} prefix />
-          </>
-        )}
-      </Show>
-    </div>
-  );
-}
 
 /** What does not hold in the scene's references: a missing model or poster, crossed limits, stray hotspots. */
 function SceneIssues(props: { api: InspectorApi; sceneId: string; nodeId: string }) {

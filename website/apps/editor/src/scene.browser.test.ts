@@ -132,6 +132,15 @@ async function openView() {
 }
 
 const startView = () => page.getByTestId('start-view').textContent();
+
+/** Waits until `read` gives the same value twice, 300 ms apart: the camera has stopped gliding. */
+async function settled(read: () => Promise<string | null>) {
+  await expect.poll(async () => {
+    const first = await read();
+    await page.waitForTimeout(300);
+    return first === await read();
+  }, { timeout: 10_000 }).toBe(true);
+}
 /** Whether the top bar's Undo has nothing to undo (it is behind the dialog, so it is read, not clicked). */
 const topUndoDisabled = () => page.evaluate(() => (document.querySelector('.top-actions [aria-label="Undo"]') as HTMLButtonElement).disabled);
 
@@ -143,7 +152,7 @@ describe('scene editor', () => {
 
     uploads.push({ status: 422, body: { error: { code: 'unsupported-extension', message: 'KHR_draco_mesh_compression is not supported.' } } });
     await page.locator('input[name="model-file"]').setInputFiles({ name: 'chair.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('glTF') });
-    await expect.poll(() => page.getByTestId('model-error').textContent()).toContain('uses a glTF extension the pipeline does not accept');
+    await expect.poll(() => page.getByTestId('model-error').textContent()).toContain('uses a glTF extension the asset pipeline does not accept');
     expect(await page.getByTestId('model-error').textContent()).toContain('KHR_draco_mesh_compression');
 
     uploads.push({ status: 201, body: CUBE_ASSET });
@@ -212,6 +221,70 @@ describe('scene editor', () => {
     await expect.poll(async () => Math.abs((await centre()).x - start.x)).toBeLessThan(2);
     // That was the only step: nothing is left to undo.
     expect(await topUndoDisabled()).toBe(true);
+  });
+
+  it('cancels a drag with Escape, committing nothing even when the pointer moves on', async () => {
+    await openSceneDocument(sceneDocument([{ id: 'front', position: [0, 0, 1], normal: [0, 0, 1], label: 'Front', type: 'info' }]));
+    await openView();
+    const marker = dialog().locator('.scene-marker');
+    const box = (await marker.boundingBox())!;
+    const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    for (let step = 1; step <= 4; step += 1) await page.mouse.move(start.x + step * 6, start.y + step * 4);
+    await page.keyboard.press('Escape');
+    for (let step = 5; step <= 8; step += 1) await page.mouse.move(start.x + step * 6, start.y + step * 4);
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    expect(await topUndoDisabled()).toBe(true);
+    const after = (await marker.boundingBox())!;
+    expect(Math.abs(after.x - box.x)).toBeLessThan(2);
+    // Escape cancelled the drag only: the dialog is still open.
+    expect(await dialog().count()).toBe(1);
+  });
+
+  it('moves a hotspot from the keyboard alone: its position fields, and to the middle of the view', async () => {
+    await openSceneDocument(sceneDocument([{ id: 'front', position: [0, 0, 1], normal: [0, 0, 1], label: 'Front', type: 'info' }]));
+    const item = page.getByRole('button', { name: 'Front info', exact: true });
+    await item.focus();
+    await page.keyboard.press('Enter');
+    const x = page.locator('input[name="hotspot-position-x"]');
+    await x.focus();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('0.5');
+    await page.keyboard.press('Tab');
+    await expect.poll(() => x.inputValue()).toBe('0.5');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('0.25');
+    await page.keyboard.press('Tab');
+    // Each axis is a step of its own.
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => page.locator('input[name="hotspot-position-y"]').inputValue()).toBe('0');
+    expect(await x.inputValue()).toBe('0.5');
+
+    // In the 3D view: turn the camera with the arrows, then move the hotspot to the middle of the view.
+    await page.getByRole('button', { name: 'Open 3D view…' }).focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => dialog().locator('.scene-stage').getAttribute('data-scene-camera'), { timeout: 20_000 }).not.toBeNull();
+    const move = dialog().getByRole('button', { name: 'Move “Front” to the middle of the view' });
+    await expect.poll(() => move.isEnabled()).toBe(true);
+    const camera = () => dialog().locator('.scene-stage').getAttribute('data-scene-camera');
+    const before = await camera();
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
+    await expect.poll(camera).not.toBe(before);
+    await settled(camera);
+    await move.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => page.locator('.status').textContent()).toContain('Moved Front');
+    const stage = (await dialog().locator('.scene-stage').boundingBox())!;
+    await expect.poll(async () => {
+      const marker = (await dialog().locator('.scene-marker').boundingBox())!;
+      return Math.abs(marker.x + marker.width / 2 - (stage.x + stage.width / 2));
+    }).toBeLessThan(3);
+    await page.keyboard.press('Escape');
+    expect(await x.inputValue()).not.toBe('0.5');
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => x.inputValue()).toBe('0.5');
   });
 
   it('places a hotspot from the keyboard, on the model in the middle of the view', async () => {
@@ -312,6 +385,129 @@ describe('scene editor', () => {
     expect(await topUndoDisabled()).toBe(false);
     await dialog().getByRole('button', { name: 'Undo' }).click();
     await expect.poll(topUndoDisabled).toBe(true);
+  });
+
+  it('closes the 3D view when an undo removes its scene, and the editor keeps its shortcuts', async () => {
+    const doc = sceneDocument();
+    doc.scenes = {};
+    doc.nodes.cube!.properties = { label: 'Cube' };
+    await openSceneDocument(doc);
+    uploads.push({ status: 201, body: CUBE_ASSET });
+    await page.locator('input[name="model-file"]').setInputFiles({ name: 'cube.glb', mimeType: 'model/gltf-binary', buffer: CUBE });
+    await openView();
+    await dialog().locator('.scene-stage').focus();
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => dialog().count()).toBe(0);
+    expect(await page.evaluate(() => document.activeElement !== document.body && document.activeElement?.closest('.scene-panel') !== null)).toBe(true);
+    // The editor's own redo works again, and brings back the scene without reopening the view.
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => page.getByTestId('scene-model').count()).toBe(1);
+    expect(await dialog().count()).toBe(0);
+  });
+
+  it('keeps the model commands off when the model does not load', async () => {
+    const doc = sceneDocument();
+    doc.assets[CUBE_ASSET.id] = { ...CUBE_ASSET, url: `${ASSET_SERVER}/files/missing.0123456789ab.glb` };
+    await openSceneDocument(doc);
+    await page.getByRole('button', { name: 'Open 3D view…' }).click();
+    await expect.poll(() => dialog().getByRole('alert').textContent()).toContain('could not be loaded');
+    for (const name of ['Place hotspot', 'Set start view', 'Frame model', 'Go to start view', 'Capture poster']) {
+      expect(await dialog().getByRole('button', { name }).isDisabled()).toBe(true);
+    }
+  });
+
+  it('says so when WebGL is not available, and still closes', async () => {
+    await page.addInitScript(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return type.startsWith('webgl') ? null : (original as (...args: unknown[]) => unknown).call(this, type, ...rest);
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+    await openSceneDocument();
+    await page.getByRole('button', { name: 'Open 3D view…' }).click();
+    await expect.poll(() => dialog().getByRole('alert').textContent()).toContain('WebGL is not available');
+    expect(await dialog().getByRole('button', { name: 'Place hotspot' }).isDisabled()).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => dialog().count()).toBe(0);
+  });
+
+  it('frees the WebGL context and stops drawing each time the 3D view closes', async () => {
+    await page.addInitScript(() => {
+      const counts = { made: 0, lost: 0 };
+      (window as unknown as { glCounts: typeof counts }).glCounts = counts;
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        const context = (original as (...args: unknown[]) => unknown).call(this, type, ...rest) as WebGL2RenderingContext | null;
+        if (context && type.startsWith('webgl') && !(context as unknown as { counted?: boolean }).counted) {
+          (context as unknown as { counted: boolean }).counted = true;
+          counts.made += 1;
+          const lose = context.getExtension('WEBGL_lose_context');
+          if (lose) {
+            const loseContext = lose.loseContext.bind(lose);
+            lose.loseContext = () => { counts.lost += 1; loseContext(); };
+          }
+        }
+        return context;
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+    await page.reload();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+    await openSceneDocument();
+    for (let i = 0; i < 10; i += 1) {
+      await openView();
+      await page.keyboard.press('Escape');
+      await expect.poll(() => dialog().count()).toBe(0);
+    }
+    expect(await page.evaluate(() => (window as unknown as { glCounts: unknown }).glCounts)).toEqual({ made: 10, lost: 10 });
+    expect(await page.locator('canvas.scene-viewport-canvas').count()).toBe(0);
+    // Nothing is drawn after the view closed: no animation frame is asked for.
+    const frames = await page.evaluate(async () => {
+      let asked = 0;
+      const original = window.requestAnimationFrame;
+      window.requestAnimationFrame = (callback) => { asked += 1; return original(callback); };
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      window.requestAnimationFrame = original;
+      return asked;
+    });
+    expect(frames).toBe(0);
+  });
+
+  it('captures the view as the poster', async () => {
+    await openSceneDocument();
+    await openView();
+    const poster = { id: 'img-00000000000000aa', type: 'image', url: `${ASSET_SERVER}/files/poster.png`, metadata: { originalName: 'cube-scene-poster.png' } };
+    uploads.push({ status: 201, body: poster });
+    const posted = page.waitForRequest((request) => request.method() === 'POST');
+    await dialog().getByRole('button', { name: 'Capture poster' }).click();
+    const body = (await posted).postDataBuffer()!;
+    expect(body.includes('filename="cube-scene-poster.png"')).toBe(true);
+    expect(body.includes('Content-Type: image/png')).toBe(true);
+    // A PNG's signature, then a picture that is not empty.
+    const start = body.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    expect(start).toBeGreaterThan(0);
+    expect(body.length - start).toBeGreaterThan(2000);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.getByTestId('scene-poster').textContent()).toBe('cube-scene-poster.png');
+  });
+
+  it('forgets the start view and limits for a new model, and keeps the lens', async () => {
+    const doc = sceneDocument();
+    doc.scenes['cube-scene']!.camera = {
+      type: 'orthographic', fov: 30, position: [3, 2, 1], target: [0, 0, 0],
+      limits: { minDistance: 1, maxDistance: 9, minPolar: 10, maxPolar: 120, pan: false, zoom: true },
+    };
+    await openSceneDocument(doc);
+    expect(await startView()).toContain('Starts at');
+    expect(await page.locator('input[name="limits-on"]').isChecked()).toBe(true);
+    uploads.push({ status: 201, body: { ...CUBE_ASSET, id: 'mdl-another000000000', metadata: { originalName: 'other.glb' } } });
+    await page.locator('input[name="model-file"]').setInputFiles({ name: 'other.glb', mimeType: 'model/gltf-binary', buffer: CUBE });
+    await expect.poll(() => page.getByTestId('scene-model').textContent()).toContain('other.glb');
+    expect(await startView()).toContain('Starts fitted to the model');
+    expect(await page.locator('input[name="limits-on"]').isChecked()).toBe(false);
+    expect(await page.locator('select[name="camera-type"]').inputValue()).toBe('orthographic');
+    expect(await page.locator('input[name="camera-fov"]').inputValue()).toBe('30');
   });
 
   it('refuses a reserved key, and binds an allowed one', async () => {

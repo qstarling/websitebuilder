@@ -83,7 +83,6 @@ describe('uploadModel', () => {
       bounds: { min: [0, 0, 0], max: [1, 1, 1] }, extensions: [],
     },
   };
-  const refused = (code: string, message: string) => fakeFetch(json({ error: { code, message } }, 422));
 
   it('posts the model and returns the processed asset', async () => {
     const calls: Call[] = [];
@@ -92,14 +91,22 @@ describe('uploadModel', () => {
     expect(((calls[0]!.init?.body as FormData).get('file') as File).name).toBe('chair.glb');
   });
 
+  // The messages are the pipeline's own (services/asset-pipeline/internal/server/server.go and internal/model).
   it.each([
-    ['corrupt-model', 'The GLB chunk lengths do not add up.', 'could not be read: the file is damaged or is not valid glTF. The GLB chunk lengths'],
-    ['model-too-complex', 'It has 3,000,000 triangles; the limit is 2,000,000.', 'too complex to optimise: reduce its triangles or texture sizes and try again. It has 3,000,000'],
-    ['unsupported-extension', 'KHR_draco_mesh_compression is not supported.', 'uses a glTF extension the pipeline does not accept: export it again without that compression. KHR_draco'],
-    ['unsupported-format', 'This is not a glTF or GLB file.', 'not a glTF model: upload a .glb'],
-  ])('explains the %s error code', async (code, message, expected) => {
-    const result = await uploadModel({ url: 'http://127.0.0.1:8787', token: '' }, file, 'x.glb', refused(code, message));
+    [422, 'corrupt-model', 'The GLB chunk lengths do not add up.', 'This model could not be read. The GLB chunk lengths do not add up.'],
+    [422, 'model-too-complex', 'The model is too complex: it has 3,000,000 triangles.', 'This model is too complex for the asset pipeline to optimise. The model is too complex: it has 3,000,000 triangles.'],
+    [422, 'unsupported-extension', 'KHR_texture_basisu (KTX2) is not supported: export the textures as PNG or JPEG.', 'This model uses a glTF extension the asset pipeline does not accept. KHR_texture_basisu (KTX2) is not supported: export the textures as PNG or JPEG.'],
+    [415, 'unsupported-format', 'This is not a JPEG, PNG, GIF, WebP or AVIF image, or a glTF or GLB model.', 'The asset server did not accept that file as a model. This is not a JPEG'],
+    [415, 'unsupported-format', 'This server does not accept 3D models.', 'The asset server did not accept that file as a model. This server does not accept 3D models.'],
+    [413, 'too-large', 'The file is larger than the 50 MB upload limit.', 'This model is too large for the asset server. The file is larger than the 50 MB upload limit.'],
+    [500, 'internal', 'The image could not be processed.', 'The asset server could not optimise this model. Try again, or export it again from your 3D tool.'],
+    [401, 'unauthorized', 'An upload token is required.', 'The asset server needs its upload token. Add it under Asset server.'],
+  ])('explains a %i %s answer', async (status, code, message, expected) => {
+    const fetcher = fakeFetch(json({ error: { code, message } }, status));
+    const result = await uploadModel({ url: 'http://127.0.0.1:8787', token: '' }, file, 'x.glb', fetcher);
     expect(result.ok ? '' : result.message).toContain(expected);
+    // The server's wording for images never reaches a model's message.
+    expect(result.ok ? '' : result.message).not.toContain('The image could not');
   });
 
   it('refuses an image, or a model the pipeline did not process', async () => {

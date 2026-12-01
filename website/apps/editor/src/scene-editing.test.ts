@@ -2,6 +2,7 @@ import { createEmptyDocument, getDocumentErrors, type AssetRef, type SiteDocumen
 import { SCENE_ACTIONS as RUNTIME_ACTIONS, loadEditorSceneInteractionSync, type CameraState } from '@portfolio-blog/scene-runtime/editor';
 import { describe, expect, it } from 'vitest';
 import {
+  ACTION_LABELS,
   MAX_POINT_LIGHTS,
   actionOfType,
   addPointLight,
@@ -267,6 +268,26 @@ describe('keybindings', () => {
   it('allows a key with a default, saying what it replaces', () => {
     expect(checkKey(press('KeyR'), {})).toEqual({ ok: true });
     expect(checkKey(press('ArrowLeft'), {})).toEqual({ ok: true, note: 'This replaces what ← does by default (orbit left).' });
+  });
+
+  it('knows the same default keys as the scene module, for every key a binding can use', () => {
+    const interaction = loadEditorSceneInteractionSync();
+    const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => `Key${c}`);
+    const digits = [...'0123456789'].flatMap((d) => [`Digit${d}`, `Numpad${d}`]);
+    const named = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Equal', 'Minus', 'NumpadAdd', 'NumpadSubtract', 'Home', 'End', 'PageUp', 'PageDown', 'BracketLeft', 'BracketRight'];
+    let defaults = 0;
+    for (const code of [...letters, ...digits, ...named]) {
+      const check = checkKey(press(code), {});
+      expect(check.ok).toBe(true);
+      const { action } = interaction.resolveKey({ code, shift: false, alt: false, ctrl: false, meta: false });
+      const note = check.ok ? check.note : undefined;
+      if (action === null) expect(note).toBeUndefined();
+      else {
+        defaults += 1;
+        expect(note).toContain(`(${ACTION_LABELS[action].toLowerCase()})`);
+      }
+    }
+    expect(defaults).toBe(11);
   });
 
   it('lists the same actions as the scene module, in its order', () => {

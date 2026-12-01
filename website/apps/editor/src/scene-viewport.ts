@@ -27,6 +27,7 @@ import {
   type Viewport,
 } from '@portfolio-blog/scene-runtime/editor';
 import type { SceneLighting } from '@portfolio-blog/renderer';
+import { viewDistance } from './scene-editing';
 
 export type { CameraState, HotspotPoint, ProjectedHotspot, SceneInteraction, Vec3 };
 
@@ -34,7 +35,7 @@ export type { CameraState, HotspotPoint, ProjectedHotspot, SceneInteraction, Vec
 MeshoptDecoder.ready?.catch(() => {});
 
 /** What the viewport shows of a scene: its authored camera and limits, damping, lights and hotspots. */
-export interface ViewportScene {
+interface ViewportScene {
   camera: CameraSettings;
   /** The scene's own lights, as the published page gets them; null for the viewer's default lights. */
   lighting: SceneLighting | null;
@@ -44,7 +45,7 @@ export interface ViewportScene {
   hotspots: readonly HotspotPoint[];
 }
 
-export interface ViewportEvents {
+interface ViewportEvents {
   /** After each frame: where the hotspots are on screen, and the camera. */
   frame(hotspots: readonly ProjectedHotspot[], state: CameraState): void;
 }
@@ -205,8 +206,7 @@ export class SceneViewport {
   }
 
   #viewOf(state: CameraState): View {
-    const distance = state.projection === 'orthographic' ? state.radius / state.zoom : state.radius;
-    return { azimuth: state.azimuth, polar: state.polar, distance, target: state.target };
+    return { azimuth: state.azimuth, polar: state.polar, distance: viewDistance(state), target: state.target };
   }
 
   /** The camera now, for "Set start view" and a navigation hotspot's view. */
@@ -385,9 +385,8 @@ export class SceneViewport {
     camera.updateProjectionMatrix();
     this.#render();
     const state = result.state;
-    const distance = state.projection === 'orthographic' ? state.radius / state.zoom : state.radius;
     // For tests and debugging, as on a published page: where the camera is, in the crate's terms.
-    this.host.dataset.sceneCamera = `${state.azimuth.toFixed(2)} ${state.polar.toFixed(2)} ${distance.toFixed(3)}`;
+    this.host.dataset.sceneCamera = `${state.azimuth.toFixed(2)} ${state.polar.toFixed(2)} ${viewDistance(state).toFixed(3)}`;
     this.events.frame(result.hotspots, state);
   }
 

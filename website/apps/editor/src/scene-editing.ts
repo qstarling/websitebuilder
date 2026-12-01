@@ -7,6 +7,7 @@
 import {
   addHotspot,
   addScene,
+  getAsset,
   getScene,
   reorderHotspot,
   updateHotspot,
@@ -26,15 +27,11 @@ import {
   type SiteDocument,
   type Vec3,
 } from '@portfolio-blog/document';
+import { DEFAULT_SCENE_CONTROLS } from '@portfolio-blog/renderer';
 import type { CameraState } from '@portfolio-blog/scene-runtime';
 
-/** What a new 3D element is called until it is given a label. */
-export const DEFAULT_MODEL_LABEL = '3D model';
-
-/** How a scene behaves when it sets none: the renderer's defaults, so turning controls on changes nothing at first. */
-export const DEFAULT_CONTROLS: SceneControls = { autoRotate: false, autoRotateSpeed: 0, damping: 0.5, load: 'visible' };
 /** The speed auto-rotation starts at when it is switched on with no speed set, in degrees per second. */
-export const DEFAULT_ROTATE_SPEED = 15;
+const DEFAULT_ROTATE_SPEED = 15;
 
 export const HOTSPOT_TYPES = ['info', 'link', 'button', 'navigation'] as const satisfies readonly Hotspot['type'][];
 export const ACTION_TYPES = ['frame', 'setView', 'resetCamera', 'toggleAutoRotate', 'dispatch'] as const satisfies readonly HotspotAction['type'][];
@@ -55,7 +52,7 @@ export function sceneOfNode(doc: SiteDocument, node: Node | null | undefined): S
 }
 
 function own(doc: SiteDocument, id: string | undefined): AssetRef | undefined {
-  return id !== undefined && Object.hasOwn(doc.assets, id) ? doc.assets[id] : undefined;
+  return id === undefined ? undefined : getAsset(doc, id);
 }
 
 /** The scene's model asset, when it is one. */
@@ -96,9 +93,10 @@ export function placeModel(doc: SiteDocument, nodeId: string, asset: AssetRef): 
   const withAsset = { ...doc, assets: { ...doc.assets, [asset.id]: asset } };
   const scene = sceneOfNode(doc, node);
   if (scene) {
-    // A start view and limits chosen for another model would not fit this one's size and shape; a scene waiting for
-    // its first model keeps what it has.
-    const camera = scene.modelAssetId === undefined ? scene.camera : { type: scene.camera.type };
+    // A start view and limits chosen for another model would not fit this one's size and shape, but the lens (type
+    // and field of view) is the author's choice. A scene waiting for its first model keeps everything.
+    const { type, fov } = scene.camera;
+    const camera = scene.modelAssetId === undefined ? scene.camera : { type, ...(fov === undefined ? {} : { fov }) };
     return updateScene(withAsset, scene.id, { modelAssetId: asset.id, camera });
   }
   const added = addScene(withAsset, asset.id);
@@ -171,7 +169,7 @@ export function eyePosition(target: Vec3, azimuth: number, polar: number, distan
 }
 
 /** Rounds to 4 decimals, so a document holds readable numbers rather than float noise. */
-export const round4 = (value: number): number => Math.round(value * 1e4) / 1e4 || 0;
+const round4 = (value: number): number => Math.round(value * 1e4) / 1e4 || 0;
 export const roundVec = (v: readonly number[]): Vec3 => [round4(v[0]!), round4(v[1]!), round4(v[2]!)];
 
 /**
@@ -212,8 +210,13 @@ export function viewOf(state: CameraState): SceneView {
 // Limits and controls
 // =============================================================================
 
-/** The radius of the sphere around a box. */
-function boundsRadius(bounds: { min: Vec3; max: Vec3 } | undefined): number {
+/** The middle of a box. */
+export function boundsCentre(bounds: { min: Vec3; max: Vec3 } | undefined): Vec3 {
+  return bounds ? [0, 1, 2].map((axis) => (bounds.min[axis]! + bounds.max[axis]!) / 2) as Vec3 : [0, 0, 0];
+}
+
+/** The radius of the sphere around a box; 1 for no box, or an empty one. */
+export function boundsRadius(bounds: { min: Vec3; max: Vec3 } | undefined): number {
   if (!bounds) return 1;
   const r = Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]) / 2;
   return r > 0 ? r : 1;
@@ -254,7 +257,7 @@ export function setAzimuthRange(doc: SiteDocument, sceneId: string, range: [numb
 export function patchControls(doc: SiteDocument, sceneId: string, patch: Partial<SceneControls>): SiteDocument {
   const scene = getScene(doc, sceneId);
   if (!scene) return doc;
-  const controls = { ...DEFAULT_CONTROLS, ...scene.controls, ...patch };
+  const controls = { ...DEFAULT_SCENE_CONTROLS, ...scene.controls, ...patch };
   if (patch.autoRotate === true && controls.autoRotateSpeed === 0) controls.autoRotateSpeed = DEFAULT_ROTATE_SPEED;
   return updateScene(doc, sceneId, { controls });
 }
@@ -272,7 +275,7 @@ export const MAX_POINT_LIGHTS = 8;
  */
 export function initialLighting(bounds: { min: Vec3; max: Vec3 } | undefined): LightingSettings {
   const radius = boundsRadius(bounds);
-  const centre: Vec3 = bounds ? [0, 1, 2].map((axis) => (bounds.min[axis]! + bounds.max[axis]!) / 2) as Vec3 : [0, 0, 0];
+  const centre = boundsCentre(bounds);
   const position = roundVec([centre[0] + radius * 3, centre[1] + radius * 5, centre[2] + radius * 4]);
   return { ambient: 1.5, directional: { intensity: 2, position, direction: [-3, -5, -4] } };
 }
@@ -304,7 +307,8 @@ export function addPointLight(doc: SiteDocument, sceneId: string, bounds: { min:
   const taken = new Set(lights.map((light) => light.id));
   let n = lights.length + 1;
   while (taken.has(`light-${n}`)) n += 1;
-  const top: Vec3 = bounds ? [(bounds.min[0] + bounds.max[0]) / 2, bounds.max[1] + boundsRadius(bounds), (bounds.min[2] + bounds.max[2]) / 2] : [0, 2, 0];
+  const centre = boundsCentre(bounds);
+  const top: Vec3 = bounds ? [centre[0], bounds.max[1] + boundsRadius(bounds), centre[2]] : [0, 2, 0];
   return patchLighting(doc, sceneId, { pointLights: pointLightList([...lights, { id: `light-${n}`, intensity: 10, position: roundVec(top) }]) });
 }
 
@@ -399,11 +403,11 @@ export function sortHotspots(doc: SiteDocument, sceneId: string, ids: readonly s
 // =============================================================================
 
 /** The keys a binding can use (the schema's `propertyNames`). */
-export const BINDABLE_KEY = /^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract|[0-9])|Home|End|PageUp|PageDown|Bracket(Left|Right))$/;
+const BINDABLE_KEY = /^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract|[0-9])|Home|End|PageUp|PageDown|Bracket(Left|Right))$/;
 /** Keys the published scene handles itself: focus, closing, pressing. */
 const RESERVED_KEYS = new Set(['Tab', 'Escape', 'Enter', 'NumpadEnter', 'Space']);
 /** What a key does with no binding (`default_binding` in crates/scene-interaction/src/keys.rs). */
-export const DEFAULT_KEYS: Readonly<Record<string, SceneAction>> = {
+const DEFAULT_KEYS: Readonly<Record<string, SceneAction>> = {
   ArrowLeft: 'orbitLeft',
   ArrowRight: 'orbitRight',
   ArrowUp: 'orbitUp',
@@ -460,7 +464,7 @@ export interface KeyPress {
 }
 
 /** Why a key cannot be bound, or that it replaces a default; `ok: false` is an error, `ok: true` a note or nothing. */
-export type KeyCheck = { ok: false; message: string } | { ok: true; note?: string };
+type KeyCheck = { ok: false; message: string } | { ok: true; note?: string };
 
 /**
  * Whether `press` can be bound to an action in `bindings`. Tab, Escape, Enter and Space, and any key held with Ctrl,

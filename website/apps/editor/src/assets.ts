@@ -3,7 +3,7 @@
  * reference it returns into the document.
  */
 
-import type { AssetRef, SiteDocument } from '@portfolio-blog/document';
+import { getAsset, getScene, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 
 /** Where `pb-assets serve` listens by default. */
 export const DEFAULT_ASSET_SERVER = 'http://127.0.0.1:8787';
@@ -47,22 +47,27 @@ function isAssetOfType(value: unknown, type: 'image' | 'model'): value is AssetR
 }
 
 /**
- * What the pipeline's model error codes mean for the person uploading, put before the server's own message, which
- * says exactly what it found. Other codes are explained well enough by the message alone.
+ * What the pipeline's error codes mean for a model, put before the server's own message, which says exactly what it
+ * found and what to do (which extension, which limit). The leads stay neutral, since one code covers several causes:
+ * `unsupported-format` is also what a server that takes no models at all answers.
  */
 const MODEL_ERRORS: Record<string, string> = {
-  'corrupt-model': 'This model could not be read: the file is damaged or is not valid glTF.',
-  'model-too-complex': 'This model is too complex to optimise: reduce its triangles or texture sizes and try again.',
-  'unsupported-extension': 'This model uses a glTF extension the pipeline does not accept: export it again without that compression.',
-  'unsupported-format': 'That file is not a glTF model: upload a .glb, or a .gltf with its buffers and images embedded.',
-  'too-large': 'That model file is too large for the asset server.',
+  'corrupt-model': 'This model could not be read.',
+  'model-too-complex': 'This model is too complex for the asset pipeline to optimise.',
+  'unsupported-extension': 'This model uses a glTF extension the asset pipeline does not accept.',
+  'unsupported-format': 'The asset server did not accept that file as a model.',
+  'too-large': 'This model is too large for the asset server.',
 };
+
+/** A model that failed in the optimiser (a crash or a timeout): the server's own message is written for images. */
+const MODEL_INTERNAL = 'The asset server could not optimise this model. Try again, or export it again from your 3D tool.';
 
 /** The message for a refused upload: the server's own words, after what a model error code means. */
 function refusal(status: number, body: unknown, type: 'image' | 'model'): string {
   if (status === 401) return 'The asset server needs its upload token. Add it under Asset server.';
   const error = isRecord(body) && isRecord(body.error) ? body.error : {};
   const message = typeof error.message === 'string' ? error.message : undefined;
+  if (type === 'model' && (error.code === 'internal' || status >= 500)) return MODEL_INTERNAL;
   const meaning = type === 'model' && typeof error.code === 'string' ? MODEL_ERRORS[error.code] : undefined;
   if (meaning) return message ? `${meaning} ${message}` : meaning;
   return message ?? `The asset server answered ${status}.`;
@@ -167,13 +172,13 @@ export function thumbnailUrl(asset: AssetRef): string {
  * some 3D element shows a scene whose model the pipeline processed or whose poster has variants.
  */
 export function hasBundlableAssets(doc: SiteDocument): boolean {
-  const own = (id: unknown) => (typeof id === 'string' && Object.hasOwn(doc.assets, id) ? doc.assets[id] : undefined);
-  const hasVariants = (id: unknown) => (own(id)?.variants?.length ?? 0) > 0;
+  const asset = (id: unknown) => (typeof id === 'string' ? getAsset(doc, id) : undefined);
+  const hasVariants = (id: unknown) => (asset(id)?.variants?.length ?? 0) > 0;
   return Object.values(doc.nodes).some((node) => {
     if (node.type === 'image') return hasVariants(node.properties?.assetId);
     if (node.type !== 'model3d') return false;
     const sceneId = node.properties?.sceneId;
-    const scene = typeof sceneId === 'string' && Object.hasOwn(doc.scenes, sceneId) ? doc.scenes[sceneId] : undefined;
-    return scene !== undefined && (own(scene.modelAssetId)?.model !== undefined || hasVariants(scene.posterAssetId));
+    const scene = typeof sceneId === 'string' ? getScene(doc, sceneId) : undefined;
+    return scene !== undefined && (asset(scene.modelAssetId)?.model !== undefined || hasVariants(scene.posterAssetId));
   });
 }

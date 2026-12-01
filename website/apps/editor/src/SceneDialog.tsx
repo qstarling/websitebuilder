@@ -6,9 +6,9 @@
  */
 
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
-import { sceneLighting } from '@portfolio-blog/renderer';
+import { DEFAULT_SCENE_CONTROLS, sceneLighting } from '@portfolio-blog/renderer';
 import type { InspectorApi } from './Inspector';
-import { DEFAULT_CONTROLS, model3dProperties, modelAsset } from './scene-editing';
+import { model3dProperties, modelAsset } from './scene-editing';
 import type { SceneEditor } from './scene-state';
 import type { ProjectedHotspot } from './scene-viewport';
 
@@ -33,6 +33,10 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
     return target ? modelAsset(api.document(), target)?.url : undefined;
   });
   const labels = createMemo(() => new Map(scene.hotspots().map((hotspot) => [hotspot.id, hotspot.label])));
+  const selectedLabel = () => {
+    const id = scene.selectedHotspot();
+    return id === null ? undefined : labels().get(id);
+  };
   const projected = createMemo(() => new Map<string, ProjectedHotspot>(scene.projected().map((p) => [p.id, p])));
 
   onMount(() => {
@@ -40,8 +44,14 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
     stage.focus();
   });
   onCleanup(() => {
+    // The dialog also goes when its scene does (an undo of the upload that made it): the editor must hear that it
+    // closed, or its shortcuts would stay off.
+    scene.closeDialog();
+    // Closing a modal dialog puts focus back where it was; the opener may be gone, so it is placed after that.
     if (dialog.open) dialog.close();
-    opener?.focus();
+    // Without the opener, the panel's first button (not a text field, where the editor's shortcuts would not apply).
+    // The panel may be re-rendering for the change that removed the scene, so this waits until it has.
+    queueMicrotask(() => (opener?.isConnected ? opener : document.querySelector<HTMLElement>('.scene-panel button'))?.focus());
   });
 
   // The view, made once three.js has loaded and remade only when the model changes: edits reach it below.
@@ -75,7 +85,7 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
     return {
       camera: target.camera,
       limits: target.camera.limits,
-      damping: (target.controls ?? DEFAULT_CONTROLS).damping,
+      damping: (target.controls ?? DEFAULT_SCENE_CONTROLS).damping,
       keybindings: target.keybindings,
       // As the renderer writes them for the published viewer, so the view is lit as the page will be.
       lighting: sceneLighting(target.lighting),
@@ -138,6 +148,9 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
     scene.viewport()?.key(event);
   }
 
+  /** Whether the model is shown, so the commands that need it (framing, posters, placing) can run. */
+  const viewReady = () => scene.viewport() !== null && !loading() && loadError() === null;
+
   function onStageClick(event: MouseEvent) {
     const view = scene.viewport();
     if (!scene.placing() || !view || event.target !== view.canvas || view.dragged) return;
@@ -162,16 +175,23 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
         <button class="icon-button" aria-label="Close" onClick={scene.closeDialog}>×</button>
       </div>
       <div class="scene-dialog-toolbar">
-        <button class="button small" aria-pressed={scene.placing()} disabled={!scene.viewport() || loading()} onClick={() => scene.setPlacing(!scene.placing())}>Place hotspot</button>
-        <button class="button small" disabled={!scene.viewport() || loading()} onClick={scene.setStartView}>Set start view</button>
-        <button class="button small ghost" disabled={!scene.viewport() || loading()} onClick={() => scene.viewport()?.frameModel()}>Frame model</button>
-        <button class="button small ghost" disabled={!scene.viewport() || loading()} onClick={() => scene.viewport()?.goToStartView()}>Go to start view</button>
-        <button class="button small ghost" disabled={!scene.viewport() || loading() || scene.posterUploading()} onClick={() => void scene.capturePoster()}>
+        <button class="button small" aria-pressed={scene.placing()} disabled={!viewReady()} onClick={() => scene.setPlacing(!scene.placing())}>Place hotspot</button>
+        <button class="button small" disabled={!viewReady()} onClick={scene.setStartView}>Set start view</button>
+        <button class="button small ghost" disabled={!viewReady()} onClick={() => scene.viewport()?.frameModel()}>Frame model</button>
+        <button class="button small ghost" disabled={!viewReady()} onClick={() => scene.viewport()?.goToStartView()}>Go to start view</button>
+        <button class="button small ghost" disabled={!viewReady() || scene.posterUploading()} onClick={() => void scene.capturePoster()}>
           {scene.posterUploading() ? 'Uploading poster…' : 'Capture poster'}
         </button>
+        <Show when={selectedLabel()}>
+          {(picked) => (
+            <button class="button small ghost" disabled={!viewReady()} onClick={scene.moveToCentre}>
+              Move “{picked()}” to the middle of the view
+            </button>
+          )}
+        </Show>
         <Show when={scene.hotspotWithView()}>
           {(hotspot) => (
-            <button class="button small ghost" disabled={!scene.viewport() || loading()} onClick={scene.useViewForHotspot}>
+            <button class="button small ghost" disabled={!viewReady()} onClick={scene.useViewForHotspot}>
               Use this view for “{hotspot().label}”
             </button>
           )}
@@ -207,7 +227,8 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
       <p id="scene-dialog-help" class="layout-note scene-dialog-help">
         Drag to orbit, Shift+drag to pan, and scroll to zoom; with the view focused, the arrow keys orbit, Shift and the
         arrows pan, + and - zoom, and Home goes back to the start view. In place mode, click the model, or press Enter to
-        place a hotspot in the middle of the view. Drag a hotspot to move it. Escape leaves place mode, then closes.
+        place a hotspot in the middle of the view. Drag a hotspot to move it, or pick it and move it to the middle of
+        the view. Escape cancels a drag, leaves place mode, then closes.
       </p>
       <Show when={scene.posterError()}>{(message) => <p class="field-error scene-dialog-help" role="alert">{message()}</p>}</Show>
     </dialog>
@@ -220,7 +241,8 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
  */
 function Marker(props: { scene: SceneEditor; id: string; label: string; at: ProjectedHotspot | undefined }) {
   const { scene } = props;
-  let press: { x: number; y: number; dragging: boolean } | null = null;
+  /** The press on the marker, and the drag it became once it moved far enough. */
+  let press: { x: number; y: number; drag: number | null } | null = null;
   return (
     <button
       type="button"
@@ -234,16 +256,19 @@ function Marker(props: { scene: SceneEditor; id: string; label: string; at: Proj
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        press = { x: event.clientX, y: event.clientY, dragging: false };
+        press = { x: event.clientX, y: event.clientY, drag: null };
       }}
       onPointerMove={(event) => {
         if (!press) return;
-        if (!press.dragging && Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_THRESHOLD) return;
-        press.dragging = true;
-        scene.dragTo(props.id, scene.viewport()?.pick(event.clientX, event.clientY) ?? null);
+        if (press.drag === null) {
+          if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_THRESHOLD) return;
+          press.drag = scene.startDrag(props.id);
+        }
+        // After Escape cancelled the drag, its number is stale and the move does nothing.
+        scene.dragTo(press.drag, scene.viewport()?.pick(event.clientX, event.clientY) ?? null);
       }}
       onPointerUp={() => {
-        if (press?.dragging) scene.endDrag();
+        if (press?.drag != null) scene.endDrag(press.drag);
         press = null;
       }}
       onPointerCancel={() => {

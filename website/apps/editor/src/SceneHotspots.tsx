@@ -5,7 +5,7 @@
  */
 
 import { For, Show, createSignal } from 'solid-js';
-import { removeHotspot, reorderHotspot, updateHotspot, type Hotspot, type HotspotAction, type SceneAction } from '@portfolio-blog/document';
+import { moveHotspot, removeHotspot, reorderHotspot, updateHotspot, type Hotspot, type HotspotAction, type SceneAction } from '@portfolio-blog/document';
 import {
   ACTION_LABELS,
   ACTION_TYPES,
@@ -20,7 +20,7 @@ import {
   setHotspotDescription,
   setKeybinding,
 } from './scene-editing';
-import type { SceneSectionProps } from './ScenePanel';
+import { Vec3Fields, type SceneSectionProps } from './scene-fields';
 import { hotspotField, sceneField } from './scene-state';
 
 const TYPE_LABELS: Record<Hotspot['type'], string> = {
@@ -96,6 +96,16 @@ function HotspotFields(props: SceneSectionProps & { hotspot: Hotspot }) {
         />
         <FieldError field={field('label')} />
       </label>
+      {/* Where it is on the model, for moving it without a pointer; each axis is its own undo step. */}
+      <Vec3Fields
+        api={api}
+        label="Position"
+        name="hotspot-position"
+        field={field('position')}
+        value={hotspot().position}
+        apply={(position) => moveHotspot(api.document(), props.sceneId, hotspot().id, position, hotspot().normal)}
+      />
+      <FieldError field={field('position')} prefix />
       <label>Type
         <select name="hotspot-type" value={hotspot().type} onChange={(event) => replace(retypeHotspot(hotspot(), event.currentTarget.value as Hotspot['type'], scene.currentView()))}>
           <For each={HOTSPOT_TYPES}>{(type) => <option value={type}>{TYPE_LABELS[type]}</option>}</For>
@@ -109,6 +119,7 @@ function HotspotFields(props: SceneSectionProps & { hotspot: Hotspot }) {
             placeholder="/about or https://…"
             aria-invalid={api.fields.isInvalid(field('url'))}
             onInput={(event) => edit('url', { url: event.currentTarget.value })}
+            onChange={(event) => api.fields.revertIfInvalid(field('url'), event.currentTarget, hotspot().url ?? '')}
           />
           <FieldError field={field('url')} />
         </label>
