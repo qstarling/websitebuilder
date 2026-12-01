@@ -130,6 +130,17 @@ describe('publishing 3D scenes', () => {
     expect(result.files.map((file) => file.path)).toEqual(['about/index.html', 'index.html']);
   });
 
+  // publishSite does not validate first, so a scene can be anything an imported file holds.
+  it.each([null, 7, 'scene', []])('publishes a 3D element whose scene is %j as a missing scene, without throwing', (stored) => {
+    const doc = sceneDoc();
+    (doc.scenes as Record<string, unknown>).s = stored;
+    expect(needsSceneRuntime(doc)).toBe(false);
+    const result = publishSite(doc);
+    expect(result.ok).toBe(true);
+    expect(codes(result.warnings)).toEqual(['missing-scene']);
+    expect(result.assets).toEqual([]);
+  });
+
   it('says when a document needs the runtime', () => {
     expect(needsSceneRuntime(sceneDoc())).toBe(true);
     const noScene = sceneDoc();

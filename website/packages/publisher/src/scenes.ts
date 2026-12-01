@@ -22,7 +22,8 @@ export function needsSceneRuntime(doc: SiteDocument): boolean {
   return Object.values(isRecord(doc.nodes) ? doc.nodes : {}).some((node) => {
     if (!isRecord(node) || node.type !== 'model3d' || !isRecord(node.properties)) return false;
     const sceneId = node.properties.sceneId;
-    return typeof sceneId === 'string' && Object.hasOwn(scenes, sceneId) && typeof scenes[sceneId]?.modelAssetId === 'string';
+    const scene: unknown = typeof sceneId === 'string' && Object.hasOwn(scenes, sceneId) ? scenes[sceneId] : undefined;
+    return isRecord(scene) && typeof scene.modelAssetId === 'string';
   });
 }
 
@@ -31,7 +32,9 @@ export function sceneAssetIds(doc: SiteDocument, node: Record<string, unknown>):
   const props = isRecord(node.properties) ? node.properties : {};
   const sceneId = props.sceneId;
   if (node.type !== 'model3d' || typeof sceneId !== 'string' || !isRecord(doc.scenes) || !Object.hasOwn(doc.scenes, sceneId)) return [];
-  const scene = doc.scenes[sceneId]!;
+  // Not validated: an imported document can hold anything under a scene's key.
+  const scene: unknown = doc.scenes[sceneId];
+  if (!isRecord(scene)) return [];
   return [scene.modelAssetId, scene.posterAssetId].filter((id): id is string => typeof id === 'string');
 }
 

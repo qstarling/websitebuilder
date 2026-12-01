@@ -9,7 +9,7 @@ import type { AssetRef, Hotspot, Node, Scene3D } from '@portfolio-blog/schema-ts
 import { pictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
-import { imageSizes, own, tag, type NodeContext } from './nodes.js';
+import { imageSizes, isRecord, own, tag, type NodeContext } from './nodes.js';
 import type { SceneData, SceneHotspotData, SceneLighting } from './scene-data.js';
 import type { RenderWarning } from './types.js';
 
@@ -28,13 +28,38 @@ function modelUrl(asset: AssetRef, ctx: NodeContext): string | null {
   return url === null ? null : withBasePath(url, ctx.basePath);
 }
 
+/**
+ * A scene as the renderer reads it. The document is not validated before rendering, so whatever an imported file holds
+ * under a scene's key arrives here: only the parts of the right shape are kept, and anything else reads as left out.
+ */
+function readScene(raw: unknown): Scene3D | undefined {
+  if (!isRecord(raw)) return undefined;
+  const str = (value: unknown) => (typeof value === 'string' ? value : undefined);
+  const record = <T>(value: unknown) => (isRecord(value) ? (value as T) : undefined);
+  const hotspots = (Array.isArray(raw.hotspots) ? raw.hotspots : [])
+    .filter((hotspot): hotspot is Hotspot => isRecord(hotspot) && typeof hotspot.id === 'string')
+    .map((hotspot) => ({ ...hotspot, label: str(hotspot.label) ?? '' }));
+  const camera = record<Scene3D['camera']>(raw.camera);
+  return {
+    id: str(raw.id) ?? '',
+    modelAssetId: str(raw.modelAssetId),
+    posterAssetId: str(raw.posterAssetId),
+    description: str(raw.description),
+    camera: camera ? { ...camera, limits: record(camera.limits) } : { type: 'perspective' },
+    controls: record(raw.controls),
+    keybindings: record(raw.keybindings),
+    lighting: record(raw.lighting),
+    hotspots,
+  };
+}
+
 /** The poster in the stage: the image asset as a `<picture>`, or an empty box the size of the stage. */
 function poster(scene: Scene3D | undefined, node: Node, ctx: NodeContext, rects: readonly ResolvedRect[]): string {
   const empty = tag('div', { class: 'pb-scene-poster' });
   const id = scene?.posterAssetId;
   if (id === undefined) return empty;
   const asset = own(ctx.doc.assets, id);
-  if (!asset || asset.type !== 'image') {
+  if (!isRecord(asset) || asset.type !== 'image') {
     ctx.warn({ code: 'missing-asset', message: `Scene "${scene!.id}" references missing poster image "${id}".`, nodeId: node.id });
     return empty;
   }
@@ -64,7 +89,7 @@ function hotspotItem(hotspot: Hotspot, node: Node, ctx: NodeContext): string {
     tag('li', { class: 'pb-scene-hotspot', 'data-pb-hotspot-id': hotspot.id, hidden: hidden ? '' : undefined }, inner);
   switch (hotspot.type) {
     case 'link': {
-      const url = sanitizeUrl(hotspot.url);
+      const url = typeof hotspot.url === 'string' ? sanitizeUrl(hotspot.url) : null;
       if (url === null) {
         ctx.warn({ code: 'invalid-url', message: `Hotspot "${hotspot.id}" links to a disallowed address; it was dropped.`, nodeId: node.id });
         return item(tag('span', {}, label));
@@ -93,11 +118,13 @@ function sceneJson(data: SceneData): string {
 
 /** The scene's lights for the viewer, or `null` for none set (an empty object too), which keeps its defaults. */
 export function sceneLighting(lighting: Scene3D['lighting']): SceneLighting | null {
-  if (!lighting || Object.keys(lighting).length === 0) return null;
+  if (!isRecord(lighting) || Object.keys(lighting).length === 0) return null;
+  const lights = Array.isArray(lighting.pointLights) ? lighting.pointLights.filter(isRecord) : [];
+  // Objects are passed on as they are: the viewer checks each number and point before it uses them.
   return {
-    ambient: lighting.ambient ?? 0,
-    directional: lighting.directional ?? null,
-    pointLights: (lighting.pointLights ?? []).map(({ intensity, position }) => ({ intensity, position })),
+    ambient: typeof lighting.ambient === 'number' ? lighting.ambient : 0,
+    directional: isRecord(lighting.directional) ? (lighting.directional as SceneLighting['directional']) : null,
+    pointLights: lights.map(({ intensity, position }) => ({ intensity, position }) as SceneLighting['pointLights'][number]),
   };
 }
 
@@ -126,11 +153,12 @@ export function renderScene(node: Node, ctx: NodeContext, rects: readonly Resolv
   const props = typeof node.properties === 'object' && node.properties !== null ? (node.properties as Record<string, unknown>) : {};
   const sceneId = typeof props.sceneId === 'string' ? props.sceneId : undefined;
   const label = typeof props.label === 'string' && props.label !== '' ? props.label : '3D model';
-  const scene = sceneId === undefined ? undefined : own(ctx.doc.scenes, sceneId);
+  const scene = sceneId === undefined ? undefined : readScene(own(ctx.doc.scenes, sceneId));
   const warn = (code: RenderWarning['code'], message: string) => ctx.warn({ code, message, nodeId: node.id });
   if (sceneId === undefined) warn('missing-scene', 'This 3D element has no scene yet; only its label is shown.');
   else if (!scene) warn('missing-scene', `Model references missing scene "${sceneId}".`);
-  const asset = scene?.modelAssetId === undefined ? undefined : own(ctx.doc.assets, scene.modelAssetId);
+  const stored = scene?.modelAssetId === undefined ? undefined : own(ctx.doc.assets, scene.modelAssetId);
+  const asset = isRecord(stored) ? stored : undefined;
   const model = asset?.type === 'model' ? modelUrl(asset, ctx) : null;
   if (scene && scene.modelAssetId === undefined) warn('missing-asset', `Scene "${scene.id}" has no model yet; its poster and hotspots are shown.`);
   else if (scene && asset?.type !== 'model') warn('missing-asset', `Scene "${scene.id}" references missing model "${scene.modelAssetId}".`);
