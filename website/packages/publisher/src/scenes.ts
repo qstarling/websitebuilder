@@ -9,7 +9,6 @@ import type { PublishedAsset, PublishedFile } from './types.js';
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A runtime file: `assets/scene-<part>.<12 hex>.<js|wasm>`, named by its content like the asset pipeline's files. */
 const RUNTIME_FILE = /^assets\/scene-[a-z]+\.[0-9a-f]{12}\.(?:js|wasm)$/;
