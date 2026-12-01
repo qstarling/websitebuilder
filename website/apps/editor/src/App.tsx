@@ -43,6 +43,8 @@ export default function App() {
   /** Which panel the right side shows: the selection's properties, or the theme. */
   const [rightPanel, setRightPanel] = createSignal<'properties' | 'theme'>('properties');
   const fields = createFieldErrors();
+  /** Whether a 3D element's view (a dialog of the scene panel's own) is open. */
+  const [sceneDialogOpen, setSceneDialogOpen] = createSignal(false);
 
   // The parts below refer to each other (a commit schedules a save, a save refreshes the projects
   // menu, opening a project resets them all), so some are reached through closures made before they exist.
@@ -97,7 +99,7 @@ export default function App() {
   }
   const onKey = createShortcutHandler({
     closeDialog,
-    dialogOpen: () => importing.isOpen() || menu.isOpen() || publishing.report() !== null,
+    dialogOpen: () => importing.isOpen() || menu.isOpen() || publishing.report() !== null || sceneDialogOpen(),
     hasSelection: () => sel.selectedNodeId() !== null,
     clearSelection: () => sel.setSelectedNodeId(null),
     stopEditingComponent() {
@@ -235,6 +237,7 @@ export default function App() {
     deleteSelectedNode: actions.deleteSelectedNode,
     openTheme: () => setRightPanel('theme'),
     vector,
+    scene: { tryCommit, setStatus, dialogChanged: setSceneDialogOpen, undo: doc.undo, redo: doc.redo },
   };
 
   const hasCanvasPage = () => Boolean(sel.editingComponent() || activePage());

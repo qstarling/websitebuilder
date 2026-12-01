@@ -5,7 +5,7 @@
  * say from the `pb-scene-data` JSON (see `scene-data.ts`).
  */
 
-import type { AssetRef, Hotspot, Node, Scene3D } from '@portfolio-blog/schema-ts';
+import type { AssetRef, Hotspot, Node, Scene3D, SceneControls } from '@portfolio-blog/schema-ts';
 import { pictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
@@ -128,6 +128,9 @@ export function sceneLighting(lighting: Scene3D['lighting']): SceneLighting | nu
   };
 }
 
+/** How a scene behaves when it sets no `controls`; the editor starts its controls from these too. */
+export const DEFAULT_SCENE_CONTROLS: Readonly<SceneControls> = { autoRotate: false, autoRotateSpeed: 0, damping: 0.5, load: 'visible' };
+
 function sceneData(scene: Scene3D, model: string, ctx: NodeContext): SceneData {
   const { camera } = scene;
   return {
@@ -138,7 +141,7 @@ function sceneData(scene: Scene3D, model: string, ctx: NodeContext): SceneData {
     // Only for JSON.stringify, which leaves out the fields that are undefined.
     camera: { type: camera.type, fov: camera.fov, position: camera.position, target: camera.target },
     limits: camera.limits ?? null,
-    controls: scene.controls ?? { autoRotate: false, autoRotateSpeed: 0, damping: 0.5, load: 'visible' },
+    controls: scene.controls ?? { ...DEFAULT_SCENE_CONTROLS },
     keybindings: scene.keybindings ?? {},
     lighting: sceneLighting(scene.lighting),
     hotspots: (scene.hotspots ?? []).map(hotspotData),

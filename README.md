@@ -19,16 +19,16 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/crates/scene-interaction/` | (Rust crate) | The interaction maths of a published 3D scene: the orbit camera (damping, limits, goals, auto-rotation), which keys do what, and where hotspots land on screen. Stateless. See its [README](website/crates/scene-interaction/README.md). |
 | `website/crates/wasm-json-bridge/` | (Rust crate) | The Wasm exports the crates above answer JSON requests through. |
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping; and the vector geometry as a second module (`@portfolio-blog/layout/vector`), loaded on demand. |
-| `website/packages/scene-runtime/` | `@portfolio-blog/scene-runtime` | What a published page with a 3D scene loads: a 1 KB boot script, the viewer (three.js and its glTF loader) and the scene-interaction Wasm, each named by its hash. Also three.js and the module for the editor. |
+| `website/packages/scene-runtime/` | `@portfolio-blog/scene-runtime` | What a published page with a 3D scene loads: a 1 KB boot script, the viewer (three.js and its glTF loader) and the scene-interaction Wasm, each named by its hash. Also three.js, the module and the viewer's lights for the editor. |
 | `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small in-view animation script, and the 3D scene runtime, only to sites that use them. |
-| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), write blog posts and portfolio projects, preview, and download the published site. |
+| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), 3D scenes (models, hotspots, the camera, lights and keys, in a live 3D view), write blog posts and portfolio projects, preview, and download the published site. |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host. |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, validates uploaded glTF/GLB models and optimises them into one meshopt-compressed GLB, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.
-Parts of it are not built yet: editing 3D scenes in the editor, and the Go security and infrastructure layer (the
-host has a single deploy token, not accounts).
+Parts of it are not built yet: the Go security and infrastructure layer (the host has a single deploy token, not
+accounts).
 
 ## Getting started
 
@@ -187,6 +187,33 @@ files: the CLI and the editor import `@portfolio-blog/scene-runtime/files` for s
 Version 8 documents linked a scene's model by `modelUrl`. Migrating one makes the URL an asset, which is linked
 rather than bundled (with a `model-not-bundled` warning) until the model is uploaded through the pipeline.
 
+### Editing scenes
+
+**+ 3D model** adds a 3D element, which shows no scene until one is picked, started (**New scene**, a scene with no
+model yet) or made by uploading a model in its **3D scene** panel. **Upload model…** sends a `.glb`, or a `.gltf` with
+its data embedded, to the asset pipeline, and explains what it refuses: a damaged file, a model too complex to
+optimise, or an extension it does not take (Draco, KTX2). The panel also holds the label, the poster, the description,
+the camera's type, field of view and limits, how the scene behaves, its lights (the default sky and sun, or the
+scene's own: light from every side, a sun and up to eight bulbs), its hotspots, and its keys. A key is added by
+pressing it; Tab, Escape, Enter and Space, keys with Ctrl, Alt or ⌘, and keys the scene already binds are refused
+with the reason. **Sort in reading order** puts the hotspots, which are the tab order, top to bottom and then left to
+right as seen from the start view.
+
+**Open 3D view…** shows the model live in a dialog, drawn as a published page draws it (the same lights and camera
+maths): drag to orbit, Shift+drag to pan, scroll to zoom, or use the scene's keys. **Set start view** saves the view
+as the one visitors start with, **Frame model** fits the model again, and **Capture poster** uploads the view as the
+poster. With **Place hotspot**, a click on the model adds a hotspot there, with the surface's direction, so it can fade
+when it faces away; Enter places one in the middle of the view. Dragging a hotspot moves it over the model; without
+a pointer, pick it and use **Move to the middle of the view**, or type its position in the panel. For a hotspot that
+turns the camera, **Use this view** makes the view shown the one it turns to. Each of these is one undo step, as is a
+run of typing in one field. The dialog keeps the keyboard inside it: Tab and Shift+Tab go round its controls, Escape
+cancels a drag, leaves place mode and then closes it, and Ctrl+Z undoes.
+
+three.js and the scene module are a chunk of their own (about 840 KB) that the editor fetches only when a 3D view
+opens or the hotspots are sorted; the panel itself is a small chunk fetched when a 3D element is first selected. The
+canvas shows a scene as a page does without JavaScript: its poster and hotspot list.
+
+
 ## Images
 
 Image elements get their pictures from the asset pipeline (`website/services/asset-pipeline`, in Go):
@@ -208,8 +235,8 @@ The `<img>` gets `width` and `height`, so the page does not jump when it loads.
 
 When publishing, the images can be copied into the site (`assets/<file>`) or left on the asset server:
 
-- In the editor's publish dialog, **Include images in the site** (on by default) fetches them from the asset server
-  into the zip.
+- In the editor's publish dialog, **Include images and models in the site** (on by default) fetches them, and the
+  GLB of every scene, from the asset server into the zip.
 - `pb publish doc.json --out site --asset-store website/services/asset-pipeline/asset-store` copies them from the
   store; `--bundle-assets` downloads them instead.
 

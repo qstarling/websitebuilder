@@ -59,6 +59,7 @@ export type { AnimationReferenceIssue } from './animations.js';
 export {
   addHotspot,
   addScene,
+  getAsset,
   getScene,
   getSceneReferenceIssues,
   moveHotspot,

@@ -10,8 +10,9 @@ the renderer writes as plain CSS: they needed no Rust/Wasm animation solver, the
 (path data, bounds, hit testing, transforms) is a Rust/Wasm module of its own, loaded only when a vector is edited,
 and the published side of the 3D and interaction layer: three.js draws a scene's glTF model, and a stateless
 Rust/Wasm module (website/crates/scene-interaction) does the orbit camera, keys and hotspot projection, behind
-markup that works without JavaScript (website/packages/scene-runtime). Not built yet: editing scenes in the editor,
-and the Go security and infrastructure layer (accounts and authentication; the host uses a single deploy token for
+markup that works without JavaScript (website/packages/scene-runtime), and editing scenes in the editor (models,
+hotspots placed on the model in a live 3D view, the camera, lights and keys). Not built yet: the Go security and
+infrastructure layer (accounts and authentication; the host uses a single deploy token for
 now). See README.md at the repository root for the current state.
 
 User Goal

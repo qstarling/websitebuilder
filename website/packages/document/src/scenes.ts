@@ -27,7 +27,8 @@ export function getScene(doc: SiteDocument, id: string): Scene3D | undefined {
   return Object.hasOwn(doc.scenes, id) ? doc.scenes[id] : undefined;
 }
 
-function getAsset(doc: SiteDocument, id: string): AssetRef | undefined {
+/** The document's asset with key `id`, if it has one (never one inherited from Object.prototype). */
+export function getAsset(doc: SiteDocument, id: string): AssetRef | undefined {
   return Object.hasOwn(doc.assets, id) ? doc.assets[id] : undefined;
 }
 

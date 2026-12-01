@@ -6,8 +6,8 @@
 
 import { createSignal, type Accessor } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
-import { createZip, fetchAsset, loadAssets, publishSite, type DeployInfo, type Fetcher, type PublishResult } from '@portfolio-blog/publisher';
-import { hasBundlableImages } from './assets.js';
+import type { DeployInfo, Fetcher, PublishResult } from '@portfolio-blog/publisher';
+import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import {
   deployDocument,
@@ -34,6 +34,12 @@ export function downloadBlob(blob: Blob, filename: string) {
   // Revoking right after click() can cancel the download in some browsers; give it time to start.
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/**
+ * The publishing engine (pages, feeds, the zip), fetched the first time the site is published: the editor's first
+ * chunk stays small, and publishing is already asynchronous.
+ */
+export const loadPublisher = () => import('@portfolio-blog/publisher');
 
 // Skip the HTTP cache: the canvas loaded these same URLs as plain images, and a cached copy saved without
 // CORS headers would make this cross-origin fetch fail.
@@ -87,15 +93,16 @@ export function createPublishState(deps: PublishDeps) {
     setDeployError(null);
     const doc = deps.document();
     const address = siteUrl().trim();
-    const bundleAssets = bundleImages() && hasBundlableImages(doc);
-    let runtime: Awaited<ReturnType<typeof sceneRuntimeOptions>>;
+    const bundleAssets = bundleImages() && hasBundlableAssets(doc);
+    let loaded: [Awaited<ReturnType<typeof loadPublisher>>, Awaited<ReturnType<typeof sceneRuntimeOptions>>];
     try {
-      runtime = await sceneRuntimeOptions(doc);
+      loaded = await Promise.all([loadPublisher(), sceneRuntimeOptions(doc)]);
     } catch {
-      if (run === publishRun) deps.setStatus('Publish failed: the 3D viewer could not be loaded. Check your connection and try again.');
+      if (run === publishRun) deps.setStatus('Publish failed: the publishing tools could not be loaded. Check your connection and try again.');
       return;
     }
     if (run !== publishRun) return;
+    const [{ publishSite }, runtime] = loaded;
     const result = publishSite(doc, {
       ...(address === '' ? {} : { siteUrl: address }),
       ...(bundleAssets ? { bundleAssets } : {}),
@@ -130,12 +137,14 @@ export function createPublishState(deps: PublishDeps) {
     setDownloadError(null);
     setDownloading(true);
     try {
+      // Loaded already: a report comes from publishing.
+      const { createZip, fetchAsset, loadAssets } = await loadPublisher();
       const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, fetchUncached));
       if (images.failures.length > 0) {
         const first = images.failures[0]!;
         setDownloadError(
           `${images.failures.length} image file(s) could not be fetched from the asset server, so nothing was downloaded ` +
-          `(first: ${first.asset.file}: ${first.reason}). Check that the asset server is running, or turn off "Include images".`,
+          `(first: ${first.asset.file}: ${first.reason}). Check that the asset server is running, or turn off "Include images and models".`,
         );
         return;
       }

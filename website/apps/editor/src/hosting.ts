@@ -8,19 +8,16 @@ import {
   DEFAULT_HOST_URL,
   DeployError,
   deploySite,
-  fetchAsset,
   getSiteInfo,
   isSiteName,
-  loadAssets,
   normalizeHostUrl,
-  publishSite,
   setProduction,
   toSiteName,
   type DeployFetcher,
   type DeployInfo,
   type Fetcher,
 } from '@portfolio-blog/publisher';
-import { hasBundlableImages } from './assets.js';
+import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import type { StorageLike } from './projects';
 
@@ -133,7 +130,9 @@ export async function deployDocument(doc: SiteDocument, request: DeployRequest):
     if (path !== '/' && path !== '') {
       return { ok: false, message: `The host serves sites at the root of their address, so the site address cannot have a path (${siteUrl}). Clear it to use ${info.productionUrl}.` };
     }
-    const bundleAssets = request.bundleImages && hasBundlableImages(doc);
+    const bundleAssets = request.bundleImages && hasBundlableAssets(doc);
+    // The publishing engine is a chunk of its own (see publish-state.ts); a failed load is reported like any failure.
+    const { fetchAsset, loadAssets, publishSite } = await import('@portfolio-blog/publisher');
     const result = publishSite(doc, { siteUrl, ...(bundleAssets ? { bundleAssets } : {}), ...(await sceneRuntimeOptions(doc)) });
     if (!result.ok) return { ok: false, message: `The site cannot be published: ${result.errors.map((error) => error.message).join(' ')}` };
     if (result.assets.length > 0) request.onStatus?.('Fetching images…');
