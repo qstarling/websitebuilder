@@ -1,6 +1,8 @@
 /**
- * Talking JSON to a Wasm module built with `wasm-json-bridge` (crates/wasm-json-bridge): the layout solver and the
- * vector geometry both answer one request with one `{ ok, value }` or `{ ok, error }` response.
+ * Talking JSON to a Wasm module built with `wasm-json-bridge` (crates/wasm-json-bridge): the layout solver, the
+ * vector geometry and the scene interaction (packages/scene-runtime) each answer one request with one
+ * `{ ok, value }` or `{ ok, error }` response. It imports nothing, so `@portfolio-blog/layout/bridge` can be
+ * bundled without the solver.
  */
 
 interface Exports {
@@ -13,12 +15,17 @@ interface Exports {
 type Response<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /**
- * The layout solver or the vector geometry failed on a bad request, crashed, or sent back a malformed response.
- * Bad document data never throws: the solver reports it as warnings, and the geometry skips bad shapes.
+ * A module built with `wasm-json-bridge` failed on a bad request, crashed, or sent back a malformed response. Bad
+ * document data never throws: the solver reports it as warnings, the geometry skips bad shapes, and the scene
+ * interaction clamps what it can.
  */
-export class LayoutSolverError extends Error {
-  override name = 'LayoutSolverError';
+export class WasmJsonError extends Error {
+  override name = 'WasmJsonError';
 }
+
+/** The name the layout solver and the vector geometry first threw {@link WasmJsonError} under. */
+export const LayoutSolverError = WasmJsonError;
+export type LayoutSolverError = WasmJsonError;
 
 /** The bytes of a module embedded as base64. */
 export function wasmBytes(base64: string): Uint8Array<ArrayBuffer> {
@@ -47,7 +54,7 @@ export class WasmJson {
     this.#fresh = fresh;
     const { protocol: spoken } = this.call<{ protocol: number }>({ op: 'version' });
     if (spoken !== protocol) {
-      throw new LayoutSolverError(`The ${label} speaks protocol ${spoken}, this wrapper ${protocol}. Rebuild the package.`);
+      throw new WasmJsonError(`The ${label} speaks protocol ${spoken}, this wrapper ${protocol}. Rebuild the package.`);
     }
   }
 
@@ -64,26 +71,26 @@ export class WasmJson {
     } catch (error) {
       // A trap leaves the instance in an unknown state, so the next call gets a fresh one.
       this.#instance = this.#fresh() ?? this.#instance;
-      throw new LayoutSolverError(`The ${this.#label} crashed: ${String(error)}`, { cause: error });
+      throw new WasmJsonError(`The ${this.#label} crashed: ${String(error)}`, { cause: error });
     }
     const response = this.#parse<T>(text);
-    if (!response.ok) throw new LayoutSolverError(response.error);
+    if (!response.ok) throw new WasmJsonError(response.error);
     return response.value;
   }
 
-  /** Reads the module's JSON reply, throwing {@link LayoutSolverError} if it is not one. */
+  /** Reads the module's JSON reply, throwing {@link WasmJsonError} if it is not one. */
   #parse<T>(text: string): Response<T> {
     let response: unknown;
     try {
       response = JSON.parse(text);
     } catch (error) {
-      throw new LayoutSolverError(`The ${this.#label} sent a response that is not JSON: ${String(error)}`, { cause: error });
+      throw new WasmJsonError(`The ${this.#label} sent a response that is not JSON: ${String(error)}`, { cause: error });
     }
     if (typeof response === 'object' && response !== null) {
       const { ok, error } = response as { ok?: unknown; error?: unknown };
       if (ok === true && 'value' in response) return response as Response<T>;
       if (ok === false && typeof error === 'string') return response as Response<T>;
     }
-    throw new LayoutSolverError(`The ${this.#label} sent a response without "ok" and "value" or "error".`);
+    throw new WasmJsonError(`The ${this.#label} sent a response without "ok" and "value" or "error".`);
   }
 }

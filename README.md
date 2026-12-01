@@ -16,17 +16,19 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/packages/renderer/` | `@portfolio-blog/renderer` | Renders a page to HTML and CSS: design tokens as custom properties, per-breakpoint layout as media queries. Also renders post and project pages (Markdown bodies), their listing pages, and a page per tag, and animations as CSS keyframes. |
 | `website/crates/layout-solver/` | (Rust crate) | Computes where every node's box lands at any width, using the same rules the renderer writes as CSS. |
 | `website/crates/vector-geometry/` | (Rust crate) | The vector editor's geometry: SVG path data, bounds, hit testing and transforms of a vector's shapes. |
-| `website/crates/wasm-json-bridge/` | (Rust crate) | The Wasm exports both crates above answer JSON requests through. |
+| `website/crates/scene-interaction/` | (Rust crate) | The interaction maths of a published 3D scene: the orbit camera (damping, limits, goals, auto-rotation), which keys do what, and where hotspots land on screen. Stateless. See its [README](website/crates/scene-interaction/README.md). |
+| `website/crates/wasm-json-bridge/` | (Rust crate) | The Wasm exports the crates above answer JSON requests through. |
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping; and the vector geometry as a second module (`@portfolio-blog/layout/vector`), loaded on demand. |
-| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small in-view animation script only to sites that use it. |
+| `website/packages/scene-runtime/` | `@portfolio-blog/scene-runtime` | What a published page with a 3D scene loads: a 1 KB boot script, the viewer (three.js and its glTF loader) and the scene-interaction Wasm, each named by its hash. Also three.js and the module for the editor. |
+| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small in-view animation script, and the 3D scene runtime, only to sites that use them. |
 | `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), write blog posts and portfolio projects, preview, and download the published site. |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host. |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, validates uploaded glTF/GLB models and optimises them into one meshopt-compressed GLB, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.
-Parts of it are not built yet: the 3D and interaction layer, and the Go security and infrastructure layer (the host
-has a single deploy token, not accounts).
+Parts of it are not built yet: editing 3D scenes in the editor, and the Go security and infrastructure layer (the
+host has a single deploy token, not accounts).
 
 ## Getting started
 
@@ -150,6 +152,40 @@ Each gesture is one undo step. The Vector section of the Properties panel does e
 label and viewBox (with Fit to content), the list of shapes, and every field of the selected shape, path data
 included. The geometry is a Rust/Wasm module of its own (`website/crates/vector-geometry`), fetched the first time a
 vector is selected or a drawing tool picked.
+
+## 3D scenes
+
+A `model3d` node shows one of the document's `scenes` (see `Scene3D` in `website/schema/site-document.schema.json`): a
+glTF model from the document's `assets` (type `model`, a GLB the asset pipeline processed), an optional poster image
+and description, the camera it starts with and its limits, how it behaves (auto-rotation, damping, and whether it
+loads near the viewport or on a "View in 3D" button), up to 32 hotspots, and extra keybindings.
+
+The renderer writes each scene as markup that works without JavaScript: the poster, then the hotspots as a list, in
+order. Links are links, info hotspots are disclosures with their description, and navigation and button hotspots
+are hidden until the viewer runs. The publisher adds `assets/scene-boot.<hash>.js` (a module script) only to pages
+with a scene. When a scene comes within 200px of the viewport, the boot script imports the viewer, which loads the
+model with three.js and draws it. The camera maths run in Rust/Wasm (`website/crates/scene-interaction`), and the
+hotspots float over the model in the same tab order:
+
+- The stage takes focus. The arrow keys orbit, Shift and the arrows pan, `+`/`-`/Page Up/Page Down zoom, and Home
+  goes back to the first view. Dragging orbits, and the wheel or a pinch zooms (the wheel only while the stage has
+  focus, or with Ctrl). Tab goes on through the hotspots, and focusing one turns the camera to it. Escape closes an
+  info hotspot or goes back to the stage.
+- Hotspots on the far side of the model, or hidden behind it, are dimmed but stay reachable. Button hotspots run
+  one of a fixed set of actions: frame the hotspot, go to a view, reset the camera, toggle rotation, or fire a
+  `pb-scene-action` event on the page. A document never names code to run.
+- Visitors who ask for reduced motion get no rotation or gliding, and each key press moves one step. Rotation always
+  has a pause button.
+- A page loads two models at a time and keeps at most four WebGL contexts (two on small devices). Scenes scrolled
+  away longest ago go back to their posters. Frames are drawn only while something moves.
+
+Pages with scenes need `script-src 'self' 'wasm-unsafe-eval'` if the host sends a Content Security Policy (see the
+host's [README](website/apps/host/README.md#a-content-security-policy)). Under a stricter policy, without WebGL2, or
+if the model fails to load, the scene stays its poster and list. Publishing a site with scenes needs the runtime's
+files: the CLI and the editor import `@portfolio-blog/scene-runtime/files` for such sites only.
+
+Version 8 documents linked a scene's model by `modelUrl`. Migrating one makes the URL an asset, which is linked
+rather than bundled (with a `model-not-bundled` warning) until the model is uploaded through the pipeline.
 
 ## Images
 

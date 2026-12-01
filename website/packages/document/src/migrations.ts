@@ -15,6 +15,7 @@
  * rather than guessed at.
  */
 
+import { v8ToV9 } from './scene-migration.js';
 import { validateNode, validateVectorShape } from './schema-validators.js';
 
 /** A raw, untrusted document of one specific version. */
@@ -111,6 +112,7 @@ export const MIGRATIONS: MigrationRegistry = {
   5: v5ToV6,
   6: v6ToV7,
   7: v7ToV8,
+  8: v8ToV9,
 };
 
 function isRecord(value: unknown): value is RawDocument {

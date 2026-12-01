@@ -13,6 +13,7 @@
 
 export { ASSETS_DIR, IN_VIEW_SCRIPT_PATH, publishSite } from './publish.js';
 export { assetMatches, fetchAsset, loadAssets } from './assets.js';
+export { needsSceneRuntime } from './scenes.js';
 export type { AssetFailure, Fetcher, LoadedAssets } from './assets.js';
 export { createZip } from './zip.js';
 export type { ZipOptions } from './zip.js';

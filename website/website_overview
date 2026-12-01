@@ -6,10 +6,13 @@ tokens, the Rust/Wasm layout solver, the TypeScript publisher (as a library, a C
 Go asset pipeline for images and 3D models (website/services/asset-pipeline; models are validated and optimised into
 one meshopt-compressed GLB), the TypeScript host for deploys and previews
 (website/apps/host), keyframe animations (timelines played on load, on hover or when scrolled into view), which
-the renderer writes as plain CSS: they needed no Rust/Wasm animation solver, and the vector editor, whose geometry
-(path data, bounds, hit testing, transforms) is a Rust/Wasm module of its own, loaded only when a vector is edited.
-Not built yet: the 3D and interaction layer, and the Go security and
-infrastructure layer (accounts and authentication; the host uses a single deploy token for now). See README.md at the repository root for the current state.
+the renderer writes as plain CSS: they needed no Rust/Wasm animation solver, the vector editor, whose geometry
+(path data, bounds, hit testing, transforms) is a Rust/Wasm module of its own, loaded only when a vector is edited,
+and the published side of the 3D and interaction layer: three.js draws a scene's glTF model, and a stateless
+Rust/Wasm module (website/crates/scene-interaction) does the orbit camera, keys and hotspot projection, behind
+markup that works without JavaScript (website/packages/scene-runtime). Not built yet: editing scenes in the editor,
+and the Go security and infrastructure layer (accounts and authentication; the host uses a single deploy token for
+now). See README.md at the repository root for the current state.
 
 User Goal
 The objective is to build a high-performance, "Product-grade" Web Builder Platform for a portfolio blog. The platform must allow for a high degree of customization, including a custom vector-based UI editor, interactive 3D models with hotspots, and a data architecture that can be modified outside of the source code. It must support responsive layouts, complex animations, multi-configuration saves, and a robust publishing pipeline.
@@ -40,7 +43,7 @@ Final Tech Stackup
 - Data & Content Architecture: TypeScript + Shared JSON Schema
 - Visual Editor Shell: TypeScript + SolidJS
 - Visual Editor Canvas/Solver: Rust + WebAssembly
-- 3D and Interaction Layer: Rust + WebAssembly
+- 3D and Interaction Layer: Rust + WebAssembly (interaction maths), with three.js (WebGL2) for rendering and glTF
 - Style & Theme Registry: TypeScript
 - Layout & Animation Solver: Rust + WebAssembly
 - Publisher API: TypeScript

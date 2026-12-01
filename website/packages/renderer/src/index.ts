@@ -50,6 +50,7 @@ export { IN_VIEW_SCRIPT } from './in-view-script.js';
 export type { MarkdownContext } from './markdown.js';
 export type { FeedLink, HtmlDocumentOptions } from './render.js';
 export { ASSET_FILE_PATTERN, assetFiles, imageVariants, pictureSources } from './assets.js';
+export { MODEL_FILE_PATTERN, sceneLighting } from './scene.js';
 export type { ImageVariant, PictureSources } from './assets.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
 export { styleValueProblem, tokenValueProblem } from './style.js';
@@ -57,3 +58,4 @@ export { TOKEN_CATEGORIES, tokenCategoryFor, tokenGroup, type TokenCategory } fr
 export { INTERACTIVE_KINDS, LEAF_TYPES, isLinkBlock, type InteractiveKind } from './nodes.js';
 export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
 export type { RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';
+export type { SceneData, SceneHotspotAction, SceneHotspotData, SceneLighting, SceneVec3, SceneView } from './scene-data.js';

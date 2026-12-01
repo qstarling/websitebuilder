@@ -58,8 +58,9 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
 
-      # For the layout package's check that the solver matches Chromium's layout.
-      - name: Chromium for the layout parity test
+      # For the layout package's check that the solver matches Chromium's layout, and scene-runtime's published-page
+      # tests (the same Playwright version, so the same browser).
+      - name: Chromium for the layout parity test and the published-scene tests
         run: pnpm --filter @portfolio-blog/layout exec playwright install --with-deps chromium
 
       # Fails if src/generated/* differs from what website/schema/*.json produces.

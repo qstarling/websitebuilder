@@ -5,7 +5,11 @@ import { makeDoc, node } from './test/fixtures.js';
 
 const codes = (issues: { code: string }[]) => issues.map((issue) => issue.code);
 const pathsOf = (doc: SiteDocument, options = {}) => publishSite(doc, options).files.map((file) => file.path);
-const fileOf = (doc: SiteDocument, path: string, options = {}) => publishSite(doc, options).files.find((file) => file.path === path);
+const fileOf = (doc: SiteDocument, path: string, options = {}) => {
+  const file = publishSite(doc, options).files.find((f) => f.path === path);
+  // Pages and scripts are text; only the scene runtime's Wasm is bytes.
+  return file && { ...file, content: file.content as string };
+};
 
 describe('publishSite: files', () => {
   const doc = () => makeDoc({ home: '/', about: '/about', post: '/blog/hello', notFound: '/404' });
@@ -280,24 +284,5 @@ describe('publishSite: warnings do not stop publishing', () => {
     expect(result.ok).toBe(true);
     expect(result.warnings).toEqual([expect.objectContaining({ code: 'invalid-style', pageId: 'about', nodeId: 'x' })]);
     expect(result.files.find((file) => file.path === 'about/index.html')?.content).not.toContain('display: none');
-  });
-
-  it('says which node types need a runtime that static publishing does not include', () => {
-    const result = publishSite(makeDoc({ home: '/' }, [
-      node('m1', 'model3d', 'home'),
-      node('m2', 'model3d', 'home'),
-      node('i', 'interactive', 'home', { properties: { kind: 'link', href: '/' } }),
-      node('c', 'component', 'home', { properties: { component: 'card' } }),
-      node('card', 'container', null),
-    ]));
-    expect(result.ok).toBe(true);
-    const messages = result.warnings.filter((warning) => warning.code === 'needs-runtime').map((warning) => warning.message);
-    // Interactive nodes (links, disclosures) and components are plain HTML, so only 3D needs a runtime.
-    expect(messages).toEqual([expect.stringContaining('model3d nodes (2) render as empty placeholders')]);
-  });
-
-  it('does not warn about nodes that are not on any page', () => {
-    const result = publishSite(makeDoc({ home: '/' }, [node('loose', 'model3d', null)]));
-    expect(codes(result.warnings)).toEqual([]);
   });
 });

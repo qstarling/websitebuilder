@@ -56,12 +56,26 @@ export {
   updateTimeline,
 } from './animations.js';
 export type { AnimationReferenceIssue } from './animations.js';
+export {
+  addHotspot,
+  addScene,
+  getScene,
+  getSceneReferenceIssues,
+  moveHotspot,
+  removeHotspot,
+  reorderHotspot,
+  scenesUsingAsset,
+  updateHotspot,
+  updateScene,
+} from './scenes.js';
+export type { SceneReferenceIssue } from './scenes.js';
 export type { Migration, MigrationRegistry, RawDocument } from './migrations.js';
 
 export type {
   AnimationTrigger,
   AnimationType,
   AssetRef,
+  CameraLimits,
   CameraSettings,
   ColorMap,
   ContentImage,
@@ -71,9 +85,12 @@ export type {
   DirectionalLight,
   EasingFunction,
   Hotspot,
+  HotspotAction,
   Keyframe,
   LayoutRect,
   LightingSettings,
+  Model3DProperties,
+  ModelInfo,
   Node,
   NodeAnimation,
   NodeType,
@@ -81,6 +98,9 @@ export type {
   PointLight,
   RadiusMap,
   Scene3D,
+  SceneAction,
+  SceneControls,
+  SceneView,
   ShadowMap,
   SiteDocument,
   SpacingMap,

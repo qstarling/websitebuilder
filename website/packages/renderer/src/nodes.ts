@@ -8,6 +8,7 @@ import { pictureSources, type PictureSources } from './assets.js';
 import { formatNumber, isSafeCssValue } from './css.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
+import { renderScene } from './scene.js';
 import type { RenderWarning } from './types.js';
 
 export interface NodeContext {
@@ -24,6 +25,10 @@ export interface NodeContext {
   assetPath?: string;
   /** Nodes with an `in-view` animation, marked `data-pb-in-view` for the script that starts them. */
   inViewNodes?: ReadonlySet<string>;
+  /** Where the host serves the scene-interaction Wasm (`RenderOptions.sceneWasm`). */
+  sceneWasm?: string;
+  /** Set when the page has a scene the viewer can enhance, so the boot script and scene CSS are added. */
+  scenes?: { found: boolean };
 }
 
 /** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
@@ -68,7 +73,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Own property lookup, so ids like "__proto__" or "constructor" never reach the prototype chain. */
-function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+export function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
@@ -346,21 +351,8 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
       return tag('svg', svg, shapes.map((shape) => shapeElement(shape, node, ctx)).join(''));
     }
 
-    case 'model3d': {
-      const sceneId = str(props.sceneId);
-      const scene = sceneId === undefined ? undefined : own(ctx.doc.scenes, sceneId);
-      if (sceneId !== undefined && !scene) {
-        ctx.warn({ code: 'invalid-node', message: `Model references missing scene "${sceneId}".`, nodeId: node.id });
-      }
-      const modelUrl = scene ? siteUrl(scene.modelUrl, ctx) : null;
-      return tag('div', {
-        ...common,
-        'data-scene': scene ? sceneId : undefined,
-        'data-model-url': modelUrl ?? undefined,
-        role: 'img',
-        'aria-label': str(props.label),
-      });
-    }
+    case 'model3d':
+      return renderScene(node, ctx, rects, common);
 
     default:
       ctx.warn({ code: 'unknown-node-type', message: `Unknown node type "${String(node.type)}"; rendered as a plain container.`, nodeId: node.id });

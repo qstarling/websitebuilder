@@ -1,0 +1,39 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": [
+    "//"
+  ],
+  "tasks": {
+    "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../crates/scene-interaction/**",
+        "../../crates/wasm-json-bridge/**",
+        "../../Cargo.toml",
+        "../../Cargo.lock",
+        "../../rust-toolchain.toml"
+      ],
+      "outputs": [
+        "dist/**",
+        "src/generated/scene-interaction.wasm",
+        "src/generated/scene-interaction-wasm.ts",
+        "src/generated/runtime-files.ts"
+      ]
+    },
+    "test": {
+      "dependsOn": [
+        "^build",
+        "build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../crates/scene-interaction/**"
+      ],
+      "passThroughEnv": [
+        "SCENE_BENCH",
+        "CI",
+        "PLAYWRIGHT_BROWSERS_PATH"
+      ]
+    }
+  }
+}

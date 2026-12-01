@@ -1,8 +1,8 @@
-import { LayoutSolverError, WasmJson, wasmBytes } from './bridge.js';
+import { LayoutSolverError, WasmJson, WasmJsonError, wasmBytes } from './bridge.js';
 import { SOLVER_WASM_BASE64 } from './generated/solver-wasm.js';
 import type { Box, Frame, PageLayout, SiteDocument, SnapOptions, SnapResult, SolveOptions } from './types.js';
 
-export { LayoutSolverError };
+export { LayoutSolverError, WasmJsonError };
 
 /** The JSON protocol version this wrapper speaks (`PROTOCOL_VERSION` in crates/layout-solver/src/api.rs). */
 const PROTOCOL = 1;

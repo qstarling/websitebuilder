@@ -82,6 +82,23 @@ What you set up around it, with any provider:
 Nothing here is specific to a provider. Deploying to a static hosting service instead stays possible with
 `pb publish --out <dir>` and that service's own tools.
 
+### A Content Security Policy
+
+`pb-host` sends no `Content-Security-Policy`; if the proxy in front adds one, it must allow what published pages
+use. Pages keep their CSS inline, in a `<style>` element, and load scripts only from their own origin, never inline:
+
+- `script-src 'self'` is enough for every page without a 3D scene, the in-view animation script included.
+- Pages with a 3D scene also need **`script-src 'self' 'wasm-unsafe-eval'`**: the viewer runs the camera maths as
+  WebAssembly, and three.js's meshopt decoder is WebAssembly too. Under plain `'self'` the scenes show their poster
+  and the list of hotspots (with one console warning), as they do without JavaScript. Publishing says so with a
+  `needs-wasm-csp` warning.
+- Models with embedded textures load them through `blob:` URLs, so `img-src` and `connect-src`, if you set them,
+  need `blob:`. No workers are started, so `worker-src` needs nothing.
+- `style-src`, if you set it, needs `'unsafe-inline'` for the inline CSS.
+
+The host serves `.wasm` as `application/wasm`, so the viewer compiles the module while it downloads, and `.glb` as
+`model/gltf-binary`.
+
 ## The API
 
 Every request needs `Authorization: Bearer <token>` when the host has a token, and every request that changes

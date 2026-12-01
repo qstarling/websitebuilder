@@ -686,6 +686,37 @@ describe('published animations', () => {
     await site.context().close();
   });
 
+  it('plays a hover animation while hovered, without restarting the load animation', async () => {
+    const site = await openPublished();
+    const card = site.locator('[data-node-id="card"]');
+    // Which of the card's animations are playing, and how far the load animation (kept from the start) has got.
+    const playing = () => card.evaluate((el) => {
+      const loadPlay = (window as unknown as { loadPlay: Animation }).loadPlay;
+      return { count: el.getAnimations().length, loadKept: el.getAnimations().includes(loadPlay), loadTime: Number(loadPlay.currentTime) };
+    });
+    await card.evaluate((el) => {
+      (window as unknown as { loadPlay: Animation }).loadPlay = el.getAnimations()[0]!;
+    });
+    const before = await playing();
+    expect(before.count).toBe(1);
+
+    await card.hover();
+    await expect.poll(async () => (await playing()).count).toBe(2);
+    const hovered = await playing();
+    // The same load animation carries on from where it was: a restart would be a new Animation, back at 0.
+    expect(hovered.loadKept).toBe(true);
+    expect(hovered.loadTime).toBeGreaterThanOrEqual(before.loadTime);
+    expect(await card.evaluate((el) => getComputedStyle(el).animationIterationCount)).toBe('1, infinite');
+
+    // Moving off stops the hover animation and leaves the load animation still running.
+    await site.mouse.move(1, 1);
+    await expect.poll(async () => (await playing()).count).toBe(1);
+    const left = await playing();
+    expect(left.loadKept).toBe(true);
+    expect(left.loadTime).toBeGreaterThanOrEqual(hovered.loadTime);
+    await site.context().close();
+  });
+
   it('shows everything, unanimated, without JavaScript', async () => {
     const site = await openPublished({ javaScriptEnabled: false });
     expect(await style(site, 'below', 'animationName')).toBe('none');
