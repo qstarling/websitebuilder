@@ -42,19 +42,14 @@ const visibility = new IntersectionObserver((entries) => {
   }
 });
 
-reducedMotionQuery.addEventListener('change', () => {
-  for (const scene of scenes.values()) scene.motionChanged();
-});
-document.addEventListener('visibilitychange', () => {
-  for (const scene of scenes.values()) scene.wake();
-});
+const everyScene = (action: (scene: LiveScene) => void) => (): void => {
+  for (const scene of scenes.values()) action(scene);
+};
+reducedMotionQuery.addEventListener('change', everyScene((scene) => scene.motionChanged()));
+document.addEventListener('visibilitychange', everyScene((scene) => scene.wake()));
 // pagehide, not unload, so the page can still go into the back/forward cache.
-addEventListener('pagehide', () => {
-  for (const scene of scenes.values()) scene.sleep();
-});
-addEventListener('pageshow', () => {
-  for (const scene of scenes.values()) scene.wake();
-});
+addEventListener('pagehide', everyScene((scene) => scene.sleep()));
+addEventListener('pageshow', everyScene((scene) => scene.wake()));
 
 /** Turns a scene's static markup into a live view, loading it as soon as the queue allows. */
 export function mount(figure: HTMLElement): void {
