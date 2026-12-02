@@ -85,10 +85,6 @@ function finite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-function num(value: unknown): string | undefined {
-  const number = finite(value);
-  return number === undefined ? undefined : formatNumber(number);
-}
 
 /** Text with newlines kept as line breaks. */
 function multiline(text: string): string {
@@ -147,6 +143,20 @@ const LINE_JOINS: readonly string[] = ['miter', 'round', 'bevel'];
 /** Whether `formatNumber` writes `value` as a number: beyond about 1e305 its rounding overflows to Infinity. */
 const formattable = (value: number) => Number.isFinite(value * 1000);
 
+/** `value` as an SVG attribute, or undefined when it is not a number `formatNumber` can write. */
+function svgNumber(value: unknown): string | undefined {
+  const number = finite(value);
+  return number !== undefined && formattable(number) ? formatNumber(number) : undefined;
+}
+
+const PATH_NUMBER = /(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/gi;
+
+/** Whether every number in path data is one a browser reads as finite: `1e999` would be Infinity. */
+const finitePathNumbers = (d: string) => [...d.matchAll(PATH_NUMBER)].every(([text]) => Number.isFinite(Number(text)));
+
+/** A viewBox of four numbers, each finite once read (400 digits match the pattern but are Infinity). */
+const isViewBox = (value: string) => VIEWBOX.test(value) && value.split(/\s+/).every((part) => Number.isFinite(Number(part)));
+
 /**
  * SVG's `rotate(r cx cy)` for a shape turned `degrees` clockwise about `(cx, cy)`, the centre of its unrotated box
  * (the vector geometry turns it about the same centre; `test/vector-rotation.json` pins both), with the angle
@@ -190,10 +200,12 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
     const raw = shape[key];
     return checked(key, typeof raw === 'string' && allowed.includes(raw) ? raw : undefined);
   };
+  /** A numeric field, or a warning that it was dropped when it was given but cannot be written (too big). */
+  const num = (key: string) => checked(key, svgNumber(shape[key]));
   const look = {
     fill: checked('fill', paint(shape.fill)),
     stroke: checked('stroke', paint(shape.stroke)),
-    'stroke-width': num(shape.strokeWidth),
+    'stroke-width': num('strokeWidth'),
     'fill-rule': oneOf('fillRule', FILL_RULES),
     'stroke-linecap': oneOf('strokeLinecap', LINE_CAPS),
     'stroke-linejoin': oneOf('strokeLinejoin', LINE_JOINS),
@@ -203,20 +215,23 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   switch (shape.type) {
     case 'rect':
       return tag('rect', {
-        x: num(shape.x), y: num(shape.y), width: num(shape.width), height: num(shape.height),
-        rx: num(shape.rx), ry: num(shape.ry), ...look,
+        x: num('x'), y: num('y'), width: num('width'), height: num('height'),
+        rx: num('rx'), ry: num('ry'), ...look,
         transform: rotation(degrees, (finite(shape.x) ?? 0) + (finite(shape.width) ?? 0) / 2, (finite(shape.y) ?? 0) + (finite(shape.height) ?? 0) / 2),
       });
-    case 'ellipse':
+    case 'ellipse': {
+      const radius = num('radius');
       return tag('ellipse', {
-        cx: num(shape.cx), cy: num(shape.cy),
-        rx: num(shape.rx) ?? num(shape.radius), ry: num(shape.ry) ?? num(shape.radius), ...look,
+        cx: num('cx'), cy: num('cy'),
+        rx: num('rx') ?? radius, ry: num('ry') ?? radius, ...look,
         transform: rotation(degrees, finite(shape.cx) ?? 0, finite(shape.cy) ?? 0),
       });
+    }
     case 'line': {
       const points = pointPairs(shape.points);
       const [from, to] = points ?? [];
       if (!from || !to) return skip('a line needs two points');
+      if (![...from, ...to].every(formattable)) return skip('a point is too far out to draw');
       return tag('line', {
         x1: formatNumber(from[0]), y1: formatNumber(from[1]),
         x2: formatNumber(to[0]), y2: formatNumber(to[1]), ...look,
@@ -225,11 +240,13 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
     case 'polygon': {
       const points = pointPairs(shape.points);
       if (!points || points.length < 3) return skip('a polygon needs at least three points');
+      if (!points.flat().every(formattable)) return skip('a point is too far out to draw');
       return tag('polygon', { points: points.map(([x, y]) => `${formatNumber(x)},${formatNumber(y)}`).join(' '), ...look });
     }
     case 'path': {
       const d = str(shape.d);
       if (d === undefined || !PATH_DATA.test(d)) return skip('path data is missing or has unexpected characters');
+      if (!finitePathNumbers(d)) return skip('path data has a number too large to draw');
       return tag('path', { d, ...look });
     }
     default:
@@ -344,7 +361,7 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
       const shapes = Array.isArray(props.shapes) ? (props.shapes as unknown[]) : [];
       const svg = {
         ...common,
-        viewBox: viewBox !== undefined && VIEWBOX.test(viewBox) ? viewBox : '0 0 100 100',
+        viewBox: viewBox !== undefined && isViewBox(viewBox) ? viewBox : '0 0 100 100',
         role: 'img',
         'aria-label': str(props.label),
       };
