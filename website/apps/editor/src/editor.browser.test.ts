@@ -685,12 +685,17 @@ describe('published animations', () => {
 
   it('fades in on load, and holds an element below the fold until it scrolls into view', async () => {
     const site = await openPublished();
-    await expect.poll(() => style(site, 'top', 'opacity')).toBe('1');
+    // Waits for the element's animations to finish, rather than for a fixed time: a busy machine runs them late.
+    const finished = (id: string) =>
+      site.locator(`[data-node-id="${id}"]`).evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)).then(() => undefined));
+    await finished('top');
+    expect(await style(site, 'top', 'opacity')).toBe('1');
     await expect.poll(() => site.evaluate(() => document.documentElement.classList.contains('pb-in-view-ready'))).toBe(true);
     expect(await style(site, 'below', 'opacity')).toBe('0');
     await site.locator('[data-node-id="below"]').scrollIntoViewIfNeeded();
     await expect.poll(() => site.locator('[data-node-id="below"]').getAttribute('class')).toContain('pb-in-view');
-    await expect.poll(() => style(site, 'below', 'opacity')).toBe('1');
+    await finished('below');
+    expect(await style(site, 'below', 'opacity')).toBe('1');
     await site.context().close();
   });
 
