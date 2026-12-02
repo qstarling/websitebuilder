@@ -1,0 +1,125 @@
+name: Nightly fuzzing
+
+# Every fuzz target, for a few minutes each: the Go targets of the asset pipeline (what it does with
+# untrusted uploads) and the cargo-fuzz targets of the Rust crates (what they do with untrusted JSON and
+# path data). Each target keeps its corpus between runs in the Actions cache, so the nights add up.
+# A crash fails the job and uploads the input that caused it.
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes to fuzz each target
+        required: false
+        default: '10'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # A scheduled run has no inputs.
+  FUZZ_MINUTES: ${{ inputs.minutes || '10' }}
+  # cargo-fuzz needs nightly Rust. Pinned, so a night fails because of a target rather than a toolchain.
+  RUST_NIGHTLY: nightly-2026-11-01
+  CARGO_FUZZ_VERSION: 0.13.2
+
+jobs:
+  go-fuzz:
+    name: go ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: model, target: FuzzValidateGLB }
+          - { package: model, target: FuzzSplitGLB }
+          - { package: model, target: FuzzCheckReferences }
+          - { package: imaging, target: FuzzDecode }
+          - { package: imaging, target: FuzzExifOrientation }
+    defaults:
+      run:
+        working-directory: website/services/asset-pipeline
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: website/services/asset-pipeline/go.mod
+          cache-dependency-path: website/services/asset-pipeline/go.sum
+
+      # Go keeps what it found under $GOCACHE/fuzz.
+      - name: Fuzz corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: go-fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: go-fuzz-${{ matrix.target }}-
+
+      - name: Fuzz
+        run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime "${FUZZ_MINUTES}m" ./internal/${{ matrix.package }}
+
+      - name: Failing input
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: go-${{ matrix.target }}-crash
+          path: website/services/asset-pipeline/internal/${{ matrix.package }}/testdata/fuzz
+          if-no-files-found: ignore
+
+  cargo-fuzz:
+    name: cargo ${{ matrix.crate }} ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { crate: vector-geometry, target: path_parse, dict: path.dict }
+          - { crate: vector-geometry, target: api, dict: '' }
+          - { crate: scene-interaction, target: api, dict: api.dict }
+    defaults:
+      run:
+        working-directory: website/crates/${{ matrix.crate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust nightly and cargo-fuzz
+        run: |
+          rustup toolchain install "$RUST_NIGHTLY" --profile minimal
+          cargo +"$RUST_NIGHTLY" install --locked "cargo-fuzz@$CARGO_FUZZ_VERSION"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: website/crates/${{ matrix.crate }}/fuzz
+
+      - name: Fuzz corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: website/crates/${{ matrix.crate }}/fuzz/corpus/${{ matrix.target }}
+          key: cargo-fuzz-${{ matrix.crate }}-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: cargo-fuzz-${{ matrix.crate }}-${{ matrix.target }}-
+
+      # The first directory is the corpus libFuzzer adds to; the committed seeds are read only.
+      - name: Fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+          DICT: ${{ matrix.dict }}
+        run: |
+          mkdir -p "fuzz/corpus/$TARGET"
+          cargo +"$RUST_NIGHTLY" fuzz run "$TARGET" "fuzz/corpus/$TARGET" "fuzz/seeds/$TARGET" -- \
+            -max_total_time="$((FUZZ_MINUTES * 60))" ${DICT:+-dict=fuzz/$DICT}
+
+      - name: Failing input
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cargo-${{ matrix.crate }}-${{ matrix.target }}-crash
+          path: website/crates/${{ matrix.crate }}/fuzz/artifacts
+          if-no-files-found: ignore

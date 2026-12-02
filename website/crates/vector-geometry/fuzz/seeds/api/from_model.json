@@ -1,0 +1,1 @@
+{"op": "vectorPathFromModel", "model": {"subpaths": [{"closed": true, "anchors": [{"x": 0, "y": 0, "out": {"x": 5, "y": -5}}, {"x": 10, "y": 0, "in": {"x": 5, "y": 5}}]}]}}

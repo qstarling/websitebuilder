@@ -255,3 +255,11 @@ bundling, pages link to the asset server, and publishing warns when that is `loc
 - Go checks for the asset pipeline: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, run from
   `website/services/asset-pipeline/`.
 - CI (`.github/workflows/ci.yml`) runs all of the above on every pull request.
+- Fuzzing (`.github/workflows/nightly.yml`, every night and on demand) runs each fuzz target for ten minutes: the
+  asset pipeline's Go targets (`FuzzValidateGLB`, `FuzzSplitGLB`, `FuzzCheckReferences` in `internal/model`;
+  `FuzzDecode`, `FuzzExifOrientation` in `internal/imaging`) and the cargo-fuzz targets in `crates/*/fuzz`
+  (`path_parse` and `api` for vector-geometry, `api` for scene-interaction). The Go ones run their seeds with every
+  `go test`; to fuzz one, `go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime 1m ./internal/imaging`. The Rust ones need
+  nightly and `cargo install cargo-fuzz`, and are workspaces of their own, so the stable build never sees them:
+  from `crates/vector-geometry`, `cargo +nightly fuzz run path_parse fuzz/corpus/path_parse fuzz/seeds/path_parse`
+  (make the corpus directory first).
