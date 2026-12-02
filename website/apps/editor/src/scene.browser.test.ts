@@ -340,9 +340,11 @@ describe('scene editor', () => {
     await stage.focus();
     for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowLeft');
     await expect.poll(() => stage.getAttribute('data-scene-camera')).not.toBe(before);
+    // Edits in one group within a second are one undo step. The page's clock is held still across both presses, so a
+    // slow machine between them does not split them into two steps.
+    await page.clock.setFixedTime(Date.now());
     await dialog().getByRole('button', { name: 'Set start view' }).click();
     await expect.poll(startView).toContain('Starts at');
-    // Setting it again straight away is the same step.
     await dialog().getByRole('button', { name: 'Set start view' }).click();
     await dialog().getByRole('button', { name: 'Undo' }).click();
     await expect.poll(startView).toContain('Starts fitted to the model');
