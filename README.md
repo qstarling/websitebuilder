@@ -114,7 +114,9 @@ inside `@media screen and (prefers-reduced-motion: no-preference)`, so visitors 
 and a printed page shows everything as it is. Hover animations also need `(hover: hover)`, since on a touch screen
 `:hover` sticks after a tap. Keyframes
 may only animate opacity, `translate`, `scale`, `rotate`, `transform`, `filter`, colours and `box-shadow`, and their
-values pass the same checks as styles. `load` and `hover` are plain CSS. `in-view` needs
+values pass the same checks as styles: a value must be safe to place in a stylesheet and, for the properties the
+renderer knows (opacity, lengths, colours, transforms, filters, shadows, common keywords), fit that property's value
+grammar, so `opacity: red` is skipped with a warning. `load` and `hover` are plain CSS. `in-view` needs
 `assets/in-view.<hash>.js`, which the publisher writes, and links from the pages that use it, only when some page
 does; it is an external file, so a `script-src 'self'` policy allows it. Pages load it in their head, before the first
 paint, so nothing is painted and then snapped back to its first keyframe. Elements are only held at their first
