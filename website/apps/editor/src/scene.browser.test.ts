@@ -208,7 +208,9 @@ describe('scene editor', () => {
     await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height / 2);
     await expect.poll(() => hotspotItems().count()).toBe(1);
     expect(await dialog().locator('.scene-marker').count()).toBe(1);
-    // The hotspot is where the click hit the cube: its marker is drawn back at the middle of the view.
+    // The hotspot is where the click hit the cube: its marker is drawn back at the middle of the view. It stays
+    // hidden until the view's next frame has projected it, so wait for that before measuring it.
+    await dialog().locator('.scene-marker').waitFor({ state: 'visible' });
     const marker = (await dialog().locator('.scene-marker').boundingBox())!;
     expect(Math.abs(marker.x + marker.width / 2 - (stage.x + stage.width / 2))).toBeLessThan(3);
     expect(Math.abs(marker.y + marker.height / 2 - (stage.y + stage.height / 2))).toBeLessThan(3);
@@ -223,6 +225,7 @@ describe('scene editor', () => {
     await openSceneDocument(sceneDocument([{ id: 'front', position: [0, 0, 1], normal: [0, 0, 1], label: 'Front', type: 'info' }]));
     await openView();
     const marker = dialog().locator('.scene-marker');
+    await marker.waitFor({ state: 'visible' });
     const centre = async () => {
       const box = (await marker.boundingBox())!;
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -247,6 +250,7 @@ describe('scene editor', () => {
     await openSceneDocument(sceneDocument([{ id: 'front', position: [0, 0, 1], normal: [0, 0, 1], label: 'Front', type: 'info' }]));
     await openView();
     const marker = dialog().locator('.scene-marker');
+    await marker.waitFor({ state: 'visible' });
     const box = (await marker.boundingBox())!;
     const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.mouse.move(start.x, start.y);
