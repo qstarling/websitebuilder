@@ -5,10 +5,9 @@
  * selection (duplicate, delete, detach...) are the editor's, passed in as `api`.
  */
 
-import { For, Show, createSignal, untrack, type Accessor, type JSX } from 'solid-js';
+import { For, Show, type Accessor } from 'solid-js';
 import type { Node, Page, SiteDocument, ValidationIssue } from '@portfolio-blog/document';
 import type { Frame } from '@portfolio-blog/layout';
-import { AnimationPanel } from './AnimationPanel';
 import { AssetPanel } from './AssetPanel';
 import type { AssetState } from './asset-state';
 import type { SolverStatus } from './canvas-state';
@@ -17,34 +16,18 @@ import type { CommitCheck, ContentEditorApi } from './ContentEditor';
 import { editablePropertyKeys } from './editor-state';
 import type { FieldErrorState } from './field-errors';
 import { HIDDEN_PROPERTIES, kindLabel, layoutUnavailableNote, propertyField, typeIcon, type InspectorEdits } from './inspector-state';
+import { OnDemandPanel, onDemand } from './on-demand';
 import { LEAF_TYPES, clearRects, flowAt, rectAt, setFlowEnabled, type FlowRule } from './layout-editing';
 import { StylePanel } from './StylePanel';
 import { VectorPanel } from './VectorPanel';
 import type { VectorEditor } from './vector-state';
 import { siblingIndex } from './tree-editing';
 
-type ScenePanelComponent = (props: { api: InspectorApi; node: Node }) => JSX.Element;
+/** The Animation section, fetched the first time an element is selected. */
+const animationPanel = onDemand(() => import('./AnimationPanel').then((module) => module.AnimationPanel), 'The animation tools');
 
-/**
- * The scene panel is a chunk of its own, fetched the first time a 3D element is selected; three.js comes later still,
- * with the 3D view. A signal filled by the import rather than `lazy` and `Suspense`, which would add their code to
- * the editor's first chunk.
- */
-const [scenePanel, setScenePanel] = createSignal<ScenePanelComponent | 'loading' | 'failed' | null>(null);
-
-function loadScenePanel(): ScenePanelComponent | 'loading' | 'failed' {
-  const current = scenePanel();
-  if (current !== null) return current;
-  setScenePanel('loading');
-  import('./ScenePanel').then(
-    (module) => setScenePanel(() => module.default),
-    (error: unknown) => {
-      console.error('The 3D scene tools did not load.', error);
-      setScenePanel('failed');
-    },
-  );
-  return 'loading';
-}
+/** The 3D scene panel, with the 3D view: three.js loads only when a 3D element is selected. */
+const scenePanel = onDemand(() => import('./ScenePanel').then((module) => module.default), 'The 3D scene tools');
 
 /** What the 3D scene panel needs from the editor besides the rest of the inspector's API. */
 export interface SceneHost {
@@ -251,18 +234,10 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       <Show when={node().type === 'vector'}>
         <VectorPanel api={api.contentApi} edits={api.edits} fields={api.fields} node={node()} vector={api.vector} />
       </Show>
-      {/* Keyed, so the panel replaces the loading note when its chunk arrives. */}
-      <Show when={node().type === 'model3d' && loadScenePanel()} keyed>
-        {(loaded) => {
-          if (typeof loaded === 'function') return untrack(() => loaded({ api, get node() { return node(); } }));
-          return (
-            <div class="property-section">
-              <p class="layout-note">{loaded === 'failed' ? 'The 3D scene tools could not load. Reload the page to try again.' : 'Loading the 3D scene tools…'}</p>
-            </div>
-          );
-        }}
+      <Show when={node().type === 'model3d'}>
+        <OnDemandPanel component={scenePanel} props={{ api, get node() { return node(); } }} what="3D scene tools" />
       </Show>
-      <AnimationPanel api={api.contentApi} node={node()} />
+      <OnDemandPanel component={animationPanel} props={{ api: api.contentApi, get node() { return node(); } }} what="animation tools" />
       <div class="property-section">
         <h3>Content</h3>
         {/* Keyed by property name (a string compares by value), so typing re-renders the value

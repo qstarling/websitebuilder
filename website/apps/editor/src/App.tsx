@@ -20,6 +20,7 @@ import { ComponentProperties, ElementProperties, PageProperties, type InspectorA
 import { createInspectorEdits } from './inspector-state';
 import { createShortcutHandler } from './keyboard';
 import { ProjectSwitcher, ProjectsDialog } from './ProjectsMenu';
+import { OnDemandPanel, onDemand } from './on-demand';
 import { createProjectsMenu } from './projects-menu';
 import { ProjectStore, openInitialProject, type ProjectMeta } from './projects';
 import { PublishDialog } from './PublishDialog';
@@ -31,7 +32,9 @@ import { insertionPoint } from './tree-editing';
 import { createVectorEditor } from './vector-state';
 import { VectorToolbar } from './VectorToolbar';
 import { makeStarterDocument } from './starter-documents';
-import { ThemeEditor } from './ThemeEditor';
+
+/** The theme editor, fetched the first time the Theme tab opens. */
+const themeEditor = onDemand(() => import('./ThemeEditor').then((module) => module.ThemeEditor), 'The theme editor');
 
 export default function App() {
   const { storage, persistent } = openStorage();
@@ -320,7 +323,7 @@ export default function App() {
         </div>
         <Show when={rightPanel() === 'theme'}>
           <div id="panel-theme" role="tabpanel" aria-labelledby="tab-theme">
-            <ThemeEditor api={contentApi} />
+            <OnDemandPanel component={themeEditor} props={{ api: contentApi }} what="theme editor" />
           </div>
         </Show>
         <div id="panel-properties" role="tabpanel" aria-labelledby="tab-properties" hidden={rightPanel() !== 'properties'}>
