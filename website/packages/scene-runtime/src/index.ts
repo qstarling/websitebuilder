@@ -1,7 +1,7 @@
 /**
  * @packageDocumentation
  * What a published page needs to show a 3D scene. The files themselves (the boot script, the viewer and the Wasm) come
- * from `@portfolio-blog/scene-runtime/files`; the editor's three.js and an embedded copy of the module from
+ * from `@portfolio-blog/scene-runtime/files`; the editor's three.js and the module, as a .wasm file of its own, from
  * `@portfolio-blog/scene-runtime/editor`. This entry has the typed API of the scene-interaction module.
  */
 export {

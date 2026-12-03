@@ -46,14 +46,19 @@ afterAll(async () => {
 async function openEditor(options: { blockSolver?: boolean; blockVector?: boolean } = {}) {
   const page = await (await browser!.newContext()).newPage();
   const scripts: string[] = [];
+  /** Everything else the page fetched, with how the server typed it: the scene module's Wasm among them. */
+  const fetched: { path: string; type: string }[] = [];
   const errors: string[] = [];
   page.on('request', (request) => { if (request.resourceType() === 'script') scripts.push(new URL(request.url()).pathname); });
+  page.on('response', (response) => {
+    if (response.request().resourceType() !== 'script') fetched.push({ path: new URL(response.url()).pathname, type: response.headers()['content-type'] ?? '' });
+  });
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   if (options.blockSolver) await page.route('**/assets/layout-solver-*.js', (route) => route.abort());
   if (options.blockVector) await page.route('**/assets/vector-geometry-*.js', (route) => route.abort());
   await page.goto(server!.resolvedUrls!.local[0]!);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
-  return { page, scripts, errors };
+  return { page, scripts, fetched, errors };
 }
 
 describe('editor build', () => {
@@ -111,9 +116,25 @@ describe('editor build', () => {
     expect(first).not.toContain('missing-scene-runtime');
   });
 
+  it('keeps the 3D view\'s chunk within its budget, with the scene module as a .wasm file of its own', async (context) => {
+    if (!browser) return context.skip();
+    const chunks = await readdir(join(outDir, 'assets'));
+    const sceneChunk = chunks.find((name) => /^scene-3d-.*\.js$/.test(name))!;
+    const wasm = chunks.filter((name) => /^scene-interaction-.*\.wasm$/.test(name));
+    expect(wasm).toHaveLength(1);
+    const sizes = { scene3d: (await stat(join(outDir, 'assets', sceneChunk))).size, wasm: (await stat(join(outDir, 'assets', wasm[0]!))).size };
+    console.log(`editor 3D view sizes: ${JSON.stringify(sizes)}`);
+    // three.js, its glTF loader and the scene runtime's editor entry measured 654 KB; the module, 140 KB. When the
+    // module was base64 inside the chunk, the chunk was 840 KB.
+    expect(sizes.scene3d).toBeLessThan(720_000);
+    expect(sizes.wasm).toBeLessThan(160_000);
+    // No Wasm inside the chunk: "AGFzbQ" is base64 for the "\0asm" every module starts with.
+    expect(await readFile(join(outDir, 'assets', sceneChunk), 'utf8')).not.toContain('AGFzbQ');
+  });
+
   it('fetches three.js only when a scene\'s 3D view opens', async (context) => {
     if (!browser) return context.skip();
-    const { page, scripts, errors } = await openEditor();
+    const { page, scripts, fetched, errors } = await openEditor();
     const cube = await readFile(fileURLToPath(new URL('../../../packages/scene-runtime/test/fixtures/cube.glb', import.meta.url)));
     await page.route('http://127.0.0.1:8787/**', (route) => route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: cube }));
     const doc = {
@@ -132,6 +153,8 @@ describe('editor build', () => {
     expect(scripts.some((path) => path.startsWith('/assets/scene-3d-'))).toBe(false);
     await page.getByRole('button', { name: 'Open 3D view…' }).click();
     await expect.poll(() => scripts.some((path) => path.startsWith('/assets/scene-3d-'))).toBe(true);
+    // The scene module comes as a .wasm file, typed so that the browser compiles it while it streams in.
+    await expect.poll(() => fetched.find((file) => /^\/assets\/scene-interaction-.*\.wasm$/.test(file.path))?.type).toBe('application/wasm');
     await expect.poll(() => page.locator('.scene-stage').getAttribute('data-scene-camera'), { timeout: 20_000 }).not.toBeNull();
     expect(errors).toEqual([]);
     await page.context().close();

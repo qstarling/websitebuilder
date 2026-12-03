@@ -1,8 +1,7 @@
-import { wasmBytes } from '@portfolio-blog/layout/bridge';
+import { readFileSync } from 'node:fs';
 import { OrthographicCamera, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { loadEditorSceneInteractionSync } from './editor.js';
-import { SCENE_WASM_BASE64 } from './generated/scene-interaction-wasm.js';
+import { loadEditorSceneInteractionSync } from './editor-node.js';
 import { SCENE_ACTIONS, SceneInteraction, WasmJsonError, type CameraPose, type CameraState, type HotspotPoint, type Viewport } from './index.js';
 
 const scene = loadEditorSceneInteractionSync();
@@ -84,7 +83,7 @@ describe('scene interaction', () => {
     expect(() => new SceneInteraction(reply('{"ok":true,"value":{"protocol":2}}'), () => undefined)).toThrow(/speaks protocol 2/);
 
     // A real instance whose next call traps once; the call after it runs on a fresh instance.
-    const module = new WebAssembly.Module(wasmBytes(SCENE_WASM_BASE64));
+    const module = new WebAssembly.Module(readFileSync(new URL('./generated/scene-interaction.wasm', import.meta.url)));
     const real = new WebAssembly.Instance(module).exports as Record<string, unknown>;
     const invoke = real.pb_invoke as (ptr: number, len: number) => number;
     let trap = false;

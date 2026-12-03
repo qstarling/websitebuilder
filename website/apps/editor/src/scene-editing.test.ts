@@ -1,5 +1,6 @@
 import { createEmptyDocument, getDocumentErrors, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
-import { SCENE_ACTIONS as RUNTIME_ACTIONS, loadEditorSceneInteractionSync, type CameraState } from '@portfolio-blog/scene-runtime/editor';
+import { SCENE_ACTIONS as RUNTIME_ACTIONS, type CameraState } from '@portfolio-blog/scene-runtime/editor';
+import { loadEditorSceneInteractionSync } from '@portfolio-blog/scene-runtime/editor/node';
 import { describe, expect, it } from 'vitest';
 import {
   ACTION_LABELS,

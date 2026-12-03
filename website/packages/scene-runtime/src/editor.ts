@@ -1,9 +1,10 @@
 /**
- * The editor's side of the scene runtime, imported on demand when a 3D element is selected: three.js with its glTF
- * loader, and the scene-interaction module embedded as base64, so it loads the same way in Vite, Node and tests.
+ * The editor's side of the scene runtime, imported on demand when a 3D view opens: three.js with its glTF loader,
+ * and the scene-interaction module. The module is a .wasm file of its own next to this one
+ * (dist/generated/scene-interaction.wasm), which a bundler emits as an asset named by its hash and the browser
+ * compiles while it downloads. `@portfolio-blog/scene-runtime/editor/node` loads the same file synchronously, for
+ * Node and tests.
  */
-import { wasmBytes } from '@portfolio-blog/layout/bridge';
-import { SCENE_WASM_BASE64 } from './generated/scene-interaction-wasm.js';
 import { SceneInteraction } from './interaction.js';
 
 export * as THREE from 'three';
@@ -13,18 +14,26 @@ export * from './interaction.js';
 // The published viewer's lights, so the editor's 3D view is lit as the page will be.
 export { sceneLights } from './viewer/lights.js';
 
-let wasmModule: WebAssembly.Module | undefined;
+/** The module's address: a literal `new URL(…, import.meta.url)`, which Vite and other bundlers rewrite to the asset. */
+const WASM_URL = new URL('./generated/scene-interaction.wasm', import.meta.url);
 
-const fresh = (): WebAssembly.Instance | undefined => wasmModule && new WebAssembly.Instance(wasmModule);
+let compiling: Promise<WebAssembly.Module> | undefined;
 
-/** The scene interaction, compiled once per page. */
-export async function loadEditorSceneInteraction(): Promise<SceneInteraction> {
-  wasmModule ??= await WebAssembly.compile(wasmBytes(SCENE_WASM_BASE64));
-  return new SceneInteraction(await WebAssembly.instantiate(wasmModule), fresh);
+async function compile(): Promise<WebAssembly.Module> {
+  const response = await fetch(WASM_URL);
+  if (!response.ok) throw new Error(`The scene module could not be loaded: ${response.status} for ${WASM_URL.href}.`);
+  // Streaming compilation needs the server to send application/wasm; any other type is compiled from the bytes.
+  if (response.headers.get('content-type')?.split(';')[0]?.trim() === 'application/wasm') return WebAssembly.compileStreaming(response);
+  return WebAssembly.compile(await response.arrayBuffer());
 }
 
-/** The scene interaction, synchronously: for Node and tests. */
-export function loadEditorSceneInteractionSync(): SceneInteraction {
-  wasmModule ??= new WebAssembly.Module(wasmBytes(SCENE_WASM_BASE64));
-  return new SceneInteraction(new WebAssembly.Instance(wasmModule), fresh);
+/** The scene interaction, its module fetched and compiled once per page. */
+export async function loadEditorSceneInteraction(): Promise<SceneInteraction> {
+  // A failed fetch is tried again on the next call.
+  compiling ??= compile().catch((error: unknown) => {
+    compiling = undefined;
+    throw error;
+  });
+  const wasmModule = await compiling;
+  return new SceneInteraction(await WebAssembly.instantiate(wasmModule), () => new WebAssembly.Instance(wasmModule));
 }

@@ -16,6 +16,10 @@
       "types": "./dist/editor.d.ts",
       "default": "./dist/editor.js"
     },
+    "./editor/node": {
+      "types": "./dist/editor-node.d.ts",
+      "default": "./dist/editor-node.js"
+    },
     "./files": {
       "types": "./dist/files.d.ts",
       "default": "./dist/files.js"

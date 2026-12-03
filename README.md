@@ -209,9 +209,9 @@ turns the camera, **Use this view** makes the view shown the one it turns to. Ea
 run of typing in one field. The dialog keeps the keyboard inside it: Tab and Shift+Tab go round its controls, Escape
 cancels a drag, leaves place mode and then closes it, and Ctrl+Z undoes.
 
-three.js and the scene module are a chunk of their own (about 840 KB) that the editor fetches only when a 3D view
-opens or the hotspots are sorted; the panel itself is a small chunk fetched when a 3D element is first selected. The
-canvas shows a scene as a page does without JavaScript: its poster and hotspot list.
+three.js is a chunk of its own (about 650 KB), and the scene module a `.wasm` file (140 KB) that the browser compiles
+as it downloads; the editor fetches both only when a 3D view opens or the hotspots are sorted. The panel itself is a
+small chunk fetched when a 3D element is first selected. The canvas shows a scene as a page does without JavaScript: its poster and hotspot list.
 
 
 ## Images
