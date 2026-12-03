@@ -9,7 +9,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { mergeScriptCovs } from '@bcoe/v8-coverage';
+import { mergeScriptCovs, type ScriptCov } from '@bcoe/v8-coverage';
 import convert from 'ast-v8-to-istanbul';
 import type { Page } from 'playwright';
 import { parseAstAsync } from 'vite';
@@ -17,10 +17,9 @@ import { parseAstAsync } from 'vite';
 const outDir = process.env.PB_BROWSER_COVERAGE;
 const editorRoot = fileURLToPath(new URL('..', import.meta.url));
 
-type FunctionCov = { functionName: string; isBlockCoverage: boolean; ranges: { startOffset: number; endOffset: number; count: number }[] };
 interface Script {
   source: string;
-  covs: { scriptId: string; url: string; functions: FunctionCov[] }[];
+  covs: ScriptCov[];
 }
 /** What the pages ran of each editor source file, by its path under src/. */
 const scripts = new Map<string, Script>();
