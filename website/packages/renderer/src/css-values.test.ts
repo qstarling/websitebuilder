@@ -11,9 +11,11 @@ const invalid = (property: string, values: string[]) =>
   it.each(values)(`${property}: refuses %j`, (value) => expect(cssValueProblem(property, value)).toMatch(new RegExp(`not a valid ${property}`)));
 
 describe('cssValueProblem: numbers', () => {
-  valid('opacity', ['0', '1', '0.5', '.25', '50%', '0%', '100%', 'calc(1 - 0.25)', 'inherit']);
-  invalid('opacity', ['red', '1.5', '-0.1', '150%', '10px', '0.5 0.5', 'calc(red)', 'auto']);
-  valid('z-index', ['3', '-1', 'auto', '0']);
+  // Out of range is valid CSS: it is clamped when computed, and a keyframe may overshoot.
+  valid('opacity', ['0', '1', '0.5', '.25', '50%', '0%', '100%', 'calc(1 - 0.25)', 'inherit', '1.5', '150%', '-0.1']);
+  invalid('opacity', ['red', '10px', '0.5 0.5', 'calc(red)', 'auto']);
+  valid('fill-opacity', ['2']);
+  valid('z-index', ['3', '-1', 'auto', '0', 'calc(infinity)']);
   invalid('z-index', ['1.5', 'top', '2px']);
   valid('order', ['2', '-1']);
   invalid('order', ['0.5']);
@@ -30,7 +32,9 @@ describe('cssValueProblem: numbers', () => {
 });
 
 describe('cssValueProblem: lengths', () => {
-  valid('width', ['100%', '320px', 'auto', '0', 'min-content', 'fit-content(20rem)', 'calc(100% - 16px)', 'min(100%, 40rem)', '50dvw', 'clamp(1rem, 2vw + 1rem, 3rem)']);
+  valid('width', ['100%', '320px', 'auto', '0', 'min-content', 'fit-content(20rem)', 'calc(100% - 16px)', 'min(100%, 40rem)', '50dvw', 'clamp(1rem, 2vw + 1rem, 3rem)',
+    'calc(10px*2)', 'calc(2*10px)', 'round(50%, 1px)', 'round(up, 50%, 1px)', 'calc(1px + sign(1px) * 2px)',
+    'calc(100% - mod(10px, 3px))', 'calc(pow(2, 3) * 1px)', 'calc(sqrt(4) * hypot(3px, 4px))', '-webkit-fill-available', '-moz-available']);
   invalid('width', ['16', 'wide', '-10px', '10 px', 'red', '10px 20px', 'calc(red)', '(10px)']);
   valid('max-width', ['none', '72rem']);
   invalid('max-width', ['auto']);
@@ -47,7 +51,7 @@ describe('cssValueProblem: lengths', () => {
   invalid('font-size', ['16', 'huge', '-2px']);
   valid('letter-spacing', ['0.05em', 'normal', '-1px']);
   invalid('letter-spacing', ['wide']);
-  valid('border-radius', ['8px', '50%', '8px 0', '10px 20px / 5px', '1px 2px 3px 4px / 4px 3px 2px 1px']);
+  valid('border-radius', ['calc(infinity * 1px)', '8px', '50%', '8px 0', '10px 20px / 5px', '1px 2px 3px 4px / 4px 3px 2px 1px']);
   invalid('border-radius', ['-1px', 'round', '1px / 2px / 3px', '1px 2px 3px 4px 5px']);
   valid('border-top-left-radius', ['4px', '4px 8px']);
   valid('border-width', ['1px', 'thin', '1px 2px 0 thick']);
@@ -58,7 +62,7 @@ describe('cssValueProblem: lengths', () => {
 });
 
 describe('cssValueProblem: colours', () => {
-  valid('color', ['#fff', '#FFFFFF', '#ffff', '#11223344', 'red', 'RebeccaPurple', 'transparent', 'currentColor', 'rgb(0 0 0)', 'rgba(0, 0, 0, 0.5)', 'rgb(0 0 0 / 50%)', 'hsl(210deg 50% 40%)', 'oklch(70% 0.1 200)', 'color-mix(in srgb, red 40%, blue)', 'light-dark(#fff, #000)', 'rgb(from red r g b / 50%)', 'rgb(calc(255 / 2) 0 0)']);
+  valid('color', ['#fff', '#FFFFFF', '#ffff', '#11223344', 'red', 'RebeccaPurple', 'transparent', 'currentColor', 'rgb(0 0 0)', 'rgba(0, 0, 0, 0.5)', 'rgb(0 0 0 / 50%)', 'hsl(210deg 50% 40%)', 'oklch(70% 0.1 200)', 'color-mix(in srgb, red 40%, blue)', 'light-dark(#fff, #000)', 'rgb(from red r g b / 50%)', 'rgb(calc(255 / 2) 0 0)', 'oklch(from red l c calc(h + 180))']);
   invalid('color', ['primary', '12px', '#ff', '#gggggg', 'rgb()', 'rgb(0 0 0) red', 'rgb(0, , 0)', 'notacolor(1 2 3)', '"red"']);
   valid('background-color', ['white']);
   invalid('background-color', ['0']);
@@ -80,7 +84,8 @@ describe('cssValueProblem: transforms and effects', () => {
   invalid('rotate', ['45', 'x y', '1 1 90deg', 'spin']);
   valid('filter', ['none', 'blur(4px)', 'brightness(1.2) contrast(120%)', 'hue-rotate(90deg)', 'drop-shadow(0 2px 4px rgb(0 0 0 / 30%))', 'grayscale()', 'saturate(0)']);
   invalid('filter', ['blur(-1px)', 'blur(red)', 'brightness(-1)', 'glow(2px)', 'drop-shadow(inset 0 1px red)', 'blur(1px, 2px)', 'none blur(1px)']);
-  valid('box-shadow', ['none', '0 1px 2px rgba(0, 0, 0, 0.08)', 'inset 0 0 0 1px #ccc', '0 2px 8px red, 0 0 1px blue', '#000 1px 1px', '1px 1px 0 0 red inset']);
+  valid('box-shadow', ['none', '0 1px 2px rgba(0, 0, 0, 0.08)', 'inset 0 0 0 1px #ccc', '0 2px 8px red, 0 0 1px blue', '#000 1px 1px', '1px 1px 0 0 red inset',
+    '0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1)']);
   invalid('box-shadow', ['1px', 'red', '1px 1px -2px red', '1px red 1px', '1px 1px red blue', '1px 1px, ', 'inset inset 1px 1px', 'none, 1px 1px']);
   valid('text-shadow', ['0 1px 2px #000']);
   invalid('text-shadow', ['inset 0 1px 2px #000']);
@@ -126,8 +131,8 @@ describe('the grammars on the render path', () => {
 
   it('resolveDeclaration checks numbers once they are written as CSS', () => {
     expect(resolveDeclaration('opacity', 0.5, index)).toEqual({ ok: true, css: 'opacity: 0.5' });
-    expect(resolveDeclaration('opacity', 2, index)).toMatchObject({ ok: false });
-    expect(resolveDeclaration('opacity', 'red', index)).toMatchObject({ ok: false, reason: expect.stringMatching(/a number from 0 to 1/) });
+    expect(resolveDeclaration('opacity', 2, index)).toEqual({ ok: true, css: 'opacity: 2' });
+    expect(resolveDeclaration('opacity', 'red', index)).toMatchObject({ ok: false, reason: expect.stringMatching(/a number \(0 to 1\) or a percentage/) });
     expect(resolveDeclaration('zIndex', 1.5, index)).toMatchObject({ ok: false });
     expect(resolveDeclaration('color', 16, index)).toMatchObject({ ok: false });
     expect(resolveDeclaration('padding', 'md lg', index)).toEqual({ ok: true, css: 'padding: var(--space-md) var(--space-lg)' });

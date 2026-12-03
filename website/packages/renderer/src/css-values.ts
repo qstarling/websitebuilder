@@ -37,6 +37,8 @@ function parseRange(value: string, start: number, end: number): Part[] {
     if (/\s/.test(char)) flush();
     else if (char === ',') { flush(); parts.push({ kind: 'comma' }); }
     else if (char === '/') { flush(); parts.push({ kind: 'slash' }); }
+    // `*` needs no spaces around it in CSS (`calc(2*10px)`); `+` and `-` do, so they stay part of a word.
+    else if (char === '*') { flush(); parts.push({ kind: 'word', text: '*' }); }
     else if (char === '"' || char === "'") {
       flush();
       i = value.indexOf(char, i + 1);
@@ -83,8 +85,12 @@ const LENGTH_UNITS = new Set([
   'cqw', 'cqh', 'cqi', 'cqb', 'cqmin', 'cqmax', 'cm', 'mm', 'q', 'in', 'pt', 'pc',
 ]);
 const ANGLE_UNITS = new Set(['deg', 'grad', 'rad', 'turn']);
-const MATH_FUNCTIONS = new Set(['calc', 'min', 'max', 'clamp']);
-const MATH_WORDS = new Set(['+', '-', '*', 'pi', 'e']);
+const MATH_FUNCTIONS = new Set([
+  'calc', 'min', 'max', 'clamp', 'round', 'mod', 'rem', 'abs', 'sign',
+  'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'pow', 'sqrt', 'hypot', 'log', 'exp',
+]);
+/** Operators, constants, and round()'s rounding strategies. */
+const MATH_WORDS = new Set(['+', '-', '*', 'pi', 'e', 'infinity', '-infinity', 'nan', 'nearest', 'up', 'down', 'to-zero']);
 const DEFERRED_FUNCTIONS = new Set(['var', 'env']);
 const GLOBAL_KEYWORDS = new Set(['inherit', 'initial', 'unset', 'revert', 'revert-layer']);
 
@@ -172,8 +178,15 @@ const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/;
 const color: Slot = (part) => {
   if (part?.kind === 'word') return HEX_COLOR.test(part.text) || NAMED_COLORS.has(part.text);
   if (part?.kind !== 'call' || !COLOR_FUNCTIONS.has(part.name)) return false;
-  return part.args.every((arg) => arg.length > 0 && arg.every((p) => p.kind === 'slash' || (p.kind === 'word' && /^[a-z0-9#.%+-]+$/.test(p.text)) || color(p) || isMath(p)));
+  return part.args.every((arg) => arg.length > 0 && arg.every(colorArgument));
 };
+
+/** A word, colour or math in a colour function; math may use the channel names of a relative colour (`h + 180`). */
+function colorArgument(part: Part): boolean {
+  if (part.kind === 'slash') return true;
+  if (part.kind === 'word') return /^[a-z0-9#.%+*-]+$/.test(part.text);
+  return color(part) || (part.kind === 'call' && (MATH_FUNCTIONS.has(part.name) || part.name === '') && part.args.every((arg) => arg.length > 0 && arg.every(colorArgument)));
+}
 
 /** 1 to `max` parts, each fitting `slot`. */
 const some = (slot: Slot, max: number, min = 1) => (parts: Part[]) =>
@@ -190,7 +203,7 @@ const args = (slot: Slot, min: number, max = min) => (list: Part[][]) =>
   list.length <= max &&
   list.every((arg) => arg.length === 0 ? min === 0 : arg.length === 1 && slot(arg[0]));
 
-/** One shadow: optional `inset`, two to four lengths (blur and spread not negative), an optional colour. */
+/** One shadow: optional `inset`, two to four lengths (the blur not negative; the spread may be), an optional colour. */
 function isShadow(parts: Part[], allowInset: boolean): boolean {
   let insets = 0;
   let colors = 0;
@@ -204,7 +217,7 @@ function isShadow(parts: Part[], allowInset: boolean): boolean {
     // The lengths must be next to each other: `2px red 3px` is not a shadow.
     if (lengths.length > 0 && !length()(part)) lengthsDone = true;
   }
-  return insets <= 1 && colors <= 1 && within(lengths.length, 2, allowInset ? 4 : 3) && lengths.slice(2).every(length(0));
+  return insets <= 1 && colors <= 1 && within(lengths.length, 2, allowInset ? 4 : 3) && (lengths.length < 3 || length(0)(lengths[2]));
 }
 
 /** Comma-separated groups of parts, each fitting `group`, or `none` alone. */
@@ -270,7 +283,7 @@ const strokeShorthand = (styles: Slot) => (parts: Part[]) => {
 
 const BORDER_STYLE = keyword('none', 'hidden', 'dotted', 'dashed', 'solid', 'double', 'groove', 'ridge', 'inset', 'outset');
 const BORDER_WIDTH = either(length(0), keyword('thin', 'medium', 'thick'));
-const SIZE_KEYWORDS = ['min-content', 'max-content', 'fit-content', 'stretch'];
+const SIZE_KEYWORDS = ['min-content', 'max-content', 'fit-content', 'stretch', '-webkit-fill-available', '-moz-available'];
 const fitContent: Slot = (part) => part?.kind === 'call' && part.name === 'fit-content' && args(lengthPercentage(0), 1)(part.args);
 const size = (...extra: string[]) => either(lengthPercentage(0), keyword(...SIZE_KEYWORDS, ...extra), fitContent);
 const margin = either(lengthPercentage(), keyword('auto'));
@@ -280,7 +293,8 @@ const radius = (parts: Part[]) => {
   if (slash < 0) return some(lengthPercentage(0), 4)(parts);
   return some(lengthPercentage(0), 4)(parts.slice(0, slash)) && some(lengthPercentage(0), 4)(parts.slice(slash + 1));
 };
-const opacity = one(either(number(0, 1), percentage(0, 100)));
+// Any number: CSS clamps opacity to 0-1 when it computes it, and a keyframe may overshoot on purpose.
+const opacity = one(either(number(), percentage()));
 const colorOr = (...words: string[]) => one(either(color, keyword(...words)));
 
 interface Grammar {
@@ -309,9 +323,9 @@ const TRANSFORM = g('none, or transform functions like translateX(10px) rotate(4
 const OVERFLOW = keyword('visible', 'hidden', 'clip', 'scroll', 'auto');
 
 const GRAMMARS: ReadonlyMap<string, Grammar> = new Map<string, Grammar>([
-  ['opacity', g('a number from 0 to 1, or a percentage from 0% to 100%', opacity)],
-  ['fill-opacity', g('a number from 0 to 1, or a percentage from 0% to 100%', opacity)],
-  ['stroke-opacity', g('a number from 0 to 1, or a percentage from 0% to 100%', opacity)],
+  ['opacity', g('a number (0 to 1) or a percentage', opacity)],
+  ['fill-opacity', g('a number (0 to 1) or a percentage', opacity)],
+  ['stroke-opacity', g('a number (0 to 1) or a percentage', opacity)],
   ['z-index', g('a whole number, or auto', one(either(integer(), keyword('auto'))))],
   ['order', g('a whole number', one(integer()))],
   ['flex-grow', g('a number of at least 0', one(number(0)))],
