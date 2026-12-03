@@ -143,6 +143,19 @@ const camera = (page: Page, id = 'a') => figure(page, id).getAttribute('data-pb-
 const status = (page: Page, id = 'a') => figure(page, id).getAttribute('data-pb-scene-status');
 
 /**
+ * Holds ArrowLeft on the focused stage until the camera no longer reads `before`, then lets go. A held key turns the
+ * camera in the frames drawn while it is down, and a slow GPU may draw none in a fixed hold (250 ms was).
+ */
+async function holdUntilTurned(page: Page, before: string | null) {
+  await page.keyboard.down('ArrowLeft');
+  try {
+    await expect.poll(() => camera(page)).not.toBe(before);
+  } finally {
+    await page.keyboard.up('ArrowLeft');
+  }
+}
+
+/**
  * Scrolls the scene into view and waits until it is live and has drawn its first frame. The status turns `ready`
  * before that frame, and the camera attribute only appears with it, so a test that samples the camera any earlier
  * reads null on a slow machine.
@@ -180,10 +193,7 @@ describe('published 3D scenes', () => {
     await stage.focus();
     expect(await stage.getAttribute('role')).toBe('application');
     const before = await camera(page);
-    await page.keyboard.down('ArrowLeft');
-    await page.waitForTimeout(250);
-    await page.keyboard.up('ArrowLeft');
-    await expect.poll(() => camera(page)).not.toBe(before);
+    await holdUntilTurned(page, before);
     const [azimuthBefore] = before!.split(' ').map(Number);
     await page.waitForTimeout(1500);
     const [azimuthAfter] = (await camera(page))!.split(' ').map(Number);
@@ -294,10 +304,7 @@ describe('published 3D scenes', () => {
     const stage = figure(page).locator('.pb-scene-stage');
     await stage.focus();
     const before = await camera(page);
-    await page.keyboard.down('ArrowLeft');
-    await page.waitForTimeout(250);
-    await page.keyboard.up('ArrowLeft');
-    await expect.poll(() => camera(page)).not.toBe(before);
+    await holdUntilTurned(page, before);
     expect(errors).toEqual([]);
     await page.context().close();
   });
