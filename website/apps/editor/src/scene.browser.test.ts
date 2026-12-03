@@ -141,10 +141,51 @@ async function openView() {
   try {
     await dialog().locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
     await dialog().locator('.scene-dialog-toolbar button:not([disabled])', { hasText: 'Place hotspot' }).waitFor({ timeout: 5_000 });
+    // The attribute says a frame with the model was sent to the GPU, not that the GPU has drawn it: in software WebGL
+    // the GPU process compiles the model's shaders at the first draw, after three's render() has returned. Reading the
+    // canvas waits for that, so a test's first reading of the picture does not carry it (on a busy machine, longer than
+    // a one-second poll).
+    await dialog().locator('canvas').evaluate(centreBrightness, undefined, { timeout: 20_000 });
   } catch (error) {
     const shown = await dialog().textContent().catch(() => '(no dialog)');
     throw new Error(`The 3D view did not show the model.\nDialog: ${shown}\nPage: ${trouble.join('\n') || '(nothing)'}\n${String(error)}`);
   }
+}
+
+/**
+ * How bright the view is in its middle, 0 to 255, or -1 where nothing is drawn there. It copies the WebGL canvas into
+ * a 2D one to read it, which waits until the GPU has finished the frames sent to it.
+ */
+function centreBrightness(source: HTMLCanvasElement): number {
+  const copy = document.createElement('canvas');
+  copy.width = source.width;
+  copy.height = source.height;
+  const context = copy.getContext('2d')!;
+  context.drawImage(source, 0, 0);
+  const [r, g, b, a] = context.getImageData(source.width / 2, source.height / 2, 1, 1).data;
+  return a === 0 ? -1 : (r! + g! + b!) / 3;
+}
+
+/**
+ * Reads the middle of the view until `accept` holds, for up to a second. Failing, it says each reading and how long it
+ * took (and a reading still unanswered at the end), and the lights the view has (`data-scene-lights`).
+ */
+async function expectBrightness(expected: string, accept: (brightness: number) => boolean) {
+  const end = Date.now() + 1000;
+  const readings: string[] = [];
+  do {
+    const start = Date.now();
+    const reading = dialog().locator('canvas').evaluate(centreBrightness);
+    reading.catch(() => {});
+    const timer = new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), end - start));
+    const value = await Promise.race([reading, timer]).catch((error: unknown) => `error: ${String(error)}`);
+    if (typeof value === 'number' && accept(value)) return;
+    readings.push(value === 'pending' ? `none after ${Date.now() - start} ms` : `${String(value)} (${Date.now() - start} ms)`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } while (Date.now() < end);
+  const lights = await dialog().locator('.scene-stage').getAttribute('data-scene-lights', { timeout: 1000 }).catch(() => '(not read)');
+  const shown = readings.length > 5 ? ['…', ...readings.slice(-5)] : readings;
+  throw new Error(`The middle of the view is not ${expected}.\n${readings.length} readings: ${shown.join(', ')}\nLights in the view: ${lights}`);
 }
 
 const startView = () => page.getByTestId('start-view').textContent();
@@ -361,19 +402,10 @@ describe('scene editor', () => {
   });
 
   it('lights the 3D view with the scene’s own lights', async () => {
-    /** How bright the model is in the middle of the view, 0 to 255. */
-    const brightness = () => dialog().locator('canvas').evaluate((source: HTMLCanvasElement) => {
-      const copy = document.createElement('canvas');
-      copy.width = source.width;
-      copy.height = source.height;
-      const context = copy.getContext('2d')!;
-      context.drawImage(source, 0, 0);
-      const [r, g, b, a] = context.getImageData(source.width / 2, source.height / 2, 1, 1).data;
-      return a === 0 ? -1 : (r! + g! + b!) / 3;
-    });
     await openSceneDocument();
     await openView();
-    await expect.poll(brightness).toBeGreaterThan(40);
+    expect(await dialog().locator('.scene-stage').getAttribute('data-scene-lights')).toBe('default');
+    await expectBrightness('lit (over 40)', (brightness) => brightness > 40);
     await page.keyboard.press('Escape');
 
     await page.locator('input[name="lighting-own"]').check();
@@ -383,7 +415,8 @@ describe('scene editor', () => {
     await ambient.press('Enter');
     await expect.poll(() => page.getByRole('list', { name: 'Problems with this scene' }).textContent()).toContain('Lights: scene has no light');
     await openView();
-    await expect.poll(brightness).toBe(0);
+    expect(await dialog().locator('.scene-stage').getAttribute('data-scene-lights')).toBe('own 0');
+    await expectBrightness('black (0)', (brightness) => brightness === 0);
 
     // A bulb in front of the cube lights it again.
     await page.keyboard.press('Escape');
@@ -394,7 +427,8 @@ describe('scene editor', () => {
       await input.press('Enter');
     }
     await openView();
-    await expect.poll(brightness).toBeGreaterThan(20);
+    expect(await dialog().locator('.scene-stage').getAttribute('data-scene-lights')).toBe('own 1');
+    await expectBrightness('lit (over 20)', (brightness) => brightness > 20);
   });
 
   it('gives a navigation hotspot the 3D view’s camera as its view', async () => {

@@ -199,6 +199,9 @@ export class SceneViewport {
     for (const light of this.#lights) if (light instanceof THREE.Light) light.dispose();
     this.#lights = sceneLights(lighting);
     if (this.#lights.length > 0) this.#scene.add(...this.#lights);
+    // For tests and debugging, like data-scene-camera: the viewer's default rig, or how many of the scene's own lights
+    // (a sun's target is not a light).
+    this.host.dataset.sceneLights = lighting ? `own ${this.#lights.filter((light) => light instanceof THREE.Light).length}` : 'default';
   }
 
   #init(camera: CameraSettings): CameraState {
