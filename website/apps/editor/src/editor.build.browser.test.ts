@@ -5,20 +5,24 @@
  * three.js (with the scene module) loads only when a scene's 3D view opens.
  * editor.browser.test.ts drives the dev server, which serves every module on its own and so cannot
  * catch a broken chunk. Like that test, it needs Chromium, or SKIP_BROWSER=1 to skip.
+ *
+ * It serves the editor's own build, dist/, which turbo builds before this package's tests (see turbo.json),
+ * rather than building it again here: a second production build of three.js and the scene runtime took most of
+ * a minute on a loaded machine and hit the setup's timeout. Run `pnpm build` first when running vitest directly.
  */
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
-import { build, preview, type PreviewServer } from 'vite';
+import { preview, type PreviewServer } from 'vite';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 let browser: Browser | undefined;
 let server: PreviewServer | undefined;
-let outDir = '';
+const outDir = join(root, 'dist');
 
 beforeAll(async () => {
   try {
@@ -28,16 +32,14 @@ beforeAll(async () => {
     if (process.env.SKIP_BROWSER === '1') return;
     throw new Error(`Chromium could not be launched; install it with \`pnpm exec playwright install chromium\`, or set SKIP_BROWSER=1. ${String(error)}`);
   }
-  outDir = await mkdtemp(join(tmpdir(), 'editor-build-'));
+  if (!existsSync(join(outDir, 'index.html'))) throw new Error('apps/editor/dist has no build: run `pnpm build` first.');
   const config = { root, configFile: join(root, 'vite.config.ts'), logLevel: 'error' as const };
-  await build({ ...config, build: { outDir, emptyOutDir: true } });
   server = await preview({ ...config, build: { outDir }, preview: { port: 0, host: '127.0.0.1' } });
 });
 
 afterAll(async () => {
   await browser?.close();
   await server?.close();
-  if (outDir) await rm(outDir, { recursive: true, force: true });
 });
 
 /** A fresh page on the built editor, listing the scripts it requests and the errors it logs. */

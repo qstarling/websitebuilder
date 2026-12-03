@@ -160,10 +160,17 @@ describe('renderMarkdown performance (M3)', () => {
     'trailing spaces': `a${' '.repeat(SIZE)}b\nc`,
   };
 
+  // CPU time rather than wall time: on a busy machine the test can wait seconds for a core, which says nothing
+  // about the parser. A quadratic regression costs CPU and still fails.
+  const cpuMs = () => {
+    const { user, system } = process.cpuUsage();
+    return (user + system) / 1000;
+  };
+
   it.each(Object.entries(inputs))('renders 100 KB of %s quickly', (_name, source) => {
-    const start = performance.now();
+    const start = cpuMs();
     md(source);
-    // Generous for slow CI machines: these take a few tens of milliseconds.
-    expect(performance.now() - start).toBeLessThan(1500);
+    // These take a few tens of milliseconds.
+    expect(cpuMs() - start).toBeLessThan(1500);
   });
 });

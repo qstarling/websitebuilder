@@ -62,7 +62,7 @@ button { cursor: pointer; }
 .button { height: 34px; padding: 0 12px; font-size: 12px; font-weight: 700; }
 .button.primary { border-color: #171717; background: #171717; color: white; }
 .button.ghost { background: transparent; }
-.button:disabled { opacity: .4; cursor: default; }
+.button:disabled, .button[aria-disabled="true"] { opacity: .4; cursor: default; }
 .button.primary.confirm { border-color: #a43e2d; background: #a43e2d; }
 .top-divider { width: 1px; margin: 6px 2px; background: #deded7; }
 .button.danger { width: calc(100% - 32px); margin: 16px; border-color: #ead0ca; color: #a43e2d; background: #fffaf8; }

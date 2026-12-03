@@ -347,9 +347,11 @@ describe('renderPage: node types', () => {
     nodes.push(node('top', 'component', 'home', { properties: { component: 'c0' } }));
     const doc = makeDoc(nodes);
 
-    const start = performance.now();
+    // CPU time, so a busy machine's wait for a core does not count: 4^8 instances would cost far more.
+    const cpu = () => process.cpuUsage().user / 1000;
+    const start = cpu();
     const result = renderPage(doc, 'home');
-    expect(performance.now() - start).toBeLessThan(2000);
+    expect(cpu() - start).toBeLessThan(2000);
     expect(codes(result.warnings)).toEqual(['node-budget']);
     expect(count(result.html, 'data-node-id=')).toBe(MAX_RENDERED_NODES);
     expect(result.html.length).toBeLessThan(2_000_000);

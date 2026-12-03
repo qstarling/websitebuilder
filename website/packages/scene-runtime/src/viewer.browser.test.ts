@@ -142,10 +142,15 @@ const figure = (page: Page, id = 'a') => page.locator(`[data-pb-scene="${id}"]`)
 const camera = (page: Page, id = 'a') => figure(page, id).getAttribute('data-pb-camera');
 const status = (page: Page, id = 'a') => figure(page, id).getAttribute('data-pb-scene-status');
 
-/** Scrolls the scene into view and waits until it is live. */
+/**
+ * Scrolls the scene into view and waits until it is live and has drawn its first frame. The status turns `ready`
+ * before that frame, and the camera attribute only appears with it, so a test that samples the camera any earlier
+ * reads null on a slow machine.
+ */
 async function ready(page: Page, id = 'a'): Promise<void> {
   await figure(page, id).scrollIntoViewIfNeeded();
   await expect.poll(() => status(page, id), { timeout: 20_000 }).toBe('ready');
+  await expect.poll(() => camera(page, id), { timeout: 20_000 }).not.toBeNull();
 }
 
 describe('published 3D scenes', () => {
@@ -306,7 +311,6 @@ describe('published 3D scenes', () => {
     const wheel = (deltaY: number, deltaMode: number) => figure(page).locator('.pb-scene-stage').evaluate((el, [y, mode]) => {
       el.dispatchEvent(new WheelEvent('wheel', { deltaY: y, deltaMode: mode, bubbles: true, cancelable: true }));
     }, [deltaY, deltaMode]);
-    await expect.poll(() => camera(page)).not.toBeNull();
     const start = await distance();
     // Scrolling up zooms in.
     await wheel(-48, 0);
@@ -330,7 +334,6 @@ describe('published 3D scenes', () => {
     /** The mean brightness (0–255) of a scene's stage as drawn on screen, read back through a 2D canvas. */
     const brightness = async (id: string) => {
       await ready(page, id);
-      await page.waitForTimeout(300);
       const shot = await figure(page, id).locator('.pb-scene-stage').screenshot();
       return page.evaluate(async (base64) => {
         const image = new Image();
@@ -377,7 +380,6 @@ describe('published 3D scenes', () => {
     serve(siteDoc([scene('a', { controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' }, hotspots: [] })]));
     const { page } = await open({ hasTouch: true });
     await ready(page);
-    await expect.poll(() => camera(page)).not.toBeNull();
     const distance = async () => Number((await camera(page))!.split(' ')[2]);
     const box = (await figure(page).locator('.pb-scene-stage').boundingBox())!;
     const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -450,8 +452,8 @@ describe('published 3D scenes', () => {
     const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
     serve(siteDoc(ids.map((id) => scene(id))));
     const { page, errors } = await open();
+    // A scene is evicted while the next one starts, before it is ready, so nothing is left to wait for here.
     for (const id of ids) await ready(page, id);
-    await page.waitForTimeout(300);
     const live = await page.locator('[data-pb-scene].pb-scene-ready canvas').count();
     expect(live).toBeLessThanOrEqual(4);
     expect(await page.locator('[data-pb-scene-status="poster"]').count()).toBeGreaterThanOrEqual(2);

@@ -171,7 +171,7 @@ export function createSceneEditor(deps: SceneDeps) {
   async function capturePoster() {
     const view = viewport();
     const target = scene();
-    if (!view || !target) return;
+    if (!view || !target || posterUploading()) return;
     let blob: Blob;
     try {
       blob = await view.capture();
