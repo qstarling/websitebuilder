@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, SCHEMA_VERSION } from '@portfolio-blog/document';
 import { IN_VIEW_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, type Browser, type Page } from 'playwright';
-import { throttle } from './browser-throttle';
+import { throttle } from './test/browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { animatedPage, nestedComponents } from './test-documents';

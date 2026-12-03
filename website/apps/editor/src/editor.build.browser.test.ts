@@ -15,7 +15,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
-import { throttle } from './browser-throttle';
+import { throttle } from './test/browser-throttle';
 import { preview, type PreviewServer } from 'vite';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

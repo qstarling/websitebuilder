@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 import { chromium, type Browser, type Page } from 'playwright';
-import { throttle } from './browser-throttle';
+import { throttle } from './test/browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
