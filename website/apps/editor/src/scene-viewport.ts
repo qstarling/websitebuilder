@@ -385,8 +385,10 @@ export class SceneViewport {
     camera.updateProjectionMatrix();
     this.#render();
     const state = result.state;
-    // For tests and debugging, as on a published page: where the camera is, in the crate's terms.
-    this.host.dataset.sceneCamera = `${state.azimuth.toFixed(2)} ${state.polar.toFixed(2)} ${viewDistance(state).toFixed(3)}`;
+    // For tests and debugging, as on a published page: where the camera is, in the crate's terms. Only once a frame
+    // with the model has been drawn: the view draws frames while the model is still loading, and a test that waits
+    // for this must then find the model on screen.
+    if (this.#model) this.host.dataset.sceneCamera = `${state.azimuth.toFixed(2)} ${state.polar.toFixed(2)} ${viewDistance(state).toFixed(3)}`;
     this.events.frame(result.hotspots, state);
   }
 
