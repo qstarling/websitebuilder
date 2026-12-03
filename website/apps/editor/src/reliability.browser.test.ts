@@ -5,6 +5,7 @@
  *
  * Panels are made to fail with `globalThis.__pbFail`, which the editor reads only in development (see crash.tsx).
  */
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
@@ -186,6 +187,23 @@ describe('a full storage', () => {
     await expect.poll(status).toMatch(/all changes saved/i);
     expect(await banner.count()).toBe(0);
     expect(await stored()).toContain(`${kept}, still`);
+  });
+
+  it('exports the unsaved edits when the editor fails after a save failed for want of room', async () => {
+    await fillStorage();
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const unsaved = `Only in this tab ${'.'.repeat(200)}`;
+    const copy = page.waitForEvent('download');
+    await page.locator('.property-section input[name="text"]').fill(unsaved);
+    await copy;
+    // The whole editor fails now, once it is showing: the crash page replaces it.
+    await page.evaluate(() => (globalThis as { __pbFailNow?: (panels: string[]) => void }).__pbFailNow?.(['editor']));
+    await page.getByRole('heading', { name: 'The editor stopped because of an error' }).waitFor();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export this project as JSON' }).click();
+    const exported = await readFile((await (await download).path())!, 'utf8');
+    expect(exported).toContain(unsaved);
+    expect(await stored()).not.toContain('Only in this tab');
   });
 });
 

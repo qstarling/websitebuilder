@@ -7,16 +7,20 @@
  * - An error outside rendering (an event handler, a promise nobody waited for) shows a notice and the editor carries on.
  */
 
-import { ErrorBoundary, Show, createSignal, type JSX } from 'solid-js';
+import { ErrorBoundary, Show, createRenderEffect, createSignal, type JSX } from 'solid-js';
 import { exportDocument } from './import-export';
 import type { Notices } from './notices';
 import { ProjectStore } from './projects';
 import { openStorage } from './saving';
 
-/** Exports the open project as JSON; set by the editor once it has a project open. */
+/**
+ * Exports the open project as JSON; set by the editor once it has a project open. It is kept for the page's life,
+ * even once the editor is torn down by a crash: its document is then the only copy of edits a full storage or a
+ * save conflict kept from being saved.
+ */
 let exportProject: (() => void) | null = null;
 
-export function setCrashExport(run: (() => void) | null): void {
+export function setCrashExport(run: () => void): void {
   exportProject = run;
 }
 
@@ -44,19 +48,25 @@ function describe(error: unknown): string {
 }
 
 /**
- * In development only, `globalThis.__pbFail` (a list of panel names) makes those panels throw as they render, so
- * the browser tests can see what a failing panel does. Production builds drop this, as `import.meta.env.DEV` is
- * false there.
+ * In development only, panels can be made to fail, so the browser tests can see what a failing panel does:
+ * `globalThis.__pbFail` (a list of panel names) makes those panels throw as they render, and
+ * `globalThis.__pbFailNow(names)` makes them throw at once, when already shown. Production builds drop this, as
+ * `import.meta.env.DEV` is false there.
  */
+const [failingNow, setFailingNow] = createSignal<readonly string[]>([]);
+if (import.meta.env.DEV) (globalThis as { __pbFailNow?: (panels: readonly string[]) => void }).__pbFailNow = setFailingNow;
+
 function failIfAsked(panel: string): void {
   if (!import.meta.env.DEV) return;
   const failing = (globalThis as { __pbFail?: unknown }).__pbFail;
-  if (Array.isArray(failing) && failing.includes(panel)) throw new Error(`The ${panel} failed on purpose.`);
+  if ((Array.isArray(failing) && failing.includes(panel)) || failingNow().includes(panel)) {
+    throw new Error(`The ${panel} failed on purpose.`);
+  }
 }
 
-/** Calls failIfAsked as it renders: a component, so it runs inside the boundary. */
+/** Calls failIfAsked as it renders, and again whenever `__pbFailNow` names it: inside the boundary either way. */
 function FailIfAsked(props: { panel: string }): JSX.Element {
-  failIfAsked(props.panel);
+  if (import.meta.env.DEV) createRenderEffect(() => failIfAsked(props.panel));
   return null;
 }
 

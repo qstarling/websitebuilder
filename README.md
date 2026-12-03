@@ -263,7 +263,7 @@ Deleting a page, an element, a component, a timeline, a 3D hotspot, a post or a 
 notice says what was deleted, with **Undo**. The notice goes after ten seconds, or as soon as anything else changes,
 since Undo would then take back that change instead.
 
-In development, `globalThis.__pbFail = ['canvas']` (any part's name) makes a part fail on purpose; the
+In development, `globalThis.__pbFail = ['canvas']` (any part's name) makes a part fail as it renders, and `__pbFailNow(['canvas'])` makes a shown one fail at once; the
 browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
 
 ## Working on it

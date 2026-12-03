@@ -175,7 +175,6 @@ export default function App() {
   const exportProject = () => exportDocument(document(), project().name);
   setCrashExport(exportProject);
   onMount(() => onCleanup(reportUncaughtErrors(notices)));
-  onCleanup(() => setCrashExport(null));
 
   /** Shows `opened` as the open project, starting with a clean slate: no undo history, selection or drag. */
   function openInEditor(meta: ProjectMeta, opened: SiteDocument) {
