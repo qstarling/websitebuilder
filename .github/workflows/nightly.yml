@@ -52,7 +52,8 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: website/services/asset-pipeline/go.mod
-          cache-dependency-path: website/services/asset-pipeline/go.sum
+          # Off: its cache of ~/.cache/go-build would take in the fuzz corpus below, which is cached per target.
+          cache: false
 
       # Go keeps what it found under $GOCACHE/fuzz.
       - name: Fuzz corpus
