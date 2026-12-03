@@ -135,9 +135,12 @@ async function openSceneDocument(doc = sceneDocument()) {
   await page.locator('.scene-panel').waitFor();
 }
 
-/** Opens the 3D view and waits for its first frame of the model; failing, says what the page went through. */
-async function openView() {
-  await page.getByRole('button', { name: 'Open 3D view…' }).click();
+/**
+ * Opens the 3D view (with `open`; a click on its button by default) and waits for its first frame of the model;
+ * failing, says what the page went through.
+ */
+async function openView(open = () => page.getByRole('button', { name: 'Open 3D view…' }).click()) {
+  await open();
   try {
     await dialog().locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
     await dialog().locator('.scene-dialog-toolbar button:not([disabled])', { hasText: 'Place hotspot' }).waitFor({ timeout: 5_000 });
@@ -190,13 +193,12 @@ async function expectBrightness(expected: string, accept: (brightness: number) =
 
 const startView = () => page.getByTestId('start-view').textContent();
 
-/** Waits until `read` gives the same value twice, 300 ms apart: the camera has stopped gliding. */
-async function settled(read: () => Promise<string | null>) {
-  await expect.poll(async () => {
-    const first = await read();
-    await page.waitForTimeout(300);
-    return first === await read();
-  }, { timeout: 10_000 }).toBe(true);
+/**
+ * Waits until the view's last frame has the camera standing still (no `data-scene-moving`). Call it once a frame has
+ * shown the move it waits out (the camera reads differently): before that frame, the view still says it is still.
+ */
+async function stopped() {
+  await dialog().locator('.scene-stage:not([data-scene-moving])').waitFor({ timeout: 20_000 });
 }
 /** Whether the top bar's Undo has nothing to undo (it is behind the dialog, so it is read, not clicked). */
 const topUndoDisabled = () => page.evaluate(() => (document.querySelector('.top-actions [aria-label="Undo"]') as HTMLButtonElement).disabled);
@@ -328,16 +330,17 @@ describe('scene editor', () => {
     expect(await x.inputValue()).toBe('0.5');
 
     // In the 3D view: turn the camera with the arrows, then move the hotspot to the middle of the view.
-    await page.getByRole('button', { name: 'Open 3D view…' }).focus();
-    await page.keyboard.press('Enter');
-    await dialog().locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
+    await openView(async () => {
+      await page.getByRole('button', { name: 'Open 3D view…' }).focus();
+      await page.keyboard.press('Enter');
+    });
     const move = dialog().getByRole('button', { name: 'Move “Front” to the middle of the view' });
-    await dialog().locator('.scene-dialog-toolbar button:not([disabled])', { hasText: 'Move “Front” to the middle of the view' }).waitFor();
     const camera = () => dialog().locator('.scene-stage').getAttribute('data-scene-camera');
     const before = await camera();
     for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
     await expect.poll(camera).not.toBe(before);
-    await settled(camera);
+    // The hotspot goes to the middle of the view as it is when the key is pressed, so the camera must have stopped.
+    await stopped();
     await move.focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => page.locator('.status').textContent()).toContain('Moved Front');
