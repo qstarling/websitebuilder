@@ -67,6 +67,7 @@ async function clearFailures() {
 const crash = (name: string) => page.getByRole('alert').filter({ hasText: `The ${name} stopped working` });
 const status = () => page.locator('.status').textContent();
 const notice = (text: string) => page.locator('.notice').filter({ hasText: text });
+const topUndo = () => page.locator('.top-actions').getByRole('button', { name: 'Undo', exact: true });
 
 
 describe('a panel that fails to render', () => {
@@ -185,5 +186,44 @@ describe('a full storage', () => {
     await expect.poll(status).toMatch(/all changes saved/i);
     expect(await banner.count()).toBe(0);
     expect(await stored()).toContain(`${kept}, still`);
+  });
+});
+
+describe('removals say so, with an Undo', () => {
+  it('deletes a page with a notice whose Undo brings it back', async () => {
+    await page.getByRole('button', { name: 'Add page' }).click();
+    await page.getByRole('button', { name: 'Delete page' }).click();
+    const deleted = notice('Page “Untitled page” deleted');
+    await deleted.waitFor();
+    await deleted.getByRole('button', { name: /^Undo/ }).click();
+    // The page is back in the stored document.
+    await expect.poll(() => page.evaluate(() => {
+      const id = localStorage.getItem('portfolio-builder-last-project');
+      return localStorage.getItem(`portfolio-builder-project:${id}`) ?? '';
+    })).toContain('"title":"Untitled page"');
+    expect(await deleted.count()).toBe(0);
+  });
+
+  it('deletes a timeline with a notice, and dismisses it when something else changes', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const panel = page.locator('.animation-section');
+    await panel.locator('select[name="animation-add"]').selectOption({ label: 'New fade' });
+    await panel.getByRole('button', { name: 'Delete timeline' }).click();
+    const deleted = notice('deleted');
+    await deleted.waitFor();
+    expect(await deleted.textContent()).toMatch(/Timeline “.+” deleted/);
+    // Another edit: Undo would now take that back instead, so the notice goes.
+    await page.locator('.property-section input[name="text"]').fill('Changed');
+    await expect.poll(() => deleted.count()).toBe(0);
+    expect(await topUndo().isEnabled()).toBe(true);
+  });
+
+  it('deletes an element with a notice whose Undo puts it back', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    await page.getByRole('button', { name: 'Delete element' }).click();
+    const deleted = notice('“Avery Stone” deleted');
+    await deleted.waitFor();
+    await deleted.getByRole('button', { name: /^Undo/ }).click();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
   });
 });

@@ -4,7 +4,7 @@
  * says so without stopping the editor.
  */
 
-import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from 'solid-js';
 
 export interface NoticeAction {
   label: string;
@@ -48,6 +48,31 @@ export function createNotices() {
 
   onCleanup(() => timers.forEach((timer) => clearTimeout(timer)));
   return { list, show, dismiss };
+}
+
+/**
+ * Says that something was removed, with an Undo that takes the removal back. Undo undoes one step, so it is offered
+ * only while the removal is still the latest change: any later change to the document dismisses the notice, as does
+ * a newer removal.
+ */
+export function createRemovalNotices(deps: { notices: Notices; document: Accessor<unknown>; undo(): void }) {
+  let latest: { id: number; after: unknown } | null = null;
+  createEffect(on(deps.document, (doc) => {
+    if (latest !== null && latest.after !== doc) {
+      deps.notices.dismiss(latest.id);
+      latest = null;
+    }
+  }, { defer: true }));
+
+  /** Call right after the edit that removed something was applied. */
+  return function removed(message: string) {
+    if (latest !== null) deps.notices.dismiss(latest.id);
+    const after = deps.document();
+    const undo = () => {
+      if (deps.document() === after) deps.undo();
+    };
+    latest = { id: deps.notices.show({ tone: 'info', message, action: { label: 'Undo', run: undo } }, UNDO_NOTICE_MS), after };
+  };
 }
 
 /** The notices, in a polite live region so a screen reader reads each new one. */

@@ -17,7 +17,7 @@ import { NOT_A_NUMBER_MESSAGE, createFieldErrors } from './field-errors';
 import { createDocumentHistory } from './history';
 import { ImportDialog } from './ImportDialog';
 import { createImportState, exportDocument } from './import-export';
-import { NoticeArea, createNotices } from './notices';
+import { NoticeArea, createNotices, createRemovalNotices } from './notices';
 import { ComponentProperties, ElementProperties, PageProperties, type InspectorApi } from './Inspector';
 import { createInspectorEdits } from './inspector-state';
 import { createShortcutHandler } from './keyboard';
@@ -86,7 +86,8 @@ export default function App() {
     busy: () => canvas.dragging() || vector.busy(),
     downloadCopy: () => exportProject(),
   });
-  const actions = createEditorActions({ document, selection: sel, commit, setStatus });
+  const removed = createRemovalNotices({ notices, document, undo: doc.undo });
+  const actions = createEditorActions({ document, selection: sel, commit, setStatus, removed });
   const importing = createImportState({
     document,
     tryCommit,
@@ -212,6 +213,7 @@ export default function App() {
     revertIfInvalid: fields.revertIfInvalid,
     isInvalid: fields.isInvalid,
     FieldError: fields.FieldError,
+    removed,
   };
 
   const inspector: InspectorApi = {

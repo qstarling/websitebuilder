@@ -259,6 +259,10 @@ so (with **Download a copy (JSON)**, **Manage projects** to delete old ones, and
 project is downloaded once each time the storage fills up, and closing the tab asks first. The next save that fits
 clears the banner.
 
+Deleting a page, an element, a component, a timeline, a 3D hotspot, a post or a project does not ask first: a
+notice says what was deleted, with **Undo**. The notice goes after ten seconds, or as soon as anything else changes,
+since Undo would then take back that change instead.
+
 In development, `globalThis.__pbFail = ['canvas']` (any part's name) makes a part fail on purpose; the
 browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
 
