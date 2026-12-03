@@ -145,7 +145,7 @@ describe('vector editor', () => {
     expect(await page.getByRole('button', { name: 'Select', exact: true }).getAttribute('aria-pressed')).toBe('true');
     await overlay().waitFor();
 
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(vectors).toBe(0);
   });
 
@@ -254,7 +254,7 @@ describe('vector editor', () => {
     await expect.poll(async () => (await pathData()).length).toBe(2);
     expect((await pathData())[1]).toBe('M20 70 L60 90');
     expect(await badge()).toBe(before);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(async () => (await pathData()).length).toBe(1);
     expect(await badge()).toBe(before);
   });
@@ -276,7 +276,7 @@ describe('vector editor', () => {
     await expect.poll(() => rect.getAttribute('width')).toBe('80');
     expect(await rect.getAttribute('height')).toBe('50');
     expect([await rect.getAttribute('x'), await rect.getAttribute('y')]).toEqual(['10', '10']);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => rect.getAttribute('width')).toBe('60');
   });
 
@@ -350,7 +350,7 @@ describe('vector editor', () => {
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await expect.poll(() => rect.getAttribute('x')).toBe('10');
-    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
   });
 
   it('changes a polygon\u2019s sides with the arrow keys while it is drawn on the page', async () => {

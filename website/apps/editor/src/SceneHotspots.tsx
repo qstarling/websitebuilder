@@ -45,7 +45,9 @@ export function SceneHotspots(props: SceneSectionProps) {
   const selected = () => hotspots().find((h) => h.id === scene.selectedHotspot()) ?? null;
   const move = (hotspotId: string, index: number) => api.commit(reorderHotspot(api.document(), id(), hotspotId, index));
   function remove(hotspot: Hotspot) {
-    if (api.commit(removeHotspot(api.document(), id(), hotspot.id)) && scene.selectedHotspot() === hotspot.id) scene.setSelectedHotspot(null);
+    if (!api.commit(removeHotspot(api.document(), id(), hotspot.id))) return;
+    if (scene.selectedHotspot() === hotspot.id) scene.setSelectedHotspot(null);
+    api.contentApi.removed(`Hotspot “${hotspot.label}” deleted`);
   }
   return (
     <div class="scene-hotspots">

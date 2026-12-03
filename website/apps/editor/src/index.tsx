@@ -1,5 +1,6 @@
 import { render } from 'solid-js/web';
 import App from './App';
+import { AppBoundary } from './crash';
 import './styles.css';
 
-render(() => <App />, document.getElementById('root')!);
+render(() => <AppBoundary><App /></AppBoundary>, document.getElementById('root')!);

@@ -115,6 +115,7 @@ reach the API.
 | `POST /v1/sites/{site}/deploys/{id}/finish` | `{ deploy }`; `409` with `missing` if files are still missing |
 | `POST /v1/sites/{site}/production` with `{ deploy }` | the site, now serving that deploy |
 | `GET /healthz` | `ok` |
+| `GET /metrics` | Prometheus metrics (below) |
 
 A deploy lists its files by content hash first, and only the files the host does not have are uploaded, so an
 unchanged image is never sent twice. Each upload must have exactly the size and SHA-256 the deploy listed, and only
@@ -123,6 +124,21 @@ hashes a pending deploy lists are accepted, so nothing else can be stored. Error
 
 Site names are 1 to 49 lowercase letters, digits and single hyphens (so `<deploy id>--<site>` fits in one DNS label).
 File paths are plain relative names: no `.` or `..` segments, no backslashes, colons or other special characters.
+
+## Logs, request IDs and metrics
+
+Every answer, sites' included, has an `X-Request-ID` header: the client's own when it sent one of 1 to 128 letters,
+digits and `-_.:/` (so a proxy's log and this one share it), or else a new random one. The host logs to stderr one
+JSON object a line: one per request (`"msg": "request"`, with `request_id`, `method`, `host`, `path`, `route`,
+`status` and `duration_ms`; a client that left before the answer is logged with status 499), and one per deploy
+started or finished, production change and internal error. Entries never hold the token, other headers or query
+strings.
+
+`GET /metrics` on the API address answers in the Prometheus text format, and needs the token like the rest of the API:
+`pb_host_http_requests_total` by route and status, and `pb_host_http_request_duration_seconds`, a histogram by route.
+A route is a fixed name (`GET /v1/sites/:site/deploys`, `site` for every site file, `unknown-host`, `api` for an
+unknown API path), so no client can add labels. It is written by hand (`src/observe.ts`), as the host has no runtime
+dependencies.
 
 ## Storage
 

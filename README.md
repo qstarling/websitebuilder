@@ -114,7 +114,9 @@ inside `@media screen and (prefers-reduced-motion: no-preference)`, so visitors 
 and a printed page shows everything as it is. Hover animations also need `(hover: hover)`, since on a touch screen
 `:hover` sticks after a tap. Keyframes
 may only animate opacity, `translate`, `scale`, `rotate`, `transform`, `filter`, colours and `box-shadow`, and their
-values pass the same checks as styles. `load` and `hover` are plain CSS. `in-view` needs
+values pass the same checks as styles: a value must be safe to place in a stylesheet and, for the properties the
+renderer knows (opacity, lengths, colours, transforms, filters, shadows, common keywords), fit that property's value
+grammar, so `opacity: red` is skipped with a warning. `load` and `hover` are plain CSS. `in-view` needs
 `assets/in-view.<hash>.js`, which the publisher writes, and links from the pages that use it, only when some page
 does; it is an external file, so a `script-src 'self'` policy allows it. Pages load it in their head, before the first
 paint, so nothing is painted and then snapped back to its first keyframe. Elements are only held at their first
@@ -242,6 +244,27 @@ When publishing, the images can be copied into the site (`assets/<file>`) or lef
 
 Every copied file is checked against the hash in its name, and if any is missing or wrong nothing is written. Without
 bundling, pages link to the asset server, and publishing warns when that is `localhost`, which visitors cannot reach.
+
+## When something goes wrong in the editor
+
+A part of the editor that fails to render (the canvas, the properties panel, or one of its sections: style, image,
+vector, animation, 3D scene, or the theme editor) is replaced by a message saying so, with **Try again**, **Export
+this project as JSON** and **Reload**; the rest of the editor keeps working. If the whole editor fails, a page with
+the same buttons takes its place. Export downloads the project as the editor held it (or, if it never got that far, as last saved), and Reload asks first while the tab holds changes that are not saved. An error outside rendering
+(in a click handler, or a promise nobody waited for) shows a notice at the bottom of the window and the editor
+carries on.
+
+When the browser's storage is full, a save fails but nothing is lost: the edits stay in the open tab, a banner says
+so (with **Download a copy (JSON)**, **Manage projects** to delete old ones, and **Save again**), a copy of the
+project is downloaded once each time the storage fills up, and closing the tab asks first. The next save that fits
+clears the banner.
+
+Deleting a page, an element, a component, a timeline, a 3D hotspot, a post or a project does not ask first: a
+notice says what was deleted, with **Undo**. The notice goes after ten seconds, or as soon as anything else changes,
+since Undo would then take back that change instead.
+
+In development, `globalThis.__pbFail = ['canvas']` (any part's name) makes a part fail as it renders, and `__pbFailNow(['canvas'])` makes a shown one fail at once; the
+browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
 
 ## Working on it
 

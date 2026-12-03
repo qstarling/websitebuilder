@@ -134,7 +134,7 @@ describe('editor', () => {
     await expect.poll(fontSize).toBe('72px');
     await page.getByRole('button', { name: 'Desktop' }).click();
     await expect.poll(fontSize).toBe('60px');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(fontSize).toBe('72px');
   });
 
@@ -211,9 +211,9 @@ describe('editor', () => {
     expect(stored.tokens.typography.fontFamily.serif).toBe('"Courier New", monospace');
     expect(stored.tokens.spacing.xxl).toBe(60);
 
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => hero.evaluate((el) => getComputedStyle(el).paddingLeft)).toBe('48px');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).fontFamily)).toContain('Georgia');
     await expect.poll(() => serif.inputValue()).toBe('Georgia, Cambria, serif');
   });
@@ -293,7 +293,7 @@ describe('editor', () => {
     await panel.getByRole('button', { name: 'Delete timeline' }).click();
     await expect.poll(() => panel.locator('.animation-row').count()).toBe(0);
     await expect.poll(animationName).toBe('none');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => panel.locator('select[name="animation-trigger-0"]').inputValue()).toBe('hover');
   });
 
@@ -304,7 +304,7 @@ describe('editor', () => {
     const heading = canvas().locator('[data-node-id="name"]');
     await expect.poll(() => heading.textContent()).toBe('Someone Else');
 
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => heading.textContent()).toBe('Avery Stone');
     expect(await input.inputValue()).toBe('Avery Stone');
 
@@ -325,7 +325,7 @@ describe('editor', () => {
     await expect.poll(() => dialog.count()).toBe(0);
     await expect.poll(() => page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(0);
 
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(1);
   });
 
@@ -370,7 +370,7 @@ describe('editor', () => {
     // A blank project has one empty page and no undo history from the other project.
     expect(await page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(0);
     expect(await page.getByText('No elements on this page.').count()).toBe(1);
-    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
     await page.getByRole('button', { name: '+ heading' }).click();
     await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
 
@@ -451,7 +451,7 @@ describe('editor', () => {
     expect(await page.locator('.status').textContent()).toMatch(/all changes saved/i);
     expect(await page.getByRole('alert').count()).toBe(0);
     // The version it replaced is one Undo away.
-    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(false);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(false);
   });
 
   it('refuses to save over newer work from another tab until told which to keep (M2)', async () => {
@@ -857,7 +857,7 @@ describe('editor: posts', () => {
     await field('title').fill('Short-lived');
     await page.getByRole('button', { name: 'Delete post' }).click();
     await expect.poll(() => page.locator('.content-list').first().getByText('Short-lived', { exact: true }).count()).toBe(0);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => page.locator('.content-list').first().getByText('Short-lived', { exact: true }).count()).toBe(1);
   });
 
