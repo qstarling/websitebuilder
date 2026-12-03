@@ -25,11 +25,9 @@ export interface CrashState {
 }
 
 let state: CrashState | null = null;
-let exportProject: (() => void) | null = null;
 
 export function setCrashState(next: CrashState): void {
   state = next;
-  exportProject = next.exportProject;
 }
 
 /**
@@ -37,8 +35,8 @@ export function setCrashState(next: CrashState): void {
  * last, or the one edited last). Returns false when there is nothing to export.
  */
 function exportForRescue(): boolean {
-  if (exportProject !== null) {
-    exportProject();
+  if (state !== null) {
+    state.exportProject();
     return true;
   }
   const store = new ProjectStore(openStorage().storage);
@@ -64,17 +62,16 @@ function describe(error: unknown): string {
 const [failingNow, setFailingNow] = createSignal<readonly string[]>([]);
 if (import.meta.env.DEV) (globalThis as { __pbFailNow?: (panels: readonly string[]) => void }).__pbFailNow = setFailingNow;
 
-function failIfAsked(panel: string): void {
-  if (!import.meta.env.DEV) return;
-  const failing = (globalThis as { __pbFail?: unknown }).__pbFail;
-  if ((Array.isArray(failing) && failing.includes(panel)) || failingNow().includes(panel)) {
-    throw new Error(`The ${panel} failed on purpose.`);
-  }
-}
-
-/** Calls failIfAsked as it renders, and again whenever `__pbFailNow` names it: inside the boundary either way. */
+/** Throws, if asked to, as it renders and again whenever `__pbFailNow` names the panel: inside the boundary either way. */
 function FailIfAsked(props: { panel: string }): JSX.Element {
-  if (import.meta.env.DEV) createRenderEffect(() => failIfAsked(props.panel));
+  if (import.meta.env.DEV) {
+    createRenderEffect(() => {
+      const failing = (globalThis as { __pbFail?: unknown }).__pbFail;
+      if ((Array.isArray(failing) && failing.includes(props.panel)) || failingNow().includes(props.panel)) {
+        throw new Error(`The ${props.panel} failed on purpose.`);
+      }
+    });
+  }
   return null;
 }
 
