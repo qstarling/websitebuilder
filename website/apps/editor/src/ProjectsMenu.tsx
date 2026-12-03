@@ -8,11 +8,11 @@ export function ProjectSwitcher(props: { menu: ProjectsMenu; project: Accessor<P
   return (
     <button
       class="project-switcher"
-      aria-label={`Projects (open: ${props.project().name})`}
+      aria-label={`Projects: ${props.project().name}`}
       title="Open, create, rename or delete projects"
       onClick={() => props.menu.show()}
     >
-      <span class="project-name">{props.project().name}</span><span aria-hidden="true">▾</span>
+      <span class="project-name">{props.project().name}</span>
     </button>
   );
 }
