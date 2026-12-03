@@ -5,33 +5,15 @@
  * Chromium, which draws WebGL in software here (--enable-unsafe-swiftshader), and needs it installed, or
  * SKIP_BROWSER=1 to skip. A route stands in for the asset server (`pb-assets serve`).
  */
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { createEmptyDocument, type SiteDocument } from '@portfolio-blog/document';
 import { chromium, type Browser, type Page } from 'playwright';
 import { recordStatus } from './test/browser-status';
 import { throttle } from './test/browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-
-const ASSET_SERVER = 'http://127.0.0.1:8787';
-/** The 2×2×2 cube the published-scene tests load, centred on the origin. */
-const CUBE = readFileSync(fileURLToPath(new URL('../../../packages/scene-runtime/test/fixtures/cube.glb', import.meta.url)));
-const CUBE_SHA = createHash('sha256').update(CUBE).digest('hex');
-const CUBE_FILE = `cube.${CUBE_SHA.slice(0, 12)}.glb`;
-const CUBE_ASSET: AssetRef = {
-  id: `mdl-${CUBE_SHA.slice(0, 16)}`,
-  type: 'model',
-  url: `${ASSET_SERVER}/files/${CUBE_FILE}`,
-  hash: `sha256:${CUBE_SHA}`,
-  mimeType: 'model/gltf-binary',
-  model: {
-    file: CUBE_FILE, bytes: CUBE.length, sha256: CUBE_SHA, triangles: 12, vertices: 24, textures: 0,
-    bounds: { min: [-1, -1, -1], max: [1, 1, 1] }, extensions: [],
-  },
-  metadata: { originalName: 'cube.glb' },
-};
+import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
+import { ASSET_SERVER, CUBE, CUBE_ASSET, CUBE_FILE } from '../test/cube';
 
 let server: ViteDevServer | undefined;
 let browser: Browser | undefined;
@@ -62,6 +44,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await writeCoverage('scene.browser');
   await browser?.close();
   await server?.close();
 });
@@ -83,6 +66,7 @@ beforeEach(async (context) => {
   uploads = [];
   trouble = [];
   page = await (await browser.newContext()).newPage();
+  await startCoverage(page);
   await throttle(page);
   page.on('console', (message) => { if (message.type() === 'error') trouble.push(`console: ${message.text()}`); });
   page.on('pageerror', (error) => trouble.push(`uncaught: ${error.message}`));
@@ -107,6 +91,7 @@ beforeEach(async (context) => {
 });
 
 afterEach(async () => {
+  if (page) await takeCoverage(page);
   await page?.context().close();
 });
 

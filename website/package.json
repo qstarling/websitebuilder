@@ -9,18 +9,21 @@
     "dev": "turbo run dev",
     "lint": "turbo run lint",
     "test": "turbo run test",
-    "coverage": "turbo run build && vitest run --coverage && node scripts/coverage-summary.mjs",
+    "coverage": "turbo run build && vitest run --config vitest.coverage.config.ts --coverage && node scripts/coverage-merge.mjs && node scripts/coverage-summary.mjs --check",
     "generate": "pnpm --filter @portfolio-blog/schema-ts generate",
     "generate:check": "pnpm --filter @portfolio-blog/schema-ts generate:check"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
-    "@vitest/coverage-v8": "2.1.9",
+    "@vitest/coverage-v8": "4.1.12",
     "eslint": "^9.39.5",
     "globals": "^17.14.0",
+    "istanbul-lib-coverage": "3.2.2",
+    "istanbul-lib-report": "3.0.1",
+    "istanbul-reports": "3.2.0",
     "turbo": "^2.11.13",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.73.0",
-    "vitest": "2.1.9"
+    "vitest": "4.1.12"
   }
 }

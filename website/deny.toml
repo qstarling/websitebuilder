@@ -1,0 +1,42 @@
+# cargo-deny's checks of the Rust workspace's dependencies (`cargo deny check`, run in CI):
+# known advisories, licences, banned or duplicated crates, and where crates may come from.
+# An exception needs a `reason`, so whoever reads it next knows why it is there.
+
+[graph]
+# Every target the crates build for: the host for tests, and WebAssembly for the editor and published pages.
+targets = ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+all-features = true
+
+[advisories]
+# Unmaintained or unsound crates fail as well as vulnerable ones, for the whole graph.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licences only: the Wasm modules ship inside every published site.
+allow = ["MIT", "Apache-2.0", "Zlib", "Unicode-3.0", "Unlicense"]
+confidence-threshold = 0.93
+
+[licenses.private]
+# The workspace's own crates are UNLICENSED and never published.
+ignore = true
+
+[bans]
+# Two versions of one crate double what goes into the Wasm modules.
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    # The Wasm modules talk JSON through wasm-json-bridge's three exports; wasm-bindgen's glue would grow them
+    # and tie them to one JavaScript loader.
+    { name = "wasm-bindgen", reason = "the crates export through wasm-json-bridge, not wasm-bindgen glue" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

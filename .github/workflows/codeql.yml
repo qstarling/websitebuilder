@@ -1,0 +1,67 @@
+name: CodeQL
+
+# Static analysis of the TypeScript (editor, renderer, publisher, CLI, host, scene runtime) and of the Go
+# asset pipeline. Findings go to the repository's code scanning alerts.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Read the workflow run's metadata, which CodeQL needs on a private repository.
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # TypeScript is analysed from source; nothing needs building.
+          - language: javascript-typescript
+            build-mode: none
+          # The Go module is not at the repository root, so it is built by hand.
+          - language: go
+            build-mode: manual
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - if: matrix.language == 'go'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: website/services/asset-pipeline/go.mod
+          cache-dependency-path: website/services/asset-pipeline/go.sum
+
+      - uses: github/codeql-action/init@1fc58d04a4d4374f921bdac573c3811c240f9c26 # v4.39.2
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          config: |
+            paths-ignore:
+              - '**/node_modules'
+              - '**/dist'
+              - 'website/packages/schema-ts/src/generated'
+
+      - if: matrix.language == 'go'
+        name: Build
+        working-directory: website/services/asset-pipeline
+        run: go build ./...
+
+      - uses: github/codeql-action/analyze@1fc58d04a4d4374f921bdac573c3811c240f9c26 # v4.39.2
+        with:
+          category: /language:${{ matrix.language }}

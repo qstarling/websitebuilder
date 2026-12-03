@@ -201,6 +201,7 @@ pub fn serialize_path(model: &PathModel) -> Result<String, String> {
             check_coordinate("A path point", p.y)?;
         }
     }
+    let model = rounded(model);
     let mut parts: Vec<String> = Vec::new();
     for sub in model.subpaths.iter().filter(|sub| !sub.anchors.is_empty()) {
         let first = &sub.anchors[0];
@@ -222,6 +223,33 @@ pub fn serialize_path(model: &PathModel) -> Result<String, String> {
         }
     }
     Ok(parts.join(" "))
+}
+
+/// The model as its path data will read back: every point at the three decimals it is written with,
+/// and then what the parser makes of points that rounding brought together (a handle on its anchor
+/// is no handle; a closed subpath that ends on its first anchor with a line ends one anchor earlier). Writing this
+/// rather than the model itself keeps normalising idempotent: `M0 0 H0.00001 H0 Z` is written
+/// `M0 0 Z`, not `M0 0 L0 0 Z`, which would read back as one anchor and be written differently.
+fn rounded(model: &PathModel) -> PathModel {
+    let mut model = model.clone();
+    model.map_points(|p| Point::new(round3(p.x), round3(p.y)));
+    for sub in &mut model.subpaths {
+        for anchor in &mut sub.anchors {
+            anchor.handle_in = anchor.handle_in.and_then(|h| anchor.handle(h));
+            anchor.out = anchor.out.and_then(|h| anchor.handle(h));
+        }
+        // A closing line is not written, so the parser ends the subpath at the last anchor and
+        // merges it into the first when they meet; a closing curve is written, and its end merged.
+        while sub.closed && sub.anchors.len() > 1 && sub.anchors[0].handle_in.is_none() {
+            let last = sub.anchors.last().expect("more than one anchor");
+            if last.out.is_some() || last.point() != sub.anchors[0].point() {
+                break;
+            }
+            let last = sub.anchors.pop().expect("more than one anchor");
+            sub.anchors[0].handle_in = last.handle_in;
+        }
+    }
+    model
 }
 
 /// Path data rewritten canonically, and its model.
@@ -773,6 +801,24 @@ mod tests {
             !renderer_accepts("M0 0 url(x)"),
             "the check itself must reject something"
         );
+    }
+
+    /// Found by the path_parse fuzz target: points that rounding brings together are written as the
+    /// parser reads them back, so normalising twice changes nothing.
+    #[test]
+    fn normalising_is_idempotent_when_rounding_joins_points() {
+        for (d, want) in [
+            ("M0 0 H101e-7 H0 Z", "M0 0 Z"),
+            ("M0 0 L5 5 L0.0004 0 Z", "M0 0 L5 5 Z"),
+            ("M0 0 C0.0001 0 10 10.0002 10 10", "M0 0 L10 10"),
+            ("M0 0 C0.0001 0 5 5.0002 5 5 Z", "M0 0 L5 5 Z"),
+            ("M0 0 V10 0 0H0 ZZ", "M0 0 L0 10 Z"),
+            ("M0 0 L10 0 C10 10 0 10 0 0.0001 Z", "M0 0 L10 0 C10 10 0 10 0 0 Z"),
+        ] {
+            let once = normalized(d);
+            assert_eq!(normalized(&once), once, "{d}");
+            assert_eq!(once, want, "{d}");
+        }
     }
 
     /// kurbo's `BezPath::from_svg` gets these wrong, which is why this parser exists: do not

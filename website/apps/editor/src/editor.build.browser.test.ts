@@ -14,11 +14,12 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import { throttle } from './test/browser-throttle';
 import { preview, type PreviewServer } from 'vite';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CUBE } from '../test/cube';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 let browser: Browser | undefined;
@@ -48,14 +49,35 @@ async function openEditor(options: { blockSolver?: boolean; blockVector?: boolea
   const page = await (await browser!.newContext()).newPage();
   await throttle(page);
   const scripts: string[] = [];
+  /** Everything else the page fetched, with how the server typed it: the scene module's Wasm among them. */
+  const fetched: { path: string; type: string }[] = [];
   const errors: string[] = [];
   page.on('request', (request) => { if (request.resourceType() === 'script') scripts.push(new URL(request.url()).pathname); });
+  page.on('response', (response) => {
+    if (response.request().resourceType() !== 'script') fetched.push({ path: new URL(response.url()).pathname, type: response.headers()['content-type'] ?? '' });
+  });
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
   if (options.blockSolver) await page.route('**/assets/layout-solver-*.js', (route) => route.abort());
   if (options.blockVector) await page.route('**/assets/vector-geometry-*.js', (route) => route.abort());
   await page.goto(server!.resolvedUrls!.local[0]!);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
-  return { page, scripts, errors };
+  return { page, scripts, fetched, errors };
+}
+
+/** Imports a document whose page shows the cube in a 3D element, served from the asset server, and selects it. */
+async function selectCube(page: Page): Promise<void> {
+  await page.route('http://127.0.0.1:8787/**', (route) => route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: CUBE }));
+  const doc = {
+    ...createEmptyDocument(),
+    pages: { home: { id: 'home', route: '/', title: 'Home' } },
+    nodes: { cube: { id: 'cube', type: 'model3d', parentId: 'home', properties: { sceneId: 's', label: 'Cube' } } },
+    assets: { 'model-s': { id: 'model-s', type: 'model', url: 'http://127.0.0.1:8787/files/cube.glb' } },
+    scenes: { s: { id: 's', modelAssetId: 'model-s', camera: { type: 'perspective' } } },
+  };
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await page.locator('.modal textarea').fill(JSON.stringify(doc));
+  await page.getByRole('button', { name: 'Import as new project' }).click();
+  await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="cube"]').click();
 }
 
 describe('editor build', () => {
@@ -113,27 +135,47 @@ describe('editor build', () => {
     expect(first).not.toContain('missing-scene-runtime');
   });
 
+  it('keeps the 3D view\'s chunk within its budget, with the scene module as a .wasm file of its own', async (context) => {
+    if (!browser) return context.skip();
+    const chunks = await readdir(join(outDir, 'assets'));
+    const sceneChunk = chunks.find((name) => /^scene-3d-.*\.js$/.test(name))!;
+    const wasm = chunks.filter((name) => /^scene-interaction-.*\.wasm$/.test(name));
+    expect(wasm).toHaveLength(1);
+    const sizes = { scene3d: (await stat(join(outDir, 'assets', sceneChunk))).size, wasm: (await stat(join(outDir, 'assets', wasm[0]!))).size };
+    // three.js, its glTF loader and the scene runtime's editor entry measured 654 KB; the module, 140 KB. When the
+    // module was base64 inside the chunk, the chunk was 840 KB.
+    expect(sizes.scene3d).toBeLessThan(720_000);
+    expect(sizes.wasm).toBeLessThan(160_000);
+    // No Wasm inside the chunk: "AGFzbQ" is base64 for the "\0asm" every module starts with.
+    expect(await readFile(join(outDir, 'assets', sceneChunk), 'utf8')).not.toContain('AGFzbQ');
+  });
+
   it('fetches three.js only when a scene\'s 3D view opens', async (context) => {
     if (!browser) return context.skip();
-    const { page, scripts, errors } = await openEditor();
-    const cube = await readFile(fileURLToPath(new URL('../../../packages/scene-runtime/test/fixtures/cube.glb', import.meta.url)));
-    await page.route('http://127.0.0.1:8787/**', (route) => route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: cube }));
-    const doc = {
-      ...createEmptyDocument(),
-      pages: { home: { id: 'home', route: '/', title: 'Home' } },
-      nodes: { cube: { id: 'cube', type: 'model3d', parentId: 'home', properties: { sceneId: 's', label: 'Cube' } } },
-      assets: { 'model-s': { id: 'model-s', type: 'model', url: 'http://127.0.0.1:8787/files/cube.glb' } },
-      scenes: { s: { id: 's', modelAssetId: 'model-s', camera: { type: 'perspective' } } },
-    };
-    await page.getByRole('button', { name: 'Import', exact: true }).click();
-    await page.locator('.modal textarea').fill(JSON.stringify(doc));
-    await page.getByRole('button', { name: 'Import as new project' }).click();
-    await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="cube"]').click();
+    const { page, scripts, fetched, errors } = await openEditor();
+    await selectCube(page);
     await page.getByRole('button', { name: 'Open 3D view…' }).waitFor();
     expect(scripts.some((path) => path.startsWith('/assets/ScenePanel-'))).toBe(true);
     expect(scripts.some((path) => path.startsWith('/assets/scene-3d-'))).toBe(false);
     await page.getByRole('button', { name: 'Open 3D view…' }).click();
     await expect.poll(() => scripts.some((path) => path.startsWith('/assets/scene-3d-'))).toBe(true);
+    // The scene module comes as a .wasm file, typed so that the browser compiles it while it streams in.
+    await expect.poll(() => fetched.find((file) => /^\/assets\/scene-interaction-.*\.wasm$/.test(file.path))?.type).toBe('application/wasm');
+    await expect.poll(() => page.locator('.scene-stage').getAttribute('data-scene-camera'), { timeout: 20_000 }).not.toBeNull();
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('compiles the scene module from its bytes when the server does not type it application/wasm', async (context) => {
+    if (!browser) return context.skip();
+    const { page, fetched, errors } = await openEditor();
+    const wasmFile = (await readdir(join(outDir, 'assets'))).find((name) => /^scene-interaction-.*\.wasm$/.test(name))!;
+    const wasm = await readFile(join(outDir, 'assets', wasmFile));
+    // A server without the type: streaming compilation would refuse the response, so the bytes are compiled instead.
+    await page.route('**/assets/scene-interaction-*.wasm', (route) => route.fulfill({ status: 200, contentType: 'application/octet-stream', body: wasm }));
+    await selectCube(page);
+    await page.getByRole('button', { name: 'Open 3D view…' }).click();
+    await expect.poll(() => fetched.find((file) => file.path === `/assets/${wasmFile}`)?.type).toBe('application/octet-stream');
     await expect.poll(() => page.locator('.scene-stage').getAttribute('data-scene-camera'), { timeout: 20_000 }).not.toBeNull();
     expect(errors).toEqual([]);
     await page.context().close();

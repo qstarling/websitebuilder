@@ -2,6 +2,8 @@ module github.com/qstarling/websitebuilder/website/services/asset-pipeline
 
 go 1.26.0
 
+toolchain go1.26.11
+
 require (
 	github.com/gen2brain/avif v0.6.0
 	github.com/gen2brain/webp v0.6.4

@@ -23,7 +23,7 @@ func gradient(w, h int) *image.NRGBA {
 	return img
 }
 
-func mustEncode(t *testing.T, img image.Image, f Format) []byte {
+func mustEncode(t testing.TB, img image.Image, f Format) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	var err error

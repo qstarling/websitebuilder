@@ -16,7 +16,6 @@
       "outputs": [
         "dist/**",
         "src/generated/scene-interaction.wasm",
-        "src/generated/scene-interaction-wasm.ts",
         "src/generated/runtime-files.ts"
       ]
     },

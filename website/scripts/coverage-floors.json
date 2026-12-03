@@ -1,0 +1,47 @@
+{
+  "apps/cli": {
+    "lines": 93,
+    "branches": 90,
+    "functions": 91
+  },
+  "apps/editor": {
+    "lines": 89,
+    "branches": 73,
+    "functions": 84
+  },
+  "apps/host": {
+    "lines": 90,
+    "branches": 84,
+    "functions": 90
+  },
+  "packages/document": {
+    "lines": 96,
+    "branches": 85,
+    "functions": 95
+  },
+  "packages/layout": {
+    "lines": 92,
+    "branches": 78,
+    "functions": 89
+  },
+  "packages/publisher": {
+    "lines": 97,
+    "branches": 85,
+    "functions": 97
+  },
+  "packages/renderer": {
+    "lines": 97,
+    "branches": 90,
+    "functions": 95
+  },
+  "packages/scene-runtime": {
+    "lines": 19,
+    "branches": 24,
+    "functions": 27
+  },
+  "packages/schema-ts": {
+    "lines": 84,
+    "branches": 75,
+    "functions": 75
+  }
+}

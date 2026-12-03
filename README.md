@@ -42,7 +42,7 @@ pnpm install
 pnpm run build      # builds every package, including the Wasm solver
 pnpm run test
 pnpm run lint
-pnpm run coverage   # the tests again, with a coverage table per package (HTML report in coverage/)
+pnpm run coverage   # the tests again with coverage, the editor's browser tests included; fails below a floor
 ```
 
 Run the editor:
@@ -211,9 +211,9 @@ turns the camera, **Use this view** makes the view shown the one it turns to. Ea
 run of typing in one field. The dialog keeps the keyboard inside it: Tab and Shift+Tab go round its controls, Escape
 cancels a drag, leaves place mode and then closes it, and Ctrl+Z undoes.
 
-three.js and the scene module are a chunk of their own (about 840 KB) that the editor fetches only when a 3D view
-opens or the hotspots are sorted; the panel itself is a small chunk fetched when a 3D element is first selected. The
-canvas shows a scene as a page does without JavaScript: its poster and hotspot list.
+three.js is a chunk of its own (about 650 KB), and the scene module a `.wasm` file (140 KB) that the browser compiles
+as it downloads; the editor fetches both only when a 3D view opens or the hotspots are sorted. The panel itself is a
+small chunk fetched when a 3D element is first selected. The canvas shows a scene as a page does without JavaScript: its poster and hotspot list.
 
 
 ## Images
@@ -277,4 +277,24 @@ browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
   run from `website/`.
 - Go checks for the asset pipeline: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, run from
   `website/services/asset-pipeline/`.
-- CI (`.github/workflows/ci.yml`) runs all of the above on every pull request.
+- CI (`.github/workflows/ci.yml`) runs all of the above on every pull request, and `cargo deny check licenses bans
+  sources` (permissive licences, no duplicate crates, crates.io only; exceptions go in `website/deny.toml`, each with
+  a reason). Known vulnerabilities are checked by `.github/workflows/advisories.yml`, daily, on main, and on pull
+  requests that change the dependencies, so a newly published advisory does not block unrelated work:
+  `pnpm audit --prod` (what ships: the editor, the published pages' scripts, the CLI, the host),
+  `cargo deny check advisories`, and `govulncheck ./...` for the asset pipeline, whose `go.mod` names the Go patch
+  release with the standard library's fixes. CodeQL (`.github/workflows/codeql.yml`) analyses the TypeScript and the
+  Go, and Dependabot (`.github/dependabot.yml`) proposes updates weekly for npm, cargo, Go modules and the
+  workflows' actions, which are pinned by commit.
+- The published pages' browser tests (3D scenes in `packages/scene-runtime/src/viewer.browser.test.ts`, animations in
+  `apps/editor/src/published-animations.browser.test.ts`) run on Chromium by default, and on Firefox or WebKit with
+  `PB_BROWSER=firefox` or `PB_BROWSER=webkit` (after `pnpm exec playwright install firefox webkit`); CI runs both in
+  a matrix. An engine without WebGL2 on the machine skips the live-scene tests and says so; the fallbacks still run.
+- Fuzzing (`.github/workflows/nightly.yml`, every night and on demand) runs each fuzz target for ten minutes: the
+  asset pipeline's Go targets (`FuzzValidateGLB`, `FuzzSplitGLB`, `FuzzCheckReferences` in `internal/model`;
+  `FuzzDecode`, `FuzzExifOrientation` in `internal/imaging`) and the cargo-fuzz targets in `crates/*/fuzz`
+  (`path_parse` and `api` for vector-geometry, `api` for scene-interaction). The Go ones run their seeds with every
+  `go test`; to fuzz one, `go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime 1m ./internal/imaging`. The Rust ones need
+  nightly and `cargo install cargo-fuzz`, and are workspaces of their own, so the stable build never sees them:
+  from `crates/vector-geometry`, `cargo +nightly fuzz run path_parse fuzz/corpus/path_parse fuzz/seeds/path_parse`
+  (make the corpus directory first).
