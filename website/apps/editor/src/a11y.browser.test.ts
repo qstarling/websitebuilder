@@ -4,17 +4,17 @@
  * Each check fails on any WCAG 2.2 A or AA violation axe finds, except the ones EXCLUDED lists with its reason.
  * Needs Chromium, or SKIP_BROWSER=1 to skip.
  */
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { addContentItem, createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { addContentItem, createEmptyDocument, type SiteDocument } from '@portfolio-blog/document';
 import { publishSite } from '@portfolio-blog/publisher';
 import type { AxeResults, ElementContext, Result } from 'axe-core';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
+import { ASSET_SERVER, CUBE, CUBE_ASSET, CUBE_FILE } from '../test/cube';
 import { makeStarterDocument } from './starter-documents';
 
 const AXE_SOURCE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
@@ -23,22 +23,6 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 /** Rules turned off, each with why. A rule listed here is off for every check in this file. */
 const EXCLUDED: Record<string, string> = {};
 
-const ASSET_SERVER = 'http://127.0.0.1:8787';
-const CUBE = readFileSync(fileURLToPath(new URL('../../../packages/scene-runtime/test/fixtures/cube.glb', import.meta.url)));
-const CUBE_SHA = createHash('sha256').update(CUBE).digest('hex');
-const CUBE_FILE = `cube.${CUBE_SHA.slice(0, 12)}.glb`;
-const CUBE_ASSET: AssetRef = {
-  id: `mdl-${CUBE_SHA.slice(0, 16)}`,
-  type: 'model',
-  url: `${ASSET_SERVER}/files/${CUBE_FILE}`,
-  hash: `sha256:${CUBE_SHA}`,
-  mimeType: 'model/gltf-binary',
-  model: {
-    file: CUBE_FILE, bytes: CUBE.length, sha256: CUBE_SHA, triangles: 12, vertices: 24, textures: 0,
-    bounds: { min: [-1, -1, -1], max: [1, 1, 1] }, extensions: [],
-  },
-  metadata: { originalName: 'cube.glb' },
-};
 
 let server: ViteDevServer | undefined;
 let browser: Browser | undefined;

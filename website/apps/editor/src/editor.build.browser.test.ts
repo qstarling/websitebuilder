@@ -18,6 +18,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { preview, type PreviewServer } from 'vite';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { CUBE } from '../test/cube';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 let browser: Browser | undefined;
@@ -63,8 +64,7 @@ async function openEditor(options: { blockSolver?: boolean; blockVector?: boolea
 
 /** Imports a document whose page shows the cube in a 3D element, served from the asset server, and selects it. */
 async function selectCube(page: Page): Promise<void> {
-  const cube = await readFile(fileURLToPath(new URL('../../../packages/scene-runtime/test/fixtures/cube.glb', import.meta.url)));
-  await page.route('http://127.0.0.1:8787/**', (route) => route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: cube }));
+  await page.route('http://127.0.0.1:8787/**', (route) => route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: CUBE }));
   const doc = {
     ...createEmptyDocument(),
     pages: { home: { id: 'home', route: '/', title: 'Home' } },
