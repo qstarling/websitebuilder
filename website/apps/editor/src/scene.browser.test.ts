@@ -170,11 +170,12 @@ function centreBrightness(source: HTMLCanvasElement): number {
 }
 
 /**
- * Reads the middle of the view until `accept` holds, for up to a second. Failing, it says each reading and how long it
- * took (and a reading still unanswered at the end), and the lights the view has (`data-scene-lights`).
+ * Reads the middle of the view until `accept` holds, for as long as an `expect.poll` waits (vitest.config.ts). Failing,
+ * it says each reading and how long it took (and a reading still unanswered at the end), and the lights the view has
+ * (`data-scene-lights`).
  */
 async function expectBrightness(expected: string, accept: (brightness: number) => boolean) {
-  const end = Date.now() + 1000;
+  const end = Date.now() + 10_000;
   const readings: string[] = [];
   do {
     const start = Date.now();
@@ -200,6 +201,12 @@ const startView = () => page.getByTestId('start-view').textContent();
 async function stopped() {
   await dialog().locator('.scene-stage:not([data-scene-moving])').waitFor({ timeout: 20_000 });
 }
+
+/**
+ * Waits for the page's next two animation frames: the view draws in one asked for before this, and its markers move
+ * with it. A slow GPU holds frames back, so this can take longer than any fixed wait.
+ */
+const nextFrames = () => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 /** Whether the top bar's Undo has nothing to undo (it is behind the dialog, so it is read, not clicked). */
 const topUndoDisabled = () => page.evaluate(() => (document.querySelector('.top-actions [aria-label="Undo"]') as HTMLButtonElement).disabled);
 
@@ -302,7 +309,8 @@ describe('scene editor', () => {
     await page.keyboard.press('Escape');
     for (let step = 5; step <= 8; step += 1) await page.mouse.move(start.x + step * 6, start.y + step * 4);
     await page.mouse.up();
-    await page.waitForTimeout(200);
+    // A drag Escape had not stopped would show in the view's next frame: wait for it, not for a fixed time.
+    await nextFrames();
     expect(await topUndoDisabled()).toBe(true);
     const after = (await marker.boundingBox())!;
     expect(Math.abs(after.x - box.x)).toBeLessThan(2);
@@ -401,7 +409,8 @@ describe('scene editor', () => {
     await dialog().getByRole('button', { name: 'Frame model' }).click();
     const camera = async () => (await stage.getAttribute('data-scene-camera'))!.split(' ').map(Number);
     const fitted = before!.split(' ').map(Number);
-    await expect.poll(async () => (await camera()).every((value, i) => Math.abs(value - fitted[i]!) < 0.5), { timeout: 5000 }).toBe(true);
+    // The camera glides there over many frames, as many as a slow GPU takes; failing, it says how far off it ended.
+    await expect.poll(async () => Math.max(...(await camera()).map((value, i) => Math.abs(value - fitted[i]!)))).toBeLessThan(0.5);
   });
 
   it('lights the 3D view with the scene’s own lights', async () => {
@@ -536,7 +545,7 @@ describe('scene editor', () => {
       return asked;
     });
     expect(frames).toBe(0);
-  });
+  }, 120_000); // Ten views, each waiting for the GPU's first frame: on a slow CI runner, seconds each.
 
   it('captures the view as the poster', async () => {
     await openSceneDocument();
