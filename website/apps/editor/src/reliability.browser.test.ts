@@ -8,6 +8,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { throttle } from './browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -44,6 +45,7 @@ afterAll(async () => {
 beforeEach(async (context) => {
   if (!browser) return context.skip();
   page = await (await browser.newContext()).newPage();
+  await throttle(page);
   await page.goto(url);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
 });
