@@ -339,10 +339,13 @@ describe('scene editor', () => {
     await stage.focus();
     for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowLeft');
     await expect.poll(() => stage.getAttribute('data-scene-camera')).not.toBe(before);
-    await dialog().getByRole('button', { name: 'Set start view' }).click();
+    // Setting it again straight away is the same step. Both clicks in one task: two clicks from the test are
+    // more than a second apart on a loaded machine, past the window that makes them one step.
+    await dialog().getByRole('button', { name: 'Set start view' }).evaluate((button: HTMLButtonElement) => {
+      button.click();
+      button.click();
+    });
     await expect.poll(startView).toContain('Starts at');
-    // Setting it again straight away is the same step.
-    await dialog().getByRole('button', { name: 'Set start view' }).click();
     await dialog().getByRole('button', { name: 'Undo' }).click();
     await expect.poll(startView).toContain('Starts fitted to the model');
 
