@@ -508,6 +508,9 @@ describe('scene editor', () => {
     const start = body.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     expect(start).toBeGreaterThan(0);
     expect(body.length - start).toBeGreaterThan(2000);
+    // The button stays focused while the poster uploads, so the keyboard is still in the dialog.
+    await dialog().getByRole('button', { name: 'Capture poster' }).waitFor();
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Capture poster');
     await page.keyboard.press('Escape');
     await page.getByTestId('scene-poster').waitFor();
     expect(await page.getByTestId('scene-poster').textContent()).toBe('cube-scene-poster.png');

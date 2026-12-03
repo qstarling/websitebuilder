@@ -179,7 +179,13 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
         <button class="button small" disabled={!viewReady()} onClick={scene.setStartView}>Set start view</button>
         <button class="button small ghost" disabled={!viewReady()} onClick={() => scene.viewport()?.frameModel()}>Frame model</button>
         <button class="button small ghost" disabled={!viewReady()} onClick={() => scene.viewport()?.goToStartView()}>Go to start view</button>
-        <button class="button small ghost" disabled={!viewReady() || scene.posterUploading()} onClick={() => void scene.capturePoster()}>
+        {/* Busy while uploading, but not disabled: a disabled button loses focus, which would leave the dialog. */}
+        <button
+          class="button small ghost"
+          disabled={!viewReady()}
+          aria-disabled={scene.posterUploading()}
+          onClick={() => { if (!scene.posterUploading()) void scene.capturePoster(); }}
+        >
           {scene.posterUploading() ? 'Uploading poster…' : 'Capture poster'}
         </button>
         <Show when={selectedLabel()}>
