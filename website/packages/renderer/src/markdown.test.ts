@@ -161,9 +161,11 @@ describe('renderMarkdown performance (M3)', () => {
   };
 
   it.each(Object.entries(inputs))('renders 100 KB of %s quickly', (_name, source) => {
-    const start = performance.now();
+    // CPU time rather than wall-clock time, which a busy machine stretches.
+    const start = process.cpuUsage();
     md(source);
+    const { user, system } = process.cpuUsage(start);
     // Generous for slow CI machines: these take a few tens of milliseconds.
-    expect(performance.now() - start).toBeLessThan(1500);
+    expect((user + system) / 1000).toBeLessThan(1500);
   });
 });

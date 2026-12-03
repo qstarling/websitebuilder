@@ -176,10 +176,12 @@ describe('SiteDocument', () => {
         doc.nodes[`n${i}`] = createNode(`n${i}`, 'container', parent, 0);
         parent = `n${i}`;
       }
-      const start = Date.now();
+      // CPU time rather than wall-clock time, which a busy machine stretches.
+      const start = process.cpuUsage();
       expect(getDescendantIds(doc, 'home').size).toBe(20000);
+      const { user, system } = process.cpuUsage(start);
       // The old per-parent scan was quadratic: 20k nodes took many seconds.
-      expect(Date.now() - start).toBeLessThan(1000);
+      expect((user + system) / 1000).toBeLessThan(1000);
     });
 
     test('does not loop on a parent cycle', () => {

@@ -315,9 +315,11 @@ describe('renderPage: node types', () => {
     nodes.push(node('top', 'component', 'home', { properties: { component: 'c0' } }));
     const doc = makeDoc(nodes);
 
-    const start = performance.now();
+    // CPU time rather than wall-clock time, which a busy machine stretches.
+    const start = process.cpuUsage();
     const result = renderPage(doc, 'home');
-    expect(performance.now() - start).toBeLessThan(2000);
+    const { user, system } = process.cpuUsage(start);
+    expect((user + system) / 1000).toBeLessThan(2000);
     expect(codes(result.warnings)).toEqual(['node-budget']);
     expect(count(result.html, 'data-node-id=')).toBe(MAX_RENDERED_NODES);
     expect(result.html.length).toBeLessThan(2_000_000);
