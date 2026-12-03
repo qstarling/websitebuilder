@@ -3,13 +3,19 @@
  * under a Content Security Policy, and driven with Playwright's Chromium, which draws WebGL2 in software
  * (SwiftShader). Needs Chromium (`pnpm exec playwright install chromium`); without it every test fails, saying how
  * to install it, unless SKIP_BROWSER=1 is set.
+ *
+ * PB_BROWSER=firefox or PB_BROWSER=webkit runs the same tests on that engine, as CI's browser matrix does. Whether
+ * a headless engine can draw WebGL2 depends on the machine (a software renderer it finds or not), so the tests that
+ * need a live scene first ask the browser for a WebGL2 context: where there is none they are skipped, with a
+ * notice, and the fallbacks (no WebGL2, the strict CSP, no JavaScript) still run. On Chromium, which brings
+ * SwiftShader, a missing WebGL2 fails instead.
  */
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createEmptyDocument, type Scene3D, type SiteDocument } from '@portfolio-blog/document';
 import { publishSite } from '@portfolio-blog/publisher';
-import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cubeGlb } from '../test/fixtures/cube.js';
 import { sceneRuntimeFiles } from './files.js';
@@ -19,7 +25,11 @@ const WASM_CSP = "script-src 'self' 'wasm-unsafe-eval'";
 const STRICT_CSP = "script-src 'self'";
 
 const skipBrowser = process.env.SKIP_BROWSER === '1';
+const ENGINES = { chromium, firefox, webkit };
+const engine = (process.env.PB_BROWSER ?? 'chromium') as keyof typeof ENGINES;
 let browser: Browser | undefined;
+/** Whether this engine, headless on this machine, gives a page a WebGL2 context. */
+let webgl2 = false;
 let launchError: unknown;
 let server: Server;
 let origin = '';
@@ -74,11 +84,21 @@ function serve(doc: SiteDocument): void {
 
 beforeAll(async () => {
   try {
-    browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+    if (!(engine in ENGINES)) throw new Error(`PB_BROWSER is "${engine}"; use chromium, firefox or webkit.`);
+    browser = engine === 'chromium'
+      ? await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] })
+      : await ENGINES[engine].launch();
   } catch (error) {
     launchError = error;
-    if (skipBrowser) console.warn('\n[viewer.browser.test] SKIPPED: Chromium could not be launched and SKIP_BROWSER=1 is set.\n');
+    if (skipBrowser) console.warn(`\n[viewer.browser.test] SKIPPED: ${engine} could not be launched and SKIP_BROWSER=1 is set.\n`);
     return;
+  }
+  const probe = await browser.newPage();
+  webgl2 = await probe.evaluate(() => document.createElement('canvas').getContext('webgl2') !== null);
+  await probe.close();
+  if (!webgl2) {
+    if (engine === 'chromium') throw new Error('Chromium gave no WebGL2 context, though it brings SwiftShader.');
+    console.warn(`\n[viewer.browser.test] ${engine} has no WebGL2 here: the tests of live scenes are skipped; the fallbacks run.\n`);
   }
   server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://localhost');
@@ -111,11 +131,19 @@ beforeEach((context) => {
     return;
   }
   throw new Error(
-    'Chromium could not be launched, so the published-scene tests cannot run. Install it with '
-    + '`pnpm exec playwright install chromium`, or set SKIP_BROWSER=1 to skip them.\n'
+    `${engine} could not be launched, so the published-scene tests cannot run. Install it with `
+    + `\`pnpm exec playwright install ${engine}\`, or set SKIP_BROWSER=1 to skip them.\n`
     + `Launch error: ${launchError instanceof Error ? launchError.message : String(launchError)}`,
   );
 });
+
+/** A test that needs a live scene, so WebGL2: skipped on an engine that has none here (see the top of the file). */
+function itLive(name: string, test: () => Promise<void>): void {
+  it(name, async (context) => {
+    if (!webgl2) return context.skip();
+    await test();
+  });
+}
 
 interface Opened {
   page: Page;
@@ -154,7 +182,7 @@ async function ready(page: Page, id = 'a'): Promise<void> {
 }
 
 describe('published 3D scenes', () => {
-  it('shows the poster first, and the canvas once the scene scrolls near', async () => {
+  itLive('shows the poster first, and the canvas once the scene scrolls near', async () => {
     serve(siteDoc([scene('a')]));
     const { page, errors } = await open();
     await page.waitForTimeout(300);
@@ -172,7 +200,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('moves the camera with the arrow keys while the stage has focus', async () => {
+  itLive('moves the camera with the arrow keys while the stage has focus', async () => {
     serve(siteDoc([scene('a')]));
     const { page, errors } = await open();
     await ready(page);
@@ -194,7 +222,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('tabs from the stage through the hotspots in order, framing each, and Escape goes back', async () => {
+  itLive('tabs from the stage through the hotspots in order, framing each, and Escape goes back', async () => {
     serve(siteDoc([scene('a')]));
     const { page } = await open();
     await ready(page);
@@ -220,7 +248,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('follows a link hotspot with Enter, and dispatches a button action as an event', async () => {
+  itLive('follows a link hotspot with Enter, and dispatches a button action as an event', async () => {
     serve(siteDoc([scene('a')]));
     const { page } = await open();
     await ready(page);
@@ -239,7 +267,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('turns by itself, with a pause button, unless the visitor asks for reduced motion', async () => {
+  itLive('turns by itself, with a pause button, unless the visitor asks for reduced motion', async () => {
     const turning = { controls: { autoRotate: true, autoRotateSpeed: 60, damping: 0.2, load: 'visible' as const } };
     serve(siteDoc([scene('a', turning)]));
     const moving = await open();
@@ -261,7 +289,7 @@ describe('published 3D scenes', () => {
     await still.page.context().close();
   });
 
-  it('shows the static list while the context is lost, and comes back live when it is restored', async () => {
+  itLive('shows the static list while the context is lost, and comes back live when it is restored', async () => {
     serve(siteDoc([scene('a')]));
     const { page, errors } = await open();
     await ready(page);
@@ -302,7 +330,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('zooms as far for a wheel that scrolls in lines as for one in pixels', async () => {
+  itLive('zooms as far for a wheel that scrolls in lines as for one in pixels', async () => {
     serve(siteDoc([scene('a', { controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' } })]));
     const { page } = await open();
     await ready(page);
@@ -324,7 +352,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('draws with the scene’s own lights: none is dark, a sun is bright', async () => {
+  itLive('draws with the scene’s own lights: none is dark, a sun is bright', async () => {
     const still = { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' as const };
     serve(siteDoc([
       scene('dark', { controls: still, lighting: { ambient: 0 } }),
@@ -355,7 +383,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('dims a hotspot the model hides once the camera settles, by depth rather than by its normal', async () => {
+  itLive('dims a hotspot the model hides once the camera settles, by depth rather than by its normal', async () => {
     // Neither hotspot has a normal, so only the depth pass can tell them apart: one on the front face, one behind.
     serve(siteDoc([scene('a', {
       camera: { type: 'perspective', fov: 45, position: [0, 0, 6] },
@@ -375,7 +403,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('zooms with a pinch: fingers apart move in, together move out', async () => {
+  itLive('zooms with a pinch: fingers apart move in, together move out', async () => {
     // No hotspots, so the fingers land on the canvas and not on a hotspot's label.
     serve(siteDoc([scene('a', { controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' }, hotspots: [] })]));
     const { page } = await open({ hasTouch: true });
@@ -448,7 +476,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('keeps at most four WebGL contexts alive, sending the oldest back to its poster', async () => {
+  itLive('keeps at most four WebGL contexts alive, sending the oldest back to its poster', async () => {
     const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
     serve(siteDoc(ids.map((id) => scene(id))));
     const { page, errors } = await open();
@@ -463,7 +491,7 @@ describe('published 3D scenes', () => {
     await page.context().close();
   });
 
-  it('shows an error, and keeps the poster and list, for a model that will not load', async () => {
+  itLive('shows an error, and keeps the poster and list, for a model that will not load', async () => {
     serve(siteDoc([scene('a', { modelAssetId: 'broken' })]));
     const { page } = await open();
     await figure(page).scrollIntoViewIfNeeded();

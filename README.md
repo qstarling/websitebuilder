@@ -261,6 +261,10 @@ bundling, pages link to the asset server, and publishing warns when that is `loc
   library's fixes. CodeQL (`.github/workflows/codeql.yml`) analyses the TypeScript and the Go, and Dependabot
   (`.github/dependabot.yml`) proposes updates weekly for npm, cargo, Go modules and the workflows' actions, which
   are pinned by commit.
+- The published pages' browser tests (3D scenes in `packages/scene-runtime/src/viewer.browser.test.ts`, animations in
+  `apps/editor/src/published-animations.browser.test.ts`) run on Chromium by default, and on Firefox or WebKit with
+  `PB_BROWSER=firefox` or `PB_BROWSER=webkit` (after `pnpm exec playwright install firefox webkit`); CI runs both in
+  a matrix. An engine without WebGL2 on the machine skips the live-scene tests and says so; the fallbacks still run.
 - Fuzzing (`.github/workflows/nightly.yml`, every night and on demand) runs each fuzz target for ten minutes: the
   asset pipeline's Go targets (`FuzzValidateGLB`, `FuzzSplitGLB`, `FuzzCheckReferences` in `internal/model`;
   `FuzzDecode`, `FuzzExifOrientation` in `internal/imaging`) and the cargo-fuzz targets in `crates/*/fuzz`

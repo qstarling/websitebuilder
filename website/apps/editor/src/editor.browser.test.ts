@@ -5,12 +5,11 @@
  */
 import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, SCHEMA_VERSION } from '@portfolio-blog/document';
-import { IN_VIEW_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
-import { animatedPage, nestedComponents } from './test-documents';
+import { nestedComponents } from './test-documents';
 
 let server: ViteDevServer | undefined;
 let browser: Browser | undefined;
@@ -672,83 +671,7 @@ describe('editor', () => {
   });
 });
 
-describe('published animations', () => {
-  /** Opens the published `animatedPage()` in a new context with `options`, served under a strict script policy. */
-  async function openPublished(options: Parameters<Browser['newContext']>[0] = {}): Promise<Page> {
-    const site = await (await browser!.newContext(options)).newPage();
-    const html = renderHtmlDocument(animatedPage(), 'home', { inViewScript: '/in-view.js' }).html;
-    // No inline script may run: the in-view script works as a same-origin file.
-    const headers = { 'content-security-policy': "script-src 'self'" };
-    await site.route(`${url}animated/`, (route) => route.fulfill({ body: html, contentType: 'text/html', headers }));
-    await site.route(`${url}in-view.js`, (route) => route.fulfill({ body: IN_VIEW_SCRIPT, contentType: 'text/javascript', headers }));
-    await site.goto(`${url}animated/`);
-    return site;
-  }
-  const style = (site: Page, id: string, property: 'opacity' | 'animationName') =>
-    site.locator(`[data-node-id="${id}"]`).evaluate((el, name) => getComputedStyle(el)[name], property);
-
-  it('fades in on load, and holds an element below the fold until it scrolls into view', async () => {
-    const site = await openPublished();
-    // Waits for the element's animations to finish, rather than for a fixed time: a busy machine runs them late.
-    const finished = (id: string) =>
-      site.locator(`[data-node-id="${id}"]`).evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)).then(() => undefined));
-    await finished('top');
-    expect(await style(site, 'top', 'opacity')).toBe('1');
-    await expect.poll(() => site.evaluate(() => document.documentElement.classList.contains('pb-in-view-ready'))).toBe(true);
-    expect(await style(site, 'below', 'opacity')).toBe('0');
-    await site.locator('[data-node-id="below"]').scrollIntoViewIfNeeded();
-    await expect.poll(() => site.locator('[data-node-id="below"]').getAttribute('class')).toContain('pb-in-view');
-    await finished('below');
-    expect(await style(site, 'below', 'opacity')).toBe('1');
-    await site.context().close();
-  });
-
-  it('plays a hover animation while hovered, without restarting the load animation', async () => {
-    const site = await openPublished();
-    const card = site.locator('[data-node-id="card"]');
-    // Which of the card's animations are playing, and how far the load animation (kept from the start) has got.
-    const playing = () => card.evaluate((el) => {
-      const loadPlay = (window as unknown as { loadPlay: Animation }).loadPlay;
-      return { count: el.getAnimations().length, loadKept: el.getAnimations().includes(loadPlay), loadTime: Number(loadPlay.currentTime) };
-    });
-    await card.evaluate((el) => {
-      (window as unknown as { loadPlay: Animation }).loadPlay = el.getAnimations()[0]!;
-    });
-    const before = await playing();
-    expect(before.count).toBe(1);
-
-    await card.hover();
-    await expect.poll(async () => (await playing()).count).toBe(2);
-    const hovered = await playing();
-    // The same load animation carries on from where it was: a restart would be a new Animation, back at 0.
-    expect(hovered.loadKept).toBe(true);
-    expect(hovered.loadTime).toBeGreaterThanOrEqual(before.loadTime);
-    expect(await card.evaluate((el) => getComputedStyle(el).animationIterationCount)).toBe('1, infinite');
-
-    // Moving off stops the hover animation and leaves the load animation still running.
-    await site.mouse.move(1, 1);
-    await expect.poll(async () => (await playing()).count).toBe(1);
-    const left = await playing();
-    expect(left.loadKept).toBe(true);
-    expect(left.loadTime).toBeGreaterThanOrEqual(hovered.loadTime);
-    await site.context().close();
-  });
-
-  it('shows everything, unanimated, without JavaScript', async () => {
-    const site = await openPublished({ javaScriptEnabled: false });
-    expect(await style(site, 'below', 'animationName')).toBe('none');
-    expect(await style(site, 'below', 'opacity')).toBe('1');
-    await site.context().close();
-  });
-
-  it('does not move at all for visitors who ask for reduced motion', async () => {
-    const site = await openPublished({ reducedMotion: 'reduce' });
-    expect(await style(site, 'top', 'animationName')).toBe('none');
-    expect(await style(site, 'below', 'animationName')).toBe('none');
-    expect(await style(site, 'below', 'opacity')).toBe('1');
-    await site.context().close();
-  });
-});
+// The published animations' tests are in published-animations.browser.test.ts, which runs on every engine.
 
 describe('editor: posts', () => {
   const field = (name: string) => page.locator(`.right-panel [name="${name}"]`);

@@ -86,6 +86,64 @@ jobs:
         if: ${{ !cancelled() }}
         run: test ! -f coverage/coverage-summary.json || node scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
 
+  # What visitors' browsers run, on the engines besides Chromium (which the verify job covers): published 3D
+  # scenes and published animations. A headless engine without WebGL2 on the runner skips the live-scene tests,
+  # with a notice in the log, and still runs the fallbacks (no WebGL2, a strict CSP, no JavaScript); see
+  # packages/scene-runtime/src/viewer.browser.test.ts.
+  browser-matrix:
+    name: browsers (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Not yet a gate: these engines have not run these tests on GitHub's runners before. Remove this once the
+    # job has passed there, so it gates like the rest.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    defaults:
+      run:
+        working-directory: website
+    env:
+      TURBO_TELEMETRY_DISABLED: '1'
+      PB_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: website/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The scene runtime builds the scene-interaction Wasm.
+      - name: Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: website
+          key: browser-matrix
+
+      - name: Build what the tests import
+        run: pnpm exec turbo run build --filter=@portfolio-blog/scene-runtime --filter=@portfolio-blog/renderer --filter=@portfolio-blog/document
+
+      - name: ${{ matrix.browser }}
+        run: pnpm --filter @portfolio-blog/scene-runtime exec playwright install --with-deps "$PB_BROWSER"
+
+      - name: Published 3D scenes
+        run: pnpm --filter @portfolio-blog/scene-runtime exec vitest run src/viewer.browser.test.ts
+
+      - name: Published animations
+        run: pnpm --filter @portfolio-blog/editor exec vitest run src/published-animations.browser.test.ts
+
   asset-pipeline:
     runs-on: ubuntu-latest
     timeout-minutes: 15
