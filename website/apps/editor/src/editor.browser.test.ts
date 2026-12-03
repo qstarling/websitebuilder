@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, SCHEMA_VERSION } from '@portfolio-blog/document';
 import { IN_VIEW_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, type Browser, type Page } from 'playwright';
+import { recordStatus } from './test/browser-status';
 import { throttle } from './test/browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -657,9 +658,11 @@ describe('editor', () => {
     await dialog.getByRole('button', { name: 'Replace document' }).click();
     await expect.poll(() => dialog.count()).toBe(0);
 
+    // The import's autosave can land after the refusal and say "All changes saved" over it.
+    const shown = await recordStatus(page);
     await page.getByRole('button', { name: 'Insert Level 4' }).click();
-    await expect.poll(() => page.locator('.status').textContent())
-      .toBe('Not inserted: the page "Home" would show more than 10,000 elements, the most a page can render.');
+    await expect.poll(shown)
+      .toContain('Not inserted: the page "Home" would show more than 10,000 elements, the most a page can render.');
     expect(await page.locator('.layer-item').count()).toBe(0);
     expect(await canvas().locator('[data-component]').count()).toBe(0);
 
