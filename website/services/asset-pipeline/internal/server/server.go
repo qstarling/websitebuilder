@@ -5,6 +5,10 @@
 //	GET  /v1/assets/{id}    the AssetRef of an uploaded image or model
 //	GET  /files/{name}      an image variant or model file, cacheable forever
 //	GET  /healthz           liveness
+//	GET  /metrics           Prometheus metrics (with the token, when one is set)
+//
+// Every answer carries an X-Request-ID (the client's, when it sent a plausible
+// one) and is logged once, with it.
 package server
 
 import (
@@ -24,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
@@ -63,7 +68,7 @@ type Config struct {
 	// take together, by Options.MemoryEstimate (and model.Options.MemoryEstimate).
 	// An upload larger than the whole budget runs alone. 0 means DefaultMemoryBudget.
 	MemoryBudget int64
-	// Logger receives one line per upload. Nil uses slog.Default().
+	// Logger receives one line per request and per upload. Nil uses slog.Default().
 	Logger *slog.Logger
 }
 
@@ -80,7 +85,10 @@ const UploadHeader = "X-PB-Upload"
 type Server struct {
 	cfg     Config
 	uploads chan struct{}
+	// waiting counts uploads waiting for a place in uploads.
+	waiting atomic.Int64
 	memory  *budget
+	metrics *metrics
 	hosts   []string
 	mux     *http.ServeMux
 	log     *slog.Logger
@@ -130,6 +138,8 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("POST /v1/assets", s.upload)
 	s.mux.HandleFunc("GET /v1/assets/{id}", s.getAsset)
 	s.mux.HandleFunc("GET /files/{name}", s.getFile)
+	s.metrics = newMetrics(s)
+	s.mux.HandleFunc("GET /metrics", s.serveMetrics)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, "ok\n")
@@ -137,9 +147,14 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// ServeHTTP checks the Host header, adds CORS and security headers, answers
-// preflight requests, and routes everything else.
+// ServeHTTP answers a request through route, with a request ID, a log line and metrics.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.instrument(w, r, s.route)
+}
+
+// route checks the Host header, adds CORS and security headers, answers
+// preflight requests, and routes everything else.
+func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
@@ -296,7 +311,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	// Browsers send Origin with every cross-origin POST, forms included; tools
 	// such as curl send none.
 	if origin := r.Header.Get("Origin"); origin != "" && !s.originAllowed(origin) {
-		s.log.Info("upload refused", "origin", origin)
+		s.logger(r).Info("upload refused", "origin", origin)
 		writeError(w, http.StatusForbidden, "forbidden-origin",
 			"Uploads from "+origin+" are not allowed. Start the server with -allow-origin "+origin+" to allow them.")
 		return
@@ -314,10 +329,13 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 
 	// Wait for a turn before reading the body, so waiting uploads hold no more
 	// than their connection; give up if the client does.
+	s.waiting.Add(1)
 	select {
 	case s.uploads <- struct{}{}:
+		s.waiting.Add(-1)
 		defer func() { <-s.uploads }()
 	case <-r.Context().Done():
+		s.waiting.Add(-1)
 		return
 	}
 
@@ -351,10 +369,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	// the memory budget before decoding any pixels.
 	_, cfg, err := imaging.Probe(data, s.cfg.Options.Limits)
 	if err != nil {
-		s.reject(w, name, data, err)
+		s.reject(w, r, name, data, err)
 		return
 	}
-	weight, err := s.memory.acquire(r.Context(), s.cfg.Options.MemoryEstimate(cfg.Width, cfg.Height))
+	weight, err := s.acquire(r, "image", s.cfg.Options.MemoryEstimate(cfg.Width, cfg.Height))
 	if err != nil {
 		return
 	}
@@ -363,10 +381,10 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	asset, created, err := Ingest(s.cfg.Store, data, name, s.cfg.Options)
 	if err != nil {
-		s.reject(w, name, data, err)
+		s.reject(w, r, name, data, err)
 		return
 	}
-	s.log.Info("upload", "id", asset.ID, "name", name, "bytes", len(data),
+	s.logger(r).Info("upload", "id", asset.ID, "name", name, "bytes", len(data),
 		"variants", len(asset.Variants), "created", created, "took", time.Since(start).Round(time.Millisecond))
 	writeCreated(w, created, asset.Ref(s.base))
 }
@@ -384,10 +402,10 @@ func (s *Server) uploadModel(w http.ResponseWriter, r *http.Request, data []byte
 	// decoded, to at most about 100 MB), and at most MaxConcurrent run at once.
 	parsed, err := model.Check(data, opts.Limits)
 	if err != nil {
-		s.reject(w, name, data, err)
+		s.reject(w, r, name, data, err)
 		return
 	}
-	weight, err := s.memory.acquire(r.Context(), opts.MemoryEstimate(parsed, len(data)))
+	weight, err := s.acquire(r, "model", opts.MemoryEstimate(parsed, len(data)))
 	if err != nil {
 		return
 	}
@@ -396,10 +414,10 @@ func (s *Server) uploadModel(w http.ResponseWriter, r *http.Request, data []byte
 	start := time.Now()
 	asset, created, err := IngestModel(r.Context(), s.cfg.Store, s.cfg.Models, parsed, data, name)
 	if err != nil {
-		s.reject(w, name, data, err)
+		s.reject(w, r, name, data, err)
 		return
 	}
-	s.log.Info("model upload", "id", asset.ID, "name", name, "bytes", len(data), "glb", asset.Model.Bytes,
+	s.logger(r).Info("model upload", "id", asset.ID, "name", name, "bytes", len(data), "glb", asset.Model.Bytes,
 		"triangles", asset.Model.Triangles, "created", created, "took", time.Since(start).Round(time.Millisecond))
 	writeCreated(w, created, asset.Ref(s.base))
 }
@@ -413,9 +431,18 @@ func writeCreated(w http.ResponseWriter, created bool, ref pipeline.Ref) {
 	writeJSON(w, status, ref)
 }
 
-func (s *Server) reject(w http.ResponseWriter, name string, data []byte, err error) {
+// acquire waits for n bytes of the memory budget for an upload of kind
+// (image or model), and records how long it waited.
+func (s *Server) acquire(r *http.Request, kind string, n int64) (int64, error) {
+	start := time.Now()
+	weight, err := s.memory.acquire(r.Context(), n)
+	s.metrics.budgetWait.ObserveSince(start, kind)
+	return weight, err
+}
+
+func (s *Server) reject(w http.ResponseWriter, r *http.Request, name string, data []byte, err error) {
 	status, code := classify(err)
-	s.log.Info("upload rejected", "name", name, "bytes", len(data), "error", err)
+	s.logger(r).Info("upload rejected", "name", name, "bytes", len(data), "error", err)
 	writeError(w, status, code, message(err))
 }
 
@@ -508,7 +535,7 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.log.Error("reading asset", "id", r.PathValue("id"), "error", err)
+		s.logger(r).Error("reading asset", "id", r.PathValue("id"), "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "The asset could not be read.")
 		return
 	}

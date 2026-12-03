@@ -128,6 +128,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	budgetMB := fs.Int("memory-budget-mb", server.DefaultMemoryBudget>>20,
 		"memory the images being processed may take together, in MB, by estimate; larger images wait their turn")
 	insecure := fs.Bool("allow-no-token", false, "allow uploads without a token on a non-loopback address")
+	logFormat := fs.String("log-format", "text", "log lines as text (key=value) or json, one object a line")
 	storeDir, build := pipelineFlags(fs)
 	buildModels := modelFlags(fs)
 	fs.Usage = func() {
@@ -138,6 +139,11 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		return usageCode(err)
 	}
 	opts, err := build()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	logger, err := newLogger(*logFormat, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -180,7 +186,6 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	srv, err := server.New(server.Config{
 		Store:          st,
 		Options:        opts,
@@ -204,6 +209,17 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		return 1
 	}
 	return 0
+}
+
+// newLogger is a logger writing format ("text" or "json") to w.
+func newLogger(format string, w io.Writer) (*slog.Logger, error) {
+	switch format {
+	case "text":
+		return slog.New(slog.NewTextHandler(w, nil)), nil
+	case "json":
+		return slog.New(slog.NewJSONHandler(w, nil)), nil
+	}
+	return nil, fmt.Errorf("-log-format must be text or json, not %q", format)
 }
 
 // newModels builds the model processor from its flags, or returns the exit code.
