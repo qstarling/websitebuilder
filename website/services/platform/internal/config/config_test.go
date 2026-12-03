@@ -1,0 +1,122 @@
+package config
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testSecret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+
+func env(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+func parse(t *testing.T, args []string, vars map[string]string) (*Config, error) {
+	t.Helper()
+	if vars == nil {
+		vars = map[string]string{EnvSecret: testSecret}
+	}
+	return Parse(args, env(vars), io.Discard)
+}
+
+func TestDefaultsWithDev(t *testing.T) {
+	c, err := parse(t, []string{"-dev"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PublicURL.String() != "http://localhost:8791" || c.RPID != "localhost" || c.CookieSecure() {
+		t.Errorf("public %s, rp %s, secure %v", c.PublicURL, c.RPID, c.CookieSecure())
+	}
+	if c.DatabaseURL != DefaultDatabaseURL || c.Signup != SignupInvite || c.Limits.MaxDocumentBytes != 2<<20 {
+		t.Errorf("defaults: %+v", c)
+	}
+	if len(c.Secret) != SecretSize {
+		t.Errorf("secret is %d bytes", len(c.Secret))
+	}
+}
+
+func TestProduction(t *testing.T) {
+	c, err := parse(t, []string{
+		"-public-url", "https://Builder.Example.com/", "-rp-id", "example.com",
+		"-allow-origin", "http://localhost:5173", "-sites-url", "https://example-sites.net",
+		"-trusted-proxy", "10.0.0.0/8,192.168.1.1/32", "-max-document-mb", "4",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(c.AllowedOrigins, " "); got != "https://builder.example.com http://localhost:5173" {
+		t.Errorf("origins %q", got)
+	}
+	if c.RPID != "example.com" || !c.CookieSecure() || len(c.TrustedProxies) != 2 || c.Limits.MaxDocumentBytes != 4<<20 {
+		t.Errorf("config %+v", c)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		vars map[string]string
+		want string
+	}{
+		{"no public url", nil, nil, "-public-url is required"},
+		{"http in production", []string{"-public-url", "http://builder.example.com"}, nil, "must be https"},
+		{"http non-local with dev", []string{"-dev", "-public-url", "http://builder.example.com"}, nil, "must be https"},
+		{"path in public url", []string{"-public-url", "https://example.com/app"}, nil, "must be an origin"},
+		{"rp id elsewhere", []string{"-public-url", "https://a.example.com", "-rp-id", "other.com"}, nil, "parent domain"},
+		{"http origin", []string{"-dev", "-allow-origin", "http://evil.example"}, nil, "only for localhost"},
+		{"same site", []string{"-public-url", "https://builder.example.com", "-sites-url", "https://sites.example.com"}, nil, "same site"},
+		{"same site, co.uk", []string{"-public-url", "https://a.example.co.uk", "-sites-url", "https://b.example.co.uk"}, nil, "same site"},
+		{"signup", []string{"-dev", "-signup", "maybe"}, nil, "-signup"},
+		{"log format", []string{"-dev", "-log-format", "xml"}, nil, "-log-format"},
+		{"proxy", []string{"-dev", "-trusted-proxy", "nonsense"}, nil, "CIDR"},
+		{"document size", []string{"-dev", "-max-document-mb", "0"}, nil, "-max-document-mb"},
+		{"no secret", []string{"-dev"}, map[string]string{}, "is required"},
+		{"short secret", []string{"-dev"}, map[string]string{EnvSecret: "abcd"}, "must be 32 bytes"},
+		{"both secrets", []string{"-dev"}, map[string]string{EnvSecret: testSecret, EnvSecretFile: "x"}, "not both"},
+		{"extra args", []string{"-dev", "oops"}, nil, "unexpected arguments"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parse(t, tc.args, tc.vars)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSameSiteAllowedWhenAsked(t *testing.T) {
+	_, err := parse(t, []string{"-public-url", "https://builder.example.com", "-sites-url", "https://sites.example.com",
+		"-allow-same-site-sites"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Different registrable domains under a shared suffix are different sites.
+	if _, err := parse(t, []string{"-public-url", "https://builder.github.io", "-sites-url", "https://sites.github.io"}, nil); err != nil {
+		t.Errorf("github.io is a public suffix, so these are different sites: %v", err)
+	}
+}
+
+func TestSecretMessagesNeverEchoTheValue(t *testing.T) {
+	_, err := parse(t, []string{"-dev"}, map[string]string{EnvSecret: "hunter2-not-a-real-secret"})
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+func TestSecretFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(path, []byte(testSecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := parse(t, []string{"-dev"}, map[string]string{EnvSecretFile: path})
+	if err != nil || c.Secret[31] != 0x1f {
+		t.Fatalf("%v %v", c, err)
+	}
+	if _, err := DecodeSecret("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="); err != nil {
+		t.Errorf("base64: %v", err)
+	}
+}
