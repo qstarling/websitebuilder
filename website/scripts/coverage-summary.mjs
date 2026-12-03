@@ -22,7 +22,8 @@ for (const [file, metrics] of Object.entries(summary)) {
   packages.set(name, totals);
 }
 
-const pct = ({ total, covered }) => (total === 0 ? '100.0%' : `${((covered / total) * 100).toFixed(1)}%`);
+const percent = ({ total, covered }) => (total === 0 ? 100 : (covered / total) * 100);
+const pct = (totals) => `${percent(totals).toFixed(1)}%`;
 const rows = [...packages].sort(([a], [b]) => a.localeCompare(b)).map(([name, totals]) => [name, ...METRICS.map((m) => pct(totals[m]))]);
 rows.push(['**all**', ...METRICS.map((metric) => pct(summary.total[metric]))]);
 
@@ -36,8 +37,7 @@ if (process.argv.includes('--check')) {
       continue;
     }
     for (const [metric, floor] of Object.entries(metrics)) {
-      const { total, covered } = totals[metric];
-      const value = total === 0 ? 100 : (covered / total) * 100;
+      const value = percent(totals[metric]);
       if (value < floor) below.push(`${name}: ${metric} ${value.toFixed(1)}% is below its floor of ${floor}%`);
     }
   }
