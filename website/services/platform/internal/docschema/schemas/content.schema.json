@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "content.schema.json",
+  "title": "ContentIndex",
+  "description": "Blog posts and projects, stored in the document itself. Each item is published as its own page at its `route`, and each collection can also get a listing page.",
+  "type": "object",
+  "required": ["posts", "projects"],
+  "additionalProperties": false,
+  "properties": {
+    "posts": {
+      "type": "array",
+      "description": "Blog posts (articles, updates).",
+      "items": { "$ref": "#/$defs/ContentItem" }
+    },
+    "projects": {
+      "type": "array",
+      "description": "Project showcases and case studies.",
+      "items": { "$ref": "#/$defs/ContentItem" }
+    },
+    "postsListing": { "$ref": "#/$defs/ContentListing" },
+    "projectsListing": { "$ref": "#/$defs/ContentListing" }
+  },
+  "$defs": {
+    "ContentItem": {
+      "type": "object",
+      "description": "One post or project. Its `id` is unique within its collection.",
+      "required": ["id", "route", "title", "body"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "description": "Unique identifier for the content." },
+        "route": { "type": "string", "pattern": "^/", "description": "URL path, e.g. '/blog/hello-world'." },
+        "title": { "type": "string", "description": "Title shown in listings and as the page heading." },
+        "excerpt": { "type": ["string", "null"], "description": "Brief description shown in listings and used as the page's meta description." },
+        "tags": { "type": "array", "items": { "type": "string" }, "description": "Tag identifiers for filtering/categorization." },
+        "publishedAt": {
+          "type": ["string", "null"],
+          "format": "date-time",
+          "description": "Publication timestamp. `null` or left out means the item is a draft: it is kept in the document but not published."
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 200000,
+          "description": "The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses. At most 200,000 characters (about 30,000 words), so the editor's live preview stays fast."
+        },
+        "coverImage": { "$ref": "#/$defs/ContentImage" }
+      }
+    },
+    "ContentImage": {
+      "type": "object",
+      "description": "An image shown at the top of the item's page and beside it in listings.",
+      "required": ["url", "alt"],
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "description": "Absolute http(s) address of the image. Images are not copied into the published site."
+        },
+        "alt": { "type": "string", "description": "Text alternative for the image; empty for a purely decorative one." }
+      }
+    },
+    "ContentListing": {
+      "type": "object",
+      "description": "A generated page listing a collection's published items, newest first. Left out, the collection gets no listing page.",
+      "required": ["route", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "route": { "type": "string", "pattern": "^/", "description": "URL path, e.g. '/blog'." },
+        "title": { "type": "string", "description": "Heading and title of the listing page." },
+        "description": { "type": "string", "description": "Shown under the heading and used as the page's meta description." }
+      }
+    }
+  }
+}
