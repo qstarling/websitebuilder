@@ -66,8 +66,8 @@ afterAll(async () => {
   await server?.close();
 });
 
-/** Uploads the asset server answered, in order: what the next POST gets back. */
-let uploads: { status: number; body: unknown }[] = [];
+/** Uploads the asset server answered, in order: what the next POST gets back, once `held` (if any) resolves. */
+let uploads: { status: number; body: unknown; held?: Promise<void> }[] = [];
 /** What went wrong on the page (errors logged, uncaught, failed requests, reloads), for a failure's message. */
 let trouble: string[] = [];
 
@@ -94,6 +94,7 @@ beforeEach(async (context) => {
     const headers = { 'Access-Control-Allow-Origin': '*' };
     if (request.method() === 'POST') {
       const next = uploads.shift() ?? { status: 500, body: { error: { code: 'internal', message: 'No upload expected.' } } };
+      await next.held;
       await route.fulfill({ status: next.status, headers, contentType: 'application/json', body: JSON.stringify(next.body) });
     } else if (request.url().endsWith(`/files/${CUBE_FILE}`)) {
       await route.fulfill({ status: 200, headers, contentType: 'model/gltf-binary', body: CUBE });
@@ -211,7 +212,9 @@ describe('scene editor', () => {
     await page.mouse.click(stage.x + stage.width / 2, stage.y + stage.height / 2);
     await expect.poll(() => hotspotItems().count()).toBe(1);
     expect(await dialog().locator('.scene-marker').count()).toBe(1);
-    // The hotspot is where the click hit the cube: its marker is drawn back at the middle of the view.
+    // The hotspot is where the click hit the cube: its marker is drawn back at the middle of the view. It stays
+    // hidden until the view's next frame has projected it, so wait for that before measuring it.
+    await dialog().locator('.scene-marker').waitFor({ state: 'visible' });
     const marker = (await dialog().locator('.scene-marker').boundingBox())!;
     expect(Math.abs(marker.x + marker.width / 2 - (stage.x + stage.width / 2))).toBeLessThan(3);
     expect(Math.abs(marker.y + marker.height / 2 - (stage.y + stage.height / 2))).toBeLessThan(3);
@@ -226,6 +229,7 @@ describe('scene editor', () => {
     await openSceneDocument(sceneDocument([{ id: 'front', position: [0, 0, 1], normal: [0, 0, 1], label: 'Front', type: 'info' }]));
     await openView();
     const marker = dialog().locator('.scene-marker');
+    await marker.waitFor({ state: 'visible' });
     const centre = async () => {
       const box = (await marker.boundingBox())!;
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -250,6 +254,7 @@ describe('scene editor', () => {
     await openSceneDocument(sceneDocument([{ id: 'front', position: [0, 0, 1], normal: [0, 0, 1], label: 'Front', type: 'info' }]));
     await openView();
     const marker = dialog().locator('.scene-marker');
+    await marker.waitFor({ state: 'visible' });
     const box = (await marker.boundingBox())!;
     const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     await page.mouse.move(start.x, start.y);
@@ -343,9 +348,11 @@ describe('scene editor', () => {
     await stage.focus();
     for (let i = 0; i < 4; i += 1) await page.keyboard.press('ArrowLeft');
     await expect.poll(() => stage.getAttribute('data-scene-camera')).not.toBe(before);
+    // Edits in one group within a second are one undo step. The page's clock is held still across both presses, so a
+    // slow machine between them does not split them into two steps.
+    await page.clock.setFixedTime(Date.now());
     await dialog().getByRole('button', { name: 'Set start view' }).click();
     await expect.poll(startView).toContain('Starts at');
-    // Setting it again straight away is the same step.
     await dialog().getByRole('button', { name: 'Set start view' }).click();
     await dialog().getByRole('button', { name: 'Undo' }).click();
     await expect.poll(startView).toContain('Starts fitted to the model');
@@ -502,19 +509,24 @@ describe('scene editor', () => {
     await openSceneDocument();
     await openView();
     const poster = { id: 'img-00000000000000aa', type: 'image', url: `${ASSET_SERVER}/files/poster.png`, metadata: { originalName: 'cube-scene-poster.png' } };
-    uploads.push({ status: 201, body: poster });
+    // The upload is held open, so the test sees the dialog while it is in flight.
+    let release = () => {};
+    uploads.push({ status: 201, body: poster, held: new Promise<void>((resolve) => (release = resolve)) });
     const posted = page.waitForRequest((request) => request.method() === 'POST');
     await dialog().getByRole('button', { name: 'Capture poster' }).click();
     const body = (await posted).postDataBuffer()!;
+    // While it uploads the button says so and refuses a second press, but keeps focus: a disabled button would drop
+    // it to the page, where Escape clears the editor's selection instead of closing this dialog.
+    const uploading = dialog().getByRole('button', { name: 'Uploading poster…' });
+    expect(await uploading.getAttribute('aria-disabled')).toBe('true');
+    expect(await page.evaluate(() => document.activeElement?.closest('dialog[open]') !== null)).toBe(true);
+    release();
     expect(body.includes('filename="cube-scene-poster.png"')).toBe(true);
     expect(body.includes('Content-Type: image/png')).toBe(true);
     // A PNG's signature, then a picture that is not empty.
     const start = body.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     expect(start).toBeGreaterThan(0);
     expect(body.length - start).toBeGreaterThan(2000);
-    // The button stays focused while the poster uploads, so the keyboard is still in the dialog.
-    await dialog().getByRole('button', { name: 'Capture poster' }).waitFor();
-    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Capture poster');
     await page.keyboard.press('Escape');
     await page.getByTestId('scene-poster').waitFor();
     expect(await page.getByTestId('scene-poster').textContent()).toBe('cube-scene-poster.png');
