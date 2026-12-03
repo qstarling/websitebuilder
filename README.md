@@ -252,7 +252,14 @@ vector, animation, 3D scene, or the theme editor) is replaced by a message sayin
 this project as JSON** and **Reload**; the rest of the editor keeps working. If the whole editor fails, a page with
 the same buttons takes its place, and Export downloads the project as it was last saved. An error outside rendering
 (in a click handler, or a promise nobody waited for) shows a notice at the bottom of the window and the editor
-carries on. In development, `globalThis.__pbFail = ['canvas']` (any part's name) makes a part fail on purpose; the
+carries on.
+
+When the browser's storage is full, a save fails but nothing is lost: the edits stay in the open tab, a banner says
+so (with **Download a copy (JSON)**, **Manage projects** to delete old ones, and **Save again**), a copy of the
+project is downloaded once each time the storage fills up, and closing the tab asks first. The next save that fits
+clears the banner.
+
+In development, `globalThis.__pbFail = ['canvas']` (any part's name) makes a part fail on purpose; the
 browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
 
 ## Working on it

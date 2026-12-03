@@ -84,6 +84,7 @@ export default function App() {
     createProject: menu.createProject,
     replaceDocument: doc.replace,
     busy: () => canvas.dragging() || vector.busy(),
+    downloadCopy: () => exportProject(),
   });
   const actions = createEditorActions({ document, selection: sel, commit, setStatus });
   const importing = createImportState({
@@ -262,7 +263,7 @@ export default function App() {
           <span class="brand-mark">P</span>
           <ProjectSwitcher menu={menu} project={project} />
         </div>
-        <div class="status" classList={{ warning: saving.conflict() !== null }}><span class="status-dot" />{status()}</div>
+        <div class="status" classList={{ warning: saving.conflict() !== null || saving.storageFull() }}><span class="status-dot" />{status()}</div>
         <div class="top-actions">
           <button class="button ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={doc.history().past.length === 0} onClick={doc.undo}>Undo</button>
           <button class="button ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={doc.history().future.length === 0} onClick={doc.redo}>Redo</button>
@@ -287,6 +288,18 @@ export default function App() {
             <button class="button small" onClick={saving.keepThisVersion}>{kind() === 'deleted' ? 'Keep as new project' : 'Keep this tab’s version'}</button>
           </div>
         )}
+      </Show>
+
+      <Show when={saving.storageFull()}>
+        <div class="save-conflict" role="alert">
+          <span>
+            The browser’s storage is full, so changes are kept in this tab only. A copy was downloaded. Make room by
+            deleting projects you no longer need, then save again.
+          </span>
+          <button class="button small" onClick={exportProject}>Download a copy (JSON)</button>
+          <button class="button small" onClick={() => menu.show()}>Manage projects</button>
+          <button class="button small" onClick={saving.retry}>Save again</button>
+        </div>
       </Show>
 
       <Sidebar document={document} selection={sel} actions={actions} contentApi={contentApi} />

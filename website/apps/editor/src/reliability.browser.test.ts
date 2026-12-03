@@ -134,3 +134,56 @@ describe('errors nothing caught', () => {
     await page.locator('.property-section input[name="text"]').waitFor();
   });
 });
+
+describe('a full storage', () => {
+  /** Fills localStorage to the brim with keys of its own. */
+  const fillStorage = () => page.evaluate(() => {
+    let chunk = 'x'.repeat(1 << 20);
+    for (let i = 0; chunk.length > 0; i += 1) {
+      try {
+        localStorage.setItem(`fill-${i}`, chunk);
+      } catch {
+        chunk = chunk.slice(Math.ceil(chunk.length / 2));
+      }
+    }
+  });
+  const freeStorage = () => page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (key.startsWith('fill-')) localStorage.removeItem(key);
+  });
+  const stored = () => page.evaluate(() => {
+    const id = localStorage.getItem('portfolio-builder-last-project');
+    return localStorage.getItem(`portfolio-builder-project:${id}`) ?? '';
+  });
+
+  it('keeps edits in the tab, downloads a copy once, and saves again when there is room', async () => {
+    await fillStorage();
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const text = page.locator('.property-section input[name="text"]');
+    // Longer than the text it replaces, so the document no longer fits.
+    const kept = `Kept in the tab ${'.'.repeat(200)}`;
+    const download = page.waitForEvent('download');
+    await text.fill(kept);
+    const copy = await download;
+    expect(copy.suggestedFilename()).toMatch(/\.json$/);
+    const banner = page.getByRole('alert').filter({ hasText: 'storage is full' });
+    await banner.waitFor();
+    expect(await status()).toContain('Not saved');
+    expect(await stored()).not.toContain('Kept in the tab');
+    // The canvas shows the edit: it is in the tab's document.
+    await expect.poll(() => page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="name"]').textContent()).toBe(kept);
+
+    // A second failed save downloads nothing more.
+    let downloads = 0;
+    page.on('download', () => { downloads += 1; });
+    await text.fill(`${kept}, still`);
+    await expect.poll(status).toContain('Not saved');
+    await page.waitForTimeout(800);
+    expect(downloads).toBe(0);
+
+    await freeStorage();
+    await banner.getByRole('button', { name: 'Save again' }).click();
+    await expect.poll(status).toMatch(/all changes saved/i);
+    expect(await banner.count()).toBe(0);
+    expect(await stored()).toContain(`${kept}, still`);
+  });
+});
