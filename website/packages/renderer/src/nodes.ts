@@ -85,7 +85,6 @@ function finite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
-
 /** Text with newlines kept as line breaks. */
 function multiline(text: string): string {
   return escapeHtml(text).replace(/\r?\n/g, '<br>');
@@ -151,11 +150,14 @@ function svgNumber(value: unknown): string | undefined {
 
 const PATH_NUMBER = /(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/gi;
 
-/** Whether every number in path data is one a browser reads as finite: `1e999` would be Infinity. */
-const finitePathNumbers = (d: string) => [...d.matchAll(PATH_NUMBER)].every(([text]) => Number.isFinite(Number(text)));
+/** Whether a browser reads `text` as a finite number: `1e999`, or 400 digits, would be Infinity. */
+const readsFinite = (text: string) => Number.isFinite(Number(text));
 
-/** A viewBox of four numbers, each finite once read (400 digits match the pattern but are Infinity). */
-const isViewBox = (value: string) => VIEWBOX.test(value) && value.split(/\s+/).every((part) => Number.isFinite(Number(part)));
+/** Whether every number in path data reads as finite. */
+const finitePathNumbers = (d: string) => [...d.matchAll(PATH_NUMBER)].every(([text]) => readsFinite(text));
+
+/** A viewBox of four numbers, each finite once read. */
+const isViewBox = (value: string) => VIEWBOX.test(value) && value.split(/\s+/).every(readsFinite);
 
 /**
  * SVG's `rotate(r cx cy)` for a shape turned `degrees` clockwise about `(cx, cy)`, the centre of its unrotated box

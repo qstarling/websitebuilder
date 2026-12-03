@@ -10,7 +10,7 @@
  */
 
 /** A value split the way the grammars read it: words, quoted strings, function calls and separators. */
-export type Part =
+type Part =
   | { kind: 'word'; text: string }
   | { kind: 'string' }
   | { kind: 'call'; name: string; args: Part[][] }
@@ -18,14 +18,10 @@ export type Part =
   | { kind: 'slash' };
 
 /**
- * Splits `value` into parts. Function arguments are split at their top-level commas. The value has
- * already passed `isSafeCssValue`, so its strings close and its parentheses balance.
+ * Splits `value` (from `start` to `end`) into parts. Function arguments are split at their top-level
+ * commas. The value has already passed `isSafeCssValue`, so its strings close and its parentheses balance.
  */
-export function parseParts(value: string): Part[] {
-  return parseRange(value, 0, value.length);
-}
-
-function parseRange(value: string, start: number, end: number): Part[] {
+function parseParts(value: string, start = 0, end = value.length): Part[] {
   const parts: Part[] = [];
   let word = '';
   const flush = () => {
@@ -45,7 +41,7 @@ function parseRange(value: string, start: number, end: number): Part[] {
       parts.push({ kind: 'string' });
     } else if (char === '(') {
       const close = closingParen(value, i);
-      parts.push({ kind: 'call', name: word.toLowerCase(), args: splitArgs(parseRange(value, i + 1, close)) });
+      parts.push({ kind: 'call', name: word.toLowerCase(), args: splitArgs(parseParts(value, i + 1, close)) });
       word = '';
       i = close;
     } else word += char;
@@ -100,20 +96,19 @@ function numeric(part: Part | undefined): { value: number; unit: string } | null
   return match ? { value: Number(match[1]), unit: match[2]! } : null;
 }
 
+/** Whether every argument has at least one part, and every part fits `test`. */
+const nonEmptyArgs = (args: Part[][], test: (part: Part) => boolean) => args.every((arg) => arg.length > 0 && arg.every(test));
+
 /** `calc()`, `min()`, `max()` or `clamp()` over numbers, dimensions and the operators between them. */
 function isMath(part: Part | undefined): boolean {
-  return part?.kind === 'call' && MATH_FUNCTIONS.has(part.name) && mathArgs(part.args);
-}
-
-function mathArgs(args: Part[][]): boolean {
-  return args.every((arg) => arg.length > 0 && arg.every(isMathTerm));
+  return part?.kind === 'call' && MATH_FUNCTIONS.has(part.name) && nonEmptyArgs(part.args, isMathTerm);
 }
 
 /** A term inside a math function; `(…)` groups (a call without a name) are only allowed here. */
 function isMathTerm(part: Part): boolean {
   if (part.kind === 'slash') return true;
   if (part.kind === 'word') return MATH_WORDS.has(part.text) || numeric(part) !== null;
-  return part.kind === 'call' && (part.name === '' ? mathArgs(part.args) : isMath(part));
+  return part.kind === 'call' && (part.name === '' ? nonEmptyArgs(part.args, isMathTerm) : isMath(part));
 }
 
 /** A slot in a grammar: whether one part fits it. */
@@ -121,29 +116,19 @@ type Slot = (part: Part | undefined) => boolean;
 
 const within = (value: number, min: number, max: number) => value >= min && value <= max;
 
-const number = (min = -Infinity, max = Infinity): Slot => (part) => {
+/** A number or dimension that `fits`, or any math function. */
+const numericSlot = (fits: (n: { value: number; unit: string }) => boolean): Slot => (part) => {
   const n = numeric(part);
-  return n ? n.unit === '' && within(n.value, min, max) : isMath(part);
+  return n ? fits(n) : isMath(part);
 };
-const integer = (min = -Infinity): Slot => (part) => {
-  const n = numeric(part);
-  return n ? n.unit === '' && Number.isInteger(n.value) && n.value >= min : isMath(part);
-};
-const percentage = (min = -Infinity, max = Infinity): Slot => (part) => {
-  const n = numeric(part);
-  return n ? n.unit === '%' && within(n.value, min, max) : isMath(part);
-};
+const number = (min = -Infinity, max = Infinity) => numericSlot((n) => n.unit === '' && within(n.value, min, max));
+const integer = numericSlot((n) => n.unit === '' && Number.isInteger(n.value));
+const percentage = (min = -Infinity) => numericSlot((n) => n.unit === '%' && n.value >= min);
 /** A length, or 0 without a unit. */
-const length = (min = -Infinity): Slot => (part) => {
-  const n = numeric(part);
-  return n ? (LENGTH_UNITS.has(n.unit) || (n.unit === '' && n.value === 0)) && n.value >= min : isMath(part);
-};
+const length = (min = -Infinity) => numericSlot((n) => (LENGTH_UNITS.has(n.unit) || (n.unit === '' && n.value === 0)) && n.value >= min);
 const lengthPercentage = (min = -Infinity): Slot => either(length(min), percentage(min));
 /** An angle, or 0 without a unit. */
-const angle: Slot = (part) => {
-  const n = numeric(part);
-  return n ? ANGLE_UNITS.has(n.unit) || (n.unit === '' && n.value === 0) : isMath(part);
-};
+const angle = numericSlot((n) => ANGLE_UNITS.has(n.unit) || (n.unit === '' && n.value === 0));
 const keyword = (...words: string[]): Slot => {
   const set = new Set(words);
   return (part) => part?.kind === 'word' && set.has(part.text);
@@ -177,15 +162,14 @@ const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/;
  */
 const color: Slot = (part) => {
   if (part?.kind === 'word') return HEX_COLOR.test(part.text) || NAMED_COLORS.has(part.text);
-  if (part?.kind !== 'call' || !COLOR_FUNCTIONS.has(part.name)) return false;
-  return part.args.every((arg) => arg.length > 0 && arg.every(colorArgument));
+  return part?.kind === 'call' && COLOR_FUNCTIONS.has(part.name) && nonEmptyArgs(part.args, colorArgument);
 };
 
 /** A word, colour or math in a colour function; math may use the channel names of a relative colour (`h + 180`). */
 function colorArgument(part: Part): boolean {
   if (part.kind === 'slash') return true;
   if (part.kind === 'word') return /^[a-z0-9#.%+*-]+$/.test(part.text);
-  return color(part) || (part.kind === 'call' && (MATH_FUNCTIONS.has(part.name) || part.name === '') && part.args.every((arg) => arg.length > 0 && arg.every(colorArgument)));
+  return color(part) || (part.kind === 'call' && (MATH_FUNCTIONS.has(part.name) || part.name === '') && nonEmptyArgs(part.args, colorArgument));
 }
 
 /** 1 to `max` parts, each fitting `slot`. */
@@ -193,9 +177,10 @@ const some = (slot: Slot, max: number, min = 1) => (parts: Part[]) =>
   within(parts.length, min, max) && parts.every(slot);
 /** Exactly one part, fitting `slot`. */
 const one = (slot: Slot) => some(slot, 1);
+const isNone = one(keyword('none'));
 /** A call to one of `fns` (name -> how its arguments must look), or `none`, as one space-separated list. */
 const functionList = (fns: Record<string, (args: Part[][]) => boolean>) => (parts: Part[]) =>
-  (parts.length === 1 && keyword('none')(parts[0])) ||
+  isNone(parts) ||
   (parts.length > 0 && parts.every((part) => part.kind === 'call' && Object.hasOwn(fns, part.name) && fns[part.name]!(part.args)));
 /** Comma-separated arguments: between `min` and `max` of them, each a single part fitting `slot`. */
 const args = (slot: Slot, min: number, max = min) => (list: Part[][]) =>
@@ -208,70 +193,62 @@ function isShadow(parts: Part[], allowInset: boolean): boolean {
   let insets = 0;
   let colors = 0;
   const lengths: Part[] = [];
-  let lengthsDone = false;
-  for (const part of parts) {
+  for (const [i, part] of parts.entries()) {
     if (allowInset && keyword('inset')(part)) insets += 1;
     else if (color(part)) colors += 1;
-    else if (length()(part) && !lengthsDone) lengths.push(part);
-    else return false;
     // The lengths must be next to each other: `2px red 3px` is not a shadow.
-    if (lengths.length > 0 && !length()(part)) lengthsDone = true;
+    else if (length()(part) && (lengths.length === 0 || length()(parts[i - 1]))) lengths.push(part);
+    else return false;
   }
   return insets <= 1 && colors <= 1 && within(lengths.length, 2, allowInset ? 4 : 3) && (lengths.length < 3 || length(0)(lengths[2]));
 }
 
 /** Comma-separated groups of parts, each fitting `group`, or `none` alone. */
 const commaList = (group: (parts: Part[]) => boolean) => (parts: Part[]) =>
-  (parts.length === 1 && keyword('none')(parts[0])) || splitArgs(parts).every((item) => item.length > 0 && group(item));
+  isNone(parts) || splitArgs(parts).every((item) => item.length > 0 && group(item));
 
+const numberPercentage = either(number(), percentage());
+const oneLengthPercentage = args(lengthPercentage(), 1);
+const oneScale = args(numberPercentage, 1);
+const oneAngle = args(angle, 1);
 const transformFunctions: Record<string, (list: Part[][]) => boolean> = {
   matrix: args(number(), 6),
   matrix3d: args(number(), 16),
   translate: args(lengthPercentage(), 1, 2),
-  translatex: args(lengthPercentage(), 1),
-  translatey: args(lengthPercentage(), 1),
+  translatex: oneLengthPercentage, translatey: oneLengthPercentage,
   translatez: args(length(), 1),
   translate3d: (list) => list.length === 3 && args(lengthPercentage(), 2)(list.slice(0, 2)) && args(length(), 1)(list.slice(2)),
-  scale: args(either(number(), percentage()), 1, 2),
-  scalex: args(either(number(), percentage()), 1),
-  scaley: args(either(number(), percentage()), 1),
-  scalez: args(either(number(), percentage()), 1),
-  scale3d: args(either(number(), percentage()), 3),
-  rotate: args(angle, 1),
-  rotatex: args(angle, 1),
-  rotatey: args(angle, 1),
-  rotatez: args(angle, 1),
-  rotate3d: (list) => list.length === 4 && args(number(), 3)(list.slice(0, 3)) && args(angle, 1)(list.slice(3)),
+  scale: args(numberPercentage, 1, 2),
+  scalex: oneScale, scaley: oneScale, scalez: oneScale,
+  scale3d: args(numberPercentage, 3),
+  rotate: oneAngle, rotatex: oneAngle, rotatey: oneAngle, rotatez: oneAngle,
+  rotate3d: (list) => list.length === 4 && args(number(), 3)(list.slice(0, 3)) && oneAngle(list.slice(3)),
   skew: args(angle, 1, 2),
-  skewx: args(angle, 1),
-  skewy: args(angle, 1),
+  skewx: oneAngle, skewy: oneAngle,
   perspective: args(either(length(0), keyword('none')), 1),
 };
 
-const amount = either(number(0), percentage(0));
+const amount = args(either(number(0), percentage(0)), 0, 1);
 const filterFunctions: Record<string, (list: Part[][]) => boolean> = {
+  ...Object.fromEntries(['brightness', 'contrast', 'grayscale', 'invert', 'opacity', 'saturate', 'sepia'].map((name) => [name, amount])),
   blur: args(length(0), 0, 1),
-  brightness: args(amount, 0, 1),
-  contrast: args(amount, 0, 1),
-  grayscale: args(amount, 0, 1),
-  invert: args(amount, 0, 1),
-  opacity: args(amount, 0, 1),
-  saturate: args(amount, 0, 1),
-  sepia: args(amount, 0, 1),
   'hue-rotate': args(angle, 0, 1),
   'drop-shadow': (list) => list.length === 1 && isShadow(list[0]!, false),
 };
 
 /** `rotate`: an angle, an axis keyword and an angle, or an axis vector and an angle. */
 function isRotate(parts: Part[]): boolean {
-  if (parts.length === 1) return keyword('none')(parts[0]) || angle(parts[0]);
+  if (parts.length === 1) return isNone(parts) || angle(parts[0]);
   if (parts.length === 2) return parts.some(keyword('x', 'y', 'z')) && parts.some(angle);
   return parts.length === 4 && parts.slice(0, 3).every(number()) && angle(parts[3]);
 }
 
+const BORDER_STYLE = keyword('none', 'hidden', 'dotted', 'dashed', 'solid', 'double', 'groove', 'ridge', 'inset', 'outset');
+const BORDER_WIDTH = either(length(0), keyword('thin', 'medium', 'thick'));
+
 /** `<width> <style> <color>` in any order, each at most once: the border and outline shorthands. */
 const strokeShorthand = (styles: Slot) => (parts: Part[]) => {
-  const slots = [either(length(0), keyword('thin', 'medium', 'thick')), styles, color];
+  const slots = [BORDER_WIDTH, styles, color];
   const used = slots.map(() => false);
   return within(parts.length, 1, 3) && parts.every((part) => {
     const index = slots.findIndex((slot, i) => !used[i] && slot(part));
@@ -281,20 +258,16 @@ const strokeShorthand = (styles: Slot) => (parts: Part[]) => {
   });
 };
 
-const BORDER_STYLE = keyword('none', 'hidden', 'dotted', 'dashed', 'solid', 'double', 'groove', 'ridge', 'inset', 'outset');
-const BORDER_WIDTH = either(length(0), keyword('thin', 'medium', 'thick'));
 const SIZE_KEYWORDS = ['min-content', 'max-content', 'fit-content', 'stretch', '-webkit-fill-available', '-moz-available'];
 const fitContent: Slot = (part) => part?.kind === 'call' && part.name === 'fit-content' && args(lengthPercentage(0), 1)(part.args);
 const size = (...extra: string[]) => either(lengthPercentage(0), keyword(...SIZE_KEYWORDS, ...extra), fitContent);
 const margin = either(lengthPercentage(), keyword('auto'));
 const padding = lengthPercentage(0);
+const corners = some(lengthPercentage(0), 4);
 const radius = (parts: Part[]) => {
   const slash = parts.findIndex((part) => part.kind === 'slash');
-  if (slash < 0) return some(lengthPercentage(0), 4)(parts);
-  return some(lengthPercentage(0), 4)(parts.slice(0, slash)) && some(lengthPercentage(0), 4)(parts.slice(slash + 1));
+  return slash < 0 ? corners(parts) : corners(parts.slice(0, slash)) && corners(parts.slice(slash + 1));
 };
-// Any number: CSS clamps opacity to 0-1 when it computes it, and a keyframe may overshoot on purpose.
-const opacity = one(either(number(), percentage()));
 const colorOr = (...words: string[]) => one(either(color, keyword(...words)));
 
 interface Grammar {
@@ -304,13 +277,15 @@ interface Grammar {
 }
 
 const g = (expects: string, matches: (parts: Part[]) => boolean): Grammar => ({ expects, matches });
+/** The same grammar for each of `properties`, as GRAMMARS entries. */
+const each = (properties: string[], grammar: Grammar) => properties.map((property) => [property, grammar] as const);
+const SIDES = ['top', 'right', 'bottom', 'left'];
 
 const COLOR = g('a colour, like #336699, rgb(0 0 0 / 50%) or a colour name', one(color));
 const SIZE = g('a length or percentage (not negative), or auto, min-content, max-content or fit-content', one(size('auto')));
 const MAX_SIZE = g('a length or percentage (not negative), or none, min-content, max-content or fit-content', one(size('none')));
 const OFFSET = g('a length, a percentage or auto', one(margin));
 const MARGIN = g('one to four lengths, percentages or auto', some(margin, 4));
-const MARGIN_SIDE = g('a length, a percentage or auto', one(margin));
 const MARGIN_AXIS = g('one or two lengths, percentages or auto', some(margin, 2));
 const PADDING = g('one to four lengths or percentages, none negative', some(padding, 4));
 const PADDING_SIDE = g('a length or percentage, not negative', one(padding));
@@ -319,17 +294,20 @@ const GAP = g('a length or percentage (not negative), or normal', one(either(pad
 const CORNER = g('one or two lengths or percentages, none negative', some(lengthPercentage(0), 2));
 const BORDER_SIDE_WIDTH = g('a length (not negative), or thin, medium or thick', one(BORDER_WIDTH));
 const BORDER = g('a width, a line style and a colour, like 1px solid #ccc', strokeShorthand(BORDER_STYLE));
-const TRANSFORM = g('none, or transform functions like translateX(10px) rotate(45deg)', functionList(transformFunctions));
 const OVERFLOW = keyword('visible', 'hidden', 'clip', 'scroll', 'auto');
+// Any number: CSS clamps opacity to 0-1 when it computes it, and a keyframe may overshoot on purpose.
+const OPACITY = g('a number (0 to 1) or a percentage', one(numberPercentage));
+const COLOR_OR_AUTO = g('a colour, or auto', colorOr('auto'));
+const PAINT = g('a colour, or none', colorOr('none', 'context-fill', 'context-stroke'));
+const FLEX_FACTOR = g('a number of at least 0', one(number(0)));
+const SPACING = g('a length, or normal', one(either(lengthPercentage(), keyword('normal'))));
+const OVERFLOW_AXIS = g('visible, hidden, clip, scroll or auto', one(OVERFLOW));
 
 const GRAMMARS: ReadonlyMap<string, Grammar> = new Map<string, Grammar>([
-  ['opacity', g('a number (0 to 1) or a percentage', opacity)],
-  ['fill-opacity', g('a number (0 to 1) or a percentage', opacity)],
-  ['stroke-opacity', g('a number (0 to 1) or a percentage', opacity)],
-  ['z-index', g('a whole number, or auto', one(either(integer(), keyword('auto'))))],
-  ['order', g('a whole number', one(integer()))],
-  ['flex-grow', g('a number of at least 0', one(number(0)))],
-  ['flex-shrink', g('a number of at least 0', one(number(0)))],
+  ...each(['opacity', 'fill-opacity', 'stroke-opacity'], OPACITY),
+  ['z-index', g('a whole number, or auto', one(either(integer, keyword('auto'))))],
+  ['order', g('a whole number', one(integer))],
+  ...each(['flex-grow', 'flex-shrink'], FLEX_FACTOR),
   ['flex-basis', g('a length or percentage (not negative), or auto, content or a size keyword', one(size('auto', 'content')))],
   ['flex', g('none, auto, or a grow factor, a shrink factor and a basis', (parts) =>
     (parts.length === 1 && either(keyword('none', 'auto'), number(0), size('auto', 'content'))(parts[0])) ||
@@ -342,32 +320,22 @@ const GRAMMARS: ReadonlyMap<string, Grammar> = new Map<string, Grammar>([
       (ratio.length === 3 && number(0)(ratio[0]) && ratio[1]!.kind === 'slash' && number(0)(ratio[2]));
   })],
 
-  ['color', COLOR],
-  ['background-color', COLOR],
+  ...each(['color', 'background-color', 'text-decoration-color', ...SIDES.map((side) => `border-${side}-color`)], COLOR),
   ['border-color', g('one to four colours', some(color, 4))],
-  ['border-top-color', COLOR],
-  ['border-right-color', COLOR],
-  ['border-bottom-color', COLOR],
-  ['border-left-color', COLOR],
-  ['outline-color', g('a colour, or auto', colorOr('auto'))],
-  ['text-decoration-color', COLOR],
-  ['caret-color', g('a colour, or auto', colorOr('auto'))],
-  ['accent-color', g('a colour, or auto', colorOr('auto'))],
-  ['fill', g('a colour, or none', colorOr('none', 'context-fill', 'context-stroke'))],
-  ['stroke', g('a colour, or none', colorOr('none', 'context-fill', 'context-stroke'))],
+  ...each(['outline-color', 'caret-color', 'accent-color'], COLOR_OR_AUTO),
+  ...each(['fill', 'stroke'], PAINT),
 
-  ['width', SIZE], ['height', SIZE], ['inline-size', SIZE], ['block-size', SIZE],
-  ['min-width', SIZE], ['min-height', SIZE], ['min-inline-size', SIZE], ['min-block-size', SIZE],
-  ['max-width', MAX_SIZE], ['max-height', MAX_SIZE], ['max-inline-size', MAX_SIZE], ['max-block-size', MAX_SIZE],
-  ['top', OFFSET], ['right', OFFSET], ['bottom', OFFSET], ['left', OFFSET],
-  ['inset', g('one to four lengths, percentages or auto', some(margin, 4))],
-  ['margin', MARGIN],
-  ...['top', 'right', 'bottom', 'left', 'inline-start', 'inline-end', 'block-start', 'block-end']
-    .flatMap((side) => [[`margin-${side}`, MARGIN_SIDE], [`padding-${side}`, PADDING_SIDE]] as const),
-  ['margin-inline', MARGIN_AXIS], ['margin-block', MARGIN_AXIS],
-  ['padding', PADDING], ['padding-inline', PADDING_AXIS], ['padding-block', PADDING_AXIS],
+  ...each(['width', 'height', 'inline-size', 'block-size', 'min-width', 'min-height', 'min-inline-size', 'min-block-size'], SIZE),
+  ...each(['max-width', 'max-height', 'max-inline-size', 'max-block-size'], MAX_SIZE),
+  ...each(SIDES, OFFSET),
+  ...each(['inset', 'margin'], MARGIN),
+  ...[...SIDES, 'inline-start', 'inline-end', 'block-start', 'block-end']
+    .flatMap((side) => [[`margin-${side}`, OFFSET], [`padding-${side}`, PADDING_SIDE]] as const),
+  ...each(['margin-inline', 'margin-block'], MARGIN_AXIS),
+  ['padding', PADDING],
+  ...each(['padding-inline', 'padding-block'], PADDING_AXIS),
   ['gap', g('one or two lengths or percentages (not negative), or normal', some(either(padding, keyword('normal')), 2))],
-  ['row-gap', GAP], ['column-gap', GAP],
+  ...each(['row-gap', 'column-gap'], GAP),
 
   ['font-size', g('a length or percentage (not negative), or a size keyword like large', one(either(
     lengthPercentage(0),
@@ -375,8 +343,7 @@ const GRAMMARS: ReadonlyMap<string, Grammar> = new Map<string, Grammar>([
   )))],
   ['font-weight', g('a number from 1 to 1000, or normal, bold, bolder or lighter', one(either(number(1, 1000), keyword('normal', 'bold', 'bolder', 'lighter'))))],
   ['line-height', g('a number, length or percentage (not negative), or normal', one(either(number(0), lengthPercentage(0), keyword('normal'))))],
-  ['letter-spacing', g('a length, or normal', one(either(lengthPercentage(), keyword('normal'))))],
-  ['word-spacing', g('a length, or normal', one(either(lengthPercentage(), keyword('normal'))))],
+  ...each(['letter-spacing', 'word-spacing'], SPACING),
   ['text-indent', g('a length or percentage', (parts) => parts.filter(lengthPercentage()).length === 1 && parts.every(either(lengthPercentage(), keyword('hanging', 'each-line'))))],
   ['font-style', g('normal, italic, or oblique with an optional angle', (parts) =>
     (parts.length === 1 && keyword('normal', 'italic', 'oblique')(parts[0])) || (parts.length === 2 && keyword('oblique')(parts[0]) && angle(parts[1])))],
@@ -384,27 +351,23 @@ const GRAMMARS: ReadonlyMap<string, Grammar> = new Map<string, Grammar>([
   ['text-transform', g('none, uppercase, lowercase or capitalize', one(keyword('none', 'uppercase', 'lowercase', 'capitalize', 'full-width', 'full-size-kana')))],
 
   ['border-radius', g('one to four lengths or percentages (none negative), optionally / one to four more', radius)],
-  ['border-top-left-radius', CORNER], ['border-top-right-radius', CORNER],
-  ['border-bottom-left-radius', CORNER], ['border-bottom-right-radius', CORNER],
-  ['border-start-start-radius', CORNER], ['border-start-end-radius', CORNER],
-  ['border-end-start-radius', CORNER], ['border-end-end-radius', CORNER],
+  ...each(['top-left', 'top-right', 'bottom-left', 'bottom-right', 'start-start', 'start-end', 'end-start', 'end-end']
+    .map((corner) => `border-${corner}-radius`), CORNER),
   ['border-width', g('one to four lengths (not negative), or thin, medium or thick', some(BORDER_WIDTH, 4))],
-  ['border-top-width', BORDER_SIDE_WIDTH], ['border-right-width', BORDER_SIDE_WIDTH],
-  ['border-bottom-width', BORDER_SIDE_WIDTH], ['border-left-width', BORDER_SIDE_WIDTH],
-  ['outline-width', BORDER_SIDE_WIDTH],
+  ...each([...SIDES.map((side) => `border-${side}-width`), 'outline-width'], BORDER_SIDE_WIDTH),
   ['border-style', g('one to four line styles, like solid or dashed', some(BORDER_STYLE, 4))],
   ['outline-style', g('a line style like solid, or auto', one(either(BORDER_STYLE, keyword('auto'))))],
   ['outline-offset', g('a length', one(length()))],
-  ['border', BORDER], ['border-top', BORDER], ['border-right', BORDER], ['border-bottom', BORDER], ['border-left', BORDER],
+  ...each(['border', ...SIDES.map((side) => `border-${side}`)], BORDER),
   ['outline', g('a width, a line style and a colour, like 2px solid #333', strokeShorthand(either(BORDER_STYLE, keyword('auto'))))],
 
   ['box-shadow', g('none, or shadows like 0 2px 8px rgb(0 0 0 / 20%)', commaList((parts) => isShadow(parts, true)))],
   ['text-shadow', g('none, or shadows like 0 1px 2px #000', commaList((parts) => isShadow(parts, false)))],
-  ['transform', TRANSFORM],
+  ['transform', g('none, or transform functions like translateX(10px) rotate(45deg)', functionList(transformFunctions))],
   ['translate', g('none, or one to three lengths or percentages (the third a length)', (parts) =>
-    (parts.length === 1 && keyword('none')(parts[0])) || (some(lengthPercentage(), 2)(parts.slice(0, 2)) && (parts.length < 3 || (parts.length === 3 && length()(parts[2])))))],
+    isNone(parts) || (some(lengthPercentage(), 2)(parts.slice(0, 2)) && (parts.length < 3 || (parts.length === 3 && length()(parts[2])))))],
   ['scale', g('none, or one to three numbers or percentages', (parts) =>
-    (parts.length === 1 && keyword('none')(parts[0])) || some(either(number(), percentage()), 3)(parts))],
+    isNone(parts) || some(numberPercentage, 3)(parts))],
   ['rotate', g('none, an angle like 45deg, or an axis and an angle', isRotate)],
   ['filter', g('none, or filter functions like blur(4px) brightness(1.2)', functionList(filterFunctions))],
   ['backdrop-filter', g('none, or filter functions like blur(4px)', functionList(filterFunctions))],
@@ -417,8 +380,7 @@ const GRAMMARS: ReadonlyMap<string, Grammar> = new Map<string, Grammar>([
   ['position', g('static, relative, absolute, fixed or sticky', one(keyword('static', 'relative', 'absolute', 'fixed', 'sticky')))],
   ['visibility', g('visible, hidden or collapse', one(keyword('visible', 'hidden', 'collapse')))],
   ['overflow', g('one or two of visible, hidden, clip, scroll or auto', some(OVERFLOW, 2))],
-  ['overflow-x', g('visible, hidden, clip, scroll or auto', one(OVERFLOW))],
-  ['overflow-y', g('visible, hidden, clip, scroll or auto', one(OVERFLOW))],
+  ...each(['overflow-x', 'overflow-y'], OVERFLOW_AXIS),
   ['object-fit', g('fill, contain, cover, none or scale-down', one(keyword('fill', 'contain', 'cover', 'none', 'scale-down')))],
 ]);
 
