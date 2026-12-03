@@ -27,9 +27,6 @@ function fixtureSite() {
   return doc;
 }
 
-const bytes = (content: string | Uint8Array) => (typeof content === 'string' ? Buffer.byteLength(content) : content.length);
-const gzipped = (content: string | Uint8Array) => gzipSync(content).length;
-
 describe('published page budgets', () => {
   const result = publishSite(fixtureSite());
 
@@ -39,25 +36,16 @@ describe('published page budgets', () => {
   });
 
   it('keeps each page, its CSS and its scripts within budget', () => {
-    const report: Record<string, { bytes: number; gzip: number; css?: number }> = {};
-    for (const file of result.files) {
-      const entry: { bytes: number; gzip: number; css?: number } = { bytes: bytes(file.content), gzip: gzipped(file.content) };
-      if (file.path.endsWith('.html')) {
-        // The page's CSS is inline, in its <style> elements.
-        const html = file.content as string;
-        entry.css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].reduce((sum, match) => sum + Buffer.byteLength(match[1]!), 0);
-      }
-      report[file.path] = entry;
+    for (const { path, content } of result.files) {
+      if (path.endsWith('.js')) expect(typeof content === 'string' ? Buffer.byteLength(content) : content.length, path).toBeLessThanOrEqual(BUDGET.scriptBytes);
+      if (!path.endsWith('.html')) continue;
+      const html = content as string;
+      expect(Buffer.byteLength(html), path).toBeLessThanOrEqual(BUDGET.htmlBytes);
+      expect(gzipSync(html).length, path).toBeLessThanOrEqual(BUDGET.htmlGzip);
+      // The page's CSS is inline, in its <style> elements.
+      const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].reduce((sum, match) => sum + Buffer.byteLength(match[1]!), 0);
+      expect(css, path).toBeLessThanOrEqual(BUDGET.cssBytes);
     }
-    console.log(`published page sizes: ${JSON.stringify(report)}`);
-    const pages = Object.entries(report).filter(([path]) => path.endsWith('.html'));
-    const scripts = Object.entries(report).filter(([path]) => path.endsWith('.js'));
-    for (const [path, size] of pages) {
-      expect(size.bytes, path).toBeLessThanOrEqual(BUDGET.htmlBytes);
-      expect(size.gzip, path).toBeLessThanOrEqual(BUDGET.htmlGzip);
-      expect(size.css!, path).toBeLessThanOrEqual(BUDGET.cssBytes);
-    }
-    for (const [path, size] of scripts) expect(size.bytes, path).toBeLessThanOrEqual(BUDGET.scriptBytes);
   });
 });
 

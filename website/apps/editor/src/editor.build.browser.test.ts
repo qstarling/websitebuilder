@@ -140,7 +140,6 @@ describe('editor build', () => {
     const wasm = chunks.filter((name) => /^scene-interaction-.*\.wasm$/.test(name));
     expect(wasm).toHaveLength(1);
     const sizes = { scene3d: (await stat(join(outDir, 'assets', sceneChunk))).size, wasm: (await stat(join(outDir, 'assets', wasm[0]!))).size };
-    console.log(`editor 3D view sizes: ${JSON.stringify(sizes)}`);
     // three.js, its glTF loader and the scene runtime's editor entry measured 654 KB; the module, 140 KB. When the
     // module was base64 inside the chunk, the chunk was 840 KB.
     expect(sizes.scene3d).toBeLessThan(720_000);
