@@ -147,7 +147,10 @@ function itLive(name: string, test: () => Promise<void>): void {
 
 interface Opened {
   page: Page;
+  /** Uncaught exceptions and console errors together. */
   errors: string[];
+  /** Uncaught exceptions alone. */
+  uncaught: string[];
   warnings: string[];
 }
 
@@ -156,14 +159,18 @@ async function open(options: BrowserContextOptions = {}, query = ''): Promise<Op
   const context = await browser!.newContext({ viewport: { width: 800, height: 600 }, ...options });
   const page = await context.newPage();
   const errors: string[] = [];
+  const uncaught: string[] = [];
   const warnings: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => {
+    errors.push(error.message);
+    uncaught.push(error.message);
+  });
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
     if (message.type() === 'warning') warnings.push(message.text());
   });
   await page.goto(`${origin}/${query}`);
-  return { page, errors, warnings };
+  return { page, errors, uncaught, warnings };
 }
 
 const figure = (page: Page, id = 'a') => page.locator(`[data-pb-scene="${id}"]`);
@@ -413,20 +420,34 @@ describe('published 3D scenes', () => {
   itLive('zooms with a pinch: fingers apart move in, together move out', async () => {
     // No hotspots, so the fingers land on the canvas and not on a hotspot's label.
     serve(siteDoc([scene('a', { controls: { autoRotate: false, autoRotateSpeed: 0, damping: 0, load: 'visible' }, hotspots: [] })]));
-    const { page } = await open({ hasTouch: true });
+    const { page, errors } = await open({ hasTouch: true });
     await ready(page);
     const distance = async () => Number((await camera(page))!.split(' ')[2]);
-    const box = (await figure(page).locator('.pb-scene-stage').boundingBox())!;
-    const [cx, cy] = [box.x + box.width / 2, box.y + box.height / 2];
-    const cdp = await page.context().newCDPSession(page);
-    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', gap: number) => cdp.send('Input.dispatchTouchEvent', {
-      type,
-      touchPoints: type === 'touchEnd' ? [] : [{ x: cx - gap, y: cy, id: 1 }, { x: cx + gap, y: cy, id: 2 }],
+    const stage = figure(page).locator('.pb-scene-stage');
+    /**
+     * Two touch pointers `gap` px either side of the stage's centre. The viewer pinches on pointer events alone, so
+     * these are dispatched as PointerEvents, which every engine runs through the same handler (CDP's touch input
+     * was Chromium's only). A dispatched pointer is never an active one, so `setPointerCapture` throws NotFoundError
+     * for it on every engine, as the spec says, before the viewer records it: the stage's own is replaced with a no-op.
+     * Capture only keeps a finger's moves once it leaves the stage, and these stay on it.
+     */
+    await stage.evaluate((el) => {
+      el.setPointerCapture = () => {};
     });
+    const touch = (type: 'pointerdown' | 'pointermove' | 'pointerup', gap: number) => stage.evaluate((el, [kind, half]) => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      const [cx, cy] = [left + width / 2, top + height / 2];
+      for (const [pointerId, x] of [[11, cx - half], [12, cx + half]] as const) {
+        el.dispatchEvent(new PointerEvent(kind, {
+          pointerId, pointerType: 'touch', isPrimary: pointerId === 11, clientX: x, clientY: cy,
+          button: kind === 'pointermove' ? -1 : 0, buttons: kind === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true,
+        }));
+      }
+    }, [type, gap] as const);
     const pinch = async (from: number, to: number) => {
-      await touch('touchStart', from);
-      for (let step = 1; step <= 5; step += 1) await touch('touchMove', from + ((to - from) * step) / 5);
-      await touch('touchEnd', to);
+      await touch('pointerdown', from);
+      for (let step = 1; step <= 5; step += 1) await touch('pointermove', from + ((to - from) * step) / 5);
+      await touch('pointerup', to);
     };
     const start = await distance();
     await pinch(30, 90);
@@ -434,6 +455,7 @@ describe('published 3D scenes', () => {
     const nearer = await distance();
     await pinch(90, 30);
     await expect.poll(distance).toBeGreaterThan(nearer);
+    expect(errors).toEqual([]);
     await page.context().close();
   });
 
@@ -462,12 +484,18 @@ describe('published 3D scenes', () => {
 
   it("falls back to the static list under a CSP without 'wasm-unsafe-eval', with one warning and no errors", async () => {
     serve(siteDoc([scene('a'), scene('b')]));
-    const { page, errors, warnings } = await open({}, '?csp=strict');
+    const { page, errors, uncaught, warnings } = await open({}, '?csp=strict');
     await figure(page, 'b').scrollIntoViewIfNeeded();
     await page.waitForTimeout(1000);
     expect(await page.locator('canvas').count()).toBe(0);
     expect(await figure(page).locator('[data-pb-hotspot-id="about"] a').isVisible()).toBe(true);
-    expect(errors).toEqual([]);
+    // The boot script finds out whether it may compile Wasm by trying, in a try/catch: no API says what the CSP
+    // allows, and the header cannot be read from the page. Firefox logs its own report of that refused compile as a
+    // console error, though the page catches it and nothing goes wrong. That one message, from the boot script, is
+    // the browser's and is let through on Firefox only; anything else, and any uncaught exception, still fails.
+    expect(uncaught).toEqual([]);
+    const firefoxReport = /^\[JavaScript Error: "Content-Security-Policy: The page’s settings blocked WebAssembly \(script-src\) from being executed because it violates the following directive: “script-src 'self'” \(Missing 'wasm-unsafe-eval' or 'unsafe-eval'\)" \{file: "http:\/\/127\.0\.0\.1:\d+\/assets\/scene-boot\.[0-9a-f]+\.js" line: \d+\}\]$/;
+    expect(errors.filter((text) => !(engine === 'firefox' && firefoxReport.test(text)))).toEqual([]);
     expect(warnings.filter((text) => text.includes('[pb-scene]'))).toHaveLength(1);
     await page.context().close();
   });
