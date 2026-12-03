@@ -245,6 +245,16 @@ When publishing, the images can be copied into the site (`assets/<file>`) or lef
 Every copied file is checked against the hash in its name, and if any is missing or wrong nothing is written. Without
 bundling, pages link to the asset server, and publishing warns when that is `localhost`, which visitors cannot reach.
 
+## When something goes wrong in the editor
+
+A part of the editor that fails to render (the canvas, the properties panel, or one of its sections: style, image,
+vector, animation, 3D scene, or the theme editor) is replaced by a message saying so, with **Try again**, **Export
+this project as JSON** and **Reload**; the rest of the editor keeps working. If the whole editor fails, a page with
+the same buttons takes its place, and Export downloads the project as it was last saved. An error outside rendering
+(in a click handler, or a promise nobody waited for) shows a notice at the bottom of the window and the editor
+carries on. In development, `globalThis.__pbFail = ['canvas']` (any part's name) makes a part fail on purpose; the
+browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
+
 ## Working on it
 
 - Change the data model in `website/schema/*.json`, then run `pnpm run generate`. CI fails if the generated files are

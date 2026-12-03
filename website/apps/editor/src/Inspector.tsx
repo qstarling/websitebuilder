@@ -16,6 +16,7 @@ import type { CommitCheck, ContentEditorApi } from './ContentEditor';
 import { editablePropertyKeys } from './editor-state';
 import type { FieldErrorState } from './field-errors';
 import { HIDDEN_PROPERTIES, kindLabel, layoutUnavailableNote, propertyField, typeIcon, type InspectorEdits } from './inspector-state';
+import { PanelBoundary } from './crash';
 import { OnDemandPanel, onDemand } from './on-demand';
 import { LEAF_TYPES, clearRects, flowAt, rectAt, setFlowEnabled, type FlowRule } from './layout-editing';
 import { StylePanel } from './StylePanel';
@@ -222,17 +223,23 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       }>
         <LayoutSection api={api} node={node()} />
       </Show>
-      <StylePanel
-        api={api.contentApi}
-        node={node()}
-        width={api.frameWidth()}
-        flowContainer={!LEAF_TYPES.has(node().type) && (node().flow ?? []).length > 0}
-      />
+      <PanelBoundary name="style panel">
+        <StylePanel
+          api={api.contentApi}
+          node={node()}
+          width={api.frameWidth()}
+          flowContainer={!LEAF_TYPES.has(node().type) && (node().flow ?? []).length > 0}
+        />
+      </PanelBoundary>
       <Show when={node().type === 'image'}>
-        <AssetPanel assets={api.assets} node={node()} document={api.document} />
+        <PanelBoundary name="image panel">
+          <AssetPanel assets={api.assets} node={node()} document={api.document} />
+        </PanelBoundary>
       </Show>
       <Show when={node().type === 'vector'}>
-        <VectorPanel api={api.contentApi} edits={api.edits} fields={api.fields} node={node()} vector={api.vector} />
+        <PanelBoundary name="vector panel">
+          <VectorPanel api={api.contentApi} edits={api.edits} fields={api.fields} node={node()} vector={api.vector} />
+        </PanelBoundary>
       </Show>
       <Show when={node().type === 'model3d'}>
         <OnDemandPanel component={scenePanel} props={{ api, get node() { return node(); } }} what="3D scene tools" />

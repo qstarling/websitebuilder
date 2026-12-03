@@ -1,0 +1,136 @@
+/**
+ * The editor when things go wrong, in a real browser: a panel that fails to render, errors nothing caught, a
+ * browser storage that is full, and removals that say so with an Undo. Like editor.browser.test.ts it drives the
+ * dev server with Playwright's Chromium, and needs it installed, or SKIP_BROWSER=1 to skip.
+ *
+ * Panels are made to fail with `globalThis.__pbFail`, which the editor reads only in development (see crash.tsx).
+ */
+import { fileURLToPath } from 'node:url';
+import { chromium, type Browser, type Page } from 'playwright';
+import { createServer, type ViteDevServer } from 'vite';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+
+let server: ViteDevServer | undefined;
+let browser: Browser | undefined;
+let url = '';
+let page: Page;
+
+beforeAll(async () => {
+  try {
+    browser = await chromium.launch();
+  } catch (error) {
+    if (process.env.SKIP_BROWSER === '1') return;
+    throw new Error(`Chromium could not be launched; install it with \`pnpm exec playwright install chromium\`, or set SKIP_BROWSER=1. ${String(error)}`);
+  }
+  server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
+    logLevel: 'error',
+    // A dependency cache of its own: the browser test files run at once, each with a dev server, and servers
+    // sharing one cache replace each other's optimized dependencies while pages are loading them.
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-reliability-test', import.meta.url)),
+    server: { port: 0, strictPort: false, host: '127.0.0.1' },
+  });
+  await server.listen();
+  url = server.resolvedUrls!.local[0]!;
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+beforeEach(async (context) => {
+  if (!browser) return context.skip();
+  page = await (await browser.newContext()).newPage();
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+});
+
+afterEach(async () => {
+  await page?.context().close();
+});
+
+/** Makes the named panels fail as they render, from the next page load on, until `clearFailures`. */
+async function failOnLoad(...panels: string[]) {
+  await page.addInitScript((names) => {
+    if (sessionStorage.getItem('pb-fail-cleared') === null) (globalThis as { __pbFail?: string[] }).__pbFail = names;
+  }, panels);
+  await page.reload();
+}
+async function clearFailures() {
+  await page.evaluate(() => {
+    sessionStorage.setItem('pb-fail-cleared', '1');
+    (globalThis as { __pbFail?: string[] }).__pbFail = [];
+  });
+}
+const crash = (name: string) => page.getByRole('alert').filter({ hasText: `The ${name} stopped working` });
+const status = () => page.locator('.status').textContent();
+const notice = (text: string) => page.locator('.notice').filter({ hasText: text });
+
+
+describe('a panel that fails to render', () => {
+  it('replaces the properties panel with a way out, and the rest of the editor keeps working', async () => {
+    await failOnLoad('properties panel');
+    const message = crash('properties panel');
+    await message.waitFor();
+    expect(await message.textContent()).toContain('failed on purpose');
+    // Export downloads the open project, as it stands.
+    const download = page.waitForEvent('download');
+    await message.getByRole('button', { name: 'Export this project as JSON' }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/\.json$/);
+    expect(await message.getByRole('button', { name: 'Reload' }).isEnabled()).toBe(true);
+    // The canvas and the layers still work.
+    await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="name"]').waitFor();
+    await clearFailures();
+    await message.getByRole('button', { name: 'Try again' }).click();
+    await page.getByText('Page title').waitFor();
+    expect(await message.count()).toBe(0);
+  });
+
+  it('replaces only the canvas when the canvas fails', async () => {
+    await failOnLoad('canvas');
+    await crash('canvas').waitFor();
+    // The properties of an element can still be edited.
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    await page.locator('.property-section input[name="text"]').waitFor();
+  });
+
+  it('keeps a failing section to itself: the Animation section of an element', async () => {
+    await page.evaluate(() => { (globalThis as { __pbFail?: string[] }).__pbFail = ['animation tools']; });
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    await crash('animation tools').waitFor();
+    await page.locator('.property-section input[name="text"]').fill('Still editable');
+    await expect.poll(status).toMatch(/all changes saved/i);
+  });
+
+  it('shows a page with Export and Reload, not a blank one, when the whole editor fails', async () => {
+    await failOnLoad('editor');
+    const heading = page.getByRole('heading', { name: 'The editor stopped because of an error' });
+    await heading.waitFor();
+    // What was last saved is exported from the browser's storage.
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export this project as JSON' }).click();
+    expect((await download).suggestedFilename()).toMatch(/\.json$/);
+    await clearFailures();
+    await page.getByRole('button', { name: 'Reload' }).click();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+  });
+});
+
+describe('errors nothing caught', () => {
+  it('shows a notice for an uncaught error and an unhandled rejection, and the editor carries on', async () => {
+    await page.evaluate(() => {
+      setTimeout(() => { throw new Error('a handler broke'); });
+      void Promise.reject(new Error('a promise broke'));
+    });
+    await notice('a handler broke').waitFor();
+    await notice('a promise broke').waitFor();
+    expect(await notice('a handler broke').getByRole('button', { name: /Export as JSON/ }).count()).toBe(1);
+    await notice('a handler broke').getByRole('button', { name: 'Dismiss' }).click();
+    expect(await notice('a handler broke').count()).toBe(0);
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    await page.locator('.property-section input[name="text"]').waitFor();
+  });
+});

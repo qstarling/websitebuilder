@@ -4,6 +4,7 @@
  */
 
 import { Show, createSignal, untrack, type Accessor, type JSX } from 'solid-js';
+import { PanelBoundary } from './crash';
 
 export type Loaded<T> = T | 'loading' | 'failed';
 
@@ -30,7 +31,8 @@ export function onDemand<T>(load: () => Promise<T>, what: string): Accessor<Load
 
 /**
  * Shows `component` once it has loaded, and until then a note saying it is loading (or could not load), naming
- * it as `what` ("the theme editor"). Keyed, so the panel replaces the note when its chunk arrives.
+ * it as `what` ("theme editor"). Keyed, so the panel replaces the note when its chunk arrives. A render error in the
+ * panel is caught there, so the rest of the editor goes on working.
  */
 export function OnDemandPanel<P>(props: {
   component: Accessor<Loaded<(props: P) => JSX.Element>>;
@@ -40,7 +42,7 @@ export function OnDemandPanel<P>(props: {
   return (
     <Show when={props.component()} keyed>
       {(loaded) => {
-        if (typeof loaded === 'function') return untrack(() => loaded(props.props));
+        if (typeof loaded === 'function') return <PanelBoundary name={props.what}>{untrack(() => loaded(props.props))}</PanelBoundary>;
         return (
           <div class="property-section">
             <p class="layout-note">{loaded === 'failed' ? `The ${props.what} could not load. Reload the page to try again.` : `Loading the ${props.what}…`}</p>

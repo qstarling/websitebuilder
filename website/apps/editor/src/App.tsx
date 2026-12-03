@@ -9,6 +9,7 @@ import { createAssetState } from './asset-state';
 import { CanvasView, ViewportControls, type PreviewWidth } from './Canvas';
 import { createCanvas } from './canvas-state';
 import { componentName, instancesOf } from './components';
+import { PanelBoundary, reportUncaughtErrors, setCrashExport } from './crash';
 import { ContentProperties, ContentWorkspace, type CommitCheck, type ContentEditorApi } from './ContentEditor';
 import { ADDABLE, createEditorActions } from './editor-actions';
 import { describeIssues } from './editor-state';
@@ -16,6 +17,7 @@ import { NOT_A_NUMBER_MESSAGE, createFieldErrors } from './field-errors';
 import { createDocumentHistory } from './history';
 import { ImportDialog } from './ImportDialog';
 import { createImportState, exportDocument } from './import-export';
+import { NoticeArea, createNotices } from './notices';
 import { ComponentProperties, ElementProperties, PageProperties, type InspectorApi } from './Inspector';
 import { createInspectorEdits } from './inspector-state';
 import { createShortcutHandler } from './keyboard';
@@ -48,6 +50,7 @@ export default function App() {
   const fields = createFieldErrors();
   /** Whether a 3D element's view (a dialog of the scene panel's own) is open. */
   const [sceneDialogOpen, setSceneDialogOpen] = createSignal(false);
+  const notices = createNotices();
 
   // The parts below refer to each other (a commit schedules a save, a save refreshes the projects
   // menu, opening a project resets them all), so some are reached through closures made before they exist.
@@ -166,6 +169,12 @@ export default function App() {
   createEffect(on([sel.selectedNodeId, sel.activePageId, sel.editingComponent], () => fields.set(null), { defer: true }));
   createEffect(() => { globalThis.document.title = `${project().name} · Portfolio Builder`; });
 
+  /** Downloads the open document as JSON: the Export button, and what a crash or a full storage offers. */
+  const exportProject = () => exportDocument(document(), project().name);
+  setCrashExport(exportProject);
+  onMount(() => onCleanup(reportUncaughtErrors(notices)));
+  onCleanup(() => setCrashExport(null));
+
   /** Shows `opened` as the open project, starting with a clean slate: no undo history, selection or drag. */
   function openInEditor(meta: ProjectMeta, opened: SiteDocument) {
     canvas.reset();
@@ -259,7 +268,7 @@ export default function App() {
           <button class="button ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={doc.history().future.length === 0} onClick={doc.redo}>Redo</button>
           <span class="top-divider" aria-hidden="true" />
           <button class="button ghost" onClick={importing.open}>Import</button>
-          <button class="button ghost" onClick={() => exportDocument(document(), project().name)}>Export</button>
+          <button class="button ghost" onClick={exportProject}>Export</button>
           <button class="button primary" onClick={publishing.publish}>Publish</button>
         </div>
       </header>
@@ -312,7 +321,9 @@ export default function App() {
           )}
         </Show>
         <div class="canvas-stage">
-          <CanvasView canvas={canvas} vector={vector} previewWidth={previewWidth()} hasPage={hasCanvasPage()} />
+          <PanelBoundary name="canvas">
+            <CanvasView canvas={canvas} vector={vector} previewWidth={previewWidth()} hasPage={hasCanvasPage()} />
+          </PanelBoundary>
         </div>
       </section>
 
@@ -327,6 +338,7 @@ export default function App() {
           </div>
         </Show>
         <div id="panel-properties" role="tabpanel" aria-labelledby="tab-properties" hidden={rightPanel() !== 'properties'}>
+          <PanelBoundary name="properties panel">
           <Show when={sel.contentSelection()}>
             {(selection) => <ContentProperties api={contentApi} selection={selection()} onDelete={actions.deleteContent} />}
           </Show>
@@ -339,12 +351,14 @@ export default function App() {
           }>
             {(node) => <ElementProperties api={inspector} node={node()} />}
           </Show>
+          </PanelBoundary>
         </div>
       </aside>
 
       <ImportDialog state={importing} document={document} />
       <ProjectsDialog menu={menu} project={project} persistent={persistent} />
       <PublishDialog publish={publishing} document={document} />
+      <NoticeArea notices={notices} />
     </main>
   );
 }

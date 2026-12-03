@@ -1,0 +1,143 @@
+/**
+ * What the editor does when its own code fails, so a bug costs a panel rather than the work:
+ *
+ * - A render error in a panel (the canvas, the properties, a lazily loaded section) replaces that panel with a
+ *   message offering to try again, export the project as JSON, or reload. One in the editor as a whole replaces
+ *   the editor with the same message rather than a blank page.
+ * - An error outside rendering (an event handler, a promise nobody waited for) shows a notice and the editor carries on.
+ */
+
+import { ErrorBoundary, Show, createSignal, type JSX } from 'solid-js';
+import { exportDocument } from './import-export';
+import type { Notices } from './notices';
+import { ProjectStore } from './projects';
+import { openStorage } from './saving';
+
+/** Exports the open project as JSON; set by the editor once it has a project open. */
+let exportProject: (() => void) | null = null;
+
+export function setCrashExport(run: (() => void) | null): void {
+  exportProject = run;
+}
+
+/**
+ * Exports the open project: as the editor holds it when it got that far, or else as last saved (the project opened
+ * last, or the one edited last). Returns false when there is nothing to export.
+ */
+function exportForRescue(): boolean {
+  if (exportProject !== null) {
+    exportProject();
+    return true;
+  }
+  const store = new ProjectStore(openStorage().storage);
+  const meta = store.get(store.lastOpened() ?? '') ?? store.list()[0];
+  const doc = meta ? store.load(meta.id) : null;
+  if (!meta || !doc) return false;
+  exportDocument(doc, meta.name);
+  return true;
+}
+
+/** The error's message, for people: an Error's own message, or what was thrown. */
+function describe(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return typeof error === 'string' ? error : 'an unknown error';
+}
+
+/**
+ * In development only, `globalThis.__pbFail` (a list of panel names) makes those panels throw as they render, so
+ * the browser tests can see what a failing panel does. Production builds drop this, as `import.meta.env.DEV` is
+ * false there.
+ */
+function failIfAsked(panel: string): void {
+  if (!import.meta.env.DEV) return;
+  const failing = (globalThis as { __pbFail?: unknown }).__pbFail;
+  if (Array.isArray(failing) && failing.includes(panel)) throw new Error(`The ${panel} failed on purpose.`);
+}
+
+/** Calls failIfAsked as it renders: a component, so it runs inside the boundary. */
+function FailIfAsked(props: { panel: string }): JSX.Element {
+  failIfAsked(props.panel);
+  return null;
+}
+
+function CrashActions(props: { reset?: () => void }): JSX.Element {
+  const [exported, setExported] = createSignal<boolean | null>(null);
+  return (
+    <div class="crash-actions">
+      <Show when={props.reset}>{(reset) => <button class="button small" onClick={() => reset()()}>Try again</button>}</Show>
+      <button class="button small" onClick={() => setExported(exportForRescue())}>Export this project as JSON</button>
+      <button class="button small" onClick={() => window.location.reload()}>Reload</button>
+      <Show when={exported() === false}><p>There is no saved project to export.</p></Show>
+    </div>
+  );
+}
+
+/** Shows `children`, or, if they throw while rendering, a message about `name` ("canvas") and what to do. */
+export function PanelBoundary(props: { name: string; children: JSX.Element }): JSX.Element {
+  return (
+    <ErrorBoundary
+      fallback={(error: unknown, reset) => {
+        console.error(`The ${props.name} failed.`, error);
+        return (
+          <div class="panel-crash" role="alert">
+            <p><strong>The {props.name} stopped working</strong> because of an error: {describe(error)}</p>
+            <p>The rest of the editor still works, and your changes are kept. Try again, or export a copy first.</p>
+            <CrashActions reset={reset} />
+          </div>
+        );
+      }}
+    >
+      <FailIfAsked panel={props.name} />
+      {props.children}
+    </ErrorBoundary>
+  );
+}
+
+/** The editor as a whole: if it fails to render, a page saying so instead of a blank one. */
+export function AppBoundary(props: { children: JSX.Element }): JSX.Element {
+  return (
+    <ErrorBoundary
+      fallback={(error: unknown) => {
+        console.error('The editor failed.', error);
+        return (
+          <main class="app-crash" role="alert">
+            <h1>The editor stopped because of an error</h1>
+            <p>{describe(error)}</p>
+            <p>What was saved before it stopped is still in this browser. Export a copy of the project, then reload.</p>
+            <CrashActions />
+          </main>
+        );
+      }}
+    >
+      <FailIfAsked panel="editor" />
+      {props.children}
+    </ErrorBoundary>
+  );
+}
+
+/** Errors the browser reports that are not failures: the ResizeObserver loop notice is about timing only. */
+const BENIGN = /ResizeObserver loop/;
+
+/**
+ * Shows a notice for errors nothing else caught: uncaught exceptions (event handlers, timers) and rejected
+ * promises nobody handled. Returns a function that removes the handlers.
+ */
+export function reportUncaughtErrors(notices: Notices): () => void {
+  const report = (error: unknown) => {
+    const message = describe(error);
+    if (BENIGN.test(message)) return;
+    notices.show({
+      tone: 'error',
+      message: `Something went wrong: ${message}. Your changes are kept; if the editor misbehaves, export a copy and reload.`,
+      action: { label: 'Export as JSON', run: () => void exportForRescue() },
+    });
+  };
+  const onError = (event: ErrorEvent) => report(event.error ?? event.message);
+  const onRejection = (event: PromiseRejectionEvent) => report(event.reason);
+  window.addEventListener('error', onError);
+  window.addEventListener('unhandledrejection', onRejection);
+  return () => {
+    window.removeEventListener('error', onError);
+    window.removeEventListener('unhandledrejection', onRejection);
+  };
+}
