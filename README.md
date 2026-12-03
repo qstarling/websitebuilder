@@ -250,7 +250,7 @@ bundling, pages link to the asset server, and publishing warns when that is `loc
 A part of the editor that fails to render (the canvas, the properties panel, or one of its sections: style, image,
 vector, animation, 3D scene, or the theme editor) is replaced by a message saying so, with **Try again**, **Export
 this project as JSON** and **Reload**; the rest of the editor keeps working. If the whole editor fails, a page with
-the same buttons takes its place, and Export downloads the project as it was last saved. An error outside rendering
+the same buttons takes its place. Export downloads the project as the editor held it (or, if it never got that far, as last saved), and Reload asks first while the tab holds changes that are not saved. An error outside rendering
 (in a click handler, or a promise nobody waited for) shows a notice at the bottom of the window and the editor
 carries on.
 

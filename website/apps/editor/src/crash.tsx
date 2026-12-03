@@ -14,14 +14,22 @@ import { ProjectStore } from './projects';
 import { openStorage } from './saving';
 
 /**
- * Exports the open project as JSON; set by the editor once it has a project open. It is kept for the page's life,
- * even once the editor is torn down by a crash: its document is then the only copy of edits a full storage or a
- * save conflict kept from being saved.
+ * What the crash screens need from the editor, set once it has a project open: exporting the open project as JSON,
+ * and whether the tab holds edits that are not in storage. Kept for the page's life, even once the editor is torn
+ * down by a crash: its document is then the only copy of edits a full storage or a save conflict kept from being
+ * saved, and Reload must not drop them unasked.
  */
+export interface CrashState {
+  exportProject(): void;
+  unsaved(): boolean;
+}
+
+let state: CrashState | null = null;
 let exportProject: (() => void) | null = null;
 
-export function setCrashExport(run: () => void): void {
-  exportProject = run;
+export function setCrashState(next: CrashState): void {
+  state = next;
+  exportProject = next.exportProject;
 }
 
 /**
@@ -72,12 +80,31 @@ function FailIfAsked(props: { panel: string }): JSX.Element {
 
 function CrashActions(props: { reset?: () => void }): JSX.Element {
   const [exported, setExported] = createSignal<boolean | null>(null);
+  /** Set while Reload waits for an answer, because the tab holds edits that are not saved. */
+  const [asking, setAsking] = createSignal(false);
+  /** Whether the copy offered while asking has been exported. */
+  const [copied, setCopied] = createSignal(false);
+  const reload = () => window.location.reload();
   return (
     <div class="crash-actions">
       <Show when={props.reset}>{(reset) => <button class="button small" onClick={() => reset()()}>Try again</button>}</Show>
       <button class="button small" onClick={() => setExported(exportForRescue())}>Export this project as JSON</button>
-      <button class="button small" onClick={() => window.location.reload()}>Reload</button>
+      <button class="button small" onClick={() => (state?.unsaved() ? setAsking(true) : reload())}>Reload</button>
       <Show when={exported() === false}><p>There is no saved project to export.</p></Show>
+      <Show when={asking()}>
+        {/* Export does not reload by itself: a reload would end the download it just started. */}
+        <div class="crash-confirm" role="alertdialog" aria-label="Unsaved changes">
+          <Show
+            when={!copied()}
+            fallback={<p>A copy is downloading. Reload once it has finished.</p>}
+          >
+            <p>Your latest changes are only in this tab, and reloading loses them. Export them first?</p>
+            <button class="button small" onClick={() => setCopied(exportForRescue())}>Export them</button>
+          </Show>
+          <button class="button small" onClick={reload}>{copied() ? 'Reload now' : 'Reload without them'}</button>
+          <button class="button small" onClick={() => { setAsking(false); setCopied(false); }}>Cancel</button>
+        </div>
+      </Show>
     </div>
   );
 }

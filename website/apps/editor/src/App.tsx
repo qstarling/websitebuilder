@@ -9,7 +9,7 @@ import { createAssetState } from './asset-state';
 import { CanvasView, ViewportControls, type PreviewWidth } from './Canvas';
 import { createCanvas } from './canvas-state';
 import { componentName, instancesOf } from './components';
-import { PanelBoundary, reportUncaughtErrors, setCrashExport } from './crash';
+import { PanelBoundary, reportUncaughtErrors, setCrashState } from './crash';
 import { ContentProperties, ContentWorkspace, type CommitCheck, type ContentEditorApi } from './ContentEditor';
 import { ADDABLE, createEditorActions } from './editor-actions';
 import { describeIssues } from './editor-state';
@@ -173,7 +173,7 @@ export default function App() {
 
   /** Downloads the open document as JSON: the Export button, and what a crash or a full storage offers. */
   const exportProject = () => exportDocument(document(), project().name);
-  setCrashExport(exportProject);
+  setCrashState({ exportProject, unsaved: saving.unsaved });
   onMount(() => onCleanup(reportUncaughtErrors(notices)));
 
   /** Shows `opened` as the open project, starting with a clean slate: no undo history, selection or drag. */

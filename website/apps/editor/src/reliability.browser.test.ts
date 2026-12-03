@@ -116,8 +116,10 @@ describe('a panel that fails to render', () => {
     await page.getByRole('button', { name: 'Export this project as JSON' }).click();
     expect((await download).suggestedFilename()).toMatch(/\.json$/);
     await clearFailures();
+    // Nothing is unsaved, so Reload reloads at once, without asking.
     await page.getByRole('button', { name: 'Reload' }).click();
     await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+    expect(await page.getByRole('alertdialog').count()).toBe(0);
   });
 });
 
@@ -204,6 +206,24 @@ describe('a full storage', () => {
     const exported = await readFile((await (await download).path())!, 'utf8');
     expect(exported).toContain(unsaved);
     expect(await stored()).not.toContain('Only in this tab');
+
+    // Reload asks first, since the edit is only in this tab, and offers Export.
+    await page.evaluate(() => { (globalThis as { __stillHere?: boolean }).__stillHere = true; });
+    await page.getByRole('button', { name: 'Reload', exact: true }).click();
+    const ask = page.getByRole('alertdialog', { name: 'Unsaved changes' });
+    await ask.waitFor();
+    expect(await page.evaluate(() => (globalThis as { __stillHere?: boolean }).__stillHere)).toBe(true);
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    expect(await ask.count()).toBe(0);
+    await page.getByRole('button', { name: 'Reload', exact: true }).click();
+    const again = page.waitForEvent('download');
+    await ask.getByRole('button', { name: 'Export them' }).click();
+    expect(await readFile((await (await again).path())!, 'utf8')).toContain(unsaved);
+    expect(await page.evaluate(() => (globalThis as { __stillHere?: boolean }).__stillHere)).toBe(true);
+    // Once exported, reloading is the person's call.
+    await ask.getByRole('button', { name: 'Reload now' }).click();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+    expect(await page.evaluate(() => (globalThis as { __stillHere?: boolean }).__stillHere)).toBeUndefined();
   });
 });
 

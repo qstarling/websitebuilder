@@ -182,6 +182,11 @@ export function createSaving(deps: SavingDeps) {
   return {
     conflict,
     storageFull,
+    /**
+     * Whether the tab holds edits that are not in storage: a save that failed for want of room, one held back by a
+     * conflict with another tab, or one still waiting for typing to pause.
+     */
+    unsaved: () => storageFull() || conflict() !== null || saver.pending(),
     /** "Save again" once the storage has room: saves now, without waiting for another edit. */
     retry: () => {
       saver.cancel();
