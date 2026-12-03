@@ -1,0 +1,240 @@
+-- Queries for PostgreSQL; sqlitestore/queries.sql has the same ones for SQLite.
+
+-- name: CreateUser :exec
+INSERT INTO users (id, username, display_name, webauthn_handle, is_admin, quota_bytes, created_at, disabled_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: GetUser :one
+SELECT * FROM users WHERE id = $1;
+
+-- name: GetUserByUsername :one
+SELECT * FROM users WHERE username = $1;
+
+-- name: GetUserByHandle :one
+SELECT * FROM users WHERE webauthn_handle = $1;
+
+-- name: CountUsers :one
+SELECT COUNT(*) FROM users;
+
+-- name: UpdateUserDisplayName :execrows
+UPDATE users SET display_name = $1 WHERE id = $2;
+
+-- name: DisableUser :execrows
+UPDATE users SET disabled_at = $1 WHERE id = $2;
+
+-- name: CreateCredential :exec
+INSERT INTO credentials (id, user_id, public_key, sign_count, aaguid, transports, backup_eligible, backup_state,
+                         attestation_fmt, name, created_at, last_used_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
+
+-- name: GetCredential :one
+SELECT * FROM credentials WHERE id = $1;
+
+-- name: ListCredentials :many
+SELECT * FROM credentials WHERE user_id = $1 ORDER BY created_at, id;
+
+-- name: CountCredentials :one
+SELECT COUNT(*) FROM credentials WHERE user_id = $1;
+
+-- name: UpdateCredentialUse :execrows
+UPDATE credentials SET sign_count = $1, backup_state = $2, last_used_at = $3 WHERE id = $4;
+
+-- name: RenameCredential :execrows
+UPDATE credentials SET name = $1 WHERE user_id = $2 AND id = $3;
+
+-- name: DeleteCredential :execrows
+DELETE FROM credentials WHERE user_id = $1 AND id = $2;
+
+-- name: CreateRecoveryCode :exec
+INSERT INTO recovery_codes (id, user_id, code_hash, used_at) VALUES ($1, $2, $3, $4);
+
+-- name: ListUnusedRecoveryCodes :many
+SELECT * FROM recovery_codes WHERE user_id = $1 AND used_at IS NULL ORDER BY id;
+
+-- name: UseRecoveryCode :execrows
+UPDATE recovery_codes SET used_at = $1 WHERE id = $2 AND used_at IS NULL;
+
+-- name: DeleteRecoveryCodes :exec
+DELETE FROM recovery_codes WHERE user_id = $1;
+
+-- name: CreateCeremony :exec
+INSERT INTO webauthn_ceremonies (id, kind, user_id, session_data, ip, expires_at) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: TakeCeremony :one
+DELETE FROM webauthn_ceremonies WHERE id = $1 RETURNING *;
+
+-- name: CountOpenCeremonies :one
+SELECT COUNT(*) FROM webauthn_ceremonies WHERE ip = $1 AND expires_at > $2;
+
+-- name: DeleteExpiredCeremonies :exec
+DELETE FROM webauthn_ceremonies WHERE expires_at <= $1;
+
+-- name: CreateSession :exec
+INSERT INTO sessions (id_hash, user_id, created_at, last_seen_at, idle_expires_at, expires_at, authenticated_at,
+                      recovery, user_agent, ip_prefix)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
+
+-- name: GetSession :one
+SELECT * FROM sessions WHERE id_hash = $1;
+
+-- name: TouchSession :execrows
+UPDATE sessions SET last_seen_at = $1, idle_expires_at = $2 WHERE id_hash = $3;
+
+-- name: ListSessions :many
+SELECT * FROM sessions
+WHERE user_id = sqlc.arg(user_id) AND idle_expires_at > sqlc.arg(now) AND expires_at > sqlc.arg(now)
+ORDER BY created_at DESC, id_hash;
+
+-- name: DeleteSession :exec
+DELETE FROM sessions WHERE id_hash = $1;
+
+-- name: DeleteUserSessions :exec
+DELETE FROM sessions WHERE user_id = $1;
+
+-- name: DeleteOtherSessions :exec
+DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2;
+
+-- name: DeleteExpiredSessions :exec
+DELETE FROM sessions WHERE idle_expires_at <= sqlc.arg(now) OR expires_at <= sqlc.arg(now);
+
+-- name: CreateInvite :exec
+INSERT INTO invites (code_hash, created_by, expires_at, used_by, used_at) VALUES ($1, $2, $3, $4, $5);
+
+-- name: GetInvite :one
+SELECT * FROM invites WHERE code_hash = $1;
+
+-- name: UseInvite :execrows
+UPDATE invites SET used_by = sqlc.arg(used_by), used_at = sqlc.arg(now)
+WHERE code_hash = sqlc.arg(code_hash) AND used_at IS NULL AND expires_at > sqlc.arg(now);
+
+-- name: CreateSite :exec
+INSERT INTO sites (id, name, created_by, created_at) VALUES ($1, $2, $3, $4);
+
+-- name: GetSite :one
+SELECT * FROM sites WHERE id = $1;
+
+-- name: GetSiteByName :one
+SELECT * FROM sites WHERE name = $1;
+
+-- name: ListSitesForUser :many
+SELECT s.id, s.name, s.created_by, s.created_at, m.role
+FROM sites s JOIN site_members m ON m.site_id = s.id
+WHERE m.user_id = $1
+ORDER BY s.name;
+
+-- name: CountSitesCreatedBy :one
+SELECT COUNT(*) FROM sites WHERE created_by = $1;
+
+-- name: DeleteSite :execrows
+DELETE FROM sites WHERE id = $1;
+
+-- name: PutSiteMember :exec
+INSERT INTO site_members (site_id, user_id, role) VALUES ($1, $2, $3)
+ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role;
+
+-- name: GetSiteRole :one
+SELECT role FROM site_members WHERE site_id = $1 AND user_id = $2;
+
+-- name: ListSiteMembers :many
+SELECT m.site_id, m.user_id, u.username, m.role
+FROM site_members m JOIN users u ON u.id = m.user_id
+WHERE m.site_id = $1
+ORDER BY u.username;
+
+-- name: CountSiteOwners :one
+SELECT COUNT(*) FROM site_members WHERE site_id = $1 AND role = 'owner';
+
+-- name: DeleteSiteMember :execrows
+DELETE FROM site_members WHERE site_id = $1 AND user_id = $2;
+
+-- name: CreateProject :exec
+INSERT INTO projects (id, owner_id, site_id, name, created_at, updated_at, deleted_at, bytes_used)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: GetProject :one
+SELECT * FROM projects WHERE id = $1 AND deleted_at IS NULL;
+
+-- name: ListProjectsForUser :many
+SELECT p.id, p.owner_id, p.site_id, p.name, p.created_at, p.updated_at, p.deleted_at, p.bytes_used,
+       CAST(COALESCE((SELECT json_agg(json_build_object('name', c.name, 'revisionId', c.revision_id, 'updatedAt', c.updated_at))
+                FROM configurations c WHERE c.project_id = p.id), '[]') AS TEXT) AS configurations
+FROM projects p
+WHERE p.deleted_at IS NULL
+  AND (p.owner_id = sqlc.arg(user_id)
+       OR p.site_id IN (SELECT m.site_id FROM site_members m WHERE m.user_id = sqlc.arg(user_id)))
+  AND (p.created_at < sqlc.arg(before_created_at)
+       OR (p.created_at = sqlc.arg(before_created_at) AND p.id < sqlc.arg(before_id)))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: CountOwnedProjects :one
+SELECT COUNT(*) FROM projects WHERE owner_id = $1 AND deleted_at IS NULL;
+
+-- name: SumOwnedBytes :one
+SELECT CAST(COALESCE(SUM(bytes_used), 0) AS BIGINT) FROM projects WHERE owner_id = $1;
+
+-- name: UpdateProject :execrows
+UPDATE projects SET name = $1, site_id = $2, updated_at = $3 WHERE id = $4 AND deleted_at IS NULL;
+
+-- name: DeleteProject :execrows
+UPDATE projects SET deleted_at = $1 WHERE id = $2 AND deleted_at IS NULL;
+
+-- name: AddProjectBytes :execrows
+UPDATE projects SET bytes_used = bytes_used + $1 WHERE id = $2;
+
+-- name: PutBlob :execrows
+INSERT INTO document_blobs (project_id, sha256, bytes, size) VALUES ($1, $2, $3, $4)
+ON CONFLICT (project_id, sha256) DO NOTHING;
+
+-- name: GetBlob :one
+SELECT * FROM document_blobs WHERE project_id = $1 AND sha256 = $2;
+
+-- name: CreateRevision :exec
+INSERT INTO revisions (id, project_id, parent_id, configuration_id, blob_sha256, size, schema_version, author_id, kind,
+                       message, restored_from, idempotency_key, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13);
+
+-- name: GetRevision :one
+SELECT * FROM revisions WHERE project_id = $1 AND id = $2;
+
+-- name: GetRevisionByIdempotencyKey :one
+SELECT * FROM revisions WHERE project_id = $1 AND idempotency_key = $2;
+
+-- name: GetCreationByIdempotencyKey :one
+SELECT r.* FROM revisions r JOIN projects p ON p.id = r.project_id
+WHERE p.owner_id = $1 AND r.idempotency_key = $2 AND r.parent_id IS NULL;
+
+-- name: ListRevisions :many
+SELECT * FROM revisions
+WHERE project_id = sqlc.arg(project_id)
+  AND (sqlc.arg(configuration_id)::text = '' OR configuration_id = sqlc.arg(configuration_id))
+  AND (created_at < sqlc.arg(before_created_at)
+       OR (created_at = sqlc.arg(before_created_at) AND id < sqlc.arg(before_id)))
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: CreateConfiguration :exec
+INSERT INTO configurations (id, project_id, name, revision_id, updated_by, updated_at) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: GetConfiguration :one
+SELECT * FROM configurations WHERE project_id = $1 AND name = $2;
+
+-- name: ListConfigurations :many
+SELECT * FROM configurations WHERE project_id = $1 ORDER BY name;
+
+-- name: CountConfigurations :one
+SELECT COUNT(*) FROM configurations WHERE project_id = $1;
+
+-- name: AdvanceConfiguration :execrows
+UPDATE configurations SET revision_id = sqlc.arg(to_revision), updated_by = sqlc.arg(updated_by),
+                          updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND revision_id = sqlc.arg(from_revision);
+
+-- name: RenameConfiguration :execrows
+UPDATE configurations SET name = $1, updated_at = $2 WHERE id = $3;
+
+-- name: DeleteConfiguration :execrows
+DELETE FROM configurations WHERE id = $1;
+
+-- name: CreateAuditEvent :exec
+INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7);
