@@ -100,7 +100,7 @@ button { cursor: pointer; }
   font-size: 12px;
   font-weight: 700;
 }
-.page-item small { color: #6c6c65; font-size: 10px; font-weight: 500; }
+.page-item small { color: #66665f; font-size: 10px; font-weight: 500; }
 .page-item.active { background: #eaeae4; }
 .layers-heading { height: 41px; }
 .layer-list { padding: 5px 8px; }
@@ -346,7 +346,7 @@ button { cursor: pointer; }
 /* Posts and projects: the sidebar lists, the writing pane beside a live preview, and their settings. */
 .content-heading { border-top: 1px solid #e6e6df; }
 .content-list .listing-item small { font-style: italic; }
-.page-item.draft span::after { content: " · draft"; color: #726b5a; font-weight: 600; }
+.page-item.draft span::after { content: " · draft"; color: #6e6756; font-weight: 600; }
 .page-item small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace.hidden { display: none; }
 .toolbar-title { color: #55554e; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }

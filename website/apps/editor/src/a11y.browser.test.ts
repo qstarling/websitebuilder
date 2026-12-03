@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { addContentItem, createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 import { publishSite } from '@portfolio-blog/publisher';
 import type { AxeResults, ElementContext, Result } from 'axe-core';
 import { chromium, type Browser, type Page } from 'playwright';
@@ -138,6 +138,22 @@ describe('accessibility (axe)', () => {
   it('the Inspector with a page selected', async () => {
     await page.locator('.page-item', { hasText: 'Home' }).first().click();
     await page.getByRole('button', { name: 'Delete page' }).waitFor();
+    await expectAccessible(page);
+  });
+
+  it('the page and post lists with an item selected, a draft among them', async () => {
+    // The selected item's route and the draft marker are small text on the selected background; the Home page's
+    // route, "/", is punctuation, which axe does not check, so another page and a post are selected here.
+    const doc = createEmptyDocument();
+    doc.pages.home = { id: 'home', route: '/', title: 'Home' };
+    doc.pages.work = { id: 'work', route: '/work', title: 'Work' };
+    await importDocument(addContentItem(doc, 'posts', { title: 'A draft post' }).document);
+    await page.locator('.page-item', { hasText: 'Work' }).click();
+    await page.locator('.page-item.active', { hasText: '/work' }).waitFor();
+    await expectAccessible(page);
+
+    await page.locator('nav[aria-label="Posts"] .page-item.draft', { hasText: 'A draft post' }).click();
+    await page.locator('nav[aria-label="Posts"] .page-item.draft.active').waitFor();
     await expectAccessible(page);
   });
 
