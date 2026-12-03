@@ -8,6 +8,7 @@ import { createEmptyDocument, type SiteDocument } from '@portfolio-blog/document
 import { chromium, type Browser, type FrameLocator, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 
 let server: ViteDevServer | undefined;
 let browser: Browser | undefined;
@@ -35,6 +36,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await writeCoverage('vector.browser');
   await browser?.close();
   await server?.close();
 });
@@ -42,11 +44,13 @@ afterAll(async () => {
 beforeEach(async (context) => {
   if (!browser) return context.skip();
   page = await (await browser.newContext()).newPage();
+  await startCoverage(page);
   await page.goto(url);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
 });
 
 afterEach(async () => {
+  if (page) await takeCoverage(page);
   await page?.context().close();
 });
 

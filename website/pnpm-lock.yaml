@@ -20,6 +20,15 @@ importers:
       globals:
         specifier: ^17.14.0
         version: 17.14.0
+      istanbul-lib-coverage:
+        specifier: 3.2.2
+        version: 3.2.2
+      istanbul-lib-report:
+        specifier: 3.0.1
+        version: 3.0.1
+      istanbul-reports:
+        specifier: 3.2.0
+        version: 3.2.0
       turbo:
         specifier: ^2.11.13
         version: 2.11.13
@@ -82,12 +91,18 @@ importers:
         specifier: ^1.9.4
         version: 1.9.20
     devDependencies:
+      '@bcoe/v8-coverage':
+        specifier: 1.0.2
+        version: 1.0.2
       '@portfolio-blog/host':
         specifier: workspace:*
         version: link:../host
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.7
+      ast-v8-to-istanbul:
+        specifier: 1.0.8
+        version: 1.0.8
       playwright:
         specifier: 1.63.0
         version: 1.63.0

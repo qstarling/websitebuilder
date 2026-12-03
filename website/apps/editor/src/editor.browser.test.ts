@@ -9,6 +9,7 @@ import { IN_VIEW_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 import { animatedPage, nestedComponents } from './test-documents';
 
 let server: ViteDevServer | undefined;
@@ -46,6 +47,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await writeCoverage('editor.browser');
   await browser?.close();
   await server?.close();
 });
@@ -65,11 +67,13 @@ beforeEach(async (context) => {
   }
   // A context of its own per test, so a test can open a second tab on the same storage.
   page = await (await browser.newContext()).newPage();
+  await startCoverage(page);
   await page.goto(url);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
 });
 
 afterEach(async () => {
+  if (page) await takeCoverage(page);
   await page?.context().close();
 });
 

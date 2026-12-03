@@ -12,6 +12,7 @@ import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfoli
 import { chromium, type Browser, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 
 const ASSET_SERVER = 'http://127.0.0.1:8787';
 /** The 2×2×2 cube the published-scene tests load, centred on the origin. */
@@ -60,6 +61,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await writeCoverage('scene.browser');
   await browser?.close();
   await server?.close();
 });
@@ -81,6 +83,7 @@ beforeEach(async (context) => {
   uploads = [];
   trouble = [];
   page = await (await browser.newContext()).newPage();
+  await startCoverage(page);
   page.on('console', (message) => { if (message.type() === 'error') trouble.push(`console: ${message.text()}`); });
   page.on('pageerror', (error) => trouble.push(`uncaught: ${error.message}`));
   page.on('requestfailed', (request) => trouble.push(`request failed: ${request.url()} ${request.failure()?.errorText ?? ''}`));
@@ -103,6 +106,7 @@ beforeEach(async (context) => {
 });
 
 afterEach(async () => {
+  if (page) await takeCoverage(page);
   await page?.context().close();
 });
 

@@ -42,7 +42,7 @@ pnpm install
 pnpm run build      # builds every package, including the Wasm solver
 pnpm run test
 pnpm run lint
-pnpm run coverage   # the tests again, with a coverage table per package (HTML report in coverage/)
+pnpm run coverage   # the tests again with coverage, the editor's browser tests included; fails below a floor
 ```
 
 Run the editor:
