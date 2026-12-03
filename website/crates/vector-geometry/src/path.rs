@@ -803,8 +803,6 @@ mod tests {
         );
     }
 
-    /// kurbo's `BezPath::from_svg` gets these wrong, which is why this parser exists: do not
-    /// swap it back in without these passing.
     /// Found by the path_parse fuzz target: points that rounding brings together are written as the
     /// parser reads them back, so normalising twice changes nothing.
     #[test]
@@ -823,6 +821,8 @@ mod tests {
         }
     }
 
+    /// kurbo's `BezPath::from_svg` gets these wrong, which is why this parser exists: do not
+    /// swap it back in without these passing.
     #[test]
     fn pins_what_kurbos_svg_parser_gets_wrong() {
         // S after Q: there is no cubic control to mirror, so the first control is the current point.
