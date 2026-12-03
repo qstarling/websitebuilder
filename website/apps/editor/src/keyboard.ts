@@ -39,6 +39,9 @@ export function createShortcutHandler(actions: ShortcutActions): (event: Keyboar
     }
     if (event.key === 'Escape') {
       if (actions.closeDialog()) event.preventDefault();
+      // A dialog the editor does not close itself (a panel's own, like the 3D view) closes on the same Escape,
+      // through its cancel event; the selection behind it stays, even when focus had dropped to the page.
+      else if (actions.dialogOpen()) return;
       else if (actions.hasSelection()) {
         actions.clearSelection();
         event.preventDefault();

@@ -281,7 +281,7 @@ describe('scene editor', () => {
     await page.mouse.up();
     await expect.poll(topUndoDisabled).toBe(false);
     await expect.poll(async () => (await centre()).x - start.x).toBeGreaterThan(20);
-    await dialog().getByRole('button', { name: 'Undo' }).click();
+    await dialog().getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(async () => Math.abs((await centre()).x - start.x)).toBeLessThan(2);
     // That was the only step: nothing is left to undo.
     expect(await topUndoDisabled()).toBe(true);
@@ -323,7 +323,7 @@ describe('scene editor', () => {
     await page.keyboard.type('0.25');
     await page.keyboard.press('Tab');
     // Each axis is a step of its own.
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => page.locator('input[name="hotspot-position-y"]').inputValue()).toBe('0');
     expect(await x.inputValue()).toBe('0.5');
 
@@ -348,7 +348,7 @@ describe('scene editor', () => {
     }).toBeLessThan(3);
     await page.keyboard.press('Escape');
     expect(await x.inputValue()).not.toBe('0.5');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => x.inputValue()).toBe('0.5');
   });
 
@@ -370,10 +370,10 @@ describe('scene editor', () => {
     await label.press('End');
     await label.pressSequentially(' of the cube');
     await expect.poll(() => hotspotItems().first().textContent()).toContain('Corner of the cube');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => hotspotItems().first().textContent()).toContain('Corner');
     expect(await hotspotItems().first().textContent()).not.toContain('of the cube');
-    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
   });
 
   it('sets the start view from the view, as one undo step', async () => {
@@ -391,7 +391,7 @@ describe('scene editor', () => {
     await dialog().getByRole('button', { name: 'Set start view' }).click();
     await expect.poll(startView).toContain('Starts at');
     await dialog().getByRole('button', { name: 'Set start view' }).click();
-    await dialog().getByRole('button', { name: 'Undo' }).click();
+    await dialog().getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(startView).toContain('Starts fitted to the model');
 
     // "Frame model" goes back to the fitted view.
@@ -443,7 +443,7 @@ describe('scene editor', () => {
     await use.click();
     await expect.poll(() => page.locator('.status').textContent()).toContain('Look now turns the camera to this view');
     expect(await topUndoDisabled()).toBe(false);
-    await dialog().getByRole('button', { name: 'Undo' }).click();
+    await dialog().getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(topUndoDisabled).toBe(true);
   });
 

@@ -192,9 +192,11 @@ function TimelineEditor(props: { api: ContentEditorApi; node: Node; timeline: Ti
     save(`keyframe-${index}-${property}`, problem ? { ok: false, reason: problem } : setKeyframeValue(doc(), id(), index, property, value));
   }
   function deleteTimeline() {
-    if (props.api.commit(removeTimeline(doc(), id()))) {
+    const timeline = id();
+    if (props.api.commit(removeTimeline(doc(), timeline))) {
       stopAnimation();
       props.onDeleted();
+      props.api.removed(`Timeline “${timeline}” deleted`);
     }
   }
 

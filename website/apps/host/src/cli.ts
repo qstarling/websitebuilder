@@ -137,7 +137,8 @@ export async function startHost(options: ServeOptions, io: Io): Promise<{ server
     allowedOrigins: options.allowedOrigins,
     customDomains: options.customDomains,
     ...(options.token !== undefined ? { token: options.token } : {}),
-    log: (line) => io.stderr(`${new Date().toISOString()} ${line}\n`),
+    // One JSON object a line, for log collectors.
+    log: (entry) => io.stderr(`${JSON.stringify({ time: new Date().toISOString(), ...entry })}\n`),
   });
   const server = createServer(host.handle);
   // Slow clients must not hold connections open forever.

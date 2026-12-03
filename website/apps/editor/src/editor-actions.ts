@@ -9,6 +9,7 @@ import {
   addContentItem,
   addNodeToParent,
   createUniqueId,
+  getContentItem,
   removeContentItem,
   removeNodeWithDescendants,
   type ContentKind,
@@ -52,6 +53,8 @@ export interface EditorActionDeps {
   selection: Selection;
   commit(next: SiteDocument): boolean;
   setStatus(status: string): void;
+  /** Says that the edit just applied removed something, with an Undo, rather than asking first. */
+  removed(message: string): void;
 }
 
 export type EditorActions = ReturnType<typeof createEditorActions>;
@@ -96,6 +99,7 @@ export function createEditorActions(deps: EditorActionDeps) {
     deleteActivePage() {
       if (Object.keys(document().pages).length === 1) return;
       const id = sel.activePageId();
+      const title = document().pages[id]?.title ?? id;
       // The page's id is the parent id of its top-level nodes, so this removes everything on it.
       const next = removeNodeWithDescendants(document(), id);
       const pages = { ...next.pages };
@@ -103,6 +107,7 @@ export function createEditorActions(deps: EditorActionDeps) {
       if (!commit({ ...next, pages })) return;
       sel.setActivePageId(Object.keys(pages)[0] ?? '');
       select(null);
+      deps.removed(`Page “${title}” deleted`);
     },
 
     addNode(type: NodeType, properties: Record<string, unknown>) {
@@ -113,7 +118,12 @@ export function createEditorActions(deps: EditorActionDeps) {
 
     deleteSelectedNode() {
       const id = sel.removableSelection();
-      if (id && commit(removeNodeWithDescendants(document(), id))) select(null);
+      const node = id ? document().nodes[id] : undefined;
+      if (!id || !node) return;
+      const name = layerName(document(), node);
+      if (!commit(removeNodeWithDescendants(document(), id))) return;
+      select(null);
+      deps.removed(`“${name}” deleted`);
     },
 
     duplicateSelected() {
@@ -158,7 +168,10 @@ export function createEditorActions(deps: EditorActionDeps) {
     deleteEditedComponent() {
       const id = sel.editingComponent();
       if (!id || instancesOf(document(), id).length > 0) return;
-      if (commit(deleteComponent(document(), id))) sel.stopEditingComponent();
+      const name = componentName(document().nodes[id]);
+      if (!commit(deleteComponent(document(), id))) return;
+      sel.stopEditingComponent();
+      deps.removed(`Component “${name}” deleted`);
     },
 
     addContent(kind: ContentKind) {
@@ -168,7 +181,10 @@ export function createEditorActions(deps: EditorActionDeps) {
 
     deleteContent(selection: ContentSelection) {
       if (selection.id === null) return;
-      if (commit(removeContentItem(document(), selection.kind, selection.id))) sel.openContent({ kind: selection.kind, id: null });
+      const title = getContentItem(document(), selection.kind, selection.id)?.title ?? selection.id;
+      if (!commit(removeContentItem(document(), selection.kind, selection.id))) return;
+      sel.openContent({ kind: selection.kind, id: null });
+      deps.removed(`${selection.kind === 'posts' ? 'Post' : 'Project'} “${title}” deleted`);
     },
   };
 }

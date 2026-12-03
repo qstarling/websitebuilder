@@ -41,6 +41,19 @@ func TestCheckAcceptsValidModels(t *testing.T) {
 	}
 }
 
+func TestCheckAcceptsAllowedUsedExtensions(t *testing.T) {
+	used := []string{extMeshopt, extQuantization, extWebP, extTransform, extLights, extInstancing, extXMP,
+		"KHR_materials_clearcoat", "KHR_materials_variants"}
+	data := modeltest.GLB(t, func() *gltf.Document {
+		doc := modeltest.Sphere(t, 4)
+		doc.ExtensionsUsed = used
+		return doc
+	}())
+	if _, err := Check(data, DefaultLimits); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCheckAcceptsTexturesInMaterialExtensions(t *testing.T) {
 	data := withMaterialExtension(t,
 		`{"clearcoatFactor":1,"clearcoatTexture":{"index":0,"texCoord":0,"extensions":{"KHR_texture_transform":{"texCoord":0}}}}`)
@@ -252,6 +265,12 @@ func TestCheckRefusesMalformedModels(t *testing.T) {
 			d.ExtensionsUsed = []string{"EXT_unheard_of"}
 			d.ExtensionsRequired = []string{"EXT_unheard_of"}
 		}), DefaultLimits, ErrUnsupportedExtension, "EXT_unheard_of"},
+		{"unknown used extension", withDoc(t, func(d *gltf.Document) {
+			d.ExtensionsUsed = []string{extTransform, "VENDOR_secret_sauce"}
+		}), DefaultLimits, ErrUnsupportedExtension, "it uses VENDOR_secret_sauce, which the pipeline does not accept"},
+		{"long unknown used extension", withDoc(t, func(d *gltf.Document) {
+			d.ExtensionsUsed = []string{strings.Repeat("X", 500)}
+		}), DefaultLimits, ErrUnsupportedExtension, strings.Repeat("X", 64) + "…"},
 		{"Draco", withDoc(t, func(d *gltf.Document) { d.ExtensionsUsed = []string{extDraco} }),
 			DefaultLimits, ErrUnsupportedExtension, "Draco"},
 		{"KTX2 texture", withDoc(t, func(d *gltf.Document) {

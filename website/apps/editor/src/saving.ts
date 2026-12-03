@@ -2,6 +2,12 @@
  * Saving the open project to the browser's storage: a moment after typing pauses, before the tab
  * closes, and never silently over what another tab saved or deleted. Opening projects is
  * `projects-menu.ts`; the storage format is `projects.ts`.
+ *
+ * When the storage is full, the edits stay in this tab (the open document is the editor's own),
+ * the editor says so until a save works again, a copy of the project is downloaded once, and
+ * closing the tab asks first. An IndexedDB store to fall back on would not fit behind
+ * `ProjectStore`: it answers synchronously, and other tabs hear of its writes through `storage`
+ * events, which IndexedDB has neither of.
  */
 
 import { createSignal, onCleanup, onMount, type Accessor } from 'solid-js';
@@ -20,7 +26,7 @@ import {
 
 /** How long typing must pause before the document is written to localStorage. */
 const SAVE_DELAY_MS = 400;
-const STORAGE_FULL_MESSAGE = 'Not saved: the browser’s storage is full or unavailable';
+const STORAGE_FULL_MESSAGE = 'Not saved: the browser’s storage is full or unavailable. Your changes are kept in this tab';
 const DELETED_ELSEWHERE_MESSAGE = 'Not saved: this project was deleted in another tab';
 const NEWER_ELSEWHERE_MESSAGE = 'Not saved: another tab saved newer changes to this project';
 
@@ -54,6 +60,8 @@ export interface SavingDeps {
   replaceDocument(doc: SiteDocument): void;
   /** While true (a drag in progress), another tab's work is not loaded over this one. */
   busy(): boolean;
+  /** Downloads the open project as JSON: done once when the storage fills up, so a copy is safe on disk. */
+  downloadCopy(): void;
 }
 
 export function createSaving(deps: SavingDeps) {
@@ -63,6 +71,10 @@ export function createSaving(deps: SavingDeps) {
    * Saves are refused until the person picks what to keep, so neither tab's work is lost silently.
    */
   const [conflict, setConflict] = createSignal<'deleted' | 'newer' | null>(null);
+  /** Set while the last save failed for want of storage: the open project's edits are only in this tab. */
+  const [storageFull, setStorageFull] = createSignal(false);
+  /** Whether a copy was downloaded since the storage last filled up, so each time it fills gives one download. */
+  let copied = false;
   /** The open project's revision as this tab last read or wrote it. */
   let savedRevision = revisionOf(deps.project());
 
@@ -72,6 +84,8 @@ export function createSaving(deps: SavingDeps) {
   function markSaved(revision: number) {
     savedRevision = revision;
     setConflict(null);
+    setStorageFull(false);
+    copied = false;
     deps.setStatus(savedStatus());
     deps.refreshProjects();
   }
@@ -84,11 +98,20 @@ export function createSaving(deps: SavingDeps) {
     try {
       const result = store.save(deps.project().id, deps.document(), overwrite ? undefined : savedRevision);
       if (result.status === 'saved') markSaved(result.revision);
-      else if (deps.project().id === UNSAVED_PROJECT_ID) deps.setStatus(STORAGE_FULL_MESSAGE);
+      else if (deps.project().id === UNSAVED_PROJECT_ID) markStorageFull();
       else markConflict(result.status === 'deleted' ? 'deleted' : 'newer');
     } catch {
-      deps.setStatus(STORAGE_FULL_MESSAGE);
+      markStorageFull();
     }
+  }
+
+  /** A save failed for want of storage: says so, and keeps a copy on disk the first time. */
+  function markStorageFull() {
+    setStorageFull(true);
+    deps.setStatus(STORAGE_FULL_MESSAGE);
+    if (copied) return;
+    copied = true;
+    deps.downloadCopy();
   }
   const saver = debounce(() => save(), SAVE_DELAY_MS);
 
@@ -138,11 +161,18 @@ export function createSaving(deps: SavingDeps) {
     // Nothing typed is lost when the tab closes or goes to the background before the delay ends.
     const flush = () => saver.flush();
     const flushIfHidden = () => { if (document.visibilityState === 'hidden') saver.flush(); };
+    // Edits that only this tab holds are lost with it: the browser asks before closing.
+    const holdIfUnsaved = (event: BeforeUnloadEvent) => {
+      saver.flush();
+      if (storageFull()) event.preventDefault();
+    };
     window.addEventListener('storage', onStorage);
+    window.addEventListener('beforeunload', holdIfUnsaved);
     window.addEventListener('pagehide', flush);
     document.addEventListener('visibilitychange', flushIfHidden);
     onCleanup(() => {
       window.removeEventListener('storage', onStorage);
+      window.removeEventListener('beforeunload', holdIfUnsaved);
       window.removeEventListener('pagehide', flush);
       document.removeEventListener('visibilitychange', flushIfHidden);
       saver.flush();
@@ -151,6 +181,17 @@ export function createSaving(deps: SavingDeps) {
 
   return {
     conflict,
+    storageFull,
+    /**
+     * Whether the tab holds edits that are not in storage: a save that failed for want of room, one held back by a
+     * conflict with another tab, or one still waiting for typing to pause.
+     */
+    unsaved: () => storageFull() || conflict() !== null || saver.pending(),
+    /** "Save again" once the storage has room: saves now, without waiting for another edit. */
+    retry: () => {
+      saver.cancel();
+      save();
+    },
     /** Saves a moment after the last call, so typing is not written on every keystroke. */
     schedule: saver.schedule,
     flush: saver.flush,

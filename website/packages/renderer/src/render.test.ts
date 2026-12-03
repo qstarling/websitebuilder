@@ -231,6 +231,38 @@ describe('renderPage: node types', () => {
     expect(transforms([rect({ x: 1e308, rotation: 30 })])).toEqual([]);
   });
 
+  it('never writes a number it cannot format: such a value is dropped, or its shape skipped, with a warning', () => {
+    const huge = 1e306;
+    const result = renderPage(makeDoc([node('v', 'vector', 'home', { properties: {
+      viewBox: `0 0 ${'9'.repeat(400)} 100`,
+      shapes: [
+        { id: 'r', type: 'rect', x: huge, y: 2, width: 10, height: -huge, rx: Number.POSITIVE_INFINITY, strokeWidth: huge },
+        { id: 'e', type: 'ellipse', cx: 5, cy: huge, radius: huge, rotation: 30 },
+        { id: 'l', type: 'line', points: [[0, 0], [huge, 1]] },
+        { id: 'p', type: 'polygon', points: [[0, 0], [1, 0], [0, -huge]] },
+        { id: 'd', type: 'path', d: 'M0 0 L1e999 1' },
+        { id: 'ok', type: 'path', d: 'M0 0 L1e3 1.5e-2' },
+      ],
+    } })]), 'home');
+    expect(result.html).not.toMatch(/Infinity|NaN|e\+/);
+    expect(result.html).toContain('viewBox="0 0 100 100"');
+    expect(result.html).toContain('<rect y="2" width="10"></rect>');
+    expect(result.html).toContain('<ellipse cx="5"></ellipse>');
+    expect(result.html).toContain('<path d="M0 0 L1e3 1.5e-2"></path>');
+    expect(result.html).not.toMatch(/<line|<polygon|1e999/);
+    expect(result.warnings.map((w) => w.message)).toEqual([
+      "A vector shape's strokeWidth was rejected and dropped.",
+      "A vector shape's x was rejected and dropped.",
+      "A vector shape's height was rejected and dropped.",
+      "A vector shape's rx was rejected and dropped.",
+      "A vector shape's radius was rejected and dropped.",
+      "A vector shape's cy was rejected and dropped.",
+      'A vector shape was skipped: a point is too far out to draw.',
+      'A vector shape was skipped: a point is too far out to draw.',
+      'A vector shape was skipped: path data has a number too large to draw.',
+    ]);
+  });
+
   it('writes fill rules, line caps and joins, and drops unknown ones with a warning', () => {
     const shape = (extra: Record<string, unknown>) => ({ id: 's', type: 'path', d: 'M0 0 L1 1', ...extra });
     const result = renderPage(makeDoc([node('v', 'vector', 'home', { properties: { shapes: [

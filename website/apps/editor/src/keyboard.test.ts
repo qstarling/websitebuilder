@@ -87,6 +87,14 @@ describe('keyboard shortcuts', () => {
     dialog.onKey(press('Escape'));
     expect(dialog.actions.clearSelection).not.toHaveBeenCalled();
 
+    // A dialog of a panel's own (the 3D view) closes itself; the selection behind it stays.
+    const own = setup({ selection: true });
+    own.actions.dialogOpen.mockReturnValue(true);
+    const ownEscape = press('Escape');
+    own.onKey(ownEscape);
+    expect(own.actions.clearSelection).not.toHaveBeenCalled();
+    expect(ownEscape.preventDefault).not.toHaveBeenCalled();
+
     const selection = setup({ selection: true, component: true });
     selection.onKey(press('Escape'));
     expect(selection.actions.clearSelection).toHaveBeenCalled();
