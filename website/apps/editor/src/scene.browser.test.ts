@@ -209,6 +209,22 @@ async function stopped() {
  * with it. A slow GPU holds frames back, so this can take longer than any fixed wait.
  */
 const nextFrames = () => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+/**
+ * Records each text the status line shows from now on, and returns a reader of them all, one per line. An edit's
+ * message there gives way to "All changes saved" once the autosave lands, which on a slow machine can be before a
+ * poll reads it, so a test looks for the message among everything shown rather than at what is shown now.
+ */
+async function recordStatus(): Promise<() => Promise<string>> {
+  await page.evaluate(() => {
+    const shown: string[] = [];
+    (window as unknown as { statusShown: string[] }).statusShown = shown;
+    const status = document.querySelector('.status')!;
+    new MutationObserver(() => shown.push(status.textContent ?? '')).observe(status, { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { statusShown: string[] }).statusShown.join('\n'));
+}
+
 /** Whether the top bar's Undo has nothing to undo (it is behind the dialog, so it is read, not clicked). */
 const topUndoDisabled = () => page.evaluate(() => (document.querySelector('.top-actions [aria-label="Undo"]') as HTMLButtonElement).disabled);
 
@@ -352,8 +368,9 @@ describe('scene editor', () => {
     // The hotspot goes to the middle of the view as it is when the key is pressed, so the camera must have stopped.
     await stopped();
     await move.focus();
+    const shown = await recordStatus();
     await page.keyboard.press('Enter');
-    await expect.poll(() => page.locator('.status').textContent()).toContain('Moved Front');
+    await expect.poll(shown).toContain('Moved Front');
     const stage = (await dialog().locator('.scene-stage').boundingBox())!;
     await expect.poll(async () => {
       const marker = (await dialog().locator('.scene-marker').boundingBox())!;
@@ -454,8 +471,9 @@ describe('scene editor', () => {
     const use = dialog().getByRole('button', { name: 'Use this view for “Look”' });
     await use.waitFor();
     expect(await topUndoDisabled()).toBe(true);
+    const shown = await recordStatus();
     await use.click();
-    await expect.poll(() => page.locator('.status').textContent()).toContain('Look now turns the camera to this view');
+    await expect.poll(shown).toContain('Look now turns the camera to this view');
     expect(await topUndoDisabled()).toBe(false);
     await dialog().getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(topUndoDisabled).toBe(true);
