@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, SCHEMA_VERSION } from '@portfolio-blog/document';
 import { IN_VIEW_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, type Browser, type Page } from 'playwright';
+import { throttle } from './browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { animatedPage, nestedComponents } from './test-documents';
@@ -65,6 +66,7 @@ beforeEach(async (context) => {
   }
   // A context of its own per test, so a test can open a second tab on the same storage.
   page = await (await browser.newContext()).newPage();
+  await throttle(page);
   await page.goto(url);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
 });

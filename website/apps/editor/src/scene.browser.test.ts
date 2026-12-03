@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 import { chromium, type Browser, type Page } from 'playwright';
+import { throttle } from './browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -81,6 +82,7 @@ beforeEach(async (context) => {
   uploads = [];
   trouble = [];
   page = await (await browser.newContext()).newPage();
+  await throttle(page);
   page.on('console', (message) => { if (message.type() === 'error') trouble.push(`console: ${message.text()}`); });
   page.on('pageerror', (error) => trouble.push(`uncaught: ${error.message}`));
   page.on('requestfailed', (request) => trouble.push(`request failed: ${request.url()} ${request.failure()?.errorText ?? ''}`));
