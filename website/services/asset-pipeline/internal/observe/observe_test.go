@@ -52,7 +52,7 @@ func TestRequestID(t *testing.T) {
 			t.Errorf("RequestID(%q) = %q, want a new ID", id, got)
 		}
 	}
-	if NewRequestID() == NewRequestID() {
+	if newRequestID() == newRequestID() {
 		t.Error("two new IDs are the same")
 	}
 	ctx := WithRequestID(context.Background(), "x1")

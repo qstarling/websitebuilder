@@ -21,7 +21,7 @@ func RequestID(incoming string) string {
 	if validRequestID(incoming) {
 		return incoming
 	}
-	return NewRequestID()
+	return newRequestID()
 }
 
 func validRequestID(id string) bool {
@@ -39,8 +39,8 @@ func validRequestID(id string) bool {
 	return true
 }
 
-// NewRequestID is 16 random bytes in hex.
-func NewRequestID() string {
+// newRequestID is 16 random bytes in hex.
+func newRequestID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails.
 	return hex.EncodeToString(b[:])

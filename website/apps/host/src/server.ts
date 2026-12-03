@@ -222,7 +222,8 @@ export function createHost(config: HostConfig): Host {
     return sameToken(auth.startsWith('Bearer ') ? auth.slice('Bearer '.length).trim() : '', config.token);
   }
 
-  async function handleApi(req: IncomingMessage, res: ServerResponse, path: string, info: RequestInfo): Promise<void> {
+  async function handleApi(req: IncomingMessage, res: ServerResponse, info: RequestInfo): Promise<void> {
+    const { path } = info;
     const origin = req.headers.origin;
     if (!wildcardOrigin) res.setHeader('Vary', 'Origin');
     if (origin !== undefined && originAllowed(origin)) {
@@ -431,7 +432,7 @@ export function createHost(config: HostConfig): Host {
     }
     if (where.kind === 'api') {
       info.route = req.method === 'OPTIONS' ? 'preflight' : 'api';
-      await handleApi(req, res, info.path, info);
+      await handleApi(req, res, info);
     } else {
       info.route = 'site';
       await handleSite(req, res, where, info.path);

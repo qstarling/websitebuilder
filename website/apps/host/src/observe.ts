@@ -21,18 +21,26 @@ export function requestId(incoming: string | string[] | undefined): string {
 }
 
 /** Latency buckets in seconds, from a cached file to a large upload. */
-export const DEFAULT_BUCKETS: readonly number[] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
+const DEFAULT_BUCKETS: readonly number[] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
 
 export const METRICS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 
-const escapeLabel = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 const escapeHelp = (value: string) => value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+const escapeLabel = (value: string) => escapeHelp(value).replace(/"/g, '\\"');
 const formatValue = (value: number) => (value === Infinity ? '+Inf' : String(value));
 
 function labelText(names: readonly string[], values: readonly string[], extra: [string, string][] = []): string {
   const pairs: [string, string][] = [...names.map((name, i): [string, string] => [name, values[i] ?? '']), ...extra];
   return pairs.length === 0 ? '' : `{${pairs.map(([name, value]) => `${name}="${escapeLabel(value)}"`).join(',')}}`;
 }
+
+/** The HELP and TYPE lines that open a metric. */
+function header(out: string[], name: string, help: string, type: string): void {
+  out.push(`# HELP ${name} ${escapeHelp(help)}`, `# TYPE ${name} ${type}`);
+}
+
+/** A map's values in the order of their keys, so a scrape is stable. */
+const byKey = <T>(map: Map<string, T>): T[] => [...map.keys()].sort().map((key) => map.get(key)!);
 
 interface Metric {
   readonly name: string;
@@ -53,11 +61,8 @@ export class Counter implements Metric {
   }
 
   write(out: string[]): void {
-    out.push(`# HELP ${this.name} ${escapeHelp(this.help)}`, `# TYPE ${this.name} counter`);
-    for (const key of [...this.values.keys()].sort()) {
-      const entry = this.values.get(key)!;
-      out.push(`${this.name}${labelText(this.labels, entry.labels)} ${entry.value}`);
-    }
+    header(out, this.name, this.help, 'counter');
+    for (const entry of byKey(this.values)) out.push(`${this.name}${labelText(this.labels, entry.labels)} ${entry.value}`);
   }
 }
 
@@ -84,9 +89,8 @@ export class Histogram implements Metric {
   }
 
   write(out: string[]): void {
-    out.push(`# HELP ${this.name} ${escapeHelp(this.help)}`, `# TYPE ${this.name} histogram`);
-    for (const key of [...this.series.keys()].sort()) {
-      const { labels, counts, sum, count } = this.series.get(key)!;
+    header(out, this.name, this.help, 'histogram');
+    for (const { labels, counts, sum, count } of byKey(this.series)) {
       this.buckets.forEach((bound, i) => out.push(`${this.name}_bucket${labelText(this.labels, labels, [['le', formatValue(bound)]])} ${counts[i]}`));
       out.push(`${this.name}_bucket${labelText(this.labels, labels, [['le', '+Inf']])} ${count}`);
       out.push(`${this.name}_sum${labelText(this.labels, labels)} ${sum}`, `${this.name}_count${labelText(this.labels, labels)} ${count}`);
