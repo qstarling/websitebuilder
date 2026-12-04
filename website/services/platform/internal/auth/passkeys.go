@@ -144,6 +144,10 @@ type PendingUser struct {
 	InviteHash  []byte `json:"inviteHash,omitempty"`
 }
 
+func (pu *PendingUser) user() store.User {
+	return store.User{ID: pu.ID, Username: pu.Username, DisplayName: pu.DisplayName, WebAuthnHandle: pu.Handle}
+}
+
 func (p *Passkeys) save(ctx context.Context, q store.Queries, kind, userID, ip string, data ceremonyData, options any) (Ceremony, error) {
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -188,7 +192,7 @@ func (p *Passkeys) BeginRegistration(ctx context.Context, q store.Queries, user 
 	kind := CeremonyAddPasskey
 	if pending != nil {
 		kind = CeremonyRegister
-		user = store.User{ID: pending.ID, Username: pending.Username, DisplayName: pending.DisplayName, WebAuthnHandle: pending.Handle}
+		user = pending.user()
 	}
 	wu := webauthnUser{user: user, creds: existing}
 	creation, session, err := p.wa.BeginRegistration(wu,
@@ -223,8 +227,7 @@ func (p *Passkeys) FinishRegistration(ctx context.Context, q store.Queries, cere
 	case user != nil && c.UserID == user.ID:
 		wu = webauthnUser{user: *user}
 	case user == nil && data.Pending != nil:
-		pu := data.Pending
-		wu = webauthnUser{user: store.User{ID: pu.ID, Username: pu.Username, DisplayName: pu.DisplayName, WebAuthnHandle: pu.Handle}}
+		wu = webauthnUser{user: data.Pending.user()}
 	default:
 		return store.Credential{}, nil, ErrCeremony
 	}

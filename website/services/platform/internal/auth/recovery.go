@@ -73,10 +73,7 @@ func UseRecoveryCode(ctx context.Context, q store.Queries, userID, code string, 
 	if err != nil {
 		return err
 	}
-	return useMatching(ctx, q, codes, HashRecoveryCode(code), now)
-}
-
-func useMatching(ctx context.Context, q store.Queries, codes []store.RecoveryCode, got []byte, now time.Time) error {
+	got := HashRecoveryCode(code)
 	match := ""
 	for _, c := range codes {
 		if subtle.ConstantTimeCompare(c.CodeHash, got) == 1 {
@@ -87,10 +84,9 @@ func useMatching(ctx context.Context, q store.Queries, codes []store.RecoveryCod
 		return ErrInvalidRecovery
 	}
 	// A concurrent use of the same code loses here: the store only marks an unused code.
-	if err := q.UseRecoveryCode(ctx, match, now); errors.Is(err, store.ErrNotFound) {
+	err = q.UseRecoveryCode(ctx, match, now)
+	if errors.Is(err, store.ErrNotFound) {
 		return ErrInvalidRecovery
-	} else if err != nil {
-		return err
 	}
-	return nil
+	return err
 }
