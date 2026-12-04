@@ -156,8 +156,7 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request, rq *requ
 	}
 	cred.Name = name
 	var out registeredView
-	var token string
-	var events []store.AuditEvent
+	var opened newSession
 	err = s.store.Tx(ctx, func(q store.Queries) error {
 		n, err := q.CountUsers(ctx)
 		if err != nil {
@@ -198,7 +197,7 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request, rq *requ
 			return err
 		}
 		e, err := s.record(ctx, q, rq, "register", u.ID, u.ID)
-		token, events = t, append(events, e)
+		opened = newSession{token: t, session: ses, event: e}
 		out = registeredView{sessionView: s.viewSession(u, ses), RecoveryCodes: codes}
 		return err
 	})
@@ -207,20 +206,24 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request, rq *requ
 		s.failTx(w, r, err)
 		return
 	}
-	s.commitSession(w, r, token, out.User.ID, events)
+	s.commitSession(w, r, opened)
 	writeJSON(w, http.StatusCreated, out)
 }
 
-// commitSession sends a new session's cookie and logs what was recorded.
-func (s *Server) commitSession(w http.ResponseWriter, r *http.Request, token, userID string, events []store.AuditEvent) {
-	ses, err := s.store.GetSession(r.Context(), auth.HashToken(token))
-	if err == nil {
-		s.sessions.SetCookie(w, token, ses)
-	}
-	requestFrom(r.Context()).actor.User.ID = userID
-	for _, e := range events {
-		s.logAudit(r.Context(), e)
-	}
+// newSession is a session opened in a transaction, with its audit event.
+type newSession struct {
+	token   string
+	session store.Session
+	event   store.AuditEvent
+}
+
+// commitSession, once the transaction has committed, sends the new
+// session's cookie, logs its audit event, and names its user in the
+// request's log line.
+func (s *Server) commitSession(w http.ResponseWriter, r *http.Request, o newSession) {
+	s.sessions.SetCookie(w, o.token, o.session)
+	requestFrom(r.Context()).actor.User.ID = o.session.UserID
+	s.logAudit(r.Context(), o.event)
 }
 
 // failCeremony answers a passkey ceremony that did not verify. Why is not
@@ -271,9 +274,8 @@ func (s *Server) loginFinish(w http.ResponseWriter, r *http.Request, rq *request
 	}
 	// Whatever session cookie came with the request is replaced, not reused.
 	old := s.sessions.Token(r)
-	var token string
 	var out sessionView
-	var events []store.AuditEvent
+	var opened newSession
 	err = s.store.Tx(ctx, func(q store.Queries) error {
 		if err := q.UpdateCredentialUse(ctx, a.Credential.ID, a.Credential.SignCount, a.Credential.BackupState, rq.now); err != nil {
 			return err
@@ -292,7 +294,7 @@ func (s *Server) loginFinish(w http.ResponseWriter, r *http.Request, rq *request
 			kind = "login-clone-warning"
 		}
 		e, err := s.record(ctx, q, rq, kind, a.User.ID, b64.EncodeToString(a.Credential.ID))
-		token, out, events = t, s.viewSession(a.User, ses), append(events, e)
+		out, opened = s.viewSession(a.User, ses), newSession{token: t, session: ses, event: e}
 		return err
 	})
 	s.authEvent("login", err)
@@ -300,7 +302,7 @@ func (s *Server) loginFinish(w http.ResponseWriter, r *http.Request, rq *request
 		s.fail(w, r, err)
 		return
 	}
-	s.commitSession(w, r, token, a.User.ID, events)
+	s.commitSession(w, r, opened)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -336,9 +338,8 @@ func (s *Server) reauthFinish(w http.ResponseWriter, r *http.Request, rq *reques
 		s.failCeremony(w, r, err, http.StatusUnauthorized)
 		return
 	}
-	var token string
 	var out sessionView
-	var events []store.AuditEvent
+	var opened newSession
 	err = s.store.Tx(ctx, func(q store.Queries) error {
 		if err := q.UpdateCredentialUse(ctx, a.Credential.ID, a.Credential.SignCount, a.Credential.BackupState, rq.now); err != nil {
 			return err
@@ -348,7 +349,7 @@ func (s *Server) reauthFinish(w http.ResponseWriter, r *http.Request, rq *reques
 			return err
 		}
 		e, err := s.record(ctx, q, rq, "reauth", a.User.ID, b64.EncodeToString(a.Credential.ID))
-		token, out, events = t, s.viewSession(a.User, ses), append(events, e)
+		out, opened = s.viewSession(a.User, ses), newSession{token: t, session: ses, event: e}
 		return err
 	})
 	s.authEvent("reauth", err)
@@ -356,7 +357,7 @@ func (s *Server) reauthFinish(w http.ResponseWriter, r *http.Request, rq *reques
 		s.fail(w, r, err)
 		return
 	}
-	s.commitSession(w, r, token, a.User.ID, events)
+	s.commitSession(w, r, opened)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -381,9 +382,8 @@ func (s *Server) recoverAccount(w http.ResponseWriter, r *http.Request, rq *requ
 		return
 	}
 	ctx := r.Context()
-	var token string
 	var out sessionView
-	var events []store.AuditEvent
+	var opened newSession
 	var userID string
 	err := s.store.Tx(ctx, func(q store.Queries) error {
 		u, err := q.GetUserByUsername(ctx, username)
@@ -404,7 +404,7 @@ func (s *Server) recoverAccount(w http.ResponseWriter, r *http.Request, rq *requ
 			return err
 		}
 		e, err := s.record(ctx, q, rq, "recover", u.ID, u.ID)
-		token, out, events = t, s.viewSession(u, ses), append(events, e)
+		out, opened = s.viewSession(u, ses), newSession{token: t, session: ses, event: e}
 		return err
 	})
 	s.authEvent("recover", err)
@@ -417,7 +417,7 @@ func (s *Server) recoverAccount(w http.ResponseWriter, r *http.Request, rq *requ
 		s.fail(w, r, err)
 		return
 	}
-	s.commitSession(w, r, token, out.User.ID, events)
+	s.commitSession(w, r, opened)
 	writeJSON(w, http.StatusOK, out)
 }
 
