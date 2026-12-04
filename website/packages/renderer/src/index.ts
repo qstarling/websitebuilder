@@ -56,6 +56,6 @@ export { DEFAULT_BREAKPOINTS } from './layout.js';
 export { styleValueProblem, tokenValueProblem } from './style.js';
 export { TOKEN_CATEGORIES, tokenCategoryFor, tokenGroup, type TokenCategory } from './css.js';
 export { INTERACTIVE_KINDS, LEAF_TYPES, isLinkBlock, type InteractiveKind } from './nodes.js';
-export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
+export { escapeHtml, normalizeBasePath, sanitizeUrl, trimTrailingSlashes, withBasePath } from './escape.js';
 export type { RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';
 export type { SceneData, SceneHotspotAction, SceneHotspotData, SceneLighting, SceneVec3, SceneView } from './scene-data.js';

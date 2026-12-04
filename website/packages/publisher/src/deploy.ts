@@ -9,6 +9,7 @@
  * Like the rest of this package it uses only `fetch` and Web Crypto, so it runs in browsers and in Node.
  */
 
+import { trimTrailingSlashes } from '@portfolio-blog/renderer';
 import type { SiteFile } from './types.js';
 
 /** Sent with every request that changes something; the host refuses such requests without it. */
@@ -96,7 +97,7 @@ export function toSiteName(text: string): string {
 
 /** `scheme://host[:port][/path]` without a trailing slash, or null when it is not an http(s) address. */
 export function normalizeHostUrl(value: string): string | null {
-  const trimmed = value.trim().replace(/\/+$/, '');
+  const trimmed = trimTrailingSlashes(value.trim());
   if (!/^https?:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(trimmed)) return null;
   return trimmed;
 }

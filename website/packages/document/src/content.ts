@@ -70,6 +70,16 @@ export function slugify(text: string): string {
   return slug === '' ? 'untitled' : slug;
 }
 
+/**
+ * `value` without the slashes at its end. By index rather than with /\/+$/: a regex anchored only at the end retries
+ * from every slash of a run that does not reach the end, which is quadratic on a long run from a document.
+ */
+export function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 /** A route as the publisher compares it: case and repeated or trailing slashes do not matter. */
 function routeKey(route: string): string {
   return `/${route.split('/').filter(Boolean).join('/')}`.toLowerCase();
@@ -91,7 +101,7 @@ export function usedRoutes(doc: SiteDocument): Set<string> {
 /** `<prefix>/<slug>`, with `-2`, `-3`... added until no page, post, project or listing uses it. */
 export function uniqueRoute(doc: SiteDocument, prefix: string, slug: string): string {
   const taken = usedRoutes(doc);
-  const base = `${prefix.replace(/\/+$/, '')}/${slug}`;
+  const base = `${trimTrailingSlashes(prefix)}/${slug}`;
   let route = base;
   for (let n = 2; taken.has(routeKey(route)); n += 1) route = `${base}-${n}`;
   return route;

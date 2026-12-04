@@ -53,6 +53,16 @@ export function sanitizeUrl(raw: unknown): string | null {
   return url;
 }
 
+/**
+ * `value` without the slashes at its end. By index rather than with /\/+$/: a regex anchored only at the end retries
+ * from every slash of a run that does not reach the end, which is quadratic on a long run.
+ */
+export function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 const BASE_SEGMENT = /^(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+$/;
 
 /**
@@ -64,13 +74,9 @@ export function normalizeBasePath(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (trimmed === '' || trimmed === '/') return '';
-  // Leading and trailing slashes go by index, not with /\/+$/: a regex anchored at the end retries from every
-  // slash in a long run that does not reach the end, which is quadratic in a path from a document.
   let start = 0;
-  let end = trimmed.length;
-  while (start < end && trimmed[start] === '/') start++;
-  while (end > start && trimmed[end - 1] === '/') end--;
-  const segments = trimmed.slice(start, end).split('/');
+  while (start < trimmed.length && trimmed[start] === '/') start++;
+  const segments = trimTrailingSlashes(trimmed.slice(start)).split('/');
   for (const segment of segments) {
     if (!BASE_SEGMENT.test(segment) || segment === '.' || segment === '..') return null;
   }

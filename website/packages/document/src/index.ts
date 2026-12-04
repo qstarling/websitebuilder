@@ -38,6 +38,7 @@ export {
   removeContentItem,
   setContentListing,
   slugify,
+  trimTrailingSlashes,
   uniqueRoute,
   updateContentItem,
   usedRoutes,

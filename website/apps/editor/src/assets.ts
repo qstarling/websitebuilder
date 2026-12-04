@@ -3,7 +3,7 @@
  * reference it returns into the document.
  */
 
-import { getAsset, getScene, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { getAsset, getScene, trimTrailingSlashes, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 
 /** Where `pb-assets serve` listens by default. */
 export const DEFAULT_ASSET_SERVER = 'http://127.0.0.1:8787';
@@ -26,7 +26,7 @@ export interface AssetServerSettings {
 
 /** `https://host[:port][/path]` without a trailing slash, or null when it is not an http(s) address. */
 export function normalizeServerUrl(value: string): string | null {
-  const trimmed = value.trim().replace(/\/+$/, '');
+  const trimmed = trimTrailingSlashes(value.trim());
   if (!/^https?:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(trimmed)) return null;
   return trimmed;
 }

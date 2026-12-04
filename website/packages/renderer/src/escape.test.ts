@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeCssString, escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
+import { escapeCssString, escapeHtml, normalizeBasePath, sanitizeUrl, trimTrailingSlashes, withBasePath } from './escape.js';
 
 describe('escapeHtml', () => {
   it('escapes the five characters that matter in content and quoted attributes', () => {
@@ -115,6 +115,28 @@ describe('normalizeBasePath', () => {
     expect(normalizeBasePath(raw)).toBe(expected);
     // About a millisecond; the old /\/+$/ took seconds on the first of these.
     expect(cpuMs() - start).toBeLessThan(500);
+  });
+});
+
+describe('trimTrailingSlashes', () => {
+  it.each([
+    ['', ''],
+    ['/', ''],
+    ['///', ''],
+    ['/blog', '/blog'],
+    ['/blog///', '/blog'],
+    ['/a//b/', '/a//b'],
+    ['https://host.test/', 'https://host.test'],
+  ])('trims %j to %j', (raw, expected) => {
+    expect(trimTrailingSlashes(raw)).toBe(expected);
+  });
+
+  it('trims 100,000 characters of slashes that do not reach the end quickly', () => {
+    const raw = `a${'/'.repeat(100_000)}a/`;
+    const before = process.cpuUsage();
+    expect(trimTrailingSlashes(raw)).toBe(raw.slice(0, -1));
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(500);
   });
 });
 
