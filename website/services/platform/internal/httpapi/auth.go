@@ -158,6 +158,11 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request, rq *requ
 	var out registeredView
 	var opened newSession
 	err = s.store.Tx(ctx, func(q store.Queries) error {
+		// Without the lock, two finishes on an empty server would both count no
+		// users, both become admin and both skip the signup check.
+		if err := q.LockSignup(ctx); err != nil {
+			return err
+		}
 		n, err := q.CountUsers(ctx)
 		if err != nil {
 			return err

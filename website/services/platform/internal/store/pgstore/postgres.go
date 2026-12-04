@@ -45,6 +45,10 @@ func isUniqueViolation(err error) bool {
 	return errors.As(err, &e) && e.Code == "23505"
 }
 
+// LockSignup takes a transaction-scoped advisory lock. Outside a
+// transaction it is released at once, so it only serializes inside Tx.
+func (q queries) LockSignup(ctx context.Context) error { return mapErr(q.q.LockSignup(ctx)) }
+
 // Store is the PostgreSQL store.
 type Store struct {
 	queries

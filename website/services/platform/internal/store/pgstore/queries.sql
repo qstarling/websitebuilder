@@ -238,3 +238,8 @@ DELETE FROM configurations WHERE id = $1;
 
 -- name: CreateAuditEvent :exec
 INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: LockSignup :exec
+-- Held until the transaction ends, so sign-ups that count the users and act
+-- on the count run one at a time. The key is arbitrary but fixed.
+SELECT pg_advisory_xact_lock(7253170431);

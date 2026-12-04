@@ -1303,6 +1303,17 @@ func (q *Queries) ListUnusedRecoveryCodes(ctx context.Context, userID string) ([
 	return items, nil
 }
 
+const lockSignup = `-- name: LockSignup :exec
+SELECT pg_advisory_xact_lock(7253170431)
+`
+
+// Held until the transaction ends, so sign-ups that count the users and act
+// on the count run one at a time. The key is arbitrary but fixed.
+func (q *Queries) LockSignup(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, lockSignup)
+	return err
+}
+
 const putBlob = `-- name: PutBlob :execrows
 INSERT INTO document_blobs (project_id, sha256, bytes, size) VALUES ($1, $2, $3, $4)
 ON CONFLICT (project_id, sha256) DO NOTHING

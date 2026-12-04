@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,6 +35,7 @@ func Run(t *testing.T, open func(testing.TB) TestStore) {
 		{"Configurations", testConfigurations},
 		{"Transactions", testTransactions},
 		{"ConcurrentAdvance", testConcurrentAdvance},
+		{"LockSignupSerializes", testLockSignup},
 		{"Audit", testAudit},
 	}
 	for _, tc := range tests {
@@ -664,5 +666,45 @@ func testAudit(t *testing.T, s TestStore) {
 	must(t, s.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_events").Scan(&n))
 	if n != 2 {
 		t.Errorf("%d audit events", n)
+	}
+}
+
+// testLockSignup holds LockSignup in one transaction and checks that a second
+// transaction gets past its own LockSignup only after the first commits. (On
+// SQLite the second waits earlier, at BEGIN IMMEDIATE; the order is the same.)
+func testLockSignup(t *testing.T, s TestStore) {
+	locked, release := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		first <- s.Tx(ctx, func(q store.Queries) error {
+			if err := q.LockSignup(ctx); err != nil {
+				return err
+			}
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+	var through atomic.Bool
+	second := make(chan error, 1)
+	go func() {
+		second <- s.Tx(ctx, func(q store.Queries) error {
+			if err := q.LockSignup(ctx); err != nil {
+				return err
+			}
+			through.Store(true)
+			return nil
+		})
+	}()
+	time.Sleep(200 * time.Millisecond) // time enough for the second to get through, were it not blocked
+	if through.Load() {
+		t.Fatal("a second transaction took the signup lock while the first held it")
+	}
+	close(release)
+	must(t, <-first)
+	must(t, <-second)
+	if !through.Load() {
+		t.Error("the second transaction never took the lock")
 	}
 }

@@ -50,6 +50,10 @@ func isUniqueViolation(err error) bool {
 	return e.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE || e.Code() == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY
 }
 
+// LockSignup does nothing on SQLite: every transaction begins IMMEDIATE,
+// taking the database's write lock, so sign-ups are serialized already.
+func (queries) LockSignup(context.Context) error { return nil }
+
 // Store is the SQLite store.
 type Store struct {
 	queries

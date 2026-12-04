@@ -222,6 +222,11 @@ type Store interface {
 // Queries are the reads and writes. A method that finds no row returns
 // ErrNotFound; one that would break a uniqueness rule returns ErrConflict.
 type Queries interface {
+	// LockSignup serializes sign-ups until the transaction ends, so counting
+	// the users and acting on the count (the first account becomes the admin
+	// and needs no invite) cannot interleave.
+	LockSignup(ctx context.Context) error
+
 	CreateUser(ctx context.Context, u User) error
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByUsername(ctx context.Context, username string) (User, error)
