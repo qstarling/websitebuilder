@@ -25,7 +25,7 @@ async function main(): Promise<void> {
 
   const written = await writeGenerated();
   written.forEach((path) => console.log(`  -> ${rel(path)}`));
-  console.log(`Generated ${written.length} files from website/schema/.`);
+  console.log(`Generated ${written.length} changed files from website/schema/.`);
 }
 
 main().catch((error) => {

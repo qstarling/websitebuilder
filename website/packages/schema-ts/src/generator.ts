@@ -11,7 +11,7 @@
  * `@portfolio-blog/schema-ts/generator` subpath for that reason.
  */
 
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compile } from 'json-schema-to-typescript';
@@ -121,16 +121,28 @@ export async function generate(options: GeneratorOptions = {}): Promise<Generate
   ];
 }
 
-/** Generate and write the files. Returns the paths written. */
+/**
+ * Generate and write the files that changed. Returns the paths written.
+ *
+ * A file already up to date is left alone, and a changed one is written to a
+ * temporary file and renamed over the old, so a reader never sees it half
+ * written: builds run this while other packages' tests (and this package's
+ * drift check) read the files.
+ */
 export async function writeGenerated(options: GeneratorOptions = {}): Promise<string[]> {
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
   const files = await generate(options);
   mkdirSync(outDir, { recursive: true });
-  return files.map((file) => {
+  const written: string[] = [];
+  for (const file of files) {
     const target = join(outDir, file.path);
-    writeFileSync(target, file.content);
-    return target;
-  });
+    if (existsSync(target) && readFileSync(target, 'utf-8') === file.content) continue;
+    const temporary = `${target}.${process.pid}.tmp`;
+    writeFileSync(temporary, file.content);
+    renameSync(temporary, target);
+    written.push(target);
+  }
+  return written;
 }
 
 /**
