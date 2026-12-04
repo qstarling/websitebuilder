@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/authz"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/observe"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
@@ -180,7 +181,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, rq *reques
 	}
 	ses, user, err := s.sessions.Lookup(r.Context(), token)
 	if err != nil {
-		if !errors.Is(err, errNoSession) {
+		if !errors.Is(err, auth.ErrNoSession) {
 			s.fail(w, r, err)
 			return false
 		}

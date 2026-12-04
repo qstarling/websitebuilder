@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -185,11 +186,7 @@ func (s *Server) deletePasskey(w http.ResponseWriter, r *http.Request, rq *reque
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, c := range creds {
-			found = found || bytes.Equal(c.ID, id)
-		}
-		if !found {
+		if !slices.ContainsFunc(creds, func(c store.Credential) bool { return bytes.Equal(c.ID, id) }) {
 			return store.ErrNotFound
 		}
 		if len(creds) == 1 {

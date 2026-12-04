@@ -61,12 +61,11 @@ func (s *Server) createConfiguration(w http.ResponseWriter, r *http.Request, rq 
 		if err := quota.NewConfiguration(ctx, q, s.cfg.Limits, p.ID); err != nil {
 			return err
 		}
-		if err := q.CreateConfiguration(ctx, c); errors.Is(err, store.ErrConflict) {
+		err := q.CreateConfiguration(ctx, c)
+		if errors.Is(err, store.ErrConflict) {
 			return answer(http.StatusConflict, "name-taken", "The project has a configuration with that name.")
-		} else if err != nil {
-			return err
 		}
-		return nil
+		return err
 	})
 	if err != nil {
 		s.failTx(w, r, err)

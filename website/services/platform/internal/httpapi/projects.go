@@ -156,8 +156,12 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, rq *reque
 	}
 	s.metrics.revisions.Inc()
 	p.BytesUsed = rev.Size
+	writeProjectCreated(w, p, rev, user.ID)
+}
+
+func writeProjectCreated(w http.ResponseWriter, p store.Project, rev store.Revision, userID string) {
 	w.Header().Set("ETag", etag(rev.ID))
-	writeJSON(w, http.StatusCreated, createdProjectView{Project: viewProject(p, user.ID), Configuration: store.MainConfiguration, Revision: viewRevision(rev)})
+	writeJSON(w, http.StatusCreated, createdProjectView{Project: viewProject(p, userID), Configuration: store.MainConfiguration, Revision: viewRevision(rev)})
 }
 
 // replayCreation answers a retried creation with the project it made. It
@@ -172,7 +176,7 @@ func (s *Server) replayCreation(w http.ResponseWriter, r *http.Request, rq *requ
 		s.fail(w, r, err)
 		return true
 	}
-	if !sameDocument(rev, raw) {
+	if !bytes.Equal(rev.BlobSHA256, sha256Sum(raw)) {
 		writeError(w, http.StatusConflict, "idempotency-key-reused", "That Idempotency-Key was used for another request.")
 		return true
 	}
@@ -181,14 +185,8 @@ func (s *Server) replayCreation(w http.ResponseWriter, r *http.Request, rq *requ
 		s.fail(w, r, err)
 		return true
 	}
-	w.Header().Set("ETag", etag(rev.ID))
-	writeJSON(w, http.StatusCreated, createdProjectView{Project: viewProject(p, rq.actor.User.ID), Configuration: store.MainConfiguration, Revision: viewRevision(rev)})
+	writeProjectCreated(w, p, rev, rq.actor.User.ID)
 	return true
-}
-
-func sameDocument(rev store.Revision, raw []byte) bool {
-	sum := sha256Sum(raw)
-	return bytes.Equal(rev.BlobSHA256, sum)
 }
 
 func (s *Server) getProject(w http.ResponseWriter, _ *http.Request, rq *request) {

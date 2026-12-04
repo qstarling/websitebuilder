@@ -25,11 +25,7 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, rq *request, 
 	if isSafeMethod(r.Method) {
 		return true
 	}
-	if !s.originAllowed(r.Header.Get("Origin")) {
-		writeError(w, http.StatusForbidden, "csrf-failed", "This request did not come from the editor's origin.")
-		return false
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+	if site := r.Header.Get("Sec-Fetch-Site"); !s.originAllowed(r.Header.Get("Origin")) || (site != "" && site != "same-origin") {
 		writeError(w, http.StatusForbidden, "csrf-failed", "This request did not come from the editor's origin.")
 		return false
 	}

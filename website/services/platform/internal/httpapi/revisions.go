@@ -169,9 +169,13 @@ func (s *Server) appendRevision(w http.ResponseWriter, r *http.Request, rq *requ
 		s.failTx(w, r, err)
 	default:
 		s.metrics.revisions.Inc()
-		w.Header().Set("ETag", etag(rev.ID))
-		writeJSON(w, http.StatusCreated, map[string]revisionView{"revision": viewRevision(rev)})
+		writeRevisionCreated(w, rev)
 	}
+}
+
+func writeRevisionCreated(w http.ResponseWriter, rev store.Revision) {
+	w.Header().Set("ETag", etag(rev.ID))
+	writeJSON(w, http.StatusCreated, map[string]revisionView{"revision": viewRevision(rev)})
 }
 
 // storeBlob stores a new document, charging its owner's quota; a document
@@ -245,8 +249,7 @@ func (s *Server) replayRevision(w http.ResponseWriter, r *http.Request, rq *requ
 		writeError(w, http.StatusConflict, "idempotency-key-reused", "That Idempotency-Key was used for another request.")
 		return true
 	}
-	w.Header().Set("ETag", etag(rev.ID))
-	writeJSON(w, http.StatusCreated, map[string]revisionView{"revision": viewRevision(rev)})
+	writeRevisionCreated(w, rev)
 	return true
 }
 

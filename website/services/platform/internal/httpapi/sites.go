@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -128,7 +129,7 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 			return err
 		}
 		if body.Role == store.RoleEditor {
-			if err := s.keepAnOwner(r, q, site.ID, u.ID); err != nil {
+			if err := keepAnOwner(ctx, q, site.ID, u.ID); err != nil {
 				return err
 			}
 		}
@@ -143,15 +144,15 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 }
 
 // keepAnOwner refuses a change that would leave the site without an owner.
-func (s *Server) keepAnOwner(r *http.Request, q store.Queries, siteID, userID string) error {
-	role, err := q.GetSiteRole(r.Context(), siteID, userID)
+func keepAnOwner(ctx context.Context, q store.Queries, siteID, userID string) error {
+	role, err := q.GetSiteRole(ctx, siteID, userID)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && role != store.RoleOwner) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	owners, err := q.CountSiteOwners(r.Context(), siteID)
+	owners, err := q.CountSiteOwners(ctx, siteID)
 	if err != nil {
 		return err
 	}
@@ -174,7 +175,7 @@ func (s *Server) deleteMember(w http.ResponseWriter, r *http.Request, rq *reques
 		if err != nil {
 			return err
 		}
-		if err := s.keepAnOwner(r, q, site.ID, u.ID); err != nil {
+		if err := keepAnOwner(ctx, q, site.ID, u.ID); err != nil {
 			return err
 		}
 		return q.DeleteSiteMember(ctx, site.ID, u.ID)

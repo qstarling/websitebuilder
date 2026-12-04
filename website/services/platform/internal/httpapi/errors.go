@@ -7,13 +7,10 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/authz"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
-
-var errNoSession = auth.ErrNoSession
 
 // apiError is the body of every error: {"error":{"code","message",...}}.
 // Codes are kebab-case and stable; messages are for people.
