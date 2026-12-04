@@ -1,0 +1,268 @@
+/**
+ * The account side of the editor, loaded only when the page names an account server (`<meta name="pb-api">`, see
+ * api/endpoint.ts): the session, syncing the open project (sync.ts), and the account menu, configurations,
+ * history and upload dialogs. App.tsx holds what it returns and shows its parts; without a server none of this
+ * is fetched, and the editor is local-only.
+ */
+
+import { Show, createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from 'solid-js';
+import type { SiteDocument } from '@portfolio-blog/document';
+import { createApiClient } from './api/client';
+import { MAIN_CONFIGURATION, createRemoteProjects } from './api/remote-projects';
+import { createAccountState, type Session } from './account-state';
+import { AccountMenu } from './AccountMenu';
+import { ConfigurationsMenu } from './ConfigurationsMenu';
+import { HistoryPanel } from './HistoryPanel';
+import type { Notices } from './notices';
+import { ProjectBadge, RemoteProjectsSection } from './ProjectsRemote';
+import { INDEX_KEY, type ProjectMeta, type ProjectStore, type RemoteLink, type StorageLike } from './projects';
+import type { RemoteConflictActions } from './saving';
+import { createProjectSync, type ProjectSync } from './sync';
+import { UploadLocalDialog } from './UploadLocalDialog';
+import './account.css';
+
+export interface PlatformDeps {
+  /** The API's same-origin path, `/api/v1`. */
+  base: string;
+  store: ProjectStore;
+  storage: StorageLike;
+  project: Accessor<ProjectMeta>;
+  /** Whether the tab holds edits not yet saved locally, or a drag is in progress. */
+  editing(): boolean;
+  flushSave(): void;
+  /** Shows a document from the account in place of the open one, an Undo away; it is saved already as `meta`. */
+  replaceDocument(doc: SiteDocument, meta: ProjectMeta): void;
+  openInEditor(meta: ProjectMeta, doc: SiteDocument): void;
+  refreshProjects(): void;
+  setSyncStatus(text: string | null): void;
+  setRemoteConflict(kind: 'remote-newer' | 'remote-deleted' | null, actions?: RemoteConflictActions | null): void;
+  notices: Notices;
+}
+
+/** How long a sync notice stays: long enough to read. */
+const NOTICE_MS = 8_000;
+/** Where "Not now" on the upload offer is remembered, per account. */
+export const UPLOAD_DISMISSED_KEY = 'portfolio-builder-upload-dismissed:';
+
+/** The account dialog that is open; recovery codes, after a new account, lead on to signing it in. */
+export type PlatformDialog = 'signIn' | 'account' | 'history' | 'upload' | { recoveryCodes: string[]; after?: Session };
+
+export type Platform = ReturnType<typeof startPlatform>;
+
+export function startPlatform(deps: PlatformDeps) {
+  const api = createApiClient({ base: deps.base });
+  const remote = createRemoteProjects(api);
+  const account = createAccountState(api);
+  const [sync, setSync] = createSignal<ProjectSync | null>(null);
+  const [dialog, setDialog] = createSignal<PlatformDialog | null>(null);
+  /** Bumped when a project's link changes, so what shows the link reads it again. */
+  const [linkVersion, setLinkVersion] = createSignal(0);
+  const [online, setOnline] = createSignal(navigator.onLine);
+
+  const announce = (message: string, tone: 'info' | 'error' = 'info') =>
+    deps.notices.show({ message, tone }, tone === 'info' ? NOTICE_MS : undefined);
+  const linkChanged = () => {
+    setLinkVersion((n) => n + 1);
+    deps.refreshProjects();
+  };
+
+  /** The open project's link to the signed-in account, read again whenever a link changes. */
+  const link = () => {
+    linkVersion();
+    const user = account.user();
+    const current = deps.store.get(deps.project().id)?.remote;
+    return current && user && current.userId === user.id ? current : null;
+  };
+
+  /** Starts syncing as `userId`, or stops (null): a recovery session, or nobody, has no projects. */
+  createEffect(on(() => {
+    const state = account.state();
+    return state.kind === 'signedIn' ? state.session.user.id : null;
+  }, (userId) => {
+    sync()?.stop();
+    setSync(null);
+    if (userId === null) return;
+    const started = createProjectSync({
+      remote,
+      store: deps.store,
+      userId,
+      project: deps.project,
+      editing: deps.editing,
+      flushSave: deps.flushSave,
+      showRemote: deps.replaceDocument,
+      openProject: deps.openInEditor,
+      setStatus: deps.setSyncStatus,
+      setConflict: (kind, actions) => deps.setRemoteConflict(kind, actions ?? null),
+      announce,
+      signedOut: () => {
+        account.signedOut();
+        announce('You were signed out, so projects are no longer syncing. Sign in again to sync them.', 'error');
+      },
+      linkChanged,
+      locks: navigator.locks ?? null,
+    });
+    setSync(started);
+    void started.start();
+  }));
+
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === INDEX_KEY || event.key === null) setLinkVersion((n) => n + 1);
+  };
+  const onFocus = () => {
+    if (account.state().kind === 'unavailable') void account.refresh();
+  };
+  const onOnline = () => setOnline(true);
+  const onOffline = () => setOnline(false);
+  window.addEventListener('storage', onStorage);
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('online', onOnline);
+  window.addEventListener('offline', onOffline);
+  onCleanup(() => {
+    sync()?.stop();
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener('focus', onFocus);
+    window.removeEventListener('online', onOnline);
+    window.removeEventListener('offline', onOffline);
+  });
+  void account.refresh();
+
+  /** Local projects that are in no account yet: what the upload dialog offers. */
+  const unlinked = () => deps.store.list().filter((meta) => !meta.remote);
+
+  /** After an interactive sign-in: the account is shown, and local projects are offered for upload once. */
+  function signedIn(session: Session) {
+    account.apply(session);
+    setDialog(null);
+    announce(`Signed in as ${session.user.displayName}.`);
+    if (session.recovery) {
+      setDialog('account');
+      return;
+    }
+    let dismissed = false;
+    try {
+      dismissed = deps.storage.getItem(UPLOAD_DISMISSED_KEY + session.user.id) !== null;
+    } catch {
+      // Unreadable storage only means the offer is made again.
+    }
+    if (!dismissed && unlinked().length > 0) setDialog('upload');
+  }
+
+  /** "Not now" on the upload offer: not offered again to this account on this device. */
+  function dismissUpload() {
+    const user = account.user();
+    try {
+      if (user) deps.storage.setItem(UPLOAD_DISMISSED_KEY + user.id, '1');
+    } catch {
+      // Remembering is a convenience; the dialog still closes.
+    }
+    setDialog(null);
+  }
+
+  async function signOut() {
+    try {
+      await api.request('POST', '/auth/logout', { body: {} });
+    } catch {
+      // Signed out here whatever the server said: the cookie is cleared or no longer works.
+    }
+    account.signedOut();
+    setDialog(null);
+    announce('Signed out. Your projects stay on this device, and the editor keeps working without an account.');
+  }
+
+  /** Downloads an account project this device does not have, keeps it, and opens it. */
+  async function openRemote(projectId: string, name: string) {
+    const user = account.user();
+    if (!user) return;
+    const fetched = await remote.getDocument(projectId, MAIN_CONFIGURATION);
+    if (!fetched) return;
+    const meta = deps.store.createFromRemote(
+      { name, remote: { userId: user.id, projectId, configuration: MAIN_CONFIGURATION, head: fetched.head, syncedLocalRevision: 1 } },
+      fetched.doc,
+    );
+    linkChanged();
+    deps.openInEditor(meta, fetched.doc);
+  }
+
+  const context: PlatformContext = {
+    api,
+    remote,
+    account,
+    sync,
+    link,
+    online,
+    dialog,
+    setDialog,
+    announce,
+    signedIn,
+    signOut,
+    dismissUpload,
+    unlinked,
+    openRemote,
+    store: deps.store,
+    project: deps.project,
+    openInEditor: deps.openInEditor,
+    flushSave: deps.flushSave,
+    linkChanged,
+  };
+
+  /** Whether the account UI shows at all: a server that cannot be reached hides it. */
+  const shown = () => !['loading', 'unavailable'].includes(account.state().kind);
+
+  return {
+    /** The top bar's account part: the configuration switcher and History for a synced project, and the account menu. */
+    TopBar(): JSX.Element {
+      return (
+        <Show when={shown()}>
+          <div class="account-bar">
+            <Show when={sync() && link()}>
+              {(current) => (
+                <>
+                  <ConfigurationsMenu platform={context} link={current()} />
+                  <button class="button ghost" onClick={() => setDialog('history')}>History</button>
+                </>
+              )}
+            </Show>
+            <AccountMenu platform={context} />
+          </div>
+          <Show when={dialog() === 'history' && link()}>
+            {(current) => <HistoryPanel platform={context} link={current()} onClose={() => setDialog(null)} />}
+          </Show>
+          <Show when={dialog() === 'upload'}>
+            <UploadLocalDialog platform={context} />
+          </Show>
+        </Show>
+      );
+    },
+    /** A project row's badge in the Projects dialog, and its Upload button. */
+    Badge: (props: { meta: ProjectMeta }) => <Show when={sync()}><ProjectBadge platform={context} meta={props.meta} /></Show>,
+    /** The Projects dialog's list of account projects this device does not have. */
+    RemoteSection: () => <Show when={sync()}><RemoteProjectsSection platform={context} /></Show>,
+    /** A local save landed: sync sends it once saves pause. */
+    saved: () => sync()?.saved(),
+    /** Another project opened. */
+    opened: () => sync()?.opened(),
+    dialogOpen: () => dialog() !== null,
+  };
+}
+
+export type PlatformContext = {
+  api: ReturnType<typeof createApiClient>;
+  remote: ReturnType<typeof createRemoteProjects>;
+  account: ReturnType<typeof createAccountState>;
+  sync: Accessor<ProjectSync | null>;
+  link(): RemoteLink | null;
+  online: Accessor<boolean>;
+  dialog: Accessor<PlatformDialog | null>;
+  setDialog(dialog: PlatformDialog | null): void;
+  announce(message: string, tone?: 'info' | 'error'): void;
+  signedIn(session: Session): void;
+  signOut(): Promise<void>;
+  dismissUpload(): void;
+  unlinked(): ProjectMeta[];
+  openRemote(projectId: string, name: string): Promise<void>;
+  store: ProjectStore;
+  project: Accessor<ProjectMeta>;
+  openInEditor(meta: ProjectMeta, doc: SiteDocument): void;
+  flushSave(): void;
+  linkChanged(): void;
+};

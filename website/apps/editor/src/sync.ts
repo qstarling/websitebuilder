@@ -63,6 +63,8 @@ export interface SyncDeps {
   announce(message: string, tone?: 'info' | 'error'): void;
   /** The session ended (401): the account UI shows signed out, and syncing stops. */
   signedOut(): void;
+  /** A project's link changed (a push moved its head, an upload linked it): the menus showing it read it again. */
+  linkChanged?(): void;
   clock?: SyncClock;
   locks?: SyncLocks | null;
   online?(): boolean;
@@ -99,6 +101,12 @@ export function createProjectSync(deps: SyncDeps) {
   let conflicted = false;
   let stopped = false;
 
+  /** Links (or relinks) a project, and lets the UI showing the link know. */
+  function setLink(id: string, link: RemoteLink) {
+    store.setRemote(id, link);
+    deps.linkChanged?.();
+  }
+
   /** The open project's link to this account, as the store has it now. */
   function linkOf(id: string): { meta: ProjectMeta; link: RemoteLink } | null {
     const meta = store.get(id);
@@ -129,7 +137,10 @@ export function createProjectSync(deps: SyncDeps) {
     }
   }
 
-  /** Writes the account's `doc` as the project's newest local revision, linked as synced at `head`. */
+  /**
+   * Writes the account's `doc` as the project's newest local revision, linked as synced at `head`. The caller shows
+   * it, then calls `deps.linkChanged`: the menus must not offer the new link before the editor shows its document.
+   */
   function adopt(id: string, link: RemoteLink, doc: SiteDocument, head: string): ProjectMeta | null {
     let result;
     try {
@@ -141,6 +152,12 @@ export function createProjectSync(deps: SyncDeps) {
     if (result.status !== 'saved') return null;
     store.setRemote(id, { ...link, head, syncedLocalRevision: result.revision });
     return store.get(id) ?? null;
+  }
+
+  /** Shows a document adopted from the account, then lets the menus see its link. */
+  function show(doc: SiteDocument, meta: ProjectMeta) {
+    deps.showRemote(doc, meta);
+    deps.linkChanged?.();
   }
 
   function clearConflict() {
@@ -209,7 +226,7 @@ export function createProjectSync(deps: SyncDeps) {
       // Another configuration may have opened meanwhile: the link is written only if it is still the one sent to.
       const current = store.get(id)?.remote;
       if (current && current.projectId === link.projectId && current.configuration === link.configuration && current.head === link.head) {
-        store.setRemote(id, { ...current, head: pushed.id, syncedLocalRevision: revision });
+        setLink(id, { ...current, head: pushed.id, syncedLocalRevision: revision });
       }
     }).catch((error: unknown) => {
       throw new SyncError(failed(id, error));
@@ -264,7 +281,7 @@ export function createProjectSync(deps: SyncDeps) {
       return;
     }
     const meta = adopt(id, current.link, fetched.doc, fetched.head);
-    if (meta) deps.showRemote(fetched.doc, meta);
+    if (meta) show(fetched.doc, meta);
     showSettled();
   }
 
@@ -278,7 +295,7 @@ export function createProjectSync(deps: SyncDeps) {
       const meta = fetched && adopt(id, linked.link, fetched.doc, fetched.head);
       if (!fetched || !meta) return;
       clearConflict();
-      deps.showRemote(fetched.doc, meta);
+      show(fetched.doc, meta);
       deps.announce('Loaded the newer version from your account. Undo brings back the one you had.');
       showSettled();
     } catch (error) {
@@ -292,7 +309,7 @@ export function createProjectSync(deps: SyncDeps) {
     const linked = linkOf(id);
     if (!linked || theirHead === null) return;
     deps.flushSave();
-    store.setRemote(id, { ...linked.link, head: theirHead });
+    setLink(id, { ...linked.link, head: theirHead });
     clearConflict();
     try {
       await push(id, true);
@@ -327,7 +344,7 @@ export function createProjectSync(deps: SyncDeps) {
     const revision = revisionOf(meta);
     const idempotencyKey = replacing ? key('reupload', id, String(revision), replacing) : key('upload', id, String(revision));
     const created = await remote.createProject(meta.name, doc, idempotencyKey);
-    store.setRemote(id, { userId: deps.userId, projectId: created.project.id, configuration: MAIN_CONFIGURATION, head: created.revision.id, syncedLocalRevision: revision });
+    setLink(id, { userId: deps.userId, projectId: created.project.id, configuration: MAIN_CONFIGURATION, head: created.revision.id, syncedLocalRevision: revision });
     // Saves made while the upload was on its way go up with the next push.
     if (isOpen(id)) {
       showSettled();
@@ -354,6 +371,7 @@ export function createProjectSync(deps: SyncDeps) {
     const meta = adopt(id, { ...current.link, configuration: name }, fetched.doc, fetched.head);
     if (!meta) throw new SyncError('The configuration could not be kept on this device: the browser’s storage is full.');
     deps.openProject(meta, fetched.doc);
+    deps.linkChanged?.();
     showSettled();
   }
 
@@ -373,7 +391,7 @@ export function createProjectSync(deps: SyncDeps) {
       await remote.restore(link.projectId, link.configuration, revisionId, link.head, key('restore', revisionId, link.head));
       const fetched = await remote.getDocument(link.projectId, link.configuration);
       const meta = fetched && adopt(id, link, fetched.doc, fetched.head);
-      if (fetched && meta) deps.showRemote(fetched.doc, meta);
+      if (fetched && meta) show(fetched.doc, meta);
       showSettled();
     } catch (error) {
       throw new SyncError(failed(id, error));
