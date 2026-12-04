@@ -25,8 +25,13 @@ const DEFAULT_BUCKETS: readonly number[] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25,
 
 export const METRICS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 
-const escapeHelp = (value: string) => value.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
-const escapeLabel = (value: string) => escapeHelp(value).replace(/"/g, '\\"');
+/**
+ * The text format's escapes: `\` -> `\\`, newline -> `\n`, and in label values `"` -> `\"`. One pass over the
+ * value, so an escape written for one character is never escaped again for another.
+ */
+const ESCAPES: Readonly<Record<string, string>> = { '\\': '\\\\', '\n': '\\n', '"': '\\"' };
+const escapeHelp = (value: string) => value.replace(/[\\\n]/g, (char) => ESCAPES[char] ?? char);
+const escapeLabel = (value: string) => value.replace(/[\\\n"]/g, (char) => ESCAPES[char] ?? char);
 const formatValue = (value: number) => (value === Infinity ? '+Inf' : String(value));
 
 function labelText(names: readonly string[], values: readonly string[], extra: [string, string][] = []): string {

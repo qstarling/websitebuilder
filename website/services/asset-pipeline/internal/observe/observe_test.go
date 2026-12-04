@@ -40,6 +40,25 @@ t_requests_total{route="odd\"route\\",status="404"} 1
 	}
 }
 
+func TestWriteTextEscapes(t *testing.T) {
+	r := &Registry{}
+	// A real newline and the two characters `\` `n` must come out different: `\n` and `\\n`.
+	c := r.NewCounterVec("t_total", "C:\\dir\\n and \"quoted\"\nnext line.", "value")
+	c.Inc("back\\slash \"quote\" new\nline literal\\n end\\")
+	c.Inc(`\"`)
+
+	var out strings.Builder
+	r.WriteText(&out)
+	want := `# HELP t_total C:\\dir\\n and "quoted"\nnext line.
+# TYPE t_total counter
+t_total{value="\\\""} 1
+t_total{value="back\\slash \"quote\" new\nline literal\\n end\\"} 1
+`
+	if out.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
 func TestRequestID(t *testing.T) {
 	for _, id := range []string{"abc-123", "req_1.2:3/4", strings.Repeat("a", 128)} {
 		if got := RequestID(id); got != id {

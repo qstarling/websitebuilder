@@ -40,6 +40,21 @@ describe('Registry', () => {
       '',
     ].join('\n'));
   });
+
+  it('escapes backslash, double quote and newline in label values, and backslash and newline in HELP', () => {
+    const registry = new Registry();
+    // A real newline and the two characters `\` `n` must come out different: `\n` and `\\n`.
+    const counter = registry.counter('t_total', 'C:\\dir\\n and "quoted"\nnext line.', ['value']);
+    counter.inc('back\\slash "quote" new\nline literal\\n end\\');
+    counter.inc('\\"');
+    expect(registry.text()).toBe([
+      String.raw`# HELP t_total C:\\dir\\n and "quoted"\nnext line.`,
+      '# TYPE t_total counter',
+      String.raw`t_total{value="\\\""} 1`,
+      String.raw`t_total{value="back\\slash \"quote\" new\nline literal\\n end\\"} 1`,
+      '',
+    ].join('\n'));
+  });
 });
 
 describe('the host’s access log and metrics', () => {
