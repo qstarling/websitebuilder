@@ -100,9 +100,6 @@ jobs:
     runs-on: ubuntu-latest
     # A run takes 2 to 4 minutes; 20 leaves room for a cold apt cache on a slow mirror (see the verify job).
     timeout-minutes: 20
-    # Not yet a gate: these engines have not run these tests on GitHub's runners before. Remove this once the
-    # job has passed there, so it gates like the rest.
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:

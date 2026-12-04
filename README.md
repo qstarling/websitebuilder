@@ -283,8 +283,8 @@ browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
   requests that change the dependencies, so a newly published advisory does not block unrelated work:
   `pnpm audit --prod` (what ships: the editor, the published pages' scripts, the CLI, the host),
   `cargo deny check advisories`, and `govulncheck ./...` for the asset pipeline, whose `go.mod` names the Go patch
-  release with the standard library's fixes. CodeQL (`.github/workflows/codeql.yml`) analyses the TypeScript and the
-  Go, and Dependabot (`.github/dependabot.yml`) proposes updates weekly for npm, cargo, Go modules and the
+  release with the standard library's fixes. CodeQL analyses the TypeScript, the Go and the workflows through
+  GitHub's default code scanning setup (repository settings, not a workflow here), and Dependabot (`.github/dependabot.yml`) proposes updates weekly for npm, cargo, Go modules and the
   workflows' actions, which are pinned by commit.
 - The published pages' browser tests (3D scenes in `packages/scene-runtime/src/viewer.browser.test.ts`, animations in
   `apps/editor/src/published-animations.browser.test.ts`) run on Chromium by default, and on Firefox or WebKit with
