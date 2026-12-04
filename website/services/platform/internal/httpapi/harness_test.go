@@ -3,12 +3,15 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,6 +71,36 @@ type harness struct {
 	logs  *syncBuffer
 	// clients counts the clients made, each given its own IP.
 	clients int
+	// secrets are every token, cookie and code the tests have seen, which
+	// must never reach the log.
+	secretsMu sync.Mutex
+	secrets   map[string]bool
+}
+
+// noteSecret records a value that must not be logged.
+func (h *harness) noteSecret(s string) {
+	if s == "" {
+		return
+	}
+	h.secretsMu.Lock()
+	defer h.secretsMu.Unlock()
+	h.secrets[s] = true
+}
+
+// noteSecrets records the secrets a response hands out.
+func (h *harness) noteSecrets(body []byte) {
+	var out struct {
+		CSRFToken     string   `json:"csrfToken"`
+		RecoveryCodes []string `json:"recoveryCodes"`
+	}
+	if json.Unmarshal(body, &out) != nil {
+		return
+	}
+	h.noteSecret(out.CSRFToken)
+	for _, c := range out.RecoveryCodes {
+		h.noteSecret(c)
+		h.noteSecret(strings.ReplaceAll(c, "-", ""))
+	}
 }
 
 var ctxT = context.Background()
@@ -104,7 +137,11 @@ func newHarness(t testing.TB, st storetest.TestStore, edit func(*Config)) *harne
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &harness{t: t, srv: srv, store: st, clock: clock, logs: logs}
+	h := &harness{t: t, srv: srv, store: st, clock: clock, logs: logs, secrets: map[string]bool{}}
+	h.noteSecret(cfg.MetricsToken)
+	h.noteSecret(hex.EncodeToString(cfg.Secret))
+	h.noteSecret(base64.StdEncoding.EncodeToString(cfg.Secret))
+	return h
 }
 
 // client is a browser: an authenticator, a session cookie and its CSRF token.
@@ -198,6 +235,8 @@ func (c *client) do(method, path string, body any, extra ...string) response {
 			}
 		}
 	}
+	c.h.noteSecret(c.cookie)
+	c.h.noteSecrets(rec.Body.Bytes())
 	return response{status: rec.Code, header: rec.Header(), body: rec.Body.Bytes()}
 }
 
@@ -287,6 +326,7 @@ func (c *client) reauth() response {
 // createInvite stores an invite and returns its code.
 func (h *harness) createInvite(code string, expires time.Time) {
 	h.t.Helper()
+	h.noteSecret(code)
 	if err := h.store.CreateInvite(ctxT, store.Invite{CodeHash: HashInvite(code), ExpiresAt: expires}); err != nil {
 		h.t.Fatal(err)
 	}
