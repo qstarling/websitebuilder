@@ -186,6 +186,19 @@ func (r response) code() string {
 	return e.Error.Code
 }
 
+// expectSignedOut checks that c has no session (or that the one it had is
+// over): GET /session answers 200 with no user.
+func expectSignedOut(t testing.TB, c *client) {
+	t.Helper()
+	r := c.do("GET", api+"/session", nil)
+	expect(t, r, http.StatusOK, "")
+	var v signedOutView
+	r.decode(t, &v)
+	if v.User != nil || v.SignupMode == "" {
+		t.Errorf("signed-out session %s", r.body)
+	}
+}
+
 // do sends a request as the client. A body that is not []byte is sent as JSON.
 func (c *client) do(method, path string, body any, extra ...string) response {
 	c.h.t.Helper()

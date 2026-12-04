@@ -29,7 +29,8 @@ func (s *Server) routeTable() []route {
 		{pattern: "GET /readyz", policy: public, handler: s.readyz},
 		{pattern: "GET /metrics", policy: public, handler: s.serveMetrics},
 
-		{pattern: "GET " + api + "/session", policy: anySession, handler: s.getSession},
+		// Public: signed out it answers 200 with no user, so the editor can ask without a failed request.
+		{pattern: "GET " + api + "/session", policy: public, handler: s.getSession},
 		{pattern: "POST " + api + "/auth/register/begin", policy: preSession, bucket: ratelimit.Register, handler: s.registerBegin},
 		{pattern: "POST " + api + "/auth/register/finish", policy: preSession, handler: s.registerFinish},
 		{pattern: "POST " + api + "/auth/login/begin", policy: preSession, bucket: ratelimit.Login, handler: s.loginBegin},

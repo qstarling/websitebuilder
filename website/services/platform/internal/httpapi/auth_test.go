@@ -15,7 +15,7 @@ import (
 func TestRegisterAndSession(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		anon := h.anonymous()
-		expect(t, anon.do("GET", api+"/session", nil), http.StatusUnauthorized, "unauthenticated")
+		expectSignedOut(t, anon)
 
 		alice := h.anonymous()
 		r := alice.register("alice", nil)
@@ -54,12 +54,28 @@ func TestRegisterAndSession(t *testing.T) {
 	})
 }
 
+// signupMode is what GET /session tells a signed-out client about sign-up.
+func signupMode(t *testing.T, c *client) string {
+	t.Helper()
+	var v signedOutView
+	r := c.do("GET", api+"/session", nil)
+	expect(t, r, http.StatusOK, "")
+	r.decode(t, &v)
+	return v.SignupMode
+}
+
 func TestSignupModes(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, open func(testing.TB) storetest.TestStore) {
 		for _, mode := range []string{config.SignupClosed, config.SignupInvite} {
 			h := newHarness(t, open(t), func(c *Config) { c.Signup = mode })
-			// The first account is always allowed.
+			// The first account is always allowed, and the session says so to the editor.
+			if got := signupMode(t, h.anonymous()); got != config.SignupOpen {
+				t.Errorf("signup mode before any account: %q", got)
+			}
 			h.signUp("admin")
+			if got := signupMode(t, h.anonymous()); got != mode {
+				t.Errorf("signup mode: %q, want %q", got, mode)
+			}
 			body := map[string]any{"username": "late", "displayName": "Late"}
 			want := map[string]string{config.SignupClosed: "signup-closed", config.SignupInvite: "invite-invalid"}[mode]
 			expect(t, h.anonymous().do("POST", api+"/auth/register/begin", body), http.StatusForbidden, want)
@@ -90,7 +106,7 @@ func TestLoginLogout(t *testing.T) {
 		// The cookie that came with the login no longer works.
 		stale := h.anonymous()
 		stale.cookie = first
-		expect(t, stale.do("GET", api+"/session", nil), http.StatusUnauthorized, "unauthenticated")
+		expectSignedOut(t, stale)
 
 		// A passkey the server does not know.
 		mallory := h.anonymous()
@@ -108,7 +124,7 @@ func TestLoginLogout(t *testing.T) {
 		if alice.cookie != "" {
 			t.Error("logout did not clear the cookie")
 		}
-		expect(t, alice.do("GET", api+"/session", nil), http.StatusUnauthorized, "unauthenticated")
+		expectSignedOut(t, alice)
 	})
 }
 
@@ -154,7 +170,7 @@ func TestSudoAndPasskeys(t *testing.T) {
 		}
 		stale := h.anonymous()
 		stale.cookie = before
-		expect(t, stale.do("GET", api+"/session", nil), http.StatusUnauthorized, "unauthenticated")
+		expectSignedOut(t, stale)
 
 		// A second passkey, on another authenticator.
 		id, opts := alice.ceremony(api+"/account/passkeys/begin", map[string]any{})
@@ -261,17 +277,16 @@ func TestSessionsList(t *testing.T) {
 			}
 		}
 		expect(t, laptop.do("DELETE", api+"/account/sessions/"+phoneID, nil), http.StatusNoContent, "")
-		expect(t, phone.do("GET", api+"/session", nil), http.StatusUnauthorized, "unauthenticated")
+		expectSignedOut(t, phone)
 		expect(t, laptop.do("DELETE", api+"/account/sessions/"+phoneID, nil), http.StatusNotFound, "not-found")
 		expect(t, laptop.do("DELETE", api+"/account/sessions", nil), http.StatusBadRequest, "bad-request")
 		expect(t, laptop.do("DELETE", api+"/account/sessions?others=1", nil), http.StatusNoContent, "")
-		expect(t, tablet.do("GET", api+"/session", nil), http.StatusUnauthorized, "unauthenticated")
+		expectSignedOut(t, tablet)
 		expect(t, laptop.do("GET", api+"/session", nil), http.StatusOK, "")
 
 		// An idle session expires; the client's stale cookie is cleared.
 		h.clock.advance(auth.IdleTimeout + time.Minute)
-		r := laptop.do("GET", api+"/session", nil)
-		expect(t, r, http.StatusUnauthorized, "unauthenticated")
+		expectSignedOut(t, laptop)
 		if laptop.cookie != "" {
 			t.Error("the stale cookie was not cleared")
 		}

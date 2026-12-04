@@ -106,6 +106,13 @@ func TestEditor(t *testing.T) {
 	if r := c.do("GET", "/projects/prj_x", nil); !strings.Contains(string(r.body), "<title>editor</title>") {
 		t.Error("a route of the editor did not get its page")
 	}
+	// The page names the API, so the editor knows it has an account server; a script does not.
+	if r := c.do("GET", "/", nil); !strings.Contains(string(r.body), `<meta name="pb-api" content="/api/v1">`) {
+		t.Errorf("the editor's page does not name the API: %s", r.body)
+	}
+	if r := c.do("GET", "/app.js", nil); strings.Contains(string(r.body), "pb-api") {
+		t.Error("a script got the page's meta")
+	}
 	expect(t, c.do("POST", "/", map[string]any{}), http.StatusMethodNotAllowed, "method-not-allowed")
 	// The API keeps its own headers.
 	if r := c.do("GET", "/healthz", nil); r.header.Get("Content-Security-Policy") != "default-src 'none'" {
@@ -113,5 +120,19 @@ func TestEditor(t *testing.T) {
 	}
 	if !strings.Contains(EditorCSP(EditorConfig{}), "connect-src 'self' data: blob:;") {
 		t.Errorf("without services: %s", EditorCSP(EditorConfig{}))
+	}
+}
+
+func TestEditorAPIMeta(t *testing.T) {
+	for _, tc := range []struct{ page, want string }{
+		{"<!doctype html><html><head><title>e</title></head>", `<!doctype html><html><head><meta name="pb-api" content="/api/v1"><title>e</title></head>`},
+		{"<HEAD><title>e</title>", `<HEAD><meta name="pb-api" content="/api/v1"><title>e</title>`},
+		// A build's own meta (PB_API_PATH) is replaced, not joined by a second.
+		{`<head><meta name="pb-api" content="/elsewhere"></head>`, `<head><meta name="pb-api" content="/api/v1"></head>`},
+		{"<title>e</title>", `<meta name="pb-api" content="/api/v1"><title>e</title>`},
+	} {
+		if got := string(withAPIMeta([]byte(tc.page))); got != tc.want {
+			t.Errorf("withAPIMeta(%q) = %q, want %q", tc.page, got, tc.want)
+		}
 	}
 }

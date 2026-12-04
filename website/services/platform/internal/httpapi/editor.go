@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -21,8 +24,29 @@ type EditorConfig struct {
 // editorHandler serves the editor's files with a CSP built for it. The API's
 // own answers have CSP default-src 'none', which would stop the editor running.
 type editorHandler struct {
+	dir   string
 	files http.Handler
 	csp   string
+}
+
+// apiMeta tells the editor where the API is. Without it the editor is
+// local-only and asks no server anything (see apps/editor/src/api/endpoint.ts).
+const apiMeta = `<meta name="pb-api" content="` + api + `">`
+
+// existingAPIMeta matches a pb-api meta a build already wrote (PB_API_PATH),
+// which this server's own replaces: the editor must not see two.
+var existingAPIMeta = regexp.MustCompile(`(?i)<meta\s+name="pb-api"[^>]*>`)
+
+// withAPIMeta is the editor's index.html naming this server's API.
+func withAPIMeta(page []byte) []byte {
+	if existingAPIMeta.Match(page) {
+		return existingAPIMeta.ReplaceAllLiteral(page, []byte(apiMeta))
+	}
+	if i := bytes.Index(bytes.ToLower(page), []byte("<head>")); i >= 0 {
+		at := i + len("<head>")
+		return append(append(append([]byte{}, page[:at]...), apiMeta...), page[at:]...)
+	}
+	return append([]byte(apiMeta), page...)
 }
 
 func newEditorHandler(cfg EditorConfig) (*editorHandler, error) {
@@ -33,7 +57,7 @@ func newEditorHandler(cfg EditorConfig) (*editorHandler, error) {
 	if !info.IsDir() {
 		return nil, errors.New("-editor-dir is not a folder")
 	}
-	return &editorHandler{files: http.FileServer(http.Dir(cfg.Dir)), csp: EditorCSP(cfg)}, nil
+	return &editorHandler{dir: cfg.Dir, files: http.FileServer(http.Dir(cfg.Dir)), csp: EditorCSP(cfg)}, nil
 }
 
 // EditorCSP is the editor's Content-Security-Policy. The canvas preview is a
@@ -88,10 +112,27 @@ func (e *editorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// A path without a file extension is a route of the single-page editor.
 	if path.Ext(r.URL.Path) == "" {
-		r2 := r.Clone(r.Context())
-		r2.URL.Path = "/"
-		e.files.ServeHTTP(w, r2)
+		e.serveIndex(w, r)
 		return
 	}
 	e.files.ServeHTTP(w, r)
+}
+
+// serveIndex sends index.html with the API's meta. It is read on each
+// request, as the file server reads every other file, so a new build shows
+// without a restart.
+func (e *editorHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
+	name := filepath.Join(e.dir, "index.html")
+	info, err := os.Stat(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	page, err := os.ReadFile(name)
+	if err != nil {
+		http.Error(w, "The editor's page could not be read.", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	http.ServeContent(w, r, "index.html", info.ModTime(), bytes.NewReader(withAPIMeta(page)))
 }
