@@ -73,6 +73,10 @@ sandbox.
    - Every extension in `extensionsRequired` is on the allowlist: `KHR_materials_*`, `KHR_texture_transform`,
      `KHR_mesh_quantization`, `EXT_meshopt_compression` and `EXT_texture_webp`. Draco (`KHR_draco_mesh_compression`)
      and KTX2 (`KHR_texture_basisu`) are refused by name, with a message saying how to export the model instead.
+   - Every extension in `extensionsUsed` is on the allowlist too, which also takes `KHR_lights_punctual`,
+     `EXT_mesh_gpu_instancing` and `KHR_xmp_json_ld`. Any other is refused, naming it, rather than dropped: a used
+     extension is optional to a viewer, but dropping one (a vendor's material, say) would publish a model that looks
+     different from the one exported, and an asset has nowhere to say so.
 2. **One GLB**: every buffer and image is packed into the binary chunk.
 3. **Textures** are re-encoded with the image code, at most 2048 px on a side. Only the pixels are kept, so EXIF and
    GPS data go; EXIF orientation is not applied, because texture coordinates address the pixels as stored.
@@ -153,6 +157,7 @@ library that imports renamed WASI functions (`path_open32`, `fd_seek32`) only it
 | `GET /v1/assets/{id}` | The AssetRef |
 | `GET /files/{name}` | The file, with `Cache-Control: public, max-age=31536000, immutable` and an `ETag`. A `.glb` also has `Access-Control-Allow-Origin: *`, since 3D viewers fetch it from whatever site it is published on. |
 | `GET /healthz` | `ok` |
+| `GET /metrics` | Prometheus metrics (below), with the token when one is set |
 
 Errors are JSON, `{"error": {"code": "...", "message": "..."}}`, with codes `unsupported-format` (415), `too-large`
 (413), `too-many-pixels` and `corrupt` (422), `corrupt-model`, `model-too-complex` and `unsupported-extension` (422,
@@ -162,6 +167,22 @@ for models), `unauthorized` (401), `forbidden-origin` and `missing-upload-header
 ```sh
 curl -H 'X-PB-Upload: 1' -F file=@photo.jpg http://127.0.0.1:8787/v1/assets
 ```
+
+### Logs, request IDs and metrics
+
+Every answer has an `X-Request-ID` header: the client's own, when it sent one of 1 to 128 letters, digits and
+`-_.:/` (so a proxy's ID ties its log to this one), or else a new random one. Each request is logged once, with that
+ID, its method, matched route, path, status, size and time, and each line an upload writes carries the same ID.
+`-log-format json` writes one JSON object a line instead of `key=value` text. Logs never hold the token, headers or
+query strings.
+
+`GET /metrics` answers in the Prometheus text format: `pb_assets_http_requests_total` by route and status,
+`pb_assets_http_request_duration_seconds` (a histogram) by route, the uploads waiting for a turn and being processed
+(`pb_assets_uploads_waiting`, `pb_assets_uploads_active`), the memory budget's size, use and queue
+(`pb_assets_memory_budget_bytes`, `..._used_bytes`, `..._waiting`) and how long uploads waited for it
+(`pb_assets_memory_budget_wait_seconds`, by image or model). It needs the token when one is set, as a scraper's
+bearer token. The exposition is written by hand (`internal/observe`): a few counters, gauges and histograms do not
+warrant the Prometheus client library and its dozen modules.
 
 ### Who can upload
 

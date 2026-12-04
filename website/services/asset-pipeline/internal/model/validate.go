@@ -15,6 +15,9 @@ const (
 	extTransform    = "KHR_texture_transform"
 	extDraco        = "KHR_draco_mesh_compression"
 	extBasisu       = "KHR_texture_basisu"
+	extLights       = "KHR_lights_punctual"
+	extInstancing   = "EXT_mesh_gpu_instancing"
+	extXMP          = "KHR_xmp_json_ld"
 )
 
 // requiredAllowed reports whether a model may require ext: the extensions
@@ -26,6 +29,25 @@ func requiredAllowed(ext string) bool {
 		return true
 	}
 	return strings.HasPrefix(ext, "KHR_materials_")
+}
+
+// usedAllowed reports whether a model may use ext without requiring it:
+// whatever it may require, plus lights, GPU instancing and XMP metadata,
+// which gltfpack reads and three.js either renders or ignores harmlessly.
+//
+// Any other used extension is refused rather than dropped. A used extension
+// is optional to a viewer, but the author put it there for a reason (a vendor
+// material, say): dropping it would publish a model that looks different from
+// the one they exported, with nothing to tell them, since an asset has no
+// place for warnings. A refusal names the extension, so they can export
+// without it, and it keeps every extension in a stored GLB one the pipeline
+// has vetted.
+func usedAllowed(ext string) bool {
+	switch ext {
+	case extLights, extInstancing, extXMP:
+		return true
+	}
+	return requiredAllowed(ext)
 }
 
 // Parsed is a model that passed Check: its document, with every buffer's
@@ -46,7 +68,7 @@ type Parsed struct {
 // check the pipeline makes before gltfpack sees a byte, in order: the format,
 // the file's and the JSON's size and structure, embedded data only, every
 // index and byte range, the complexity caps, the texture images, and the
-// required extensions.
+// extensions it uses and requires.
 func Check(data []byte, limits Limits) (*Parsed, error) {
 	c, err := split(data, limits)
 	if err != nil {
@@ -89,6 +111,9 @@ func checkExtensions(doc *gltf.Document) error {
 			return unsupported("it uses Draco mesh compression (%s); export it without Draco, and the pipeline compresses it with meshopt", ext)
 		case extBasisu:
 			return unsupported("it uses KTX2 textures (%s); export it with PNG, JPEG or WebP textures", ext)
+		}
+		if !usedAllowed(ext) {
+			return unsupported("it uses %s, which the pipeline does not accept; export it without that extension", truncate(ext, 64))
 		}
 	}
 	for _, ext := range doc.ExtensionsRequired {

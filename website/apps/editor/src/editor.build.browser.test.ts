@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Page } from 'playwright';
+import { throttle } from './test/browser-throttle';
 import { preview, type PreviewServer } from 'vite';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -46,6 +47,7 @@ afterAll(async () => {
 /** A fresh page on the built editor, listing the scripts it requests and the errors it logs. */
 async function openEditor(options: { blockSolver?: boolean; blockVector?: boolean } = {}) {
   const page = await (await browser!.newContext()).newPage();
+  await throttle(page);
   const scripts: string[] = [];
   /** Everything else the page fetched, with how the server typed it: the scene module's Wasm among them. */
   const fetched: { path: string; type: string }[] = [];

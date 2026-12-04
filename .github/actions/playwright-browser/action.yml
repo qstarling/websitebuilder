@@ -1,0 +1,104 @@
+name: Playwright browser
+description: >-
+  Installs one Playwright browser and the system packages it needs. The browser download is cached by the
+  Playwright version in website/pnpm-lock.yaml, and the packages' .deb archives by the runner image.
+inputs:
+  browser:
+    description: chromium, firefox or webkit.
+    required: true
+  package:
+    description: A workspace package that depends on Playwright, to run its CLI (pnpm --filter).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # playwright-core holds the browsers' build numbers. One version only: every package that uses Playwright
+    # pins the same one, so the browser cached here is the one each of them launches.
+    - name: Cache keys
+      id: keys
+      shell: bash
+      working-directory: website
+      run: |
+        versions=$(sed -n 's/^  playwright-core@\([0-9][^:]*\):.*$/\1/p' pnpm-lock.yaml | sort -u)
+        if [ -z "$versions" ] || [ "$(printf '%s\n' "$versions" | wc -l)" -ne 1 ]; then
+          echo "::error file=website/pnpm-lock.yaml::expected one playwright-core version, found: ${versions:-none}"
+          exit 1
+        fi
+        echo "playwright=$versions" >> "$GITHUB_OUTPUT"
+        # ImageOS and ImageVersion are set on GitHub's hosted runners. The image fixes which package versions
+        # are installed already, so which archives apt fetches.
+        echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+
+    # Apt's download is what can take long: on c054d9c one Azure mirror served the 35 MB for Chromium at
+    # 45 kB/s, 13 minutes, while the jobs beside it fetched theirs at 20 MB/s. apt does not fetch an archive it
+    # finds in /var/cache/apt/archives, so with these it only updates its lists. An archive from an older image
+    # that is still current is used too; one that is not is fetched again, and pruned before saving.
+    - name: Restore the system packages' archives
+      id: apt-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/playwright-apt
+        key: playwright-apt-${{ inputs.browser }}-${{ steps.keys.outputs.image }}-${{ steps.keys.outputs.playwright }}
+        restore-keys: playwright-apt-${{ inputs.browser }}-
+
+    - name: Restore ${{ inputs.browser }}
+      id: browser-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ inputs.browser }}-${{ steps.keys.outputs.playwright }}
+
+    # Always Playwright's whole list for the browser, fonts included: the layout parity test compares the solver
+    # with what Chromium lays out, so Chromium should have the fonts Playwright expects it to.
+    - name: System packages for ${{ inputs.browser }}
+      shell: bash
+      working-directory: website
+      env:
+        BROWSER: ${{ inputs.browser }}
+        PACKAGE: ${{ inputs.package }}
+      run: |
+        if compgen -G "$HOME/.cache/playwright-apt/*.deb" > /dev/null; then
+          sudo cp "$HOME"/.cache/playwright-apt/*.deb /var/cache/apt/archives/
+        fi
+        pnpm --filter "$PACKAGE" exec playwright install-deps "$BROWSER"
+
+    - name: Download ${{ inputs.browser }}
+      if: steps.browser-cache.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: website
+      env:
+        BROWSER: ${{ inputs.browser }}
+        PACKAGE: ${{ inputs.package }}
+      run: pnpm --filter "$PACKAGE" exec playwright install "$BROWSER"
+
+    # Saved now rather than at the end of the job, so a failing test later does not lose them.
+    - name: Save ${{ inputs.browser }}
+      if: steps.browser-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.browser-cache.outputs.cache-primary-key }}
+
+    - name: Collect the system packages' archives
+      id: apt-collect
+      if: steps.apt-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        # Drops the archives of versions the mirror no longer has, such as superseded ones restored above.
+        sudo apt-get autoclean -qq
+        rm -rf "$HOME/.cache/playwright-apt"
+        mkdir -p "$HOME/.cache/playwright-apt"
+        if compgen -G "/var/cache/apt/archives/*.deb" > /dev/null; then
+          cp /var/cache/apt/archives/*.deb "$HOME/.cache/playwright-apt/"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::apt kept no archives in /var/cache/apt/archives, so there are none to cache."
+        fi
+
+    - name: Save the system packages' archives
+      if: steps.apt-collect.outputs.found == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/playwright-apt
+        key: ${{ steps.apt-cache.outputs.cache-primary-key }}

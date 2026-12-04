@@ -16,7 +16,11 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A run takes about 8 minutes: 1 to set up and run the Rust checks, 1 for the Playwright install, 1 for
+    # generate, lint and build, and about 5 for the tests with coverage (the editor's browser tests are most of
+    # it: 3.7 minutes of the 4 in c054d9c's `pnpm run test`). 30 leaves room for a cold apt cache on a slow
+    # mirror, which took 13 minutes on c054d9c, while still stopping a run that hangs.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: website
@@ -58,10 +62,13 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
 
-      # For the layout package's check that the solver matches Chromium's layout, and scene-runtime's published-page
-      # tests (the same Playwright version, so the same browser).
-      - name: Chromium for the layout parity test and the published-scene tests
-        run: pnpm --filter @portfolio-blog/layout exec playwright install --with-deps chromium
+      # For the layout package's check that the solver matches Chromium's layout, scene-runtime's published-page
+      # tests and the editor's browser tests (the same Playwright version, so the same browser).
+      - name: Chromium for the layout parity test and the browser tests
+        uses: ./.github/actions/playwright-browser
+        with:
+          browser: chromium
+          package: '@portfolio-blog/layout'
 
       # Fails if src/generated/* differs from what website/schema/*.json produces.
       - name: Generated files are up to date
@@ -73,13 +80,11 @@ jobs:
       - name: Build
         run: pnpm run build
 
-      - name: Test
-        run: pnpm run test
-
-      # The unit tests' coverage plus what the editor's browser tests run in Chromium (its components run nowhere
-      # else). Fails if a package falls below its floor in scripts/coverage-floors.json. The per-package table
-      # goes in the job summary, pass or fail.
-      - name: Coverage
+      # The test gate and the coverage in one run, not two: vitest.coverage.config.ts runs every package's tests,
+      # each with its own config, the same tests as `pnpm run test`, and fails on a failing test. It also counts what the editor's browser tests run in Chromium (its components run
+      # nowhere else), and fails if a package falls below its floor in scripts/coverage-floors.json. The
+      # per-package table goes in the job summary, pass or fail.
+      - name: Test and coverage
         run: pnpm run coverage
 
       - name: Coverage summary
@@ -93,6 +98,7 @@ jobs:
   browser-matrix:
     name: browsers (${{ matrix.browser }})
     runs-on: ubuntu-latest
+    # A run takes 2 to 4 minutes; 20 leaves room for a cold apt cache on a slow mirror (see the verify job).
     timeout-minutes: 20
     # Not yet a gate: these engines have not run these tests on GitHub's runners before. Remove this once the
     # job has passed there, so it gates like the rest.
@@ -136,7 +142,10 @@ jobs:
         run: pnpm exec turbo run build --filter=@portfolio-blog/scene-runtime --filter=@portfolio-blog/renderer --filter=@portfolio-blog/document
 
       - name: ${{ matrix.browser }}
-        run: pnpm --filter @portfolio-blog/scene-runtime exec playwright install --with-deps "$PB_BROWSER"
+        uses: ./.github/actions/playwright-browser
+        with:
+          browser: ${{ matrix.browser }}
+          package: '@portfolio-blog/scene-runtime'
 
       - name: Published 3D scenes
         run: pnpm --filter @portfolio-blog/scene-runtime exec vitest run src/viewer.browser.test.ts

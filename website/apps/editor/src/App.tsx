@@ -9,6 +9,7 @@ import { createAssetState } from './asset-state';
 import { CanvasView, ViewportControls, type PreviewWidth } from './Canvas';
 import { createCanvas } from './canvas-state';
 import { componentName, instancesOf } from './components';
+import { PanelBoundary, reportUncaughtErrors, setCrashState } from './crash';
 import { ContentProperties, ContentWorkspace, type CommitCheck, type ContentEditorApi } from './ContentEditor';
 import { ADDABLE, createEditorActions } from './editor-actions';
 import { describeIssues } from './editor-state';
@@ -16,10 +17,12 @@ import { NOT_A_NUMBER_MESSAGE, createFieldErrors } from './field-errors';
 import { createDocumentHistory } from './history';
 import { ImportDialog } from './ImportDialog';
 import { createImportState, exportDocument } from './import-export';
+import { NoticeArea, createNotices, createRemovalNotices } from './notices';
 import { ComponentProperties, ElementProperties, PageProperties, type InspectorApi } from './Inspector';
 import { createInspectorEdits } from './inspector-state';
 import { createShortcutHandler } from './keyboard';
 import { ProjectSwitcher, ProjectsDialog } from './ProjectsMenu';
+import { OnDemandPanel, onDemand } from './on-demand';
 import { createProjectsMenu } from './projects-menu';
 import { ProjectStore, openInitialProject, type ProjectMeta } from './projects';
 import { PublishDialog } from './PublishDialog';
@@ -31,7 +34,9 @@ import { insertionPoint } from './tree-editing';
 import { createVectorEditor } from './vector-state';
 import { VectorToolbar } from './VectorToolbar';
 import { makeStarterDocument } from './starter-documents';
-import { ThemeEditor } from './ThemeEditor';
+
+/** The theme editor, fetched the first time the Theme tab opens. */
+const themeEditor = onDemand(() => import('./ThemeEditor').then((module) => module.ThemeEditor), 'The theme editor');
 
 export default function App() {
   const { storage, persistent } = openStorage();
@@ -45,6 +50,7 @@ export default function App() {
   const fields = createFieldErrors();
   /** Whether a 3D element's view (a dialog of the scene panel's own) is open. */
   const [sceneDialogOpen, setSceneDialogOpen] = createSignal(false);
+  const notices = createNotices();
 
   // The parts below refer to each other (a commit schedules a save, a save refreshes the projects
   // menu, opening a project resets them all), so some are reached through closures made before they exist.
@@ -78,8 +84,10 @@ export default function App() {
     createProject: menu.createProject,
     replaceDocument: doc.replace,
     busy: () => canvas.dragging() || vector.busy(),
+    downloadCopy: () => exportProject(),
   });
-  const actions = createEditorActions({ document, selection: sel, commit, setStatus });
+  const removed = createRemovalNotices({ notices, document, undo: doc.undo });
+  const actions = createEditorActions({ document, selection: sel, commit, setStatus, removed });
   const importing = createImportState({
     document,
     tryCommit,
@@ -163,6 +171,11 @@ export default function App() {
   createEffect(on([sel.selectedNodeId, sel.activePageId, sel.editingComponent], () => fields.set(null), { defer: true }));
   createEffect(() => { globalThis.document.title = `${project().name} · Portfolio Builder`; });
 
+  /** Downloads the open document as JSON: the Export button, and what a crash or a full storage offers. */
+  const exportProject = () => exportDocument(document(), project().name);
+  setCrashState({ exportProject, unsaved: saving.unsaved });
+  onMount(() => onCleanup(reportUncaughtErrors(notices)));
+
   /** Shows `opened` as the open project, starting with a clean slate: no undo history, selection or drag. */
   function openInEditor(meta: ProjectMeta, opened: SiteDocument) {
     canvas.reset();
@@ -199,6 +212,7 @@ export default function App() {
     revertIfInvalid: fields.revertIfInvalid,
     isInvalid: fields.isInvalid,
     FieldError: fields.FieldError,
+    removed,
   };
 
   const inspector: InspectorApi = {
@@ -250,13 +264,13 @@ export default function App() {
           <span class="brand-mark">P</span>
           <ProjectSwitcher menu={menu} project={project} />
         </div>
-        <div class="status" classList={{ warning: saving.conflict() !== null }}><span class="status-dot" />{status()}</div>
+        <div class="status" classList={{ warning: saving.conflict() !== null || saving.storageFull() }}><span class="status-dot" />{status()}</div>
         <div class="top-actions">
           <button class="button ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={doc.history().past.length === 0} onClick={doc.undo}>Undo</button>
           <button class="button ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={doc.history().future.length === 0} onClick={doc.redo}>Redo</button>
           <span class="top-divider" aria-hidden="true" />
           <button class="button ghost" onClick={importing.open}>Import</button>
-          <button class="button ghost" onClick={() => exportDocument(document(), project().name)}>Export</button>
+          <button class="button ghost" onClick={exportProject}>Export</button>
           <button class="button primary" onClick={publishing.publish}>Publish</button>
         </div>
       </header>
@@ -275,6 +289,18 @@ export default function App() {
             <button class="button small" onClick={saving.keepThisVersion}>{kind() === 'deleted' ? 'Keep as new project' : 'Keep this tab’s version'}</button>
           </div>
         )}
+      </Show>
+
+      <Show when={saving.storageFull()}>
+        <div class="save-conflict" role="alert">
+          <span>
+            The browser’s storage is full, so changes are kept in this tab only. A copy was downloaded. Make room by
+            deleting projects you no longer need, then save again.
+          </span>
+          <button class="button small" onClick={exportProject}>Download a copy (JSON)</button>
+          <button class="button small" onClick={() => menu.show()}>Manage projects</button>
+          <button class="button small" onClick={saving.retry}>Save again</button>
+        </div>
       </Show>
 
       <Sidebar document={document} selection={sel} actions={actions} contentApi={contentApi} />
@@ -309,7 +335,9 @@ export default function App() {
           )}
         </Show>
         <div class="canvas-stage">
-          <CanvasView canvas={canvas} vector={vector} previewWidth={previewWidth()} hasPage={hasCanvasPage()} />
+          <PanelBoundary name="canvas">
+            <CanvasView canvas={canvas} vector={vector} previewWidth={previewWidth()} hasPage={hasCanvasPage()} />
+          </PanelBoundary>
         </div>
       </section>
 
@@ -320,10 +348,11 @@ export default function App() {
         </div>
         <Show when={rightPanel() === 'theme'}>
           <div id="panel-theme" role="tabpanel" aria-labelledby="tab-theme">
-            <ThemeEditor api={contentApi} />
+            <OnDemandPanel component={themeEditor} props={{ api: contentApi }} what="theme editor" />
           </div>
         </Show>
         <div id="panel-properties" role="tabpanel" aria-labelledby="tab-properties" hidden={rightPanel() !== 'properties'}>
+          <PanelBoundary name="properties panel">
           <Show when={sel.contentSelection()}>
             {(selection) => <ContentProperties api={contentApi} selection={selection()} onDelete={actions.deleteContent} />}
           </Show>
@@ -336,12 +365,14 @@ export default function App() {
           }>
             {(node) => <ElementProperties api={inspector} node={node()} />}
           </Show>
+          </PanelBoundary>
         </div>
       </aside>
 
       <ImportDialog state={importing} document={document} />
       <ProjectsDialog menu={menu} project={project} persistent={persistent} />
       <PublishDialog publish={publishing} document={document} />
+      <NoticeArea notices={notices} />
     </main>
   );
 }

@@ -130,7 +130,7 @@ describe('resolveDeclaration', () => {
     expect(decl('padding', 'md')).toEqual({ ok: true, css: 'padding: var(--space-md)' });
     expect(decl('margin', 'xl lg')).toEqual({ ok: true, css: 'margin: var(--space-xl) var(--space-lg)' });
     expect(decl('marginInlineStart', 'sm')).toEqual({ ok: true, css: 'margin-inline-start: var(--space-sm)' });
-    expect(decl('gap', '12 auto 0')).toEqual({ ok: true, css: 'gap: 12px auto 0' });
+    expect(decl('gap', '12 0')).toEqual({ ok: true, css: 'gap: 12px 0' });
   });
 
   it('resolves typography tokens by property', () => {
@@ -140,10 +140,10 @@ describe('resolveDeclaration', () => {
     expect(decl('fontFamily', 'serif')).toEqual({ ok: true, css: 'font-family: var(--font-family-serif)' });
   });
 
-  it('does not resolve a name on a property of another category', () => {
-    // "md" is a spacing token and a font-size token; width is neither.
-    expect(decl('width', 'md')).toEqual({ ok: true, css: 'width: md' });
-    expect(decl('color', 'md')).toEqual({ ok: true, css: 'color: md' });
+  it('does not resolve a name on a property of another category, so the value is refused', () => {
+    // "md" is a spacing token and a font-size token; width and color are neither.
+    expect(decl('width', 'md')).toMatchObject({ ok: false, reason: expect.stringMatching(/not a valid width/) });
+    expect(decl('color', 'md')).toMatchObject({ ok: false, reason: expect.stringMatching(/not a valid color/) });
   });
 
   it('formats numbers: pixels by default, bare for unitless properties, and 0 without a unit', () => {
@@ -184,7 +184,8 @@ describe('resolveDeclaration', () => {
 
 describe('styleValueProblem', () => {
   it('accepts what the renderer writes and explains what it skips', () => {
-    expect(styleValueProblem('fontSize', 'md', undefined)).toBeNull();
+    expect(styleValueProblem('fontSize', 'md', tokens)).toBeNull();
+    expect(styleValueProblem('fontSize', 'md', undefined)).toMatch(/not a valid font-size/);
     expect(styleValueProblem('color', '#fff', undefined)).toBeNull();
     expect(styleValueProblem('color', 'red; }', undefined)).toMatch(/not a safe CSS value/);
     expect(styleValueProblem('background', 'url(x)', undefined)).toMatch(/not a safe CSS value/);
@@ -207,7 +208,7 @@ describe('radius and shadow tokens', () => {
     expect(decl('boxShadow', 'md')).toEqual({ ok: true, css: 'box-shadow: var(--shadow-md)' });
     expect(decl('boxShadow', 'none')).toEqual({ ok: true, css: 'box-shadow: none' });
     // A shadow name means nothing to properties that do not take shadows.
-    expect(decl('color', 'md')).toEqual({ ok: true, css: 'color: md' });
+    expect(decl('color', 'md').ok).toBe(false);
   });
 
   it('skips an unsafe shadow, and a theme without the groups writes no variables for them', () => {

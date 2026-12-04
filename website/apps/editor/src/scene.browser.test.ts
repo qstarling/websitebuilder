@@ -8,6 +8,8 @@
 import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, type SiteDocument } from '@portfolio-blog/document';
 import { chromium, type Browser, type Page } from 'playwright';
+import { recordStatus } from './test/browser-status';
+import { throttle } from './test/browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
@@ -65,6 +67,7 @@ beforeEach(async (context) => {
   trouble = [];
   page = await (await browser.newContext()).newPage();
   await startCoverage(page);
+  await throttle(page);
   page.on('console', (message) => { if (message.type() === 'error') trouble.push(`console: ${message.text()}`); });
   page.on('pageerror', (error) => trouble.push(`uncaught: ${error.message}`));
   page.on('requestfailed', (request) => trouble.push(`request failed: ${request.url()} ${request.failure()?.errorText ?? ''}`));
@@ -120,28 +123,79 @@ async function openSceneDocument(doc = sceneDocument()) {
   await page.locator('.scene-panel').waitFor();
 }
 
-/** Opens the 3D view and waits for its first frame of the model; failing, says what the page went through. */
-async function openView() {
-  await page.getByRole('button', { name: 'Open 3D view…' }).click();
+/**
+ * Opens the 3D view (with `open`; a click on its button by default) and waits for its first frame of the model;
+ * failing, says what the page went through.
+ */
+async function openView(open = () => page.getByRole('button', { name: 'Open 3D view…' }).click()) {
+  await open();
   try {
     await dialog().locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
     await dialog().locator('.scene-dialog-toolbar button:not([disabled])', { hasText: 'Place hotspot' }).waitFor({ timeout: 5_000 });
+    // The attribute says a frame with the model was sent to the GPU, not that the GPU has drawn it: in software WebGL
+    // the GPU process compiles the model's shaders at the first draw, after three's render() has returned. Reading the
+    // canvas waits for that, so a test's first reading of the picture does not carry it (on a busy machine, longer than
+    // a one-second poll).
+    await dialog().locator('canvas').evaluate(centreBrightness, undefined, { timeout: 20_000 });
   } catch (error) {
     const shown = await dialog().textContent().catch(() => '(no dialog)');
     throw new Error(`The 3D view did not show the model.\nDialog: ${shown}\nPage: ${trouble.join('\n') || '(nothing)'}\n${String(error)}`);
   }
 }
 
+/**
+ * How bright the view is in its middle, 0 to 255, or -1 where nothing is drawn there. It copies the WebGL canvas into
+ * a 2D one to read it, which waits until the GPU has finished the frames sent to it.
+ */
+function centreBrightness(source: HTMLCanvasElement): number {
+  const copy = document.createElement('canvas');
+  copy.width = source.width;
+  copy.height = source.height;
+  const context = copy.getContext('2d')!;
+  context.drawImage(source, 0, 0);
+  const [r, g, b, a] = context.getImageData(source.width / 2, source.height / 2, 1, 1).data;
+  return a === 0 ? -1 : (r! + g! + b!) / 3;
+}
+
+/**
+ * Reads the middle of the view until `accept` holds, for as long as an `expect.poll` waits (vitest.config.ts). Failing,
+ * it says each reading and how long it took (and a reading still unanswered at the end), and the lights the view has
+ * (`data-scene-lights`).
+ */
+async function expectBrightness(expected: string, accept: (brightness: number) => boolean) {
+  const end = Date.now() + 10_000;
+  const readings: string[] = [];
+  do {
+    const start = Date.now();
+    const reading = dialog().locator('canvas').evaluate(centreBrightness);
+    reading.catch(() => {});
+    const timer = new Promise<'pending'>((resolve) => setTimeout(() => resolve('pending'), end - start));
+    const value = await Promise.race([reading, timer]).catch((error: unknown) => `error: ${String(error)}`);
+    if (typeof value === 'number' && accept(value)) return;
+    readings.push(value === 'pending' ? `none after ${Date.now() - start} ms` : `${String(value)} (${Date.now() - start} ms)`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } while (Date.now() < end);
+  const lights = await dialog().locator('.scene-stage').getAttribute('data-scene-lights', { timeout: 1000 }).catch(() => '(not read)');
+  const shown = readings.length > 5 ? ['…', ...readings.slice(-5)] : readings;
+  throw new Error(`The middle of the view is not ${expected}.\n${readings.length} readings: ${shown.join(', ')}\nLights in the view: ${lights}`);
+}
+
 const startView = () => page.getByTestId('start-view').textContent();
 
-/** Waits until `read` gives the same value twice, 300 ms apart: the camera has stopped gliding. */
-async function settled(read: () => Promise<string | null>) {
-  await expect.poll(async () => {
-    const first = await read();
-    await page.waitForTimeout(300);
-    return first === await read();
-  }, { timeout: 10_000 }).toBe(true);
+/**
+ * Waits until the view's last frame has the camera standing still (no `data-scene-moving`). Call it once a frame has
+ * shown the move it waits out (the camera reads differently): before that frame, the view still says it is still.
+ */
+async function stopped() {
+  await dialog().locator('.scene-stage:not([data-scene-moving])').waitFor({ timeout: 20_000 });
 }
+
+/**
+ * Waits for the page's next two animation frames: the view draws in one asked for before this, and its markers move
+ * with it. A slow GPU holds frames back, so this can take longer than any fixed wait.
+ */
+const nextFrames = () => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
 /** Whether the top bar's Undo has nothing to undo (it is behind the dialog, so it is read, not clicked). */
 const topUndoDisabled = () => page.evaluate(() => (document.querySelector('.top-actions [aria-label="Undo"]') as HTMLButtonElement).disabled);
 
@@ -225,7 +279,7 @@ describe('scene editor', () => {
     await page.mouse.up();
     await expect.poll(topUndoDisabled).toBe(false);
     await expect.poll(async () => (await centre()).x - start.x).toBeGreaterThan(20);
-    await dialog().getByRole('button', { name: 'Undo' }).click();
+    await dialog().getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(async () => Math.abs((await centre()).x - start.x)).toBeLessThan(2);
     // That was the only step: nothing is left to undo.
     expect(await topUndoDisabled()).toBe(true);
@@ -244,7 +298,8 @@ describe('scene editor', () => {
     await page.keyboard.press('Escape');
     for (let step = 5; step <= 8; step += 1) await page.mouse.move(start.x + step * 6, start.y + step * 4);
     await page.mouse.up();
-    await page.waitForTimeout(200);
+    // A drag Escape had not stopped would show in the view's next frame: wait for it, not for a fixed time.
+    await nextFrames();
     expect(await topUndoDisabled()).toBe(true);
     const after = (await marker.boundingBox())!;
     expect(Math.abs(after.x - box.x)).toBeLessThan(2);
@@ -267,24 +322,26 @@ describe('scene editor', () => {
     await page.keyboard.type('0.25');
     await page.keyboard.press('Tab');
     // Each axis is a step of its own.
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => page.locator('input[name="hotspot-position-y"]').inputValue()).toBe('0');
     expect(await x.inputValue()).toBe('0.5');
 
     // In the 3D view: turn the camera with the arrows, then move the hotspot to the middle of the view.
-    await page.getByRole('button', { name: 'Open 3D view…' }).focus();
-    await page.keyboard.press('Enter');
-    await dialog().locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
+    await openView(async () => {
+      await page.getByRole('button', { name: 'Open 3D view…' }).focus();
+      await page.keyboard.press('Enter');
+    });
     const move = dialog().getByRole('button', { name: 'Move “Front” to the middle of the view' });
-    await dialog().locator('.scene-dialog-toolbar button:not([disabled])', { hasText: 'Move “Front” to the middle of the view' }).waitFor();
     const camera = () => dialog().locator('.scene-stage').getAttribute('data-scene-camera');
     const before = await camera();
     for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight');
     await expect.poll(camera).not.toBe(before);
-    await settled(camera);
+    // The hotspot goes to the middle of the view as it is when the key is pressed, so the camera must have stopped.
+    await stopped();
     await move.focus();
+    const shown = await recordStatus(page);
     await page.keyboard.press('Enter');
-    await expect.poll(() => page.locator('.status').textContent()).toContain('Moved Front');
+    await expect.poll(shown).toContain('Moved Front');
     const stage = (await dialog().locator('.scene-stage').boundingBox())!;
     await expect.poll(async () => {
       const marker = (await dialog().locator('.scene-marker').boundingBox())!;
@@ -292,7 +349,7 @@ describe('scene editor', () => {
     }).toBeLessThan(3);
     await page.keyboard.press('Escape');
     expect(await x.inputValue()).not.toBe('0.5');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => x.inputValue()).toBe('0.5');
   });
 
@@ -314,10 +371,10 @@ describe('scene editor', () => {
     await label.press('End');
     await label.pressSequentially(' of the cube');
     await expect.poll(() => hotspotItems().first().textContent()).toContain('Corner of the cube');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => hotspotItems().first().textContent()).toContain('Corner');
     expect(await hotspotItems().first().textContent()).not.toContain('of the cube');
-    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
   });
 
   it('sets the start view from the view, as one undo step', async () => {
@@ -335,30 +392,22 @@ describe('scene editor', () => {
     await dialog().getByRole('button', { name: 'Set start view' }).click();
     await expect.poll(startView).toContain('Starts at');
     await dialog().getByRole('button', { name: 'Set start view' }).click();
-    await dialog().getByRole('button', { name: 'Undo' }).click();
+    await dialog().getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(startView).toContain('Starts fitted to the model');
 
     // "Frame model" goes back to the fitted view.
     await dialog().getByRole('button', { name: 'Frame model' }).click();
     const camera = async () => (await stage.getAttribute('data-scene-camera'))!.split(' ').map(Number);
     const fitted = before!.split(' ').map(Number);
-    await expect.poll(async () => (await camera()).every((value, i) => Math.abs(value - fitted[i]!) < 0.5), { timeout: 5000 }).toBe(true);
+    // The camera glides there over many frames, as many as a slow GPU takes; failing, it says how far off it ended.
+    await expect.poll(async () => Math.max(...(await camera()).map((value, i) => Math.abs(value - fitted[i]!)))).toBeLessThan(0.5);
   });
 
   it('lights the 3D view with the scene’s own lights', async () => {
-    /** How bright the model is in the middle of the view, 0 to 255. */
-    const brightness = () => dialog().locator('canvas').evaluate((source: HTMLCanvasElement) => {
-      const copy = document.createElement('canvas');
-      copy.width = source.width;
-      copy.height = source.height;
-      const context = copy.getContext('2d')!;
-      context.drawImage(source, 0, 0);
-      const [r, g, b, a] = context.getImageData(source.width / 2, source.height / 2, 1, 1).data;
-      return a === 0 ? -1 : (r! + g! + b!) / 3;
-    });
     await openSceneDocument();
     await openView();
-    await expect.poll(brightness).toBeGreaterThan(40);
+    expect(await dialog().locator('.scene-stage').getAttribute('data-scene-lights')).toBe('default');
+    await expectBrightness('lit (over 40)', (brightness) => brightness > 40);
     await page.keyboard.press('Escape');
 
     await page.locator('input[name="lighting-own"]').check();
@@ -368,7 +417,8 @@ describe('scene editor', () => {
     await ambient.press('Enter');
     await expect.poll(() => page.getByRole('list', { name: 'Problems with this scene' }).textContent()).toContain('Lights: scene has no light');
     await openView();
-    await expect.poll(brightness).toBe(0);
+    expect(await dialog().locator('.scene-stage').getAttribute('data-scene-lights')).toBe('own 0');
+    await expectBrightness('black (0)', (brightness) => brightness === 0);
 
     // A bulb in front of the cube lights it again.
     await page.keyboard.press('Escape');
@@ -379,7 +429,8 @@ describe('scene editor', () => {
       await input.press('Enter');
     }
     await openView();
-    await expect.poll(brightness).toBeGreaterThan(20);
+    expect(await dialog().locator('.scene-stage').getAttribute('data-scene-lights')).toBe('own 1');
+    await expectBrightness('lit (over 20)', (brightness) => brightness > 20);
   });
 
   it('gives a navigation hotspot the 3D view’s camera as its view', async () => {
@@ -391,10 +442,11 @@ describe('scene editor', () => {
     const use = dialog().getByRole('button', { name: 'Use this view for “Look”' });
     await use.waitFor();
     expect(await topUndoDisabled()).toBe(true);
+    const shown = await recordStatus(page);
     await use.click();
-    await expect.poll(() => page.locator('.status').textContent()).toContain('Look now turns the camera to this view');
+    await expect.poll(shown).toContain('Look now turns the camera to this view');
     expect(await topUndoDisabled()).toBe(false);
-    await dialog().getByRole('button', { name: 'Undo' }).click();
+    await dialog().getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(topUndoDisabled).toBe(true);
   });
 
@@ -484,7 +536,7 @@ describe('scene editor', () => {
       return asked;
     });
     expect(frames).toBe(0);
-  });
+  }, 120_000); // Ten views, each waiting for the GPU's first frame: on a slow CI runner, seconds each.
 
   it('captures the view as the poster', async () => {
     await openSceneDocument();

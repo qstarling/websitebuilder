@@ -199,6 +199,9 @@ export class SceneViewport {
     for (const light of this.#lights) if (light instanceof THREE.Light) light.dispose();
     this.#lights = sceneLights(lighting);
     if (this.#lights.length > 0) this.#scene.add(...this.#lights);
+    // For tests and debugging, like data-scene-camera: the viewer's default rig, or how many of the scene's own lights
+    // (a sun's target is not a light).
+    this.host.dataset.sceneLights = lighting ? `own ${this.#lights.filter((light) => light instanceof THREE.Light).length}` : 'default';
   }
 
   #init(camera: CameraSettings): CameraState {
@@ -389,6 +392,9 @@ export class SceneViewport {
     // with the model has been drawn: the view draws frames while the model is still loading, and a test that waits
     // for this must then find the model on screen.
     if (this.#model) this.host.dataset.sceneCamera = `${state.azimuth.toFixed(2)} ${state.polar.toFixed(2)} ${viewDistance(state).toFixed(3)}`;
+    // And whether the camera is still gliding, as the step that drew this frame says: not guessed from the position
+    // above staying the same for a while, which a slow GPU's frames far apart (and its rounding) make it do mid-glide.
+    this.host.toggleAttribute('data-scene-moving', !result.settled);
     this.events.frame(result.hotspots, state);
   }
 

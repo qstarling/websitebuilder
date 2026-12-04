@@ -110,6 +110,7 @@ func TestUsageErrors(t *testing.T) {
 		"no memory budget":      {"serve", "-memory-budget-mb", "0"},
 		"bad simplify":          {"add", "-model-simplify", "2", "x.glb"},
 		"too much model memory": {"add", "-model-memory-mb", "5000", "x.glb"},
+		"bad log format":        {"serve", "-log-format", "yaml"},
 	}
 	for name, args := range cases {
 		var stdout, stderr bytes.Buffer
@@ -130,6 +131,32 @@ func TestServeStopsOnCancel(t *testing.T) {
 	code := run(ctx, []string{"serve", "-addr", "127.0.0.1:0", "-store", t.TempDir()}, &stdout, &stderr, noEnv)
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+}
+
+func TestServeLogsJSONWithoutTheToken(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stdout, stderr bytes.Buffer
+	env := func(name string) string {
+		if name == TokenEnv {
+			return "s3cret-token"
+		}
+		return ""
+	}
+	code := run(ctx, []string{"serve", "-addr", "127.0.0.1:0", "-store", t.TempDir(), "-log-format", "json"}, &stdout, &stderr, env)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	var line struct {
+		Msg   string `json:"msg"`
+		Token bool   `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(strings.SplitN(stderr.String(), "\n", 2)[0]), &line); err != nil || line.Msg != "asset pipeline listening" || !line.Token {
+		t.Fatalf("first line %q: %v", stderr.String(), err)
+	}
+	if strings.Contains(stderr.String(), "s3cret") {
+		t.Errorf("the token was logged: %s", stderr.String())
 	}
 }
 
