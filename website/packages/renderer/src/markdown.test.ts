@@ -92,7 +92,9 @@ describe('renderMarkdown safety', () => {
       expect(element).toMatch(/^<\/?(p|a|img|em|strong|del|code|pre|br)((?: (?:href|src|alt|title|loading|decoding|class)="[^"<>]*")*)>$/);
       expect(element).not.toMatch(/(?:href|src)="\s*javascript:/i);
     }
-    expect(html.replace(/<[^>]*>/g, '')).not.toMatch(/[<>"]/);
+    // And the text between those tags is escaped: no `<`, `>` or `"` of its own.
+    for (const text of html.split(/<[^>]*>/)) expect(text).not.toMatch(/[<>"]/);
+    expect(html).not.toMatch(/<script/i);
   });
 
   it('keeps the text of a link it drops and says why', () => {
