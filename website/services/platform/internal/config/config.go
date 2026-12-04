@@ -63,6 +63,10 @@ type Config struct {
 
 	TrustedProxies []netip.Prefix
 	EditorDir      string
+	// AssetsURL and HostURL are pb-assets' and pb-host's origins, which the
+	// served editor's CSP lets it reach.
+	AssetsURL string
+	HostURL   string
 
 	Migrate            bool
 	Dev                bool
@@ -144,7 +148,8 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 type flags struct {
 	addr, publicURL, rpID, rpName, sitesURL, signup *string
 	maxDocumentMB, quotaMB, maxProjects             *int
-	editorDir, logFormat, logLevel                  *string
+	editorDir, assetsURL, hostURL, logFormat        *string
+	logLevel                                        *string
 	migrate, dev, allowSameSite                     *bool
 	origins, proxies                                listFlag
 }
@@ -161,6 +166,8 @@ func registerFlags(fs *flag.FlagSet) *flags {
 		quotaMB:       fs.Int("quota-mb", 500, "storage quota of a new account, in MiB"),
 		maxProjects:   fs.Int("max-projects", 100, "projects an account may own"),
 		editorDir:     fs.String("editor-dir", "", "folder with the built editor to serve at /"),
+		assetsURL:     fs.String("assets-url", "", "pb-assets' origin, which the served editor uploads to and loads images from"),
+		hostURL:       fs.String("host-url", "", "pb-host's origin, which the served editor deploys to"),
 		logFormat:     fs.String("log-format", "json", "log format: json or text"),
 		logLevel:      fs.String("log-level", "info", "log level: debug, info, warn or error"),
 		migrate:       fs.Bool("migrate", false, "apply pending database migrations before serving"),
@@ -195,6 +202,7 @@ func (f *flags) build(getenv func(string) string) (*Config, error) {
 	check(c.setRPID(*f.rpID))
 	check(c.setOrigins(f.origins))
 	check(c.setSitesURL(*f.sitesURL))
+	check(c.setServiceURLs(*f.assetsURL, *f.hostURL))
 	check(c.setLimits(*f.maxDocumentMB, *f.quotaMB, *f.maxProjects))
 	check(c.setProxies(f.proxies))
 	check(c.checkChoices())
@@ -298,6 +306,24 @@ func registrable(host string) string {
 		return host
 	}
 	return site
+}
+
+// setServiceURLs reads the other services' origins for the editor's CSP.
+func (c *Config) setServiceURLs(assets, host string) error {
+	for _, v := range []struct {
+		flag, raw string
+		dst       *string
+	}{{"-assets-url", assets, &c.AssetsURL}, {"-host-url", host, &c.HostURL}} {
+		if v.raw == "" {
+			continue
+		}
+		u, err := parseOrigin(v.raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", v.flag, err)
+		}
+		*v.dst = u.String()
+	}
+	return nil
 }
 
 func (c *Config) setLimits(maxDocumentMB, quotaMB, maxProjects int) error {
