@@ -10,6 +10,7 @@ import {
   removeContentItem,
   setContentListing,
   slugify,
+  trimTrailingSlashes,
   uniqueRoute,
   updateContentItem,
   validateDocument,
@@ -58,6 +59,18 @@ describe('addContentItem', () => {
     expect(getContentItem(doc, 'posts', doc.content!.posts[0]!.id)?.route).toBe('/blog/same-2');
     expect(second.item.route).toBe('/blog/same-3');
     expect(uniqueRoute(doc, '/', 'blog')).toBe('/blog-2');
+  });
+
+  it('trims a listing route\'s trailing slashes in linear time, however many slashes a document holds', () => {
+    expect(trimTrailingSlashes('/blog///')).toBe('/blog');
+    expect(trimTrailingSlashes('///')).toBe('');
+    expect(trimTrailingSlashes('/a//b')).toBe('/a//b');
+    // A run of slashes that does not reach the end took /\/+$/ seconds; CPU time, so a busy machine does not fail it.
+    const prefix = `/a${'/'.repeat(100_000)}b`;
+    const before = process.cpuUsage();
+    expect(uniqueRoute(withHome(), prefix, 'post')).toBe(`${prefix}/post`);
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(500);
   });
 
   it('keeps an existing listing route', () => {

@@ -1,0 +1,54 @@
+# Weekly update pull requests for every ecosystem the repository uses. Minor and patch updates of each
+# ecosystem come grouped in one pull request; a major update gets its own. Security updates are not
+# grouped or delayed. New versions wait a week before Dependabot proposes them (cooldown), so a
+# compromised release has time to be noticed and pulled.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /website
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directories:
+      - /website
+      - /website/crates/vector-geometry/fuzz
+      - /website/crates/scene-interaction/fuzz
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    # Pinned exactly in vector-geometry's Cargo.toml: the Wasm module's size was measured with it.
+    ignore:
+      - dependency-name: kurbo
+
+  - package-ecosystem: gomod
+    directory: /website/services/asset-pipeline
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      gomod-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    # The workflows, and the local composite actions that pin actions of their own.
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        update-types: [minor, patch]

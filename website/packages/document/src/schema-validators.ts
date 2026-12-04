@@ -45,6 +45,9 @@ export const validatePage = (page: unknown): boolean =>
 export const validateNode = (node: unknown): boolean =>
   validator.validateDef(node, 'SiteDocument', 'Node');
 
+export const validateVectorShape = (shape: unknown): boolean =>
+  validator.validateDef(shape, 'SiteDocument', 'VectorShape');
+
 export const validateTimeline = (timeline: unknown): boolean =>
   validator.validateDef(timeline, 'SiteDocument', 'Timeline');
 

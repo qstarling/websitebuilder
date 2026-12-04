@@ -23,7 +23,7 @@ func gradient(w, h int) *image.NRGBA {
 	return img
 }
 
-func mustEncode(t *testing.T, img image.Image, f Format) []byte {
+func mustEncode(t testing.TB, img image.Image, f Format) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	var err error
@@ -165,6 +165,13 @@ func TestDecodeTurnsJPEGUpright(t *testing.T) {
 	}
 	if b := decoded.Image.Bounds(); b.Dx() != 20 || b.Dy() != 60 {
 		t.Fatalf("size %v, want 20x60", b)
+	}
+	stored, err := DecodeUnoriented(jpg, DefaultLimits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := stored.Image.Bounds(); b.Dx() != 60 || b.Dy() != 20 {
+		t.Fatalf("unoriented size %v, want 60x20", b)
 	}
 }
 

@@ -82,6 +82,23 @@ What you set up around it, with any provider:
 Nothing here is specific to a provider. Deploying to a static hosting service instead stays possible with
 `pb publish --out <dir>` and that service's own tools.
 
+### A Content Security Policy
+
+`pb-host` sends no `Content-Security-Policy`; if the proxy in front adds one, it must allow what published pages
+use. Pages keep their CSS inline, in a `<style>` element, and load scripts only from their own origin, never inline:
+
+- `script-src 'self'` is enough for every page without a 3D scene, the in-view animation script included.
+- Pages with a 3D scene also need **`script-src 'self' 'wasm-unsafe-eval'`**: the viewer runs the camera maths as
+  WebAssembly, and three.js's meshopt decoder is WebAssembly too. Under plain `'self'` the scenes show their poster
+  and the list of hotspots (with one console warning), as they do without JavaScript. Publishing says so with a
+  `needs-wasm-csp` warning.
+- Models with embedded textures load them through `blob:` URLs, so `img-src` and `connect-src`, if you set them,
+  need `blob:`. No workers are started, so `worker-src` needs nothing.
+- `style-src`, if you set it, needs `'unsafe-inline'` for the inline CSS.
+
+The host serves `.wasm` as `application/wasm`, so the viewer compiles the module while it downloads, and `.glb` as
+`model/gltf-binary`.
+
 ## The API
 
 Every request needs `Authorization: Bearer <token>` when the host has a token, and every request that changes
@@ -98,6 +115,7 @@ reach the API.
 | `POST /v1/sites/{site}/deploys/{id}/finish` | `{ deploy }`; `409` with `missing` if files are still missing |
 | `POST /v1/sites/{site}/production` with `{ deploy }` | the site, now serving that deploy |
 | `GET /healthz` | `ok` |
+| `GET /metrics` | Prometheus metrics (below) |
 
 A deploy lists its files by content hash first, and only the files the host does not have are uploaded, so an
 unchanged image is never sent twice. Each upload must have exactly the size and SHA-256 the deploy listed, and only
@@ -106,6 +124,21 @@ hashes a pending deploy lists are accepted, so nothing else can be stored. Error
 
 Site names are 1 to 49 lowercase letters, digits and single hyphens (so `<deploy id>--<site>` fits in one DNS label).
 File paths are plain relative names: no `.` or `..` segments, no backslashes, colons or other special characters.
+
+## Logs, request IDs and metrics
+
+Every answer, sites' included, has an `X-Request-ID` header: the client's own when it sent one of 1 to 128 letters,
+digits and `-_.:/` (so a proxy's log and this one share it), or else a new random one. The host logs to stderr one
+JSON object a line: one per request (`"msg": "request"`, with `request_id`, `method`, `host`, `path`, `route`,
+`status` and `duration_ms`; a client that left before the answer is logged with status 499), and one per deploy
+started or finished, production change and internal error. Entries never hold the token, other headers or query
+strings.
+
+`GET /metrics` on the API address answers in the Prometheus text format, and needs the token like the rest of the API:
+`pb_host_http_requests_total` by route and status, and `pb_host_http_request_duration_seconds`, a histogram by route.
+A route is a fixed name (`GET /v1/sites/:site/deploys`, `site` for every site file, `unknown-host`, `api` for an
+unknown API path), so no client can add labels. It is written by hand (`src/observe.ts`), as the host has no runtime
+dependencies.
 
 ## Storage
 

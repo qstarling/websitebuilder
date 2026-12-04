@@ -1,5 +1,6 @@
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
+  IN_VIEW_SCRIPT,
   assetFiles,
   collectTags,
   escapeHtml,
@@ -20,6 +21,7 @@ import {
 } from '@portfolio-blog/renderer';
 import { FEED_PATH, rssFeed, type FeedEntry } from './feed.js';
 import { findPathConflicts, routeToPath } from './routes.js';
+import { modelFile, readSceneRuntime, sceneAssetIds, type SceneRuntime } from './scenes.js';
 import type { PublishIssue, PublishOptions, PublishResult, PublishedAsset, PublishedFile, PublishedPage } from './types.js';
 
 const HTML = 'text/html; charset=utf-8';
@@ -75,10 +77,18 @@ function isoTime(value: unknown): string | undefined {
 export const ASSETS_DIR = 'assets';
 
 /**
- * Assets that image nodes on the published pages show, sorted by id: the pages' node trees, plus the trees of the
- * components their instances show. Assets only shown by detached nodes or unused components are not published.
+ * Where the script that starts `in-view` animations is written, named like the asset files by the first 12 hex digits
+ * of its SHA-256, so it can be cached forever and a new version gets a new name. A test checks the digits against the
+ * script, since publishing is synchronous and cannot hash it here.
  */
-function usedImageAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<SiteDocument['assets']>[string][] {
+export const IN_VIEW_SCRIPT_PATH = `${ASSETS_DIR}/in-view.c40ab36a495d.js`;
+
+/**
+ * Assets the published pages show, sorted by id: images on image nodes, and the models and posters of the scenes
+ * `model3d` nodes show, in the pages' node trees and the trees of the components their instances show. Assets only
+ * shown by detached nodes or unused components are not published.
+ */
+function usedAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<SiteDocument['assets']>[string][] {
   if (!isRecord(doc)) return [];
   const assets = isRecord(doc.assets) ? doc.assets : {};
   const nodes = isRecord(doc.nodes) ? doc.nodes : {};
@@ -101,12 +111,14 @@ function usedImageAssets(doc: SiteDocument, pageIds: readonly string[]): NonNull
       queue.push(node.id);
       const props = isRecord(node.properties) ? node.properties : {};
       if (node.type === 'image' && typeof props.assetId === 'string' && Object.hasOwn(assets, props.assetId)) ids.add(props.assetId);
+      for (const id of sceneAssetIds(doc, node)) if (Object.hasOwn(assets, id)) ids.add(id);
       if (node.type === 'component' && typeof props.component === 'string' && Object.hasOwn(nodes, props.component)) {
         const component = nodes[props.component];
         // The component node itself renders in place, so it counts too, then its subtree.
         if (isRecord(component) && component.parentId === null) {
           const cprops = isRecord(component.properties) ? component.properties : {};
           if (component.type === 'image' && typeof cprops.assetId === 'string' && Object.hasOwn(assets, cprops.assetId)) ids.add(cprops.assetId);
+          for (const id of sceneAssetIds(doc, component)) if (Object.hasOwn(assets, id)) ids.add(id);
           queue.push(props.component);
         }
       }
@@ -115,10 +127,12 @@ function usedImageAssets(doc: SiteDocument, pageIds: readonly string[]): NonNull
   return [...ids].sort().map((id) => assets[id]!).filter(isRecord) as NonNullable<SiteDocument['assets']>[string][];
 }
 
-/** The files to bundle for `assets`, once each, sorted by path. */
+/** The files to bundle for `assets`, once each, sorted by path: image variants, and models' GLBs. */
 function bundledAssets(assets: readonly NonNullable<SiteDocument['assets']>[string][]): PublishedAsset[] {
   const byPath = new Map<string, PublishedAsset>();
   for (const asset of assets) {
+    const model = modelFile(asset);
+    if (model && !byPath.has(model.path)) byPath.set(model.path, model);
     for (const variant of assetFiles(asset)) {
       const path = `${ASSETS_DIR}/${variant.file!}`;
       const existing = byPath.get(path);
@@ -142,13 +156,9 @@ function bundledAssets(assets: readonly NonNullable<SiteDocument['assets']>[stri
 
 const LOCAL_HOST = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)/i;
 
-/** What each node type that needs a browser runtime becomes in a static page. */
-const RUNTIME_NOTES: readonly { type: string; note: string }[] = [
-  { type: 'model3d', note: 'render as empty placeholders: the 3D runtime is not part of static publishing yet' },
-];
-
 /**
- * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript),
+ * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript but the
+ * small script at {@link IN_VIEW_SCRIPT_PATH} on pages with `in-view` animations, which work as plain CSS otherwise),
  * one per published post and project, one per collection listing, and for a collection with a listing one per
  * tag plus a tag index. When `siteUrl` is given it also writes `sitemap.xml`, `robots.txt`, and (when the posts
  * have a listing) an RSS feed of the newest posts at `feed.xml`, which every page links to.
@@ -331,10 +341,21 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
   }
 
-  const imageAssets = usedImageAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])));
-  const assets = options.bundleAssets === true ? bundledAssets(imageAssets) : [];
-  // A page whose folder is named like an asset file would turn that file into a folder.
-  const assetPaths = new Set(assets.map((asset) => asset.path.toLowerCase()));
+  const usedAssetRefs = usedAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])));
+  const assets = options.bundleAssets === true ? bundledAssets(usedAssetRefs) : [];
+  let sceneRuntime: SceneRuntime | undefined;
+  if (options.sceneRuntime !== undefined) {
+    const read = readSceneRuntime(options.sceneRuntime);
+    if (typeof read === 'string') errors.push({ code: 'missing-scene-runtime', message: read });
+    else sceneRuntime = read;
+  }
+  // A page whose folder is named like an asset file would turn that file into a folder. The scripts' paths are
+  // reserved whether or not a page needs them, so whether a route is allowed never depends on the animations or scenes.
+  const assetPaths = new Set([
+    ...assets.map((asset) => asset.path.toLowerCase()),
+    IN_VIEW_SCRIPT_PATH.toLowerCase(),
+    ...(sceneRuntime?.files ?? []).map((file) => file.path.toLowerCase()),
+  ]);
   for (const [index, page] of pages.entries()) {
     const path = page.path.toLowerCase();
     const clash = [...assetPaths].find((asset) => path === asset || path.startsWith(`${asset}/`));
@@ -342,7 +363,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     if (clash !== undefined && target !== undefined) {
       errors.push({
         code: 'path-conflict',
-        message: `${capitalise(target.label)} ("${page.route}") publishes inside ${clash}, which is a bundled image file.`,
+        message: `${capitalise(target.label)} ("${page.route}") publishes inside ${clash}, which is a file the site needs.`,
         ...issueContext(target),
       });
     }
@@ -350,18 +371,26 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
 
   if (errors.length > 0) return { ok: false, files: [], pages, assets: [], errors, warnings };
 
-  if (options.bundleAssets !== true) {
-    for (const asset of imageAssets) {
-      const urls: unknown[] = [asset.url, ...(Array.isArray(asset.variants) ? asset.variants.map((variant: unknown) => (isRecord(variant) ? variant.url : undefined)) : [])];
-      const local = urls.find((url): url is string => typeof url === 'string' && LOCAL_HOST.test(url));
-      if (local !== undefined) {
-        const host = local.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
-        warnings.push({
-          code: 'local-asset',
-          message: `Image "${asset.id}" is served from this computer (${host}), which visitors cannot reach. Bundle the images into the site, or run the asset pipeline at a public address.`,
-          assetId: asset.id,
-        });
-      }
+  for (const asset of usedAssetRefs) {
+    // A model the pipeline never processed (one a version 8 document linked by URL) has no file to copy.
+    const bundled = options.bundleAssets === true && (asset.type !== 'model' || modelFile(asset) !== undefined);
+    if (options.bundleAssets === true && !bundled) {
+      warnings.push({
+        code: 'model-not-bundled',
+        message: `Model "${asset.id}" was not processed by the asset pipeline, so it is linked from ${asset.url} instead of copied into the site. Upload it again to bundle it.`,
+        assetId: asset.id,
+      });
+    }
+    if (bundled) continue;
+    const urls: unknown[] = [asset.url, ...(Array.isArray(asset.variants) ? asset.variants.map((variant: unknown) => (isRecord(variant) ? variant.url : undefined)) : [])];
+    const local = urls.find((url): url is string => typeof url === 'string' && LOCAL_HOST.test(url));
+    if (local !== undefined) {
+      const host = local.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
+      warnings.push({
+        code: 'local-asset',
+        message: `${asset.type === 'model' ? 'Model' : 'Image'} "${asset.id}" is served from this computer (${host}), which visitors cannot reach. Bundle the assets into the site, or run the asset pipeline at a public address.`,
+        assetId: asset.id,
+      });
     }
   }
 
@@ -378,7 +407,13 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     ...(options.bundleAssets === true ? { assetPath: `/${ASSETS_DIR}` } : {}),
     now,
     ...(writeFeed ? { feed: { href: `${siteBase}/${FEED_PATH}`, title: feedTitle } } : {}),
+    inViewScript: `${basePath ?? ''}/${IN_VIEW_SCRIPT_PATH}`,
+    ...(sceneRuntime === undefined
+      ? {}
+      : { sceneBootScript: `${basePath ?? ''}/${sceneRuntime.boot}`, sceneWasm: `${basePath ?? ''}/${sceneRuntime.wasm}` }),
   };
+  let needsInViewScript = false;
+  const scenePages: string[] = [];
   for (const page of pages) {
     let rendered: RenderResult;
     if (page.kind === 'page') {
@@ -399,19 +434,31 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     for (const warning of rendered.warnings) {
       warnings.push({ ...warning, ...about });
     }
-    if (page.kind === 'page') {
-      for (const { type, note } of RUNTIME_NOTES) {
-        const count = rendered.html.split(`class="pb-node pb-${type}"`).length - 1;
-        if (count > 0) {
-          warnings.push({
-            code: 'needs-runtime',
-            message: `Page "${page.route}": ${type} nodes (${count}) ${note}.`,
-            pageId: page.pageId!,
-          });
-        }
-      }
-    }
+    if (rendered.inView) needsInViewScript = true;
+    if (rendered.scenes) scenePages.push(page.route);
     files.push({ path: page.path, content: rendered.html, contentType: HTML });
+  }
+
+  // Only sites with in-view animations get the script; every other site stays free of JavaScript.
+  if (needsInViewScript) {
+    files.push({ path: IN_VIEW_SCRIPT_PATH, content: IN_VIEW_SCRIPT, contentType: 'text/javascript; charset=utf-8' });
+  }
+
+  // Likewise the scene runtime, only for sites with a 3D scene. Without it they would publish as posters with no way
+  // to load, so publishing stops instead.
+  if (scenePages.length > 0) {
+    if (sceneRuntime === undefined) {
+      errors.push({
+        code: 'missing-scene-runtime',
+        message: `Pages with 3D scenes (${scenePages.join(', ')}) need the scene runtime, which was not given (PublishOptions.sceneRuntime, from @portfolio-blog/scene-runtime/files).`,
+      });
+      return { ok: false, files: [], pages, assets: [], errors, warnings };
+    }
+    files.push(...sceneRuntime.files);
+    warnings.push({
+      code: 'needs-wasm-csp',
+      message: "Pages with 3D scenes need script-src 'self' 'wasm-unsafe-eval' if the host sends a Content Security Policy, and img-src and connect-src to allow blob: for models with embedded textures. Under a stricter policy they show their poster and hotspot list.",
+    });
   }
 
   if (!pages.some((page) => page.path === 'index.html')) {

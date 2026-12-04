@@ -1,0 +1,294 @@
+// Command pb-api is the platform's API: accounts with passkeys, sessions,
+// sites, projects and their append-only revisions.
+//
+//	pb-api serve [flags]                 run the API
+//	pb-api migrate up|status             apply or list database migrations
+//	pb-api invite create [-days n]       print a new invite code
+//	pb-api user disable <username>       disable an account and end its sessions
+//
+// Secrets come from the environment: PB_API_DATABASE_URL, PB_API_SECRET (or
+// PB_API_SECRET_FILE) and PB_API_METRICS_TOKEN.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/httpapi"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/pgstore"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/sqlitestore"
+)
+
+const usage = `Usage:
+  pb-api serve [flags]             Run the API
+  pb-api migrate up|status         Apply pending database migrations, or list them
+  pb-api invite create [-days n]   Print a new invite code (for -signup invite)
+  pb-api user disable <username>   Disable an account and end its sessions
+
+Run "pb-api serve -h" for the server's flags. The database is $PB_API_DATABASE_URL
+(default sqlite:./pb-api.db, or postgres://...).
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	os.Exit(run(ctx, os.Args[1:], os.Stdout, os.Stderr, os.Getenv))
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Fprint(stderr, usage)
+		if len(args) == 0 {
+			return 2
+		}
+		return 0
+	}
+	switch args[0] {
+	case "serve":
+		return serve(ctx, args[1:], stderr, getenv)
+	case "migrate":
+		return migrate(ctx, args[1:], stdout, stderr, getenv)
+	case "invite":
+		return invite(ctx, args[1:], stdout, stderr, getenv)
+	case "user":
+		return user(ctx, args[1:], stdout, stderr, getenv)
+	}
+	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
+	return 2
+}
+
+// openStore opens the database a URL names: sqlite:<path> or postgres://...
+func openStore(ctx context.Context, url string) (store.Migrator, error) {
+	switch {
+	case strings.HasPrefix(url, "sqlite:"):
+		return sqlitestore.Open(strings.TrimPrefix(url, "sqlite:"))
+	case strings.HasPrefix(url, "postgres://"), strings.HasPrefix(url, "postgresql://"):
+		return pgstore.Open(ctx, url)
+	}
+	// The URL may hold a password, so it is not repeated.
+	return nil, fmt.Errorf("$%s must start with sqlite: or postgres://", config.EnvDatabaseURL)
+}
+
+func databaseURL(getenv func(string) string) string {
+	if url := getenv(config.EnvDatabaseURL); url != "" {
+		return url
+	}
+	return config.DefaultDatabaseURL
+}
+
+func newLogger(w io.Writer, format, level string) *slog.Logger {
+	var lvl slog.Level
+	_ = lvl.UnmarshalText([]byte(level))
+	opts := &slog.HandlerOptions{Level: lvl}
+	if format == "text" {
+		return slog.New(slog.NewTextHandler(w, opts))
+	}
+	return slog.New(slog.NewJSONHandler(w, opts))
+}
+
+func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(string) string) int {
+	cfg, err := config.Parse(args, getenv, stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	log := newLogger(stderr, cfg.LogFormat, cfg.LogLevel)
+	st, err := openStore(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer st.Close()
+	if err := store.CheckMigrations(ctx, st, cfg.Migrate); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	srv, err := newServer(cfg, st, log)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if cfg.MetricsToken == "" {
+		log.Info("metrics are off: set " + config.EnvMetricsToken + " to serve /metrics")
+	}
+	log.Info("pb-api listening", "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
+	go sweep(ctx, st, log)
+	if err := httpapi.Run(ctx, cfg.Addr, srv, log); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func newServer(cfg *config.Config, st store.Store, log *slog.Logger) (*httpapi.Server, error) {
+	validator, err := docschema.New(docschema.Options{})
+	if err != nil {
+		return nil, err
+	}
+	passkeys, err := auth.NewPasskeys(auth.PasskeyConfig{RPID: cfg.RPID, RPName: cfg.RPName, Origins: cfg.AllowedOrigins})
+	if err != nil {
+		return nil, err
+	}
+	return httpapi.New(httpapi.Config{
+		Store: st, Validator: validator, Passkeys: passkeys, Secret: cfg.Secret,
+		PublicURL: cfg.PublicURL.String(), AllowedOrigins: cfg.AllowedOrigins, CookieSecure: cfg.CookieSecure(),
+		Signup: cfg.Signup, Limits: cfg.Limits, TrustedProxies: cfg.TrustedProxies, MetricsToken: cfg.MetricsToken,
+		Editor: httpapi.EditorConfig{Dir: cfg.EditorDir, AssetsURL: cfg.AssetsURL, HostURL: cfg.HostURL, Dev: cfg.Dev},
+		Logger: log,
+	})
+}
+
+// sweep deletes expired sessions and ceremonies every few minutes, so
+// abandoned ones do not pile up.
+func sweep(ctx context.Context, st store.Store, log *slog.Logger) {
+	tick := time.NewTicker(5 * time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		now := store.Now()
+		if err := st.DeleteExpiredSessions(ctx, now); err != nil {
+			log.Warn("sweeping sessions failed", "error", err.Error())
+		}
+		if err := st.DeleteExpiredCeremonies(ctx, now); err != nil {
+			log.Warn("sweeping ceremonies failed", "error", err.Error())
+		}
+	}
+}
+
+func migrate(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) != 1 || (args[0] != "up" && args[0] != "status") {
+		fmt.Fprint(stderr, "Usage: pb-api migrate up|status\n")
+		return 2
+	}
+	st, err := openStore(ctx, databaseURL(getenv))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer st.Close()
+	p, err := st.Migrations()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if args[0] == "up" {
+		results, err := p.Up(ctx)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		for _, r := range results {
+			fmt.Fprintf(stdout, "applied %s\n", r.Source.Path)
+		}
+		if len(results) == 0 {
+			fmt.Fprintln(stdout, "no pending migrations")
+		}
+		return 0
+	}
+	statuses, err := p.Status(ctx)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	for _, s := range statuses {
+		fmt.Fprintf(stdout, "%-8s %s\n", s.State, s.Source.Path)
+	}
+	return 0
+}
+
+func invite(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) == 0 || args[0] != "create" {
+		fmt.Fprint(stderr, "Usage: pb-api invite create [-days n]\n")
+		return 2
+	}
+	fs := flag.NewFlagSet("invite create", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	days := fs.Int("days", 7, "days the invite stays valid")
+	if err := fs.Parse(args[1:]); err != nil || *days < 1 || *days > 365 || fs.NArg() > 0 {
+		fmt.Fprint(stderr, "Usage: pb-api invite create [-days n], n from 1 to 365\n")
+		return 2
+	}
+	st, err := openStore(ctx, databaseURL(getenv))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer st.Close()
+	if err := store.CheckMigrations(ctx, st, false); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	code := store.Base32(b[:])
+	err = st.CreateInvite(ctx, store.Invite{CodeHash: httpapi.HashInvite(code), ExpiresAt: store.Now().Add(time.Duration(*days) * 24 * time.Hour)})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintln(stdout, code)
+	return 0
+}
+
+func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) != 2 || args[0] != "disable" {
+		fmt.Fprint(stderr, "Usage: pb-api user disable <username>\n")
+		return 2
+	}
+	st, err := openStore(ctx, databaseURL(getenv))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer st.Close()
+	if err := store.CheckMigrations(ctx, st, false); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	err = st.Tx(ctx, func(q store.Queries) error {
+		u, err := q.GetUserByUsername(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		if err := q.DisableUser(ctx, u.ID, store.Now()); err != nil {
+			return err
+		}
+		if err := q.DeleteUserSessions(ctx, u.ID); err != nil {
+			return err
+		}
+		return q.CreateAuditEvent(ctx, store.AuditEvent{
+			ID: store.NewID(store.PrefixAudit), UserID: u.ID, Kind: "user-disable", Target: u.ID, CreatedAt: store.Now(),
+		})
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		fmt.Fprintf(stderr, "No user %q.\n", args[1])
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", args[1])
+	return 0
+}

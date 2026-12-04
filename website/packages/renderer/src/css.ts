@@ -5,10 +5,12 @@
  * `md`). Token names resolve to `var(--...)` according to the property they are
  * used on, so `color: primary` finds a color token and `padding: md` a spacing
  * token, `border-radius: md` a radius token and `box-shadow: md` a shadow token. Anything that could
- * escape the declaration is rejected, never repaired.
+ * escape the declaration is rejected, never repaired, and so is a value that means nothing for its
+ * property (`opacity: red`; see css-values.ts).
  */
 
 import type { ThemeTokens } from '@portfolio-blog/schema-ts';
+import { cssValueProblem } from './css-values.js';
 import type { RenderWarning } from './types.js';
 
 export type TokenCategory =
@@ -141,7 +143,7 @@ export function isSafeCssValue(value: string): boolean {
   return isBalanced(value);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -278,5 +280,7 @@ export function resolveDeclaration(rawProperty: string, rawValue: unknown, token
   }
 
   if (!isSafeCssValue(value)) return { ok: false, reason: `value for "${rawProperty}" is not a safe CSS value` };
+  const problem = cssValueProblem(property, value);
+  if (problem !== null) return { ok: false, reason: problem };
   return { ok: true, css: `${property}: ${value}` };
 }

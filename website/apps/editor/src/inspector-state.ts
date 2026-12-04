@@ -6,14 +6,16 @@
 
 import type { Accessor } from 'solid-js';
 import type { Node, Page, SiteDocument } from '@portfolio-blog/document';
+import type { SolverStatus } from './canvas-state';
 import type { CommitCheck } from './ContentEditor';
 import { componentName, instanceTarget } from './components';
 import { parsePropertyInput } from './editor-state';
 import { REVERTED_MESSAGE, type FieldErrorState } from './field-errors';
 import { patchFlow, patchRect, type FlowRule, type Rect } from './layout-editing';
+import type { VectorStatus } from './vector-state';
 
 /** Properties edited by their own control (or not at all), not as a text field in Content. */
-export const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId']);
+export const HIDDEN_PROPERTIES = new Set(['interactive.kind', 'component.component', 'image.assetId', 'vector.viewBox', 'vector.label', 'model3d.sceneId', 'model3d.label']);
 
 /** Starting properties for each interactive kind, filled in when the kind is switched to. */
 const KIND_DEFAULTS: Record<string, Record<string, unknown>> = {
@@ -29,6 +31,8 @@ export function typeIcon(node: Node): string {
     case 'image': return '▨';
     case 'button': return '▭';
     case 'component': return '◇';
+    case 'vector': return '✎';
+    case 'model3d': return '◈';
     case 'interactive': return node.properties?.kind === 'disclosure' ? '▸' : '↗';
     default: return '□';
   }
@@ -46,9 +50,26 @@ export function layerName(doc: SiteDocument, node: Node): string {
   return node.type;
 }
 
+/**
+ * What the Layout section says when the selected element has no frame: the solver is still loading
+ * (it is fetched on its own after the editor starts), failed to load, or did not place the element.
+ */
+export function layoutUnavailableNote(status: SolverStatus): string {
+  if (status === 'loading') return 'Loading layout tools…';
+  if (status === 'failed') return 'Layout tools could not load, so elements cannot be positioned or dragged. Reload the page to try again.';
+  return 'Not laid out on this page.';
+}
+
+/** What the Vector section says while the vector tools (loaded on their own, when first needed) cannot be used. */
+export function vectorUnavailableNote(status: VectorStatus): string {
+  if (status === 'failed') return 'Vector tools could not load, so shapes cannot be drawn or edited on the canvas. The fields below still work. Reload the page to try again.';
+  return status === 'ready' ? '' : 'Loading vector tools…';
+}
+
 /** What the Properties panel calls the selected element. */
 export function kindLabel(node: Node): string {
   if (node.type === 'component') return 'Component instance';
+  if (node.type === 'model3d') return '3D model';
   if (node.type === 'interactive') return node.properties?.kind === 'disclosure' ? 'Disclosure' : 'Link block';
   return node.type;
 }
@@ -142,13 +163,13 @@ export function createInspectorEdits(deps: InspectorEditDeps) {
   }
 
   /** onChange for a selected node's number field: commits a valid number, otherwise puts the saved one back. */
-  function numberChange(field: string, saved: () => number, min: number, apply: (value: number) => SiteDocument | null) {
+  function numberChange(field: string, saved: () => number | undefined, min: number, apply: (value: number) => SiteDocument | null) {
     return (event: Event & { currentTarget: HTMLInputElement }) => {
       const input = event.currentTarget;
       const value = numberFrom(input.value, min);
       const node = selectedNodeId() ?? undefined;
       if (value !== undefined && editField(field, apply(value), node === undefined ? undefined : { node })) return;
-      input.value = String(saved());
+      input.value = String(saved() ?? '');
       deps.fields.set({ field, message: REVERTED_MESSAGE });
     };
   }

@@ -1,0 +1,463 @@
+// Package config reads pb-api's flags and secrets and checks them before
+// anything starts, so a misconfigured server refuses to run instead of
+// running insecurely.
+//
+// Settings that are not secret are flags. Secrets (the database URL, which
+// may carry a password, the signing secret and the metrics token) come only
+// from the environment or a file, so they never show up in a process listing.
+package config
+
+import (
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"golang.org/x/net/publicsuffix"
+)
+
+// Environment variables holding secrets.
+const (
+	EnvDatabaseURL  = "PB_API_DATABASE_URL"
+	EnvSecret       = "PB_API_SECRET"
+	EnvSecretFile   = "PB_API_SECRET_FILE"
+	EnvMetricsToken = "PB_API_METRICS_TOKEN"
+)
+
+// DefaultDatabaseURL is a SQLite file next to where the server runs.
+const DefaultDatabaseURL = "sqlite:./pb-api.db"
+
+// SecretSize is the length of PB_API_SECRET once decoded.
+const SecretSize = 32
+
+// Signup modes.
+const (
+	SignupOpen   = "open"
+	SignupInvite = "invite"
+	SignupClosed = "closed"
+)
+
+// Config is everything `pb-api serve` needs, checked.
+type Config struct {
+	Addr string
+	// PublicURL is the origin the editor and API are reached at, without a path.
+	PublicURL *url.URL
+	RPID      string
+	RPName    string
+	// AllowedOrigins are the origins browsers may call the API from: PublicURL's
+	// origin first, then the -allow-origin ones (a development server's).
+	AllowedOrigins []string
+	// SitesURL is where published sites live, if set; see checkSameSite.
+	SitesURL *url.URL
+	Signup   string
+
+	Limits Limits
+
+	TrustedProxies []netip.Prefix
+	EditorDir      string
+	// AssetsURL and HostURL are pb-assets' and pb-host's origins, which the
+	// served editor's CSP lets it reach.
+	AssetsURL string
+	HostURL   string
+
+	Migrate            bool
+	Dev                bool
+	AllowSameSiteSites bool
+
+	LogFormat string
+	LogLevel  string
+
+	DatabaseURL  string
+	Secret       []byte
+	MetricsToken string
+}
+
+// Limits are the rate limits and quotas. The ones without a flag keep their
+// defaults; tests change them directly.
+type Limits struct {
+	MaxDocumentBytes int64
+	QuotaBytes       int64
+	MaxProjects      int
+	MaxConfigs       int
+	MaxSites         int
+	MaxPasskeys      int
+
+	RegisterPerIP      Rate
+	LoginPerIP         Rate
+	MaxOpenCeremonies  int
+	RecoverPerUsername Rate
+	RecoverPerIP       Rate
+	PerUser            Rate
+	PushesPerProject   Rate
+}
+
+// Rate is N events per Per.
+type Rate struct {
+	N   int
+	Per time.Duration
+}
+
+// DefaultLimits are the limits the spec sets.
+func DefaultLimits() Limits {
+	return Limits{
+		MaxDocumentBytes:   2 << 20,
+		QuotaBytes:         500 << 20,
+		MaxProjects:        100,
+		MaxConfigs:         20,
+		MaxSites:           10,
+		MaxPasskeys:        20,
+		RegisterPerIP:      Rate{5, time.Hour},
+		LoginPerIP:         Rate{30, time.Minute},
+		MaxOpenCeremonies:  20,
+		RecoverPerUsername: Rate{5, 15 * time.Minute},
+		RecoverPerIP:       Rate{20, time.Hour},
+		PerUser:            Rate{600, time.Minute},
+		PushesPerProject:   Rate{120, time.Hour},
+	}
+}
+
+// Parse reads the serve flags in args and the secrets from getenv. Problems
+// are returned as one error naming every one of them.
+func Parse(args []string, getenv func(string) string, output io.Writer) (*Config, error) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	fs.SetOutput(output)
+	f := registerFlags(fs)
+	fs.Usage = func() {
+		fmt.Fprintf(output, "Usage: pb-api serve [flags]\n\nSecrets come from $%s, $%s (or $%s) and $%s.\n\n",
+			EnvDatabaseURL, EnvSecret, EnvSecretFile, EnvMetricsToken)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	if fs.NArg() > 0 {
+		return nil, fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	return f.build(getenv)
+}
+
+// flags holds the raw flag values until build checks them.
+type flags struct {
+	addr, publicURL, rpID, rpName, sitesURL, signup *string
+	maxDocumentMB, quotaMB, maxProjects             *int
+	editorDir, assetsURL, hostURL, logFormat        *string
+	logLevel                                        *string
+	migrate, dev, allowSameSite                     *bool
+	origins, proxies                                listFlag
+}
+
+func registerFlags(fs *flag.FlagSet) *flags {
+	f := &flags{
+		addr:          fs.String("addr", "127.0.0.1:8791", "address to listen on"),
+		publicURL:     fs.String("public-url", "", "origin the editor and API are reached at, e.g. https://builder.example.com (default http://localhost:<port> with -dev)"),
+		rpID:          fs.String("rp-id", "", "WebAuthn relying party ID (default -public-url's host)"),
+		rpName:        fs.String("rp-name", "Portfolio Builder", "WebAuthn relying party name shown by authenticators"),
+		sitesURL:      fs.String("sites-url", "", "address published sites are served under, e.g. https://example-sites.net"),
+		signup:        fs.String("signup", SignupInvite, "who may create an account: open, invite or closed (the first account is always allowed)"),
+		maxDocumentMB: fs.Int("max-document-mb", 2, "largest site document accepted, in MiB"),
+		quotaMB:       fs.Int("quota-mb", 500, "storage quota of a new account, in MiB"),
+		maxProjects:   fs.Int("max-projects", 100, "projects an account may own"),
+		editorDir:     fs.String("editor-dir", "", "folder with the built editor to serve at /"),
+		assetsURL:     fs.String("assets-url", "", "pb-assets' origin, which the served editor uploads to and loads images from"),
+		hostURL:       fs.String("host-url", "", "pb-host's origin, which the served editor deploys to"),
+		logFormat:     fs.String("log-format", "json", "log format: json or text"),
+		logLevel:      fs.String("log-level", "info", "log level: debug, info, warn or error"),
+		migrate:       fs.Bool("migrate", false, "apply pending database migrations before serving"),
+		dev:           fs.Bool("dev", false, "development mode: allows an http:// localhost public URL and a non-Secure cookie"),
+		allowSameSite: fs.Bool("allow-same-site-sites", false, "allow -sites-url on the same site as -public-url (unsafe: published sites' scripts become same-site with the editor)"),
+	}
+	fs.Var(&f.origins, "allow-origin", "extra browser origin allowed to use the API and passkeys, e.g. a development server (repeatable)")
+	fs.Var(&f.proxies, "trusted-proxy", "CIDR of a reverse proxy whose X-Forwarded-For is believed (repeatable, or comma-separated)")
+	return f
+}
+
+func (f *flags) build(getenv func(string) string) (*Config, error) {
+	c := &Config{
+		Addr:               *f.addr,
+		RPName:             *f.rpName,
+		Signup:             *f.signup,
+		EditorDir:          *f.editorDir,
+		Migrate:            *f.migrate,
+		Dev:                *f.dev,
+		AllowSameSiteSites: *f.allowSameSite,
+		LogFormat:          *f.logFormat,
+		LogLevel:           *f.logLevel,
+		Limits:             DefaultLimits(),
+	}
+	var errs []error
+	check := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	check(c.setPublicURL(*f.publicURL))
+	check(c.setRPID(*f.rpID))
+	check(c.setOrigins(f.origins))
+	check(c.setSitesURL(*f.sitesURL))
+	check(c.setServiceURLs(*f.assetsURL, *f.hostURL))
+	check(c.setLimits(*f.maxDocumentMB, *f.quotaMB, *f.maxProjects))
+	check(c.setProxies(f.proxies))
+	check(c.checkChoices())
+	check(c.readSecrets(getenv))
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return c, nil
+}
+
+func (c *Config) setPublicURL(raw string) error {
+	if raw == "" {
+		if !c.Dev {
+			return errors.New("-public-url is required (or pass -dev for http://localhost)")
+		}
+		_, port, err := net.SplitHostPort(c.Addr)
+		if err != nil {
+			return fmt.Errorf("-addr %q: %w", c.Addr, err)
+		}
+		raw = "http://localhost:" + port
+	}
+	u, err := parseOrigin(raw)
+	if err != nil {
+		return fmt.Errorf("-public-url: %w", err)
+	}
+	if u.Scheme == "http" && !(c.Dev && isLoopbackHost(u.Hostname())) {
+		return errors.New("-public-url must be https:// (http:// is allowed only for localhost with -dev)")
+	}
+	c.PublicURL = u
+	c.AllowedOrigins = []string{u.String()}
+	return nil
+}
+
+func (c *Config) setRPID(rpID string) error {
+	if c.PublicURL == nil {
+		return nil
+	}
+	host := c.PublicURL.Hostname()
+	if rpID == "" {
+		rpID = host
+	}
+	rpID = strings.ToLower(rpID)
+	// WebAuthn needs the RP ID to be the origin's host or a registrable suffix of it.
+	if host != rpID && !strings.HasSuffix(host, "."+rpID) {
+		return fmt.Errorf("-rp-id %q must be -public-url's host %q or a parent domain of it", rpID, host)
+	}
+	if net.ParseIP(rpID) != nil {
+		return fmt.Errorf("-rp-id %q is an IP address; passkeys need a domain name such as localhost", rpID)
+	}
+	c.RPID = rpID
+	return nil
+}
+
+func (c *Config) setOrigins(origins []string) error {
+	for _, raw := range origins {
+		u, err := parseOrigin(raw)
+		if err != nil {
+			return fmt.Errorf("-allow-origin: %w", err)
+		}
+		if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
+			return fmt.Errorf("-allow-origin %q: http:// is allowed only for localhost", raw)
+		}
+		c.AllowedOrigins = append(c.AllowedOrigins, u.String())
+	}
+	return nil
+}
+
+func (c *Config) setSitesURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := parseOrigin(raw)
+	if err != nil {
+		return fmt.Errorf("-sites-url: %w", err)
+	}
+	c.SitesURL = u
+	if c.PublicURL == nil || c.AllowSameSiteSites {
+		return nil
+	}
+	return checkSameSite(c.PublicURL.Hostname(), u.Hostname())
+}
+
+// checkSameSite refuses published sites on the same site (eTLD+1) as the
+// editor. A published site runs its author's scripts; on the same site they
+// could set cookies for the editor's domain and their requests would count
+// as same-site, so SameSite=Lax would no longer keep them out.
+func checkSameSite(publicHost, sitesHost string) error {
+	if registrable(publicHost) == registrable(sitesHost) {
+		return fmt.Errorf("-sites-url %q is on the same site as -public-url %q: published sites could attack the editor's "+
+			"session; serve them under another registrable domain, or pass -allow-same-site-sites", sitesHost, publicHost)
+	}
+	return nil
+}
+
+// registrable is a host's eTLD+1, or the host itself when it has none (an
+// IP address, or a bare public suffix such as localhost).
+func registrable(host string) string {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	site, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
+		return host
+	}
+	return site
+}
+
+// setServiceURLs reads the other services' origins for the editor's CSP.
+func (c *Config) setServiceURLs(assets, host string) error {
+	for _, v := range []struct {
+		flag, raw string
+		dst       *string
+	}{{"-assets-url", assets, &c.AssetsURL}, {"-host-url", host, &c.HostURL}} {
+		if v.raw == "" {
+			continue
+		}
+		u, err := parseOrigin(v.raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", v.flag, err)
+		}
+		*v.dst = u.String()
+	}
+	return nil
+}
+
+func (c *Config) setLimits(maxDocumentMB, quotaMB, maxProjects int) error {
+	if maxDocumentMB < 1 || maxDocumentMB > 64 || quotaMB < 1 || maxProjects < 1 {
+		return errors.New("-max-document-mb must be 1 to 64, and -quota-mb and -max-projects positive")
+	}
+	c.Limits.MaxDocumentBytes = int64(maxDocumentMB) << 20
+	c.Limits.QuotaBytes = int64(quotaMB) << 20
+	c.Limits.MaxProjects = maxProjects
+	return nil
+}
+
+func (c *Config) setProxies(values []string) error {
+	for _, v := range values {
+		for part := range strings.SplitSeq(v, ",") {
+			if part = strings.TrimSpace(part); part == "" {
+				continue
+			}
+			p, err := netip.ParsePrefix(part)
+			if err != nil {
+				return fmt.Errorf("-trusted-proxy %q is not a CIDR", part)
+			}
+			c.TrustedProxies = append(c.TrustedProxies, p.Masked())
+		}
+	}
+	return nil
+}
+
+func (c *Config) checkChoices() error {
+	var errs []error
+	switch c.Signup {
+	case SignupOpen, SignupInvite, SignupClosed:
+	default:
+		errs = append(errs, fmt.Errorf("-signup %q must be open, invite or closed", c.Signup))
+	}
+	if c.LogFormat != "json" && c.LogFormat != "text" {
+		errs = append(errs, fmt.Errorf("-log-format %q must be json or text", c.LogFormat))
+	}
+	switch c.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, fmt.Errorf("-log-level %q must be debug, info, warn or error", c.LogLevel))
+	}
+	return errors.Join(errs...)
+}
+
+func (c *Config) readSecrets(getenv func(string) string) error {
+	c.DatabaseURL = getenv(EnvDatabaseURL)
+	if c.DatabaseURL == "" {
+		c.DatabaseURL = DefaultDatabaseURL
+	}
+	c.MetricsToken = getenv(EnvMetricsToken)
+	secret, err := readSecret(getenv)
+	if err != nil {
+		return err
+	}
+	c.Secret = secret
+	return nil
+}
+
+// readSecret decodes PB_API_SECRET, or the file PB_API_SECRET_FILE names: 32
+// bytes as 64 hex digits or in base64.
+func readSecret(getenv func(string) string) ([]byte, error) {
+	value, file := getenv(EnvSecret), getenv(EnvSecretFile)
+	switch {
+	case value != "" && file != "":
+		return nil, fmt.Errorf("set $%s or $%s, not both", EnvSecret, EnvSecretFile)
+	case file != "":
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("$%s: %w", EnvSecretFile, err)
+		}
+		value = strings.TrimSpace(string(data))
+	case value == "":
+		return nil, fmt.Errorf("$%s (or $%s) is required: %d random bytes as hex or base64, e.g. from `openssl rand -hex %d`",
+			EnvSecret, EnvSecretFile, SecretSize, SecretSize)
+	}
+	if secret, err := DecodeSecret(value); err == nil {
+		return secret, nil
+	}
+	// The value itself stays out of the message: it is a secret even when malformed.
+	return nil, fmt.Errorf("$%s must be %d bytes as 64 hex digits or base64", EnvSecret, SecretSize)
+}
+
+// DecodeSecret reads a 32-byte secret written as hex or base64.
+func DecodeSecret(s string) ([]byte, error) {
+	for _, decode := range []func(string) ([]byte, error){
+		hex.DecodeString, base64.StdEncoding.DecodeString, base64.RawStdEncoding.DecodeString,
+		base64.URLEncoding.DecodeString, base64.RawURLEncoding.DecodeString,
+	} {
+		if b, err := decode(s); err == nil && len(b) == SecretSize {
+			return b, nil
+		}
+	}
+	return nil, errors.New("not a 32-byte secret")
+}
+
+// parseOrigin parses scheme://host[:port] with nothing after it, and returns
+// it lowercased, as browsers send it in Origin.
+func parseOrigin(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimRight(raw, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("%q is not a URL", raw)
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" ||
+		u.Fragment != "" || u.User != nil {
+		return nil, fmt.Errorf("%q must be an origin: http(s)://host[:port] with no path", raw)
+	}
+	// Browsers send Origin with the punycode form of a host, and the
+	// same-site guard compares registrable domains as ASCII, so a Unicode
+	// host would match nothing and could slip past the guard.
+	for _, r := range u.Host {
+		if r >= 0x80 {
+			return nil, fmt.Errorf("%q has a non-ASCII host: use its punycode form (xn--...)", raw)
+		}
+	}
+	u.Host = strings.ToLower(u.Host)
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
+}
+
+func isLoopbackHost(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
+// CookieSecure reports whether the session cookie is the __Host- Secure one.
+// Only -dev with an http:// localhost public URL uses a plain cookie.
+func (c *Config) CookieSecure() bool { return c.PublicURL.Scheme == "https" }
+
+// listFlag collects a repeatable flag.
+type listFlag []string
+
+func (l *listFlag) String() string     { return strings.Join(*l, ",") }
+func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }

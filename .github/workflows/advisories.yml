@@ -1,0 +1,93 @@
+name: Advisories
+
+# Known vulnerabilities in what the code depends on. A new advisory can be published on any day, against
+# dependencies no pull request touched, so these run daily and on main, and on a pull request only when it changes
+# the dependencies: a failure then shows on the daily run without blocking unrelated work. ci.yml checks the
+# rest of what cargo deny checks (licences, bans, sources) on every pull request.
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - website/pnpm-lock.yaml
+      - website/**/package.json
+      - website/Cargo.lock
+      - website/**/Cargo.toml
+      - website/deny.toml
+      - website/services/asset-pipeline/go.mod
+      - website/services/asset-pipeline/go.sum
+      - website/services/platform/go.mod
+      - website/services/platform/go.sum
+      - .github/workflows/advisories.yml
+
+concurrency:
+  group: advisories-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: website
+    env:
+      CARGO_DENY_VERSION: 0.22.2
+      GOVULNCHECK_VERSION: v1.10.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: website/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      # What ships: the editor's bundle, the published pages' scripts, the CLI and the host. Development tools
+      # (the test runner, bundlers, linters) run only on developers' machines and on CI's Linux runners, so they
+      # are out of scope. Known and accepted there: GHSA-ghv9-86vm-4v8m, critical, cross-spawn < 7.1.0 under
+      # eslint, a command injection when spawning Windows batch files; eslint runs on our own files on Linux. The
+      # fix, 7.1.x, was published on 2026-11-28, inside Dependabot's 7-day cooldown, which will bring it.
+      - name: npm advisories (production dependencies)
+        run: pnpm audit --prod
+
+      - name: Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: website
+          key: cargo-deny
+
+      # RustSec: vulnerable, unmaintained, unsound or yanked crates (website/deny.toml).
+      - name: cargo deny (advisories)
+        run: |
+          if [ "$(cargo deny --version 2>/dev/null)" != "cargo-deny $CARGO_DENY_VERSION" ]; then
+            cargo install --locked "cargo-deny@$CARGO_DENY_VERSION"
+          fi
+          cargo deny --locked check advisories
+
+      # The Go version comes from the module's go.mod, whose toolchain line names the patch release with the
+      # standard library's security fixes.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: website/services/asset-pipeline/go.mod
+          cache-dependency-path: website/services/asset-pipeline/go.sum
+
+      - name: govulncheck (asset pipeline)
+        working-directory: website/services/asset-pipeline
+        run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
+
+      # pb-api's go.mod pins the same toolchain as the asset pipeline's, which setup-go installed above.
+      - name: govulncheck (pb-api)
+        working-directory: website/services/platform
+        run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...

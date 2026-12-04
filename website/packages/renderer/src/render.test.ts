@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Node } from '@portfolio-blog/schema-ts';
 import { MAX_RENDERED_NODES, pagesOverNodeBudget, renderHtmlDocument, renderPage, renderedNodeCount } from './index.js';
 import { count, makeDoc, node } from './test/fixtures.js';
+import rotationFixture from './test/vector-rotation.json';
 
 const codes = (warnings: { code: string }[]) => warnings.map((w) => w.code);
 
@@ -211,16 +212,88 @@ describe('renderPage: node types', () => {
     expect(codes(stroke.warnings)).toEqual(['invalid-shape']);
   });
 
-  it('renders a 3D model as a mount point for its scene', () => {
+  it('turns rects and ellipses about their centre, as the solver does', () => {
+    const shapes = rotationFixture.cases.map((c) => c.shape);
+    const result = renderPage(makeDoc([node('v', 'vector', 'home', { properties: { shapes } })]), 'home');
+    expect(result.warnings).toEqual([]);
+    const transforms = [...result.html.matchAll(/<(?:rect|ellipse)\b[^>]*>/g)].map(([tag]) => /transform="([^"]*)"/.exec(tag)?.[1] ?? null);
+    expect(transforms).toEqual(rotationFixture.cases.map((c) => c.transform));
+  });
+
+  it('writes any rotation as an angle in (-180, 180], and nothing it cannot write as a number', () => {
+    const transforms = (shapes: unknown[]) => {
+      const html = renderPage(makeDoc([node('v', 'vector', 'home', { properties: { shapes } })]), 'home').html;
+      return [...html.matchAll(/transform="([^"]*)"/g)].map((match) => match[1]);
+    };
+    const rect = (extra: Record<string, unknown>) => ({ id: 'r', type: 'rect', width: 10, height: 10, ...extra });
+    expect(transforms([rect({ rotation: 405 }), rect({ rotation: -190 }), rect({ rotation: 360 })])).toEqual(['rotate(45 5 5)', 'rotate(170 5 5)']);
+    expect(transforms([rect({ rotation: 1e308 }), rect({ x: 1e308, rotation: 30 })]).every((t) => !/Infinity|NaN/.test(t ?? ''))).toBe(true);
+    expect(transforms([rect({ x: 1e308, rotation: 30 })])).toEqual([]);
+  });
+
+  it('never writes a number it cannot format: such a value is dropped, or its shape skipped, with a warning', () => {
+    const huge = 1e306;
+    const result = renderPage(makeDoc([node('v', 'vector', 'home', { properties: {
+      viewBox: `0 0 ${'9'.repeat(400)} 100`,
+      shapes: [
+        { id: 'r', type: 'rect', x: huge, y: 2, width: 10, height: -huge, rx: Number.POSITIVE_INFINITY, strokeWidth: huge },
+        { id: 'e', type: 'ellipse', cx: 5, cy: huge, radius: huge, rotation: 30 },
+        { id: 'l', type: 'line', points: [[0, 0], [huge, 1]] },
+        { id: 'p', type: 'polygon', points: [[0, 0], [1, 0], [0, -huge]] },
+        { id: 'd', type: 'path', d: 'M0 0 L1e999 1' },
+        { id: 'ok', type: 'path', d: 'M0 0 L1e3 1.5e-2' },
+      ],
+    } })]), 'home');
+    expect(result.html).not.toMatch(/Infinity|NaN|e\+/);
+    expect(result.html).toContain('viewBox="0 0 100 100"');
+    expect(result.html).toContain('<rect y="2" width="10"></rect>');
+    expect(result.html).toContain('<ellipse cx="5"></ellipse>');
+    expect(result.html).toContain('<path d="M0 0 L1e3 1.5e-2"></path>');
+    expect(result.html).not.toMatch(/<line|<polygon|1e999/);
+    expect(result.warnings.map((w) => w.message)).toEqual([
+      "A vector shape's strokeWidth was rejected and dropped.",
+      "A vector shape's x was rejected and dropped.",
+      "A vector shape's height was rejected and dropped.",
+      "A vector shape's rx was rejected and dropped.",
+      "A vector shape's radius was rejected and dropped.",
+      "A vector shape's cy was rejected and dropped.",
+      'A vector shape was skipped: a point is too far out to draw.',
+      'A vector shape was skipped: a point is too far out to draw.',
+      'A vector shape was skipped: path data has a number too large to draw.',
+    ]);
+  });
+
+  it('writes fill rules, line caps and joins, and drops unknown ones with a warning', () => {
+    const shape = (extra: Record<string, unknown>) => ({ id: 's', type: 'path', d: 'M0 0 L1 1', ...extra });
+    const result = renderPage(makeDoc([node('v', 'vector', 'home', { properties: { shapes: [
+      shape({ fillRule: 'evenodd', strokeLinecap: 'round', strokeLinejoin: 'bevel' }),
+      shape({ fillRule: 'winding', strokeLinecap: 'flat"><script>', strokeLinejoin: 7 }),
+      // A rotation on a path is ignored: the editor bakes it into the points.
+      shape({ rotation: 45 }),
+      { id: 'r', type: 'rect', width: 2, height: 2, rotation: '45' },
+    ] } })]), 'home');
+    expect(result.html).toContain('<path d="M0 0 L1 1" fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="bevel"></path>');
+    expect(result.html).not.toContain('<script');
+    expect(result.html).not.toContain('transform=');
+    expect(result.warnings.map((w) => w.message)).toEqual([
+      "A vector shape's fillRule was rejected and dropped.",
+      "A vector shape's strokeLinecap was rejected and dropped.",
+      "A vector shape's strokeLinejoin was rejected and dropped.",
+      "A vector shape's rotation was rejected and dropped.",
+    ]);
+  });
+
+  it('renders a 3D model as a figure for its scene (scene.test.ts has the rest)', () => {
     const doc = makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 'robot', label: 'Robot' } })], {
-      scenes: { robot: { id: 'robot', modelUrl: 'https://cdn.example.com/robot.glb', camera: { type: 'perspective' } } },
+      scenes: { robot: { id: 'robot', modelAssetId: 'robot-model', camera: { type: 'perspective' } } },
+      assets: { 'robot-model': { id: 'robot-model', type: 'model', url: 'https://cdn.example.com/robot.glb' } },
     });
     expect(renderPage(doc, 'home').html).toContain(
-      '<div data-node-id="m" class="pb-node pb-model3d" data-scene="robot" data-model-url="https://cdn.example.com/robot.glb" role="img" aria-label="Robot"></div>',
+      '<figure data-node-id="m" class="pb-node pb-model3d" data-pb-scene="robot" data-pb-model="https://cdn.example.com/robot.glb" aria-label="Robot">',
     );
     const missing = renderPage(makeDoc([node('m', 'model3d', 'home', { properties: { sceneId: 'ghost' } })]), 'home');
-    expect(codes(missing.warnings)).toEqual(['invalid-node']);
-    expect(missing.html).not.toContain('data-scene');
+    expect(codes(missing.warnings)).toEqual(['missing-scene']);
+    expect(missing.html).not.toContain('data-pb-scene');
   });
 
   it('renders a component instance as the component it names, sharing its CSS', () => {
@@ -274,9 +347,11 @@ describe('renderPage: node types', () => {
     nodes.push(node('top', 'component', 'home', { properties: { component: 'c0' } }));
     const doc = makeDoc(nodes);
 
-    const start = performance.now();
+    // CPU time, so a busy machine's wait for a core does not count: 4^8 instances would cost far more.
+    const cpu = () => process.cpuUsage().user / 1000;
+    const start = cpu();
     const result = renderPage(doc, 'home');
-    expect(performance.now() - start).toBeLessThan(2000);
+    expect(cpu() - start).toBeLessThan(2000);
     expect(codes(result.warnings)).toEqual(['node-budget']);
     expect(count(result.html, 'data-node-id=')).toBe(MAX_RENDERED_NODES);
     expect(result.html.length).toBeLessThan(2_000_000);
@@ -644,8 +719,11 @@ describe('renderPage: basePath', () => {
         node('robot', 'model3d', 'home', { properties: { sceneId: 'robot' } }),
       ],
       {
-        assets: { 'hero-img': { id: 'hero-img', type: 'image', url: '/media/hero.webp' } },
-        scenes: { robot: { id: 'robot', modelUrl: '/models/robot.glb', camera: { type: 'perspective' } } },
+        assets: {
+          'hero-img': { id: 'hero-img', type: 'image', url: '/media/hero.webp' },
+          'robot-model': { id: 'robot-model', type: 'model', url: '/models/robot.glb' },
+        },
+        scenes: { robot: { id: 'robot', modelAssetId: 'robot-model', camera: { type: 'perspective' } } },
       },
     );
 
@@ -656,7 +734,7 @@ describe('renderPage: basePath', () => {
     expect(html).toContain('href="/blog/about#team"');
     expect(html).toContain('src="/blog/img/photo.jpg"');
     expect(html).toContain('src="/blog/media/hero.webp"');
-    expect(html).toContain('data-model-url="/blog/models/robot.glb"');
+    expect(html).toContain('data-pb-model="/blog/models/robot.glb"');
   });
 
   it('leaves absolute, protocol-relative, relative and fragment URLs alone', () => {

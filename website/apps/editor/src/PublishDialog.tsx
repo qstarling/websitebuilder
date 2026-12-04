@@ -3,7 +3,7 @@
 import { For, Show, untrack, type Accessor } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { isSiteName, normalizeHostUrl } from '@portfolio-blog/publisher';
-import { hasBundlableImages } from './assets.js';
+import { hasBundlableAssets } from './assets.js';
 import type { PublishState } from './publish-state';
 
 /** Scrolls a message that just appeared into view, since the dialog's body scrolls. */
@@ -31,15 +31,15 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                 />
                 <small>Where the site will live. With it, the download also has a sitemap and an RSS feed of your posts.</small>
               </label>
-              <Show when={hasBundlableImages(props.document())}>
+              <Show when={hasBundlableAssets(props.document())}>
                 <label class="checkbox">
                   <input type="checkbox" name="bundle-images" checked={state.bundleImages()} onChange={(event) => state.changeBundleImages(event.currentTarget.checked)} />
-                  Include images in the site
+                  Include images and models in the site
                 </label>
                 <small class="publish-note">
                   {state.bundleImages()
-                    ? 'The download carries its own copies of the images, fetched from the asset server.'
-                    : 'Pages link to the images on the asset server, so it must stay reachable at its address.'}
+                    ? 'The download carries its own copies of the images and models, fetched from the asset server.'
+                    : 'Pages link to the images and models on the asset server, so it must stay reachable at its address.'}
                 </small>
               </Show>
               <Show when={report().errors.length > 0}>
@@ -52,7 +52,7 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                 <ul class="published-files" data-testid="publish-files">
                   <For each={report().files}>{(file) => <li><code>{file.path}</code></li>}</For>
                   <Show when={report().assets.length > 0}>
-                    <li><code>assets/</code> ({report().assets.length} image files)</li>
+                    <li><code>assets/</code> ({report().assets.length} files from the asset server)</li>
                   </Show>
                 </ul>
               </Show>

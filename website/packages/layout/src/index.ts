@@ -13,15 +13,27 @@
  * ```
  */
 
-export { LayoutSolver, LayoutSolverError, loadLayoutSolver, loadLayoutSolverSync, snapTargets } from './solver.js';
+export { LayoutSolver, LayoutSolverError, WasmJsonError, loadLayoutSolver, loadLayoutSolverSync, snapTargets } from './solver.js';
+export type { VectorGeometry } from './vector-geometry.js';
 export type {
+  Anchor,
   Box,
   Frame,
   Guide,
   LayoutWarning,
+  NormalizedPath,
   PageLayout,
+  PathModel,
   Placement,
+  Point,
+  PointSnap,
+  ShapeBounds,
+  ShapeHit,
+  ShapeTransform,
+  ShapeTransformResult,
   SnapOptions,
   SnapResult,
   SolveOptions,
+  SplitResult,
+  SubPath,
 } from './types.js';

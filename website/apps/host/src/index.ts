@@ -4,7 +4,7 @@
  */
 
 export { createHost, hostName, DEPLOY_HEADER } from './server.js';
-export type { Host, HostConfig } from './server.js';
+export type { Host, HostConfig, LogEntry } from './server.js';
 export { HostStore, HostError, DEFAULT_LIMITS } from './store.js';
 export type { DeployFile, DeployFileInput, DeployRecord, DeployStatus, SiteRecord, StoreLimits } from './store.js';
 export { isDeployId, isSha256, isSiteName, sitePathProblem, SITE_NAME, PREVIEW_SEPARATOR } from './names.js';

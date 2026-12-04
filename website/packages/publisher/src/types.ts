@@ -32,6 +32,13 @@ export interface PublishOptions {
    * publish at or after their date. Pass a fixed time for output that does not depend on the clock.
    */
   now?: Date | number | string;
+  /**
+   * The scene runtime's files (`sceneRuntimeFiles()` from `@portfolio-blog/scene-runtime/files`): a boot script, the
+   * viewer and the Wasm module, named by their content. Required when a published page has a 3D scene, which
+   * otherwise fails with `missing-scene-runtime`; written only then. The package is large, so callers import it
+   * only when `needsSceneRuntime(doc)` says so.
+   */
+  sceneRuntime?: readonly PublishedFile[];
 }
 
 /** An asset pipeline file the site needs at `path`, when publishing with `bundleAssets`. */
@@ -52,7 +59,8 @@ export interface PublishedAsset {
 export interface PublishedFile {
   /** Path relative to the site root, with `/` separators. Always safe to join onto an output directory. */
   path: string;
-  content: string;
+  /** Text for pages and scripts; bytes for the scene runtime's Wasm. */
+  content: string | Uint8Array;
   contentType: string;
 }
 
@@ -97,7 +105,9 @@ export type PublishIssueCode =
   | 'base-path-mismatch'
   | 'no-robots-txt'
   | 'no-home-page'
-  | 'needs-runtime'
+  | 'missing-scene-runtime'
+  | 'model-not-bundled'
+  | 'needs-wasm-csp'
   | 'local-asset'
   | 'invalid-now'
   | 'scheduled';
@@ -124,7 +134,7 @@ export interface PublishResult {
    * a whole published. Drafts (items without `publishedAt`) and scheduled items (dated after `now`) are not included.
    */
   pages: PublishedPage[];
-  /** With `bundleAssets`, the asset files the pages link to, sorted by path; otherwise empty. */
+  /** With `bundleAssets`, the asset files (image variants and models) the pages link to, sorted by path; otherwise empty. */
   assets: PublishedAsset[];
   /** Problems that stop publishing. */
   errors: PublishIssue[];

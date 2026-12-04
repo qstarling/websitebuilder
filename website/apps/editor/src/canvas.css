@@ -1,0 +1,44 @@
+/*
+ * The canvas's own rules inside its frame, under the document's stylesheet: hover outlines, click
+ * targets for empty elements, and the layout overlay. The page itself is styled only by the document.
+ * Not part of the editor's stylesheet: Canvas.tsx puts this text into the frame (imported with ?raw).
+ */
+html { touch-action: none; }
+[data-node-id] { cursor: default; }
+[data-node-id]:hover:not(:has([data-node-id]:hover)) { outline: 1px solid rgba(255,90,54,.45); outline-offset: 1px; }
+/* Nodes with nothing to show still need a target to click. :where() keeps these placeholders at zero
+   specificity, so a document's own min-height or border always wins over them. */
+:where(.pb-node:empty:not(img)) { min-height: 40px; border: 1px dashed rgba(23,23,23,.25); }
+:where(.pb-model3d:empty) { min-height: 160px; }
+/* An instance is selected and hovered as one piece; what is inside belongs to the component. */
+.pb-component [data-node-id]:hover { outline: none !important; }
+.pb-component:hover { outline: 1px dashed rgba(124, 77, 196, .7) !important; outline-offset: 1px; }
+.pb-component [data-node-id] { cursor: default; }
+.layout-overlay { position: absolute; inset: 0; pointer-events: none; }
+.snap-guide { position: absolute; background: #ff3b8d; }
+.snap-guide.x { width: 1px; transform: translateX(-0.5px); }
+.snap-guide.y { height: 1px; transform: translateY(-0.5px); }
+.frame-badge { position: absolute; padding: 2px 6px; border-radius: 3px; background: #ff5a36; color: white; font: 700 10px/1.4 system-ui, sans-serif; white-space: nowrap; }
+/* The page's animations are held still, so the boxes the canvas measures and drags are where the layout puts them;
+   the Animation panel plays one at a time (animation-preview.ts). */
+[data-node-id] { animation: none !important; }
+/* The vector editor's overlay, laid over the vector being edited (VectorOverlay.tsx). Lines keep their width at
+   any zoom: the overlay is in viewBox units. */
+.vector-overlay { position: absolute; overflow: visible; pointer-events: all; touch-action: none; cursor: crosshair; }
+.vector-overlay[data-tool="select"], .vector-overlay[data-tool="direct"] { cursor: default; }
+.vector-overlay * { vector-effect: non-scaling-stroke; }
+.vector-surface { fill: transparent; }
+.vector-outline, .vector-bounds, .vector-rotate-stem, .vector-handle-line, .vector-pen { fill: none; stroke: #2f7df6; stroke-width: 1.5px; pointer-events: none; }
+.vector-bounds { stroke-dasharray: 4 3; }
+.vector-handle, .vector-rotate, .vector-anchor, .vector-control, .vector-pen-anchor { fill: #fff; stroke: #2f7df6; stroke-width: 1.5px; }
+.vector-anchor.active, .vector-control.active { fill: #2f7df6; }
+.vector-anchor:focus-visible, .vector-control:focus-visible { outline: none; stroke: #ff5a36; stroke-width: 3px; }
+.vector-pen-anchor { pointer-events: none; }
+.vector-pen-anchor.first { fill: #eaf1fe; }
+.vector-rotate { cursor: grab; }
+[data-handle="n"], [data-handle="s"] { cursor: ns-resize; }
+[data-handle="e"], [data-handle="w"] { cursor: ew-resize; }
+[data-handle="ne"], [data-handle="sw"] { cursor: nesw-resize; }
+[data-handle="nw"], [data-handle="se"] { cursor: nwse-resize; }
+.vector-marquee { fill: rgba(47,125,246,.08); stroke: #2f7df6; stroke-width: 1px; pointer-events: none; }
+.vector-guide { stroke: #ff3b8d; stroke-width: 1px; pointer-events: none; }

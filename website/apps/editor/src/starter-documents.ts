@@ -30,7 +30,7 @@ export function makeStarterDocument(): SiteDocument {
       style: { padding: '0 xxl xxl' } },
     { id: 'eyebrow', type: 'text', parentId: 'hero', order: 0,
       properties: { text: 'Independent designer & developer' },
-      style: { marginTop: 76, color: '#77766f', fontSize: 11, textTransform: 'uppercase', letterSpacing: '.12em' } },
+      style: { marginTop: 76, color: '#6b6a63', fontSize: 11, textTransform: 'uppercase', letterSpacing: '.12em' } },
     { id: 'name', type: 'heading', parentId: 'hero', order: 1, properties: { text: 'Avery Stone', level: 1 },
       style: { marginTop: 14, maxWidth: 650, fontFamily: 'serif', fontSize: 72, lineHeight: 0.93, letterSpacing: '-.055em', fontWeight: 500 } },
     { id: 'intro', type: 'text', parentId: 'hero', order: 2,

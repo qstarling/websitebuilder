@@ -16,21 +16,25 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A run takes about 8 minutes: 1 to set up and run the Rust checks, 1 for the Playwright install, 1 for
+    # generate, lint and build, and about 5 for the tests with coverage (the editor's browser tests are most of
+    # it: 3.7 minutes of the 4 in c054d9c's `pnpm run test`). 30 leaves room for a cold apt cache on a slow
+    # mirror, which took 13 minutes on c054d9c, while still stopping a run that hangs.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: website
     env:
       TURBO_TELEMETRY_DISABLED: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The pnpm version comes from "packageManager" in website/package.json.
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: website/package.json
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: pnpm
@@ -43,7 +47,7 @@ jobs:
       - name: Rust toolchain
         run: rustup toolchain install
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: website
 
@@ -58,9 +62,13 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
 
-      # For the layout package's check that the solver matches Chromium's layout.
-      - name: Chromium for the layout parity test
-        run: pnpm --filter @portfolio-blog/layout exec playwright install --with-deps chromium
+      # For the layout package's check that the solver matches Chromium's layout, scene-runtime's published-page
+      # tests and the editor's browser tests (the same Playwright version, so the same browser).
+      - name: Chromium for the layout parity test and the browser tests
+        uses: ./.github/actions/playwright-browser
+        with:
+          browser: chromium
+          package: '@portfolio-blog/layout'
 
       # Fails if src/generated/* differs from what website/schema/*.json produces.
       - name: Generated files are up to date
@@ -72,8 +80,75 @@ jobs:
       - name: Build
         run: pnpm run build
 
-      - name: Test
-        run: pnpm run test
+      # The test gate and the coverage in one run, not two: vitest.coverage.config.ts runs every package's tests,
+      # each with its own config, the same tests as `pnpm run test`, and fails on a failing test. It also counts what the editor's browser tests run in Chromium (its components run
+      # nowhere else), and fails if a package falls below its floor in scripts/coverage-floors.json. The
+      # per-package table goes in the job summary, pass or fail.
+      - name: Test and coverage
+        run: pnpm run coverage
+
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: test ! -f coverage/coverage-summary.json || node scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
+
+  # What visitors' browsers run, on the engines besides Chromium (which the verify job covers): published 3D
+  # scenes and published animations. A headless engine without WebGL2 on the runner skips the live-scene tests,
+  # with a notice in the log, and still runs the fallbacks (no WebGL2, a strict CSP, no JavaScript); see
+  # packages/scene-runtime/src/viewer.browser.test.ts.
+  browser-matrix:
+    name: browsers (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    # A run takes 2 to 4 minutes; 20 leaves room for a cold apt cache on a slow mirror (see the verify job).
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    defaults:
+      run:
+        working-directory: website
+    env:
+      TURBO_TELEMETRY_DISABLED: '1'
+      PB_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: website/package.json
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: website/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The scene runtime builds the scene-interaction Wasm.
+      - name: Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: website
+          key: browser-matrix
+
+      - name: Build what the tests import
+        run: pnpm exec turbo run build --filter=@portfolio-blog/scene-runtime --filter=@portfolio-blog/renderer --filter=@portfolio-blog/document
+
+      - name: ${{ matrix.browser }}
+        uses: ./.github/actions/playwright-browser
+        with:
+          browser: ${{ matrix.browser }}
+          package: '@portfolio-blog/scene-runtime'
+
+      - name: Published 3D scenes
+        run: pnpm --filter @portfolio-blog/scene-runtime exec vitest run src/viewer.browser.test.ts
+
+      - name: Published animations
+        run: pnpm --filter @portfolio-blog/editor exec vitest run src/published-animations.browser.test.ts
 
   asset-pipeline:
     runs-on: ubuntu-latest
@@ -82,10 +157,10 @@ jobs:
       run:
         working-directory: website/services/asset-pipeline
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The Go version comes from the module's go.mod.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: website/services/asset-pipeline/go.mod
           cache-dependency-path: website/services/asset-pipeline/go.sum
@@ -98,3 +173,86 @@ jobs:
 
       - name: Go tests
         run: go test -race ./...
+
+  # pb-api: the store's conformance suite and the API tests run on SQLite and on this PostgreSQL, each test in a
+  # schema of its own. PB_API_REQUIRE_POSTGRES makes a missing database a failure rather than a skip.
+  platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: website/services/platform
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: pb
+          POSTGRES_PASSWORD: pb
+          POSTGRES_DB: pb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pb -d pb"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PB_API_TEST_POSTGRES_URL: postgres://pb:pb@localhost:5432/pb?sslmode=disable
+      PB_API_REQUIRE_POSTGRES: '1'
+      GOVULNCHECK_VERSION: v1.10.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The Go version comes from the module's go.mod.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: website/services/platform/go.mod
+          cache-dependency-path: website/services/platform/go.sum
+
+      - name: Go format
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: Go vet
+        run: go vet ./...
+
+      # sqlc's queries, the PostgreSQL adapter and the embedded copies of website/schema must match what go generate
+      # writes from their sources. A file it creates (a new schema's copy) must be committed too.
+      - name: Generated files are up to date
+        run: go generate ./... && git diff --exit-code && test -z "$(git status --porcelain .)"
+
+      - name: Go tests
+        run: go test -race ./...
+
+      # A dependency this pull request adds is checked here; advisories.yml checks the module daily for advisories
+      # published later.
+      - name: govulncheck
+        run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
+
+  # The Rust crates' licences, duplicate or banned crates and sources: these change only with the dependencies, so
+  # they gate every pull request. Exceptions are recorded, with their reasons, in website/deny.toml. Advisories,
+  # which change when a database does, are checked by advisories.yml.
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: website
+    env:
+      CARGO_DENY_VERSION: 0.22.2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: website
+          key: cargo-deny
+
+      - name: cargo deny (licences, bans, sources)
+        run: |
+          if [ "$(cargo deny --version 2>/dev/null)" != "cargo-deny $CARGO_DENY_VERSION" ]; then
+            cargo install --locked "cargo-deny@$CARGO_DENY_VERSION"
+          fi
+          cargo deny --locked check licenses bans sources

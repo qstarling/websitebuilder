@@ -8,6 +8,7 @@ import { pictureSources, type PictureSources } from './assets.js';
 import { formatNumber, isSafeCssValue } from './css.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
+import { renderScene } from './scene.js';
 import type { RenderWarning } from './types.js';
 
 export interface NodeContext {
@@ -22,6 +23,12 @@ export interface NodeContext {
    * asset pipeline gave them. See `RenderOptions.assetPath`.
    */
   assetPath?: string;
+  /** Nodes with an `in-view` animation, marked `data-pb-in-view` for the script that starts them. */
+  inViewNodes?: ReadonlySet<string>;
+  /** Where the host serves the scene-interaction Wasm (`RenderOptions.sceneWasm`). */
+  sceneWasm?: string;
+  /** Set when the page has a scene the viewer can enhance, so the boot script and scene CSS are added. */
+  scenes?: { found: boolean };
 }
 
 /** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
@@ -61,12 +68,12 @@ export function tag(name: string, attributes: Record<string, string | undefined>
   return VOID_ELEMENTS.has(name) ? `${open}>` : `${open}>${inner}</${name}>`;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Own property lookup, so ids like "__proto__" or "constructor" never reach the prototype chain. */
-function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
+export function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
@@ -74,8 +81,8 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
-function num(value: unknown): string | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? formatNumber(value) : undefined;
+function finite(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 }
 
 /** Text with newlines kept as line breaks. */
@@ -128,6 +135,42 @@ function paint(value: unknown): string | undefined {
   return text !== undefined && isSafeCssValue(text) ? text : undefined;
 }
 
+const FILL_RULES: readonly string[] = ['nonzero', 'evenodd'];
+const LINE_CAPS: readonly string[] = ['butt', 'round', 'square'];
+const LINE_JOINS: readonly string[] = ['miter', 'round', 'bevel'];
+
+/** Whether `formatNumber` writes `value` as a number: beyond about 1e305 its rounding overflows to Infinity. */
+const formattable = (value: number) => Number.isFinite(value * 1000);
+
+/** `value` as an SVG attribute, or undefined when it is not a number `formatNumber` can write. */
+function svgNumber(value: unknown): string | undefined {
+  const number = finite(value);
+  return number !== undefined && formattable(number) ? formatNumber(number) : undefined;
+}
+
+const PATH_NUMBER = /(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/gi;
+
+/** Whether a browser reads `text` as a finite number: `1e999`, or 400 digits, would be Infinity. */
+const readsFinite = (text: string) => Number.isFinite(Number(text));
+
+/** Whether every number in path data reads as finite. */
+const finitePathNumbers = (d: string) => [...d.matchAll(PATH_NUMBER)].every(([text]) => readsFinite(text));
+
+/** A viewBox of four numbers, each finite once read. */
+const isViewBox = (value: string) => VIEWBOX.test(value) && value.split(/\s+/).every(readsFinite);
+
+/**
+ * SVG's `rotate(r cx cy)` for a shape turned `degrees` clockwise about `(cx, cy)`, the centre of its unrotated box
+ * (the vector geometry turns it about the same centre; `test/vector-rotation.json` pins both), with the angle
+ * brought into (-180, 180]. Nothing for no turn, or for a centre too far out to write.
+ */
+function rotation(degrees: number | undefined, cx: number, cy: number): string | undefined {
+  if (degrees === undefined || !formattable(cx) || !formattable(cy)) return undefined;
+  const turned = ((degrees % 360) + 360) % 360;
+  const angle = formatNumber(turned > 180 ? turned - 360 : turned);
+  return angle === '0' ? undefined : `rotate(${angle} ${formatNumber(cx)} ${formatNumber(cy)})`;
+}
+
 function pointPairs(value: unknown): [number, number][] | null {
   if (!Array.isArray(value)) return null;
   const pairs: [number, number][] = [];
@@ -147,34 +190,50 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   };
   if (!isRecord(shape)) return skip('it is not an object');
 
-  const shapePaint = (key: 'fill' | 'stroke') => {
+  /** `value`, or a warning that the field was dropped when it was given but is not acceptable. */
+  const checked = <T>(key: string, value: T | undefined): T | undefined => {
     const raw = shape[key];
-    const value = paint(raw);
     if (value === undefined && raw !== undefined && raw !== null) {
       ctx.warn({ code: 'invalid-shape', message: `A vector shape's ${key} was rejected and dropped.`, nodeId: node.id });
     }
     return value;
   };
-  const look = {
-    fill: shapePaint('fill'),
-    stroke: shapePaint('stroke'),
-    'stroke-width': num(shape.strokeWidth),
+  const oneOf = (key: string, allowed: readonly string[]) => {
+    const raw = shape[key];
+    return checked(key, typeof raw === 'string' && allowed.includes(raw) ? raw : undefined);
   };
+  /** A numeric field, or a warning that it was dropped when it was given but cannot be written (too big). */
+  const num = (key: string) => checked(key, svgNumber(shape[key]));
+  const look = {
+    fill: checked('fill', paint(shape.fill)),
+    stroke: checked('stroke', paint(shape.stroke)),
+    'stroke-width': num('strokeWidth'),
+    'fill-rule': oneOf('fillRule', FILL_RULES),
+    'stroke-linecap': oneOf('strokeLinecap', LINE_CAPS),
+    'stroke-linejoin': oneOf('strokeLinejoin', LINE_JOINS),
+  };
+  // Only rects and ellipses keep a rotation; the editor turns other shapes by moving their points.
+  const degrees = shape.type === 'rect' || shape.type === 'ellipse' ? checked('rotation', finite(shape.rotation)) : undefined;
   switch (shape.type) {
     case 'rect':
       return tag('rect', {
-        x: num(shape.x), y: num(shape.y), width: num(shape.width), height: num(shape.height),
-        rx: num(shape.rx), ry: num(shape.ry), ...look,
+        x: num('x'), y: num('y'), width: num('width'), height: num('height'),
+        rx: num('rx'), ry: num('ry'), ...look,
+        transform: rotation(degrees, (finite(shape.x) ?? 0) + (finite(shape.width) ?? 0) / 2, (finite(shape.y) ?? 0) + (finite(shape.height) ?? 0) / 2),
       });
-    case 'ellipse':
+    case 'ellipse': {
+      const radius = num('radius');
       return tag('ellipse', {
-        cx: num(shape.cx), cy: num(shape.cy),
-        rx: num(shape.rx) ?? num(shape.radius), ry: num(shape.ry) ?? num(shape.radius), ...look,
+        cx: num('cx'), cy: num('cy'),
+        rx: num('rx') ?? radius, ry: num('ry') ?? radius, ...look,
+        transform: rotation(degrees, finite(shape.cx) ?? 0, finite(shape.cy) ?? 0),
       });
+    }
     case 'line': {
       const points = pointPairs(shape.points);
       const [from, to] = points ?? [];
       if (!from || !to) return skip('a line needs two points');
+      if (![...from, ...to].every(formattable)) return skip('a point is too far out to draw');
       return tag('line', {
         x1: formatNumber(from[0]), y1: formatNumber(from[1]),
         x2: formatNumber(to[0]), y2: formatNumber(to[1]), ...look,
@@ -183,11 +242,13 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
     case 'polygon': {
       const points = pointPairs(shape.points);
       if (!points || points.length < 3) return skip('a polygon needs at least three points');
+      if (!points.flat().every(formattable)) return skip('a point is too far out to draw');
       return tag('polygon', { points: points.map(([x, y]) => `${formatNumber(x)},${formatNumber(y)}`).join(' '), ...look });
     }
     case 'path': {
       const d = str(shape.d);
       if (d === undefined || !PATH_DATA.test(d)) return skip('path data is missing or has unexpected characters');
+      if (!finitePathNumbers(d)) return skip('path data has a number too large to draw');
       return tag('path', { d, ...look });
     }
     default:
@@ -202,6 +263,7 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
   const common = {
     'data-node-id': node.id,
     class: `pb-node pb-${known ? node.type : 'unknown'}`,
+    'data-pb-in-view': ctx.inViewNodes?.has(node.id) ? '' : undefined,
   };
 
   switch (node.type) {
@@ -301,28 +363,15 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
       const shapes = Array.isArray(props.shapes) ? (props.shapes as unknown[]) : [];
       const svg = {
         ...common,
-        viewBox: viewBox !== undefined && VIEWBOX.test(viewBox) ? viewBox : '0 0 100 100',
+        viewBox: viewBox !== undefined && isViewBox(viewBox) ? viewBox : '0 0 100 100',
         role: 'img',
         'aria-label': str(props.label),
       };
       return tag('svg', svg, shapes.map((shape) => shapeElement(shape, node, ctx)).join(''));
     }
 
-    case 'model3d': {
-      const sceneId = str(props.sceneId);
-      const scene = sceneId === undefined ? undefined : own(ctx.doc.scenes, sceneId);
-      if (sceneId !== undefined && !scene) {
-        ctx.warn({ code: 'invalid-node', message: `Model references missing scene "${sceneId}".`, nodeId: node.id });
-      }
-      const modelUrl = scene ? siteUrl(scene.modelUrl, ctx) : null;
-      return tag('div', {
-        ...common,
-        'data-scene': scene ? sceneId : undefined,
-        'data-model-url': modelUrl ?? undefined,
-        role: 'img',
-        'aria-label': str(props.label),
-      });
-    }
+    case 'model3d':
+      return renderScene(node, ctx, rects, common);
 
     default:
       ctx.warn({ code: 'unknown-node-type', message: `Unknown node type "${String(node.type)}"; rendered as a plain container.`, nodeId: node.id });

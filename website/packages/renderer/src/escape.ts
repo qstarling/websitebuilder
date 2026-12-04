@@ -29,6 +29,9 @@ export function escapeCssString(value: string): string {
   );
 }
 
+/** The selector for a node's element: every element carries its node id in `data-node-id`. */
+export const nodeSelector = (id: string): string => `[data-node-id="${escapeCssString(id)}"]`;
+
 const ALLOWED_URL_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
 
 /**
@@ -50,6 +53,16 @@ export function sanitizeUrl(raw: unknown): string | null {
   return url;
 }
 
+/**
+ * `value` without the slashes at its end. By index rather than with /\/+$/: a regex anchored only at the end retries
+ * from every slash of a run that does not reach the end, which is quadratic on a long run.
+ */
+export function trimTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === '/') end--;
+  return value.slice(0, end);
+}
+
 const BASE_SEGMENT = /^(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+$/;
 
 /**
@@ -61,7 +74,9 @@ export function normalizeBasePath(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (trimmed === '' || trimmed === '/') return '';
-  const segments = trimmed.replace(/^\/+/, '').replace(/\/+$/, '').split('/');
+  let start = 0;
+  while (start < trimmed.length && trimmed[start] === '/') start++;
+  const segments = trimTrailingSlashes(trimmed.slice(start)).split('/');
   for (const segment of segments) {
     if (!BASE_SEGMENT.test(segment) || segment === '.' || segment === '..') return null;
   }

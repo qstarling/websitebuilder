@@ -117,6 +117,21 @@ mod tests {
     }
 
     #[test]
+    fn snaps_points_as_zero_size_boxes() {
+        // Vertex snapping: a dragged anchor is a zero-size box, and so is every other anchor.
+        let targets =
+            json!([{ "x": 10, "y": 10, "width": 0, "height": 0 }, { "x": 40, "y": 0, "width": 0, "height": 0 }]);
+        let snapped = call(
+            json!({ "op": "snap", "box": { "x": 12, "y": 3, "width": 0, "height": 0 }, "targets": targets, "threshold": 3 }),
+        );
+        assert_eq!(
+            snapped["value"]["box"],
+            json!({ "x": 10.0, "y": 0.0, "width": 0.0, "height": 0.0 })
+        );
+        assert_eq!(snapped["value"]["guides"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
     fn errors_are_responses_not_panics() {
         assert_eq!(call(json!({ "op": "nope" }))["ok"], false);
         assert!(invoke(b"not json").contains("\"ok\":false"));

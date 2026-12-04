@@ -1,0 +1,234 @@
+{
+  "schemaVersion": 9,
+  "tokens": {
+    "colors": {
+      "primary": "#3b82f6",
+      "secondary": "#8b5cf6",
+      "background": "transparent",
+      "surface": "#ffffff"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, Cambria, serif",
+        "mono": "JetBrains Mono, SF Mono, monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    },
+    "radii": {
+      "sm": 4,
+      "md": 8,
+      "lg": 16,
+      "full": 9999
+    },
+    "shadows": {
+      "sm": "0 1px 2px rgba(0, 0, 0, 0.08)",
+      "md": "0 4px 12px rgba(0, 0, 0, 0.12)",
+      "lg": "0 12px 32px rgba(0, 0, 0, 0.16)"
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Home",
+      "description": "Welcome"
+    },
+    "about": {
+      "id": "about",
+      "route": "/about",
+      "title": "About"
+    }
+  },
+  "nodes": {
+    "hero": {
+      "id": "hero",
+      "type": "section",
+      "parentId": "home",
+      "order": 0,
+      "layout": [
+        {
+          "breakpoint": "base",
+          "x": 0,
+          "y": 0,
+          "width": 320,
+          "height": 200
+        },
+        {
+          "breakpoint": "md",
+          "x": 0,
+          "y": 0,
+          "width": 960,
+          "height": 400
+        }
+      ],
+      "style": {
+        "background": "surface",
+        "padding": 16
+      },
+      "animations": [
+        {
+          "timelineId": "fade-in",
+          "trigger": "in-view",
+          "iterations": 2
+        }
+      ]
+    },
+    "title": {
+      "id": "title",
+      "type": "heading",
+      "parentId": "hero",
+      "order": 0,
+      "properties": {
+        "text": "Hello",
+        "level": 1
+      }
+    },
+    "logo": {
+      "id": "logo",
+      "type": "vector",
+      "parentId": "hero",
+      "order": 1,
+      "properties": {
+        "label": "Logo",
+        "viewBox": "0 0 100 100",
+        "shapes": [
+          {
+            "id": "s1",
+            "type": "path",
+            "d": "M 10 10 L 90 10 L 50 90 Z"
+          },
+          {
+            "id": "s2",
+            "type": "rect"
+          }
+        ]
+      }
+    },
+    "chair": {
+      "id": "chair",
+      "type": "model3d",
+      "parentId": "about",
+      "order": 0,
+      "properties": {
+        "label": "A chair",
+        "sceneId": "chair-scene"
+      }
+    }
+  },
+  "animations": {
+    "fade-in": {
+      "id": "fade-in",
+      "type": "fade",
+      "duration": 600,
+      "easing": "ease-out",
+      "keyframes": [
+        {
+          "time": 0,
+          "properties": {
+            "opacity": 0
+          }
+        },
+        {
+          "time": 1,
+          "properties": {
+            "opacity": 1
+          }
+        }
+      ]
+    }
+  },
+  "scenes": {
+    "chair-scene": {
+      "id": "chair-scene",
+      "modelAssetId": "chair-model",
+      "camera": {
+        "type": "perspective",
+        "fov": 45,
+        "position": [
+          0,
+          1,
+          3
+        ]
+      }
+    }
+  },
+  "assets": {
+    "chair-model": {
+      "id": "chair-model",
+      "type": "model",
+      "url": "https://assets.example.com/files/chair.3f9a1c2b7d4e.glb"
+    },
+    "hero-image": {
+      "id": "hero-image",
+      "type": "image",
+      "url": "/files/hero-1280w.3f9a1c2b7d4e.jpg",
+      "variants": [
+        {
+          "url": "https://assets.example.com/files/hero-640w.3f9a1c2b7d4e.avif",
+          "file": "hero-640w.3f9a1c2b7d4e.avif",
+          "mimeType": "image/avif",
+          "width": 640,
+          "height": 400
+        }
+      ]
+    }
+  },
+  "content": {
+    "posts": [
+      {
+        "id": "p1",
+        "route": "/blog/hello",
+        "title": "Hello",
+        "body": "# Hi",
+        "publishedAt": "1990-12-31T22:59:60Z",
+        "tags": [
+          "news"
+        ],
+        "coverImage": {
+          "url": "https://images.example.com/a.jpg",
+          "alt": "A"
+        }
+      },
+      {
+        "id": "p2",
+        "route": "/blog/draft",
+        "title": "Draft",
+        "body": "Soon",
+        "publishedAt": null
+      }
+    ],
+    "projects": [
+      {
+        "id": "chair",
+        "route": "/work/chair",
+        "title": "Chair",
+        "body": "Made of wood."
+      }
+    ]
+  }
+}

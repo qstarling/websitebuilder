@@ -1,0 +1,251 @@
+-- Queries for SQLite; pgstore/queries.sql has the same ones for PostgreSQL.
+-- Times are INTEGER microseconds since the Unix epoch.
+
+-- name: CreateUser :exec
+INSERT INTO users (id, username, display_name, webauthn_handle, is_admin, quota_bytes, created_at, disabled_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetUser :one
+SELECT * FROM users WHERE id = ?;
+
+-- name: GetUserByUsername :one
+SELECT * FROM users WHERE username = ?;
+
+-- name: GetUserByHandle :one
+SELECT * FROM users WHERE webauthn_handle = ?;
+
+-- name: CountUsers :one
+SELECT COUNT(*) FROM users;
+
+-- name: UpdateUserDisplayName :execrows
+UPDATE users SET display_name = ? WHERE id = ?;
+
+-- name: DisableUser :execrows
+UPDATE users SET disabled_at = ? WHERE id = ?;
+
+-- name: CreateCredential :exec
+INSERT INTO credentials (id, user_id, public_key, sign_count, aaguid, transports, backup_eligible, backup_state,
+                         attestation_fmt, name, created_at, last_used_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetCredential :one
+SELECT * FROM credentials WHERE id = ?;
+
+-- name: ListCredentials :many
+SELECT * FROM credentials WHERE user_id = ? ORDER BY created_at, id;
+
+-- name: CountCredentials :one
+SELECT COUNT(*) FROM credentials WHERE user_id = ?;
+
+-- name: UpdateCredentialUse :execrows
+UPDATE credentials SET sign_count = ?, backup_state = ?, last_used_at = ? WHERE id = ?;
+
+-- name: RenameCredential :execrows
+UPDATE credentials SET name = ? WHERE user_id = ? AND id = ?;
+
+-- name: DeleteCredential :execrows
+DELETE FROM credentials WHERE user_id = ? AND id = ?;
+
+-- name: CreateRecoveryCode :exec
+INSERT INTO recovery_codes (id, user_id, code_hash, used_at) VALUES (?, ?, ?, ?);
+
+-- name: ListUnusedRecoveryCodes :many
+SELECT * FROM recovery_codes WHERE user_id = ? AND used_at IS NULL ORDER BY id;
+
+-- name: UseRecoveryCode :execrows
+UPDATE recovery_codes SET used_at = ? WHERE id = ? AND used_at IS NULL;
+
+-- name: DeleteRecoveryCodes :exec
+DELETE FROM recovery_codes WHERE user_id = ?;
+
+-- name: CreateCeremony :exec
+INSERT INTO webauthn_ceremonies (id, kind, user_id, session_data, ip, expires_at) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: TakeCeremony :one
+DELETE FROM webauthn_ceremonies WHERE id = ? RETURNING *;
+
+-- name: CountOpenCeremonies :one
+SELECT COUNT(*) FROM webauthn_ceremonies WHERE ip = ? AND expires_at > ?;
+
+-- name: DeleteExpiredCeremonies :exec
+DELETE FROM webauthn_ceremonies WHERE expires_at <= ?;
+
+-- name: CreateSession :exec
+INSERT INTO sessions (id_hash, user_id, created_at, last_seen_at, idle_expires_at, expires_at, authenticated_at,
+                      recovery, user_agent, ip_prefix)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetSession :one
+SELECT * FROM sessions WHERE id_hash = ?;
+
+-- name: TouchSession :execrows
+UPDATE sessions SET last_seen_at = ?, idle_expires_at = ? WHERE id_hash = ?;
+
+-- name: ListSessions :many
+SELECT * FROM sessions
+WHERE user_id = sqlc.arg(user_id) AND idle_expires_at > sqlc.arg(now) AND expires_at > sqlc.arg(now)
+ORDER BY created_at DESC, id_hash;
+
+-- name: DeleteSession :exec
+DELETE FROM sessions WHERE id_hash = ?;
+
+-- name: DeleteUserSessions :exec
+DELETE FROM sessions WHERE user_id = ?;
+
+-- name: DeleteOtherSessions :exec
+DELETE FROM sessions WHERE user_id = ? AND id_hash <> ?;
+
+-- name: DeleteExpiredSessions :exec
+DELETE FROM sessions WHERE idle_expires_at <= sqlc.arg(now) OR expires_at <= sqlc.arg(now);
+
+-- name: CreateInvite :exec
+INSERT INTO invites (code_hash, created_by, expires_at, used_by, used_at) VALUES (?, ?, ?, ?, ?);
+
+-- name: GetInvite :one
+SELECT * FROM invites WHERE code_hash = ?;
+
+-- name: UseInvite :execrows
+UPDATE invites SET used_by = sqlc.arg(used_by), used_at = sqlc.arg(now)
+WHERE code_hash = sqlc.arg(code_hash) AND used_at IS NULL AND expires_at > sqlc.arg(now);
+
+-- name: CreateSite :exec
+INSERT INTO sites (id, name, created_by, created_at) VALUES (?, ?, ?, ?);
+
+-- name: GetSite :one
+SELECT * FROM sites WHERE id = ?;
+
+-- name: GetSiteByName :one
+SELECT * FROM sites WHERE name = ?;
+
+-- name: ListSitesForUser :many
+SELECT s.id, s.name, s.created_by, s.created_at, m.role
+FROM sites s JOIN site_members m ON m.site_id = s.id
+WHERE m.user_id = ?
+ORDER BY s.name;
+
+-- name: CountSitesCreatedBy :one
+SELECT COUNT(*) FROM sites WHERE created_by = ?;
+
+-- name: DeleteSite :execrows
+DELETE FROM sites WHERE id = ?;
+
+-- name: PutSiteMember :exec
+INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)
+ON CONFLICT (site_id, user_id) DO UPDATE SET role = excluded.role;
+
+-- name: GetSiteRole :one
+SELECT role FROM site_members WHERE site_id = ? AND user_id = ?;
+
+-- name: ListSiteMembers :many
+SELECT m.site_id, m.user_id, u.username, m.role
+FROM site_members m JOIN users u ON u.id = m.user_id
+WHERE m.site_id = ?
+ORDER BY u.username;
+
+-- name: CountSiteOwners :one
+SELECT COUNT(*) FROM site_members WHERE site_id = ? AND role = 'owner';
+
+-- name: DeleteSiteMember :execrows
+DELETE FROM site_members WHERE site_id = ? AND user_id = ?;
+
+-- name: CreateProject :exec
+INSERT INTO projects (id, owner_id, site_id, name, created_at, updated_at, deleted_at, bytes_used)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetProject :one
+SELECT * FROM projects WHERE id = ? AND deleted_at IS NULL;
+
+-- name: ListProjectsForUser :many
+SELECT p.id, p.owner_id, p.site_id, p.name, p.created_at, p.updated_at, p.deleted_at, p.bytes_used,
+       CAST((SELECT json_group_array(json_object('name', c.name, 'revisionId', c.revision_id, 'updatedAt', c.updated_at))
+             FROM configurations c WHERE c.project_id = p.id) AS TEXT) AS configurations
+FROM projects p
+WHERE p.deleted_at IS NULL
+  AND (p.owner_id = sqlc.arg(user_id)
+       OR p.site_id IN (SELECT m.site_id FROM site_members m WHERE m.user_id = sqlc.arg(user_id)))
+  AND (p.created_at < sqlc.arg(before_created_at)
+       OR (p.created_at = sqlc.arg(before_created_at) AND p.id < sqlc.arg(before_id)))
+ORDER BY p.created_at DESC, p.id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: CountOwnedProjects :one
+SELECT COUNT(*) FROM projects WHERE owner_id = ? AND deleted_at IS NULL;
+
+-- name: SumOwnedBytes :one
+SELECT CAST(COALESCE(SUM(bytes_used), 0) AS INTEGER) FROM projects WHERE owner_id = ?;
+
+-- Each update of a project sets only what it changes, so concurrent ones
+-- (a push touching updated_at, a rename, the owner moving it out of a site)
+-- never write back each other's stale values.
+
+-- name: TouchProject :execrows
+UPDATE projects SET updated_at = ? WHERE id = ? AND deleted_at IS NULL;
+
+-- name: RenameProject :execrows
+UPDATE projects SET name = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;
+
+-- name: MoveProject :execrows
+UPDATE projects SET site_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;
+
+-- name: DeleteProject :execrows
+UPDATE projects SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL;
+
+-- name: AddProjectBytes :execrows
+UPDATE projects SET bytes_used = bytes_used + ? WHERE id = ?;
+
+-- name: PutBlob :execrows
+INSERT INTO document_blobs (project_id, sha256, bytes, size) VALUES (?, ?, ?, ?)
+ON CONFLICT (project_id, sha256) DO NOTHING;
+
+-- name: GetBlob :one
+SELECT * FROM document_blobs WHERE project_id = ? AND sha256 = ?;
+
+-- name: CreateRevision :exec
+INSERT INTO revisions (id, project_id, parent_id, configuration_id, blob_sha256, size, schema_version, author_id, kind,
+                       message, restored_from, idempotency_key, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: GetRevision :one
+SELECT * FROM revisions WHERE project_id = ? AND id = ?;
+
+-- name: GetRevisionByIdempotencyKey :one
+SELECT * FROM revisions WHERE project_id = ? AND idempotency_key = ?;
+
+-- name: GetCreationByIdempotencyKey :one
+SELECT r.* FROM revisions r JOIN projects p ON p.id = r.project_id
+WHERE p.owner_id = ? AND r.idempotency_key = ? AND r.parent_id IS NULL;
+
+-- name: ListRevisions :many
+SELECT * FROM revisions
+WHERE project_id = sqlc.arg(project_id)
+  AND (sqlc.arg(configuration_id) = '' OR configuration_id = sqlc.arg(configuration_id))
+  AND (created_at < sqlc.arg(before_created_at)
+       OR (created_at = sqlc.arg(before_created_at) AND id < sqlc.arg(before_id)))
+ORDER BY created_at DESC, id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: CreateConfiguration :exec
+INSERT INTO configurations (id, project_id, name, revision_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: GetConfiguration :one
+SELECT * FROM configurations WHERE project_id = ? AND name = ?;
+
+-- name: ListConfigurations :many
+SELECT * FROM configurations WHERE project_id = ? ORDER BY name;
+
+-- name: CountConfigurations :one
+SELECT COUNT(*) FROM configurations WHERE project_id = ?;
+
+-- name: AdvanceConfiguration :execrows
+UPDATE configurations SET revision_id = sqlc.arg(to_revision), updated_by = sqlc.arg(updated_by),
+                          updated_at = sqlc.arg(updated_at)
+WHERE id = sqlc.arg(id) AND revision_id = sqlc.arg(from_revision);
+
+-- name: RenameConfiguration :execrows
+UPDATE configurations SET name = ?, updated_at = ? WHERE id = ?;
+
+-- name: DeleteConfiguration :execrows
+DELETE FROM configurations WHERE id = ?;
+
+-- name: CreateAuditEvent :exec
+INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?);

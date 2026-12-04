@@ -1,10 +1,14 @@
-// Package server is the asset pipeline's HTTP API: upload an image, read an
-// asset's reference, and fetch its variant files.
+// Package server is the asset pipeline's HTTP API: upload an image or a 3D
+// model, read an asset's reference, and fetch its files.
 //
-//	POST /v1/assets         upload (multipart field "file", or a raw image body, with `X-PB-Upload: 1`); returns the AssetRef
-//	GET  /v1/assets/{id}    the AssetRef of an uploaded image
-//	GET  /files/{name}      a variant file, cacheable forever
+//	POST /v1/assets         upload (multipart field "file", or a raw body, with `X-PB-Upload: 1`); returns the AssetRef
+//	GET  /v1/assets/{id}    the AssetRef of an uploaded image or model
+//	GET  /files/{name}      an image variant or model file, cacheable forever
 //	GET  /healthz           liveness
+//	GET  /metrics           Prometheus metrics (with the token, when one is set)
+//
+// Every answer carries an X-Request-ID (the client's, when it sent a plausible
+// one) and is logged once, with it.
 package server
 
 import (
@@ -24,9 +28,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
 )
@@ -35,6 +41,9 @@ import (
 type Config struct {
 	Store   *store.Store
 	Options pipeline.Options
+	// Models optimises uploaded glTF and GLB models; nil refuses them. Its
+	// Limits.MaxBytes caps a model upload.
+	Models *model.Processor
 	// PublicURL is the address the server is reached at, e.g. `https://assets.example.com`.
 	// File URLs in asset references are `<PublicURL>/files/<name>`.
 	PublicURL string
@@ -50,16 +59,16 @@ type Config struct {
 	// Token, when set, must be sent as `Authorization: Bearer <token>` to upload.
 	// Reading assets and files never needs it: they end up on a public site.
 	Token string
-	// MaxUploadBytes caps an upload's size.
+	// MaxUploadBytes caps an image upload's size.
 	MaxUploadBytes int64
 	// MaxConcurrent caps how many uploads are read and processed at once; more
 	// wait before their bodies are read.
 	MaxConcurrent int
-	// MemoryBudget caps the memory, in bytes, that images being processed may
-	// take together, by Options.MemoryEstimate. An image larger than the whole
-	// budget runs alone. 0 means DefaultMemoryBudget.
+	// MemoryBudget caps the memory, in bytes, that uploads being processed may
+	// take together, by Options.MemoryEstimate (and model.Options.MemoryEstimate).
+	// An upload larger than the whole budget runs alone. 0 means DefaultMemoryBudget.
 	MemoryBudget int64
-	// Logger receives one line per upload. Nil uses slog.Default().
+	// Logger receives one line per request and per upload. Nil uses slog.Default().
 	Logger *slog.Logger
 }
 
@@ -76,7 +85,10 @@ const UploadHeader = "X-PB-Upload"
 type Server struct {
 	cfg     Config
 	uploads chan struct{}
+	// waiting counts uploads waiting for a place in uploads.
+	waiting atomic.Int64
 	memory  *budget
+	metrics *metrics
 	hosts   []string
 	mux     *http.ServeMux
 	log     *slog.Logger
@@ -126,6 +138,8 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("POST /v1/assets", s.upload)
 	s.mux.HandleFunc("GET /v1/assets/{id}", s.getAsset)
 	s.mux.HandleFunc("GET /files/{name}", s.getFile)
+	s.metrics = newMetrics(s)
+	s.mux.HandleFunc("GET /metrics", s.serveMetrics)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, "ok\n")
@@ -133,9 +147,14 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// ServeHTTP checks the Host header, adds CORS and security headers, answers
-// preflight requests, and routes everything else.
+// ServeHTTP answers a request through route, with a request ID, a log line and metrics.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.instrument(w, r, s.route)
+}
+
+// route checks the Host header, adds CORS and security headers, answers
+// preflight requests, and routes everything else.
+func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
@@ -233,11 +252,27 @@ func (s *Server) authorised(r *http.Request) bool {
 	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.Token)) == 1
 }
 
-// readUpload returns the image bytes and file name from a multipart form
+// maxUploadBytes is the largest upload of any kind.
+func (s *Server) maxUploadBytes() int64 {
+	if s.cfg.Models == nil {
+		return s.cfg.MaxUploadBytes
+	}
+	return max(s.cfg.MaxUploadBytes, int64(s.cfg.Models.Options().Limits.MaxBytes))
+}
+
+// uploadLimit is the largest upload accepted of data's kind.
+func (s *Server) uploadLimit(data []byte) int64 {
+	if _, ok := model.Sniff(data); ok && s.cfg.Models != nil {
+		return int64(s.cfg.Models.Options().Limits.MaxBytes)
+	}
+	return s.cfg.MaxUploadBytes
+}
+
+// readUpload returns the uploaded bytes and file name from a multipart form
 // (field "file") or a raw body (name from the `name` query parameter).
 func (s *Server) readUpload(w http.ResponseWriter, r *http.Request) ([]byte, string, error) {
 	// The form has some overhead beyond the file itself.
-	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxUploadBytes+64<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, s.maxUploadBytes()+64<<10)
 	mediaType, params, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mediaType != "multipart/form-data" {
 		data, err := io.ReadAll(r.Body)
@@ -276,7 +311,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	// Browsers send Origin with every cross-origin POST, forms included; tools
 	// such as curl send none.
 	if origin := r.Header.Get("Origin"); origin != "" && !s.originAllowed(origin) {
-		s.log.Info("upload refused", "origin", origin)
+		s.logger(r).Info("upload refused", "origin", origin)
 		writeError(w, http.StatusForbidden, "forbidden-origin",
 			"Uploads from "+origin+" are not allowed. Start the server with -allow-origin "+origin+" to allow them.")
 		return
@@ -294,19 +329,26 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 
 	// Wait for a turn before reading the body, so waiting uploads hold no more
 	// than their connection; give up if the client does.
+	s.waiting.Add(1)
 	select {
 	case s.uploads <- struct{}{}:
+		s.waiting.Add(-1)
 		defer func() { <-s.uploads }()
 	case <-r.Context().Done():
+		s.waiting.Add(-1)
 		return
 	}
 
 	data, name, err := s.readUpload(w, r)
 	var tooBig *http.MaxBytesError
 	switch {
-	case errors.As(err, &tooBig) || (err == nil && int64(len(data)) > s.cfg.MaxUploadBytes):
+	case errors.As(err, &tooBig):
 		writeError(w, http.StatusRequestEntityTooLarge, "too-large",
-			"The file is larger than the "+formatMB(s.cfg.MaxUploadBytes)+" upload limit.")
+			"The file is larger than the "+formatMB(s.maxUploadBytes())+" upload limit.")
+		return
+	case err == nil && int64(len(data)) > s.uploadLimit(data):
+		writeError(w, http.StatusRequestEntityTooLarge, "too-large",
+			"The file is larger than the "+formatMB(s.uploadLimit(data))+" upload limit.")
 		return
 	case errors.Is(err, errBadForm), errors.Is(err, errNoFile):
 		writeError(w, http.StatusBadRequest, "bad-request", "Send the image as the \"file\" field of a multipart form, or as the request body.")
@@ -319,14 +361,18 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if _, ok := model.Sniff(data); ok {
+		s.uploadModel(w, r, data, name)
+		return
+	}
 	// The header says how large the image is; refuse it or wait for enough of
 	// the memory budget before decoding any pixels.
 	_, cfg, err := imaging.Probe(data, s.cfg.Options.Limits)
 	if err != nil {
-		s.reject(w, name, data, err)
+		s.reject(w, r, name, data, err)
 		return
 	}
-	weight, err := s.memory.acquire(r.Context(), s.cfg.Options.MemoryEstimate(cfg.Width, cfg.Height))
+	weight, err := s.acquire(r, "image", s.cfg.Options.MemoryEstimate(cfg.Width, cfg.Height))
 	if err != nil {
 		return
 	}
@@ -335,21 +381,68 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	asset, created, err := Ingest(s.cfg.Store, data, name, s.cfg.Options)
 	if err != nil {
-		s.reject(w, name, data, err)
+		s.reject(w, r, name, data, err)
 		return
 	}
-	s.log.Info("upload", "id", asset.ID, "name", name, "bytes", len(data),
+	s.logger(r).Info("upload", "id", asset.ID, "name", name, "bytes", len(data),
 		"variants", len(asset.Variants), "created", created, "took", time.Since(start).Round(time.Millisecond))
+	writeCreated(w, created, asset.Ref(s.base))
+}
+
+// uploadModel validates a model, waits for enough of the memory budget, and
+// optimises it.
+func (s *Server) uploadModel(w http.ResponseWriter, r *http.Request, data []byte, name string) {
+	if s.cfg.Models == nil {
+		writeError(w, http.StatusUnsupportedMediaType, "unsupported-format", "This server does not accept 3D models.")
+		return
+	}
+	opts := s.cfg.Models.Options()
+	// Check runs before the budget is taken, because the estimate needs what
+	// it finds. It is bounded on its own (the JSON is scanned before it is
+	// decoded, to at most about 100 MB), and at most MaxConcurrent run at once.
+	parsed, err := model.Check(data, opts.Limits)
+	if err != nil {
+		s.reject(w, r, name, data, err)
+		return
+	}
+	weight, err := s.acquire(r, "model", opts.MemoryEstimate(parsed, len(data)))
+	if err != nil {
+		return
+	}
+	defer s.memory.release(weight)
+
+	start := time.Now()
+	asset, created, err := IngestModel(r.Context(), s.cfg.Store, s.cfg.Models, parsed, data, name)
+	if err != nil {
+		s.reject(w, r, name, data, err)
+		return
+	}
+	s.logger(r).Info("model upload", "id", asset.ID, "name", name, "bytes", len(data), "glb", asset.Model.Bytes,
+		"triangles", asset.Model.Triangles, "created", created, "took", time.Since(start).Round(time.Millisecond))
+	writeCreated(w, created, asset.Ref(s.base))
+}
+
+// writeCreated answers 201 for a new asset and 200 for one already stored.
+func writeCreated(w http.ResponseWriter, created bool, ref pipeline.Ref) {
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, asset.Ref(s.base))
+	writeJSON(w, status, ref)
 }
 
-func (s *Server) reject(w http.ResponseWriter, name string, data []byte, err error) {
+// acquire waits for n bytes of the memory budget for an upload of kind
+// (image or model), and records how long it waited.
+func (s *Server) acquire(r *http.Request, kind string, n int64) (int64, error) {
+	start := time.Now()
+	weight, err := s.memory.acquire(r.Context(), n)
+	s.metrics.budgetWait.ObserveSince(start, kind)
+	return weight, err
+}
+
+func (s *Server) reject(w http.ResponseWriter, r *http.Request, name string, data []byte, err error) {
 	status, code := classify(err)
-	s.log.Info("upload rejected", "name", name, "bytes", len(data), "error", err)
+	s.logger(r).Info("upload rejected", "name", name, "bytes", len(data), "error", err)
 	writeError(w, status, code, message(err))
 }
 
@@ -357,13 +450,29 @@ func (s *Server) reject(w http.ResponseWriter, name string, data []byte, err err
 // the same image was already processed with the same options. `created` is true
 // when new variants were written.
 func Ingest(st *store.Store, data []byte, name string, opts pipeline.Options) (asset pipeline.Asset, created bool, err error) {
-	id := pipeline.IDFor(data)
+	return ingest(st, pipeline.IDFor(data), opts.Fingerprint(), func() (pipeline.Asset, []pipeline.File, error) {
+		return pipeline.Process(data, name, opts)
+	})
+}
+
+// IngestModel is Ingest for a model that model.Check accepted (parsed, from data).
+func IngestModel(ctx context.Context, st *store.Store, models *model.Processor, parsed *model.Parsed, data []byte, name string) (
+	asset pipeline.Asset, created bool, err error) {
+	return ingest(st, pipeline.ModelIDFor(data), models.Options().Fingerprint(), func() (pipeline.Asset, []pipeline.File, error) {
+		return models.Process(ctx, parsed, data, name)
+	})
+}
+
+// ingest returns the stored asset id when it was made with the same
+// fingerprint and all its files are there, or else processes it and stores it.
+func ingest(st *store.Store, id, fingerprint string, process func() (pipeline.Asset, []pipeline.File, error)) (
+	pipeline.Asset, bool, error) {
 	unlock := st.Lock(id)
 	defer unlock()
-	if existing, err := st.Get(id); err == nil && existing.Fingerprint == opts.Fingerprint() && st.Complete(existing) {
+	if existing, err := st.Get(id); err == nil && existing.Fingerprint == fingerprint && st.Complete(existing) {
 		return existing, false, nil
 	}
-	asset, files, err := pipeline.Process(data, name, opts)
+	asset, files, err := process()
 	if err != nil {
 		return pipeline.Asset{}, false, err
 	}
@@ -381,6 +490,14 @@ func classify(err error) (int, string) {
 		return http.StatusUnprocessableEntity, "too-many-pixels"
 	case errors.Is(err, imaging.ErrCorrupt):
 		return http.StatusUnprocessableEntity, "corrupt"
+	case errors.Is(err, model.ErrTooLarge):
+		return http.StatusRequestEntityTooLarge, "too-large"
+	case errors.Is(err, model.ErrCorrupt):
+		return http.StatusUnprocessableEntity, "corrupt-model"
+	case errors.Is(err, model.ErrTooComplex):
+		return http.StatusUnprocessableEntity, "model-too-complex"
+	case errors.Is(err, model.ErrUnsupportedExtension):
+		return http.StatusUnprocessableEntity, "unsupported-extension"
 	}
 	return http.StatusInternalServerError, "internal"
 }
@@ -390,11 +507,16 @@ func message(err error) string {
 	case errors.Is(err, imaging.ErrSVG):
 		return "SVG images are not accepted, because they can contain scripts. Export it as PNG instead."
 	case errors.Is(err, imaging.ErrUnsupported):
-		return "This is not a JPEG, PNG, GIF, WebP or AVIF image."
+		return "This is not a JPEG, PNG, GIF, WebP or AVIF image, or a glTF or GLB model."
 	case errors.Is(err, imaging.ErrTooLarge):
 		return "The image is too large: " + strings.TrimPrefix(err.Error(), imaging.ErrTooLarge.Error()+": ") + "."
 	case errors.Is(err, imaging.ErrCorrupt):
 		return "The image could not be read; the file may be damaged."
+	case errors.Is(err, model.ErrTooLarge), errors.Is(err, model.ErrCorrupt),
+		errors.Is(err, model.ErrTooComplex), errors.Is(err, model.ErrUnsupportedExtension):
+		// The model package writes its errors to be shown: "the model is too complex: it has ...".
+		msg := err.Error()
+		return strings.ToUpper(msg[:1]) + msg[1:] + "."
 	}
 	return "The image could not be processed."
 }
@@ -413,7 +535,7 @@ func (s *Server) getAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.log.Error("reading asset", "id", r.PathValue("id"), "error", err)
+		s.logger(r).Error("reading asset", "id", r.PathValue("id"), "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "The asset could not be read.")
 		return
 	}
@@ -425,6 +547,7 @@ var contentTypes = map[string]string{
 	".webp": "image/webp",
 	".jpg":  "image/jpeg",
 	".png":  "image/png",
+	".glb":  model.MimeType,
 }
 
 func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
@@ -441,7 +564,14 @@ func (s *Server) getFile(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	h := w.Header()
-	h.Set("Content-Type", contentTypes[name[strings.LastIndex(name, "."):]])
+	ext := name[strings.LastIndex(name, "."):]
+	h.Set("Content-Type", contentTypes[ext])
+	if ext == ".glb" {
+		// 3D viewers fetch models with fetch(), which needs CORS from any page
+		// the model is published on. The file is public, immutable and sent
+		// without credentials, so any origin may read it.
+		h.Set("Access-Control-Allow-Origin", "*")
+	}
 	// The name holds the content hash, so the file at a URL never changes.
 	h.Set("Cache-Control", "public, max-age=31536000, immutable")
 	parts := strings.Split(name, ".")
