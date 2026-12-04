@@ -18,6 +18,12 @@ function site(animations: NodeAnimation[]): SiteDocument {
 
 const fileOf = (result: ReturnType<typeof publishSite>, path: string) => result.files.find((file) => file.path === path);
 
+/**
+ * Every script element in `html`, as its start tag and its content. Tag names are case-insensitive in HTML, so this
+ * finds `<SCRIPT>` too, and it reads each start tag up to its `>` and each element up to its end tag.
+ */
+const scriptsIn = (html: string) => [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script[^>]*>/gi)].map(([, attributes, content]) => ({ attributes, content }));
+
 describe('publishSite: animations', () => {
   it('names the in-view script by its SHA-256, like the asset files', () => {
     const digest = createHash('sha256').update(IN_VIEW_SCRIPT, 'utf8').digest('hex');
@@ -28,10 +34,13 @@ describe('publishSite: animations', () => {
     const result = publishSite(site([{ timelineId: 'fade', trigger: 'in-view' }]));
     expect(result.ok).toBe(true);
     expect(fileOf(result, IN_VIEW_SCRIPT_PATH)).toEqual({ path: IN_VIEW_SCRIPT_PATH, content: IN_VIEW_SCRIPT, contentType: 'text/javascript; charset=utf-8' });
-    expect(fileOf(result, 'index.html')?.content).toContain(`<script src="/${IN_VIEW_SCRIPT_PATH}"></script>`);
-    expect(fileOf(result, 'about/index.html')?.content).not.toContain('<script');
-    // External and same-origin: there is no inline script for a Content Security Policy to allow.
-    expect(fileOf(result, 'index.html')?.content).not.toMatch(/<script>|<script(?![^>]*\ssrc=)[^>]*>/);
+    const home = fileOf(result, 'index.html')?.content as string;
+    expect(home).toContain(`<script src="/${IN_VIEW_SCRIPT_PATH}"></script>`);
+    expect(fileOf(result, 'about/index.html')?.content).not.toMatch(/<script/i);
+    // External and same-origin: there is no inline script for a Content Security Policy to allow. The one script
+    // element is the in-view script by its address, with nothing inside it, and no other start tag is left over.
+    expect(scriptsIn(home)).toEqual([{ attributes: ` src="/${IN_VIEW_SCRIPT_PATH}"`, content: '' }]);
+    expect(home.match(/<script/gi)).toHaveLength(1);
   });
 
   it('ships no JavaScript for load and hover animations, which are plain CSS', () => {
@@ -40,7 +49,7 @@ describe('publishSite: animations', () => {
     const html = fileOf(result, 'index.html')?.content ?? '';
     expect(html).toContain('@keyframes pb-anim-fade');
     expect(html).toContain('@media screen and (prefers-reduced-motion: no-preference)');
-    expect(html).not.toContain('<script');
+    expect(html).not.toMatch(/<script/i);
   });
 
   it('puts the base path in front of the script address', () => {
