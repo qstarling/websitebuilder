@@ -13,6 +13,7 @@ import {
   openInitialProject,
   slugify,
   uniqueName,
+  type RemoteLink,
 } from './projects';
 
 function site(title: string): SiteDocument {
@@ -136,6 +137,51 @@ describe('ProjectStore', () => {
     const a = store.create('Alpha', site('A'));
     storage.setItem = () => { throw new Error('QuotaExceededError'); };
     expect(() => store.save(a.id, site('B'))).toThrow();
+  });
+});
+
+describe('ProjectStore remote links', () => {
+  const link: RemoteLink = { userId: 'usr_a', projectId: 'prj_1', configuration: 'main', head: 'rev_1', syncedLocalRevision: 1 };
+
+  it('round-trips a link without moving the revision or the edit time', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'));
+    store.setRemote(a.id, link);
+    expect(store.get(a.id)).toEqual({ ...a, remote: link });
+    store.setRemote(a.id, { ...link, head: 'rev_2', syncedLocalRevision: 1 });
+    expect(store.get(a.id)?.remote?.head).toBe('rev_2');
+    store.setRemote(a.id, null);
+    expect(store.get(a.id)).toEqual(a);
+    expect('remote' in store.get(a.id)!).toBe(false);
+  });
+
+  it('keeps the link across saves, renames and other stores on the same storage', () => {
+    const { storage, store } = setup();
+    const a = store.create('Alpha', site('A'));
+    store.setRemote(a.id, link);
+    store.save(a.id, site('A2'));
+    store.rename(a.id, 'Renamed');
+    const meta = new ProjectStore(storage).get(a.id);
+    expect(meta?.remote).toEqual(link);
+    expect(meta?.revision).toBe(2);
+  });
+
+  it('creates a project from the account, linked as synced at its first revision', () => {
+    const { store } = setup();
+    store.create('Alpha', site('Local'));
+    const meta = store.createFromRemote({ name: 'Alpha', remote: { ...link, syncedLocalRevision: 7 } }, site('Remote'));
+    expect(meta.name).toBe('Alpha 2');
+    expect(meta.remote).toEqual({ ...link, syncedLocalRevision: 1 });
+    expect(store.get(meta.id)?.remote).toEqual(meta.remote);
+    expect(store.load(meta.id)?.pages.home?.title).toBe('Remote');
+  });
+
+  it('loads an index written before links existed, and drops entries whose link is damaged', () => {
+    const { storage, store } = setup();
+    const old = { id: 'old', name: 'Old', createdAt: 1, updatedAt: 2, revision: 3 };
+    const damaged = { id: 'bad', name: 'Bad', createdAt: 1, updatedAt: 1, remote: { userId: 'usr_a' } };
+    storage.setItem(INDEX_KEY, JSON.stringify({ version: 1, projects: [old, damaged] }));
+    expect(store.list()).toEqual([old]);
   });
 });
 
