@@ -80,7 +80,7 @@ func (s *Server) instrument(w http.ResponseWriter, r *http.Request, next http.Ha
 	start := time.Now()
 	rq := &request{id: observe.RequestID(r.Header.Get(observe.RequestIDHeader)), now: s.now(), ip: s.clientIP(r)}
 	w.Header().Set(observe.RequestIDHeader, rq.id)
-	ctx := context.WithValue(observe.WithRequestID(r.Context(), rq.id), requestKey{}, rq)
+	ctx := context.WithValue(r.Context(), requestKey{}, rq)
 	r = r.WithContext(ctx)
 	rec := &recorder{ResponseWriter: w}
 	next(rec, r)

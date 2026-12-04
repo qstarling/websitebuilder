@@ -1,7 +1,6 @@
 package observe
 
 import (
-	"context"
 	"strings"
 	"testing"
 )
@@ -54,9 +53,5 @@ func TestRequestID(t *testing.T) {
 	}
 	if newRequestID() == newRequestID() {
 		t.Error("two new IDs are the same")
-	}
-	ctx := WithRequestID(context.Background(), "x1")
-	if RequestIDFrom(ctx) != "x1" || RequestIDFrom(context.Background()) != "" {
-		t.Error("the context does not carry the ID")
 	}
 }
