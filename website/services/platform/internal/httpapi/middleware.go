@@ -15,6 +15,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/authz"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/observe"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
 
 // request is what the middleware learns about a request, for the layers
@@ -25,6 +26,9 @@ type request struct {
 	ip    netip.Addr
 	actor authz.Actor
 	res   authz.Resources
+	// policy and resourceID are the route's, for writeTx to check again.
+	policy     authz.Policy
+	resourceID string
 }
 
 type requestKey struct{}
@@ -227,6 +231,25 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, rq *request, 
 		s.fail(w, r, err)
 		return false
 	}
-	rq.res = res
+	rq.res, rq.policy, rq.resourceID = res, rt.policy, id
 	return true
+}
+
+// writeTx runs a handler's writes in a transaction that first checks the
+// route's policy again, under authz's locks (authz.CheckTx), and refreshes
+// rq.res. The check before the handler answers early; this one is what the
+// write relies on, since access can change in between.
+func (s *Server) writeTx(r *http.Request, rq *request, fn func(q store.Queries) error) error {
+	if s.beforeWriteTx != nil {
+		s.beforeWriteTx(r)
+	}
+	ctx := r.Context()
+	return s.store.Tx(ctx, func(q store.Queries) error {
+		res, err := authz.CheckTx(ctx, q, rq.policy, rq.actor, rq.resourceID, rq.now)
+		if err != nil {
+			return err
+		}
+		rq.res = res
+		return fn(q)
+	})
 }

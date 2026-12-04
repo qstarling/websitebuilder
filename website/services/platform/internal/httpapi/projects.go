@@ -111,12 +111,6 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, rq *reque
 	if key != "" && s.replayCreation(w, r, rq, key, body.Document) {
 		return
 	}
-	if body.SiteID != "" {
-		if err := authz.SiteForProject(ctx, s.store, rq.actor, body.SiteID); err != nil {
-			s.fail(w, r, err)
-			return
-		}
-	}
 	doc, ok := s.checkDocument(w, r, body.Document)
 	if !ok {
 		return
@@ -129,7 +123,12 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, rq *reque
 		Size: int64(len(doc.raw)), SchemaVersion: doc.schema, AuthorID: user.ID, Kind: store.KindImport, IdempotencyKey: key,
 		CreatedAt: rq.now}
 	cfg.RevisionID = rev.ID
-	err := s.store.Tx(ctx, func(q store.Queries) error {
+	err := s.writeTx(r, rq, func(q store.Queries) error {
+		if body.SiteID != "" {
+			if err := authz.SiteForProject(ctx, q, rq.actor, body.SiteID); err != nil {
+				return err
+			}
+		}
 		if err := quota.NewProject(ctx, q, s.cfg.Limits, user.ID); err != nil {
 			return err
 		}
@@ -214,15 +213,7 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request, rq *reques
 			writeError(w, http.StatusBadRequest, "bad-request", "siteId is a site's ID or null.")
 			return
 		}
-		if !rq.res.ProjectOwner {
-			s.fail(w, r, authz.ErrForbidden)
-			return
-		}
 		if id != nil {
-			if err := authz.SiteForProject(r.Context(), s.store, rq.actor, *id); err != nil {
-				s.fail(w, r, err)
-				return
-			}
 			siteID = *id
 		}
 	}
@@ -231,7 +222,15 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request, rq *reques
 	var p store.Project
 	// Only the fields sent are written, so a concurrent push or rename does
 	// not put back a site the owner just took the project out of.
-	err := s.store.Tx(ctx, func(q store.Queries) error {
+	err := s.writeTx(r, rq, func(q store.Queries) error {
+		if move && !rq.res.ProjectOwner {
+			return authz.ErrForbidden
+		}
+		if move && siteID != "" {
+			if err := authz.SiteForProject(ctx, q, rq.actor, siteID); err != nil {
+				return err
+			}
+		}
 		if body.Name != nil {
 			if err := q.RenameProject(ctx, id, *body.Name, rq.now); err != nil {
 				return err
@@ -256,7 +255,8 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request, rq *reques
 // deleteProject moves a project to the trash (soft delete); its owner only.
 func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, rq *request) {
 	ctx := r.Context()
-	if err := s.store.DeleteProject(ctx, rq.res.Project.ID, rq.now); err != nil {
+	err := s.writeTx(r, rq, func(q store.Queries) error { return q.DeleteProject(ctx, rq.res.Project.ID, rq.now) })
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}

@@ -52,7 +52,7 @@ func (s *Server) createConfiguration(w http.ResponseWriter, r *http.Request, rq 
 	p := rq.res.Project
 	c := store.Configuration{ID: store.NewID(store.PrefixConfiguration), ProjectID: p.ID, Name: body.Name,
 		RevisionID: body.FromRevision, UpdatedBy: rq.actor.User.ID, UpdatedAt: rq.now}
-	err := s.store.Tx(ctx, func(q store.Queries) error {
+	err := s.writeTx(r, rq, func(q store.Queries) error {
 		if _, err := q.GetRevision(ctx, p.ID, body.FromRevision); errors.Is(err, store.ErrNotFound) {
 			return answer(http.StatusNotFound, "not-found", "The project has no revision "+body.FromRevision+".")
 		} else if err != nil {
@@ -76,17 +76,21 @@ func (s *Server) createConfiguration(w http.ResponseWriter, r *http.Request, rq 
 
 // configuration loads the {name} configuration of the request's project.
 func (s *Server) configuration(w http.ResponseWriter, r *http.Request, rq *request) (store.Configuration, bool) {
-	name := r.PathValue("name")
-	if !configurationNamePattern.MatchString(name) {
-		s.fail(w, r, store.ErrNotFound)
-		return store.Configuration{}, false
-	}
-	c, err := s.store.GetConfiguration(r.Context(), rq.res.Project.ID, name)
+	c, err := s.configurationIn(r, s.store, rq)
 	if err != nil {
 		s.fail(w, r, err)
 		return store.Configuration{}, false
 	}
 	return c, true
+}
+
+// configurationIn loads the {name} configuration of the request's project through q.
+func (s *Server) configurationIn(r *http.Request, q store.Queries, rq *request) (store.Configuration, error) {
+	name := r.PathValue("name")
+	if !configurationNamePattern.MatchString(name) {
+		return store.Configuration{}, store.ErrNotFound
+	}
+	return q.GetConfiguration(r.Context(), rq.res.Project.ID, name)
 }
 
 func (s *Server) renameConfiguration(w http.ResponseWriter, r *http.Request, rq *request) {
@@ -100,21 +104,23 @@ func (s *Server) renameConfiguration(w http.ResponseWriter, r *http.Request, rq 
 		writeError(w, http.StatusBadRequest, "bad-request", configurationNameRule)
 		return
 	}
-	c, ok := s.configuration(w, r, rq)
-	if !ok {
-		return
-	}
-	if c.Name == store.MainConfiguration {
-		writeError(w, http.StatusConflict, "cannot-rename-main", "Every project keeps a configuration named main.")
-		return
-	}
-	err := s.store.RenameConfiguration(r.Context(), c.ID, body.Name, rq.now)
-	if errors.Is(err, store.ErrConflict) {
-		writeError(w, http.StatusConflict, "name-taken", "The project has a configuration with that name.")
-		return
-	}
+	var c store.Configuration
+	err := s.writeTx(r, rq, func(q store.Queries) error {
+		var err error
+		if c, err = s.configurationIn(r, q, rq); err != nil {
+			return err
+		}
+		if c.Name == store.MainConfiguration {
+			return answer(http.StatusConflict, "cannot-rename-main", "Every project keeps a configuration named main.")
+		}
+		err = q.RenameConfiguration(r.Context(), c.ID, body.Name, rq.now)
+		if errors.Is(err, store.ErrConflict) {
+			return answer(http.StatusConflict, "name-taken", "The project has a configuration with that name.")
+		}
+		return err
+	})
 	if err != nil {
-		s.fail(w, r, err)
+		s.failTx(w, r, err)
 		return
 	}
 	c.Name, c.UpdatedAt = body.Name, rq.now
@@ -123,16 +129,18 @@ func (s *Server) renameConfiguration(w http.ResponseWriter, r *http.Request, rq 
 
 // deleteConfiguration removes a configuration; its revisions stay in the project's history.
 func (s *Server) deleteConfiguration(w http.ResponseWriter, r *http.Request, rq *request) {
-	c, ok := s.configuration(w, r, rq)
-	if !ok {
-		return
-	}
-	if c.Name == store.MainConfiguration {
-		writeError(w, http.StatusConflict, "cannot-delete-main", "Every project keeps a configuration named main.")
-		return
-	}
-	if err := s.store.DeleteConfiguration(r.Context(), c.ID); err != nil {
-		s.fail(w, r, err)
+	err := s.writeTx(r, rq, func(q store.Queries) error {
+		c, err := s.configurationIn(r, q, rq)
+		if err != nil {
+			return err
+		}
+		if c.Name == store.MainConfiguration {
+			return answer(http.StatusConflict, "cannot-delete-main", "Every project keeps a configuration named main.")
+		}
+		return q.DeleteConfiguration(r.Context(), c.ID)
+	})
+	if err != nil {
+		s.failTx(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

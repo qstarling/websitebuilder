@@ -43,6 +43,10 @@ const LockSignup = "signup"
 func LockUser(id string) string { return "user:" + id }
 func LockSite(id string) string { return "site:" + id }
 
+// LockProject is the lock key of a project: a write to it, and a move of it
+// between sites, hold it while they check access and write.
+func LockProject(id string) string { return "project:" + id }
+
 // MainConfiguration is the configuration every project has and cannot delete.
 const MainConfiguration = "main"
 

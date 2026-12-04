@@ -56,6 +56,9 @@ type Server struct {
 	api      *http.ServeMux
 	routes   []route
 	editor   http.Handler
+	// beforeWriteTx, set only by tests, runs between the route's authorization
+	// and the write's transaction, where access can change.
+	beforeWriteTx func(*http.Request)
 }
 
 // New builds the server.

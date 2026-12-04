@@ -111,6 +111,55 @@ func Check(ctx context.Context, q store.Queries, p Policy, a Actor, id string, n
 	return Resources{}, nil
 }
 
+// CheckTx is Check run again inside a write's transaction, holding the locks
+// that make its answer still true when the write commits: the project's
+// (writes to it and moves of it take it) and its site's (membership changes
+// take it). Check alone, before the transaction, could be answered for a
+// member who is removed before the write lands. Locks are taken project
+// first, then site, everywhere, so they cannot deadlock.
+func CheckTx(ctx context.Context, q store.Queries, p Policy, a Actor, id string, now time.Time) (Resources, error) {
+	if err := checkAuth(p, a, now); err != nil {
+		return Resources{}, err
+	}
+	switch p.Resource {
+	case Project:
+		if !store.IsID(store.PrefixProject, id) {
+			return Resources{}, ErrHidden
+		}
+		if err := q.LockKey(ctx, store.LockProject(id)); err != nil {
+			return Resources{}, err
+		}
+		project, err := q.GetProject(ctx, id)
+		if err != nil {
+			return Resources{}, hidden(err)
+		}
+		if project.SiteID != "" {
+			if err := q.LockKey(ctx, store.LockSite(project.SiteID)); err != nil {
+				return Resources{}, err
+			}
+		}
+		return checkProject(ctx, q, a, id, p.Need)
+	case Site:
+		site, err := q.GetSiteByName(ctx, id)
+		if err != nil {
+			return Resources{}, hidden(err)
+		}
+		if err := q.LockKey(ctx, store.LockSite(site.ID)); err != nil {
+			return Resources{}, err
+		}
+		return checkSite(ctx, q, a, id, p.Need)
+	}
+	return Resources{}, nil
+}
+
+// hidden is ErrHidden for a missing row, and err otherwise.
+func hidden(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrHidden
+	}
+	return err
+}
+
 func checkAuth(p Policy, a Actor, now time.Time) error {
 	if p.Auth == Public {
 		return nil
@@ -188,10 +237,15 @@ func IsSiteMember(ctx context.Context, q store.Queries, a Actor, siteID string) 
 }
 
 // SiteForProject checks that the actor may put a project in the named site:
-// they must be a member. A site they are not in is ErrHidden.
+// they must be a member. A site they are not in is ErrHidden. Call it in the
+// transaction that writes the project: it takes the site's lock, so the
+// membership cannot be removed before the write commits.
 func SiteForProject(ctx context.Context, q store.Queries, a Actor, siteID string) error {
 	if !store.IsID(store.PrefixSite, siteID) {
 		return ErrHidden
+	}
+	if err := q.LockKey(ctx, store.LockSite(siteID)); err != nil {
+		return err
 	}
 	member, err := IsSiteMember(ctx, q, a, siteID)
 	if err != nil {

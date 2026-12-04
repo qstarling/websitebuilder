@@ -93,7 +93,8 @@ func (s *Server) getSite(w http.ResponseWriter, r *http.Request, rq *request) {
 
 func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request, rq *request) {
 	ctx := r.Context()
-	if err := s.store.DeleteSite(ctx, rq.res.Site.ID); err != nil {
+	err := s.writeTx(r, rq, func(q store.Queries) error { return q.DeleteSite(ctx, rq.res.Site.ID) })
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -116,12 +117,9 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 	}
 	ctx := r.Context()
 	site := rq.res.Site
-	err := s.store.Tx(ctx, func(q store.Queries) error {
-		// Two owners demoting or removing each other at once must not both
-		// count two owners and leave none.
-		if err := q.LockKey(ctx, store.LockSite(site.ID)); err != nil {
-			return err
-		}
+	// writeTx holds the site's lock, so two owners demoting or removing each
+	// other at once cannot both count two owners and leave none.
+	err := s.writeTx(r, rq, func(q store.Queries) error {
 		u, err := q.GetUserByUsername(ctx, r.PathValue("username"))
 		if errors.Is(err, store.ErrNotFound) {
 			return answer(http.StatusNotFound, "not-found", "There is no user with that name.")
@@ -165,12 +163,9 @@ func keepAnOwner(ctx context.Context, q store.Queries, siteID, userID string) er
 func (s *Server) deleteMember(w http.ResponseWriter, r *http.Request, rq *request) {
 	ctx := r.Context()
 	site := rq.res.Site
-	err := s.store.Tx(ctx, func(q store.Queries) error {
-		// Two owners demoting or removing each other at once must not both
-		// count two owners and leave none.
-		if err := q.LockKey(ctx, store.LockSite(site.ID)); err != nil {
-			return err
-		}
+	// writeTx holds the site's lock, so two owners demoting or removing each
+	// other at once cannot both count two owners and leave none.
+	err := s.writeTx(r, rq, func(q store.Queries) error {
 		u, err := q.GetUserByUsername(ctx, r.PathValue("username"))
 		if err != nil {
 			return err

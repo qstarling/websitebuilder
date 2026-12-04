@@ -134,7 +134,7 @@ func (s *Server) appendRevision(w http.ResponseWriter, r *http.Request, rq *requ
 		RestoredFrom: pr.restoredFrom, IdempotencyKey: pr.key, CreatedAt: rq.now,
 	}
 	var cfg store.Configuration
-	err := s.store.Tx(ctx, func(q store.Queries) error {
+	err := s.writeTx(r, rq, func(q store.Queries) error {
 		var err error
 		if cfg, err = q.GetConfiguration(ctx, p.ID, r.PathValue("name")); err != nil {
 			return err
