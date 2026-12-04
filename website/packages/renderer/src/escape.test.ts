@@ -84,6 +84,8 @@ describe('normalizeBasePath', () => {
     ['blog', '/blog'],
     ['/blog/', '/blog'],
     ['//blog//', '/blog'],
+    ['///a/b///', '/a/b'],
+    [' \t/blog/\n', '/blog'],
     ['/a/b-c/d_e.f~g', '/a/b-c/d_e.f~g'],
     ['/caf%C3%A9', '/caf%C3%A9'],
   ])('normalises %j to %j', (raw, expected) => {
@@ -92,9 +94,27 @@ describe('normalizeBasePath', () => {
 
   it.each([
     '/a/../b', '/..', '/.', '/a//b', '/a b', '/a?x=1', '/a#x', 'https://example.com/a', '/a\\b',
-    '/a"b', '/<script>', '/%zz', '/caf\u00e9', 7, null, undefined,
+    '/a"b', '/<script>', '/%zz', '/caf\u00e9', '//', '///', '/ /', '//a//b//', 7, null, undefined,
   ])('rejects %j', (raw) => {
     expect(normalizeBasePath(raw)).toBeNull();
+  });
+
+  // CPU time rather than wall time, like the parser's complexity tests: a quadratic regression costs CPU.
+  const cpuMs = () => {
+    const { user, system } = process.cpuUsage();
+    return (user + system) / 1000;
+  };
+
+  it.each([
+    ['a run of slashes between segments', `a${'/'.repeat(100_000)}a`, null],
+    ['a run of slashes before a final segment', `${'/'.repeat(100_000)}a`, '/a'],
+    ['slashes on both ends', `${'/'.repeat(50_000)}a${'/'.repeat(50_000)}`, '/a'],
+    ['only slashes and spaces', `${'/ '.repeat(50_000)}`, null],
+  ])('handles 100,000 characters of %s quickly', (_name, raw, expected) => {
+    const start = cpuMs();
+    expect(normalizeBasePath(raw)).toBe(expected);
+    // About a millisecond; the old /\/+$/ took seconds on the first of these.
+    expect(cpuMs() - start).toBeLessThan(500);
   });
 });
 

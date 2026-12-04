@@ -64,7 +64,13 @@ export function normalizeBasePath(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (trimmed === '' || trimmed === '/') return '';
-  const segments = trimmed.replace(/^\/+/, '').replace(/\/+$/, '').split('/');
+  // Leading and trailing slashes go by index, not with /\/+$/: a regex anchored at the end retries from every
+  // slash in a long run that does not reach the end, which is quadratic in a path from a document.
+  let start = 0;
+  let end = trimmed.length;
+  while (start < end && trimmed[start] === '/') start++;
+  while (end > start && trimmed[end - 1] === '/') end--;
+  const segments = trimmed.slice(start, end).split('/');
   for (const segment of segments) {
     if (!BASE_SEGMENT.test(segment) || segment === '.' || segment === '..') return null;
   }
