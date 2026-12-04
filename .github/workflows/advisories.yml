@@ -20,6 +20,8 @@ on:
       - website/deny.toml
       - website/services/asset-pipeline/go.mod
       - website/services/asset-pipeline/go.sum
+      - website/services/platform/go.mod
+      - website/services/platform/go.sum
       - .github/workflows/advisories.yml
 
 concurrency:
@@ -81,6 +83,11 @@ jobs:
           go-version-file: website/services/asset-pipeline/go.mod
           cache-dependency-path: website/services/asset-pipeline/go.sum
 
-      - name: govulncheck
+      - name: govulncheck (asset pipeline)
         working-directory: website/services/asset-pipeline
+        run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...
+
+      # pb-api's go.mod pins the same toolchain as the asset pipeline's, which setup-go installed above.
+      - name: govulncheck (pb-api)
+        working-directory: website/services/platform
         run: go run "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ./...

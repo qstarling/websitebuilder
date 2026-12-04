@@ -25,6 +25,7 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host. |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, validates uploaded glTF/GLB models and optimises them into one meshopt-compressed GLB, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
+| `website/services/platform/` | (Go module) | `pb-api`: accounts that sign in with passkeys (with recovery codes and sessions), sites and their members, and projects whose documents are kept as an append-only history of revisions with named configurations. Checks documents exactly as the editor does. SQLite or PostgreSQL. See its [README](website/services/platform/README.md). |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.
 Parts of it are not built yet: the Go security and infrastructure layer (the host has a single deploy token, not
