@@ -5,8 +5,9 @@
  * device is needed. It covers creating an account, uploading and syncing a project, a second browser's conflict
  * with the account's newer version, configurations and history, and signing out.
  *
- * It needs Go to build pb-api: without Go it skips, saying so. CI's editor job has Go, so it runs there. Like the
- * other browser tests it needs Chromium, or SKIP_BROWSER=1 to skip.
+ * It needs Go to build pb-api: without Go it skips, saying so, unless PB_REQUIRE_GO=1 (as in CI's verify job,
+ * which installs Go for it) makes that a failure. Like the other browser tests it needs Chromium, or
+ * SKIP_BROWSER=1 to skip.
  */
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -66,8 +67,10 @@ beforeAll(async () => {
   try {
     await promisify(execFile)('go', ['version']);
   } catch {
+    // CI sets PB_REQUIRE_GO: there a missing Go is a broken job, not a reason to skip.
+    if (process.env.PB_REQUIRE_GO === '1') throw new Error('Go is not installed, and PB_REQUIRE_GO=1 needs it to build pb-api.');
     unavailable = 'Go is not installed, so pb-api cannot be built: the account browser tests are skipped.';
-    console.warn(unavailable);
+    console.warn(`\n[account.browser.test] SKIPPED: ${unavailable}\n`);
     return;
   }
   workDir = await mkdtemp(join(tmpdir(), 'pb-account-test-'));

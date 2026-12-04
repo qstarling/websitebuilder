@@ -18,8 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     # A run takes about 8 minutes: 1 to set up and run the Rust checks, 1 for the Playwright install, 1 for
     # generate, lint and build, and about 5 for the tests with coverage (the editor's browser tests are most of
-    # it: 3.7 minutes of the 4 in c054d9c's `pnpm run test`). 30 leaves room for a cold apt cache on a slow
-    # mirror, which took 13 minutes on c054d9c, while still stopping a run that hangs.
+    # it: 3.7 minutes of the 4 in c054d9c's `pnpm run test`; the account test, which builds pb-api first, runs
+    # beside the others). 30 leaves room for a cold apt cache on a slow mirror, which took 13 minutes on
+    # c054d9c, while still stopping a run that hangs.
     timeout-minutes: 30
     defaults:
       run:
@@ -70,6 +71,14 @@ jobs:
           browser: chromium
           package: '@portfolio-blog/layout'
 
+      # For the editor's account browser test (apps/editor/src/account.browser.test.ts), which builds pb-api and
+      # runs it on SQLite. PB_REQUIRE_GO below makes a missing Go a failure there rather than a skip: the
+      # coverage floors count what that test runs. The platform job checks pb-api itself.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: website/services/platform/go.mod
+          cache-dependency-path: website/services/platform/go.sum
+
       # Fails if src/generated/* differs from what website/schema/*.json produces.
       - name: Generated files are up to date
         run: pnpm run generate:check
@@ -86,6 +95,8 @@ jobs:
       # per-package table goes in the job summary, pass or fail.
       - name: Test and coverage
         run: pnpm run coverage
+        env:
+          PB_REQUIRE_GO: '1'
 
       - name: Coverage summary
         if: ${{ !cancelled() }}
