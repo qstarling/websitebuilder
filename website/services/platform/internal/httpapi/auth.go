@@ -28,10 +28,11 @@ func (s *Server) client(r *http.Request, rq *request) auth.ClientInfo {
 	return auth.ClientInfo{UserAgent: r.UserAgent(), IPPrefix: ipPrefix(rq.ip)}
 }
 
-// ceremonySlot refuses a new pre-session ceremony while the client's IP has
-// too many open: each holds a row until it finishes or expires.
+// ceremonySlot refuses a new pre-session ceremony while the client's address
+// has too many open: each holds a row until it finishes or expires. Like the
+// rate limits it counts an IPv6 client by its /64, which it can roam within.
 func (s *Server) ceremonySlot(ctx context.Context, rq *request) error {
-	n, err := s.store.CountOpenCeremonies(ctx, rq.ip.String(), rq.now)
+	n, err := s.store.CountOpenCeremonies(ctx, rateKey(rq.ip), rq.now)
 	if err != nil {
 		return err
 	}
@@ -82,7 +83,7 @@ func (s *Server) registerBegin(w http.ResponseWriter, r *http.Request, rq *reque
 		ID: store.NewID(store.PrefixUser), Username: body.Username, DisplayName: body.DisplayName,
 		Handle: auth.NewHandle(), InviteHash: inviteHash,
 	}
-	c, err := s.cfg.Passkeys.BeginRegistration(ctx, s.store, store.User{}, nil, pending, rq.ip.String())
+	c, err := s.cfg.Passkeys.BeginRegistration(ctx, s.store, store.User{}, nil, pending, rateKey(rq.ip))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -160,7 +161,7 @@ func (s *Server) registerFinish(w http.ResponseWriter, r *http.Request, rq *requ
 	err = s.store.Tx(ctx, func(q store.Queries) error {
 		// Without the lock, two finishes on an empty server would both count no
 		// users, both become admin and both skip the signup check.
-		if err := q.LockSignup(ctx); err != nil {
+		if err := q.LockKey(ctx, store.LockSignup); err != nil {
 			return err
 		}
 		n, err := q.CountUsers(ctx)
@@ -250,7 +251,7 @@ func (s *Server) loginBegin(w http.ResponseWriter, r *http.Request, rq *request)
 		s.failTx(w, r, err)
 		return
 	}
-	c, err := s.cfg.Passkeys.BeginLogin(ctx, s.store, rq.ip.String())
+	c, err := s.cfg.Passkeys.BeginLogin(ctx, s.store, rateKey(rq.ip))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -318,7 +319,7 @@ func (s *Server) reauthBegin(w http.ResponseWriter, r *http.Request, rq *request
 		s.fail(w, r, err)
 		return
 	}
-	c, err := s.cfg.Passkeys.BeginReauth(ctx, s.store, rq.actor.User, creds, rq.ip.String())
+	c, err := s.cfg.Passkeys.BeginReauth(ctx, s.store, rq.actor.User, creds, rateKey(rq.ip))
 	if err != nil {
 		s.fail(w, r, err)
 		return

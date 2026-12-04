@@ -70,6 +70,8 @@ func TestRefusals(t *testing.T) {
 		{"http origin", []string{"-dev", "-allow-origin", "http://evil.example"}, nil, "only for localhost"},
 		{"same site", []string{"-public-url", "https://builder.example.com", "-sites-url", "https://sites.example.com"}, nil, "same site"},
 		{"same site, co.uk", []string{"-public-url", "https://a.example.co.uk", "-sites-url", "https://b.example.co.uk"}, nil, "same site"},
+		{"unicode host", []string{"-public-url", "https://xn--bcher-kva.de", "-sites-url", "https://sites.b\u00fccher.de"}, nil, "punycode"},
+		{"unicode public url", []string{"-public-url", "https://b\u00fccher.de"}, nil, "punycode"},
 		{"signup", []string{"-dev", "-signup", "maybe"}, nil, "-signup"},
 		{"log format", []string{"-dev", "-log-format", "xml"}, nil, "-log-format"},
 		{"proxy", []string{"-dev", "-trusted-proxy", "nonsense"}, nil, "CIDR"},

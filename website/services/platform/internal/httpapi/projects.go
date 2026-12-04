@@ -205,17 +205,14 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request, rq *reques
 	if !decode(w, r, &body) {
 		return
 	}
-	p := rq.res.Project
-	if body.Name != nil {
-		if !validText(*body.Name, maxProjectName) {
-			writeError(w, http.StatusBadRequest, "bad-request", "A project's name is 1 to 100 characters.")
-			return
-		}
-		p.Name = *body.Name
+	if body.Name != nil && !validText(*body.Name, maxProjectName) {
+		writeError(w, http.StatusBadRequest, "bad-request", "A project's name is 1 to 100 characters.")
+		return
 	}
-	if body.SiteID != nil {
-		var siteID *string
-		if err := json.Unmarshal(body.SiteID, &siteID); err != nil {
+	move, siteID := body.SiteID != nil, ""
+	if move {
+		var id *string
+		if err := json.Unmarshal(body.SiteID, &id); err != nil {
 			writeError(w, http.StatusBadRequest, "bad-request", "siteId is a site's ID or null.")
 			return
 		}
@@ -223,17 +220,35 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request, rq *reques
 			s.fail(w, r, authz.ErrForbidden)
 			return
 		}
-		p.SiteID = ""
-		if siteID != nil {
-			if err := authz.SiteForProject(r.Context(), s.store, rq.actor, *siteID); err != nil {
+		if id != nil {
+			if err := authz.SiteForProject(r.Context(), s.store, rq.actor, *id); err != nil {
 				s.fail(w, r, err)
 				return
 			}
-			p.SiteID = *siteID
+			siteID = *id
 		}
 	}
-	p.UpdatedAt = rq.now
-	if err := s.store.UpdateProject(r.Context(), p); err != nil {
+	ctx := r.Context()
+	id := rq.res.Project.ID
+	var p store.Project
+	// Only the fields sent are written, so a concurrent push or rename does
+	// not put back a site the owner just took the project out of.
+	err := s.store.Tx(ctx, func(q store.Queries) error {
+		if body.Name != nil {
+			if err := q.RenameProject(ctx, id, *body.Name, rq.now); err != nil {
+				return err
+			}
+		}
+		if move {
+			if err := q.MoveProject(ctx, id, siteID, rq.now); err != nil {
+				return err
+			}
+		}
+		var err error
+		p, err = q.GetProject(ctx, id)
+		return err
+	})
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}

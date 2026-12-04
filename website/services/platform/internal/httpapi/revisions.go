@@ -156,8 +156,7 @@ func (s *Server) appendRevision(w http.ResponseWriter, r *http.Request, rq *requ
 		} else if err != nil {
 			return err
 		}
-		p.UpdatedAt = rq.now
-		return q.UpdateProject(ctx, p)
+		return q.TouchProject(ctx, p.ID, rq.now)
 	})
 	switch {
 	case errors.Is(err, errHeadMoved):

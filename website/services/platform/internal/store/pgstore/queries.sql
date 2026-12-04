@@ -173,8 +173,18 @@ SELECT COUNT(*) FROM projects WHERE owner_id = $1 AND deleted_at IS NULL;
 -- name: SumOwnedBytes :one
 SELECT CAST(COALESCE(SUM(bytes_used), 0) AS BIGINT) FROM projects WHERE owner_id = $1;
 
--- name: UpdateProject :execrows
-UPDATE projects SET name = $1, site_id = $2, updated_at = $3 WHERE id = $4 AND deleted_at IS NULL;
+-- Each update of a project sets only what it changes, so concurrent ones
+-- (a push touching updated_at, a rename, the owner moving it out of a site)
+-- never write back each other's stale values.
+
+-- name: TouchProject :execrows
+UPDATE projects SET updated_at = $1 WHERE id = $2 AND deleted_at IS NULL;
+
+-- name: RenameProject :execrows
+UPDATE projects SET name = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NULL;
+
+-- name: MoveProject :execrows
+UPDATE projects SET site_id = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NULL;
 
 -- name: DeleteProject :execrows
 UPDATE projects SET deleted_at = $1 WHERE id = $2 AND deleted_at IS NULL;
@@ -239,7 +249,7 @@ DELETE FROM configurations WHERE id = $1;
 -- name: CreateAuditEvent :exec
 INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7);
 
--- name: LockSignup :exec
--- Held until the transaction ends, so sign-ups that count the users and act
--- on the count run one at a time. The key is arbitrary but fixed.
-SELECT pg_advisory_xact_lock(7253170431);
+-- name: LockKey :exec
+-- Held until the transaction ends: transactions that lock the same key run
+-- one at a time. The key is hashed to the lock's 64-bit number.
+SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(key)::text, 0));

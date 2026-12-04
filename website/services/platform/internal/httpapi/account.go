@@ -74,7 +74,7 @@ func (s *Server) addPasskeyBegin(w http.ResponseWriter, r *http.Request, rq *req
 		s.failTx(w, r, s.passkeyQuota())
 		return
 	}
-	c, err := s.cfg.Passkeys.BeginRegistration(ctx, s.store, rq.actor.User, creds, nil, rq.ip.String())
+	c, err := s.cfg.Passkeys.BeginRegistration(ctx, s.store, rq.actor.User, creds, nil, rateKey(rq.ip))
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -103,6 +103,9 @@ func (s *Server) addPasskeyFinish(w http.ResponseWriter, r *http.Request, rq *re
 	cred.Name = name
 	var event store.AuditEvent
 	err = s.store.Tx(ctx, func(q store.Queries) error {
+		if err := q.LockKey(ctx, store.LockUser(user.ID)); err != nil {
+			return err
+		}
 		n, err := q.CountCredentials(ctx, user.ID)
 		if err != nil {
 			return err
@@ -174,6 +177,10 @@ func (s *Server) deletePasskey(w http.ResponseWriter, r *http.Request, rq *reque
 	userID := rq.actor.User.ID
 	var event store.AuditEvent
 	err := s.store.Tx(ctx, func(q store.Queries) error {
+		// Two deletes at once must not both see two passkeys and leave none.
+		if err := q.LockKey(ctx, store.LockUser(userID)); err != nil {
+			return err
+		}
 		creds, err := q.ListCredentials(ctx, userID)
 		if err != nil {
 			return err

@@ -174,8 +174,18 @@ SELECT COUNT(*) FROM projects WHERE owner_id = ? AND deleted_at IS NULL;
 -- name: SumOwnedBytes :one
 SELECT CAST(COALESCE(SUM(bytes_used), 0) AS INTEGER) FROM projects WHERE owner_id = ?;
 
--- name: UpdateProject :execrows
-UPDATE projects SET name = ?, site_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;
+-- Each update of a project sets only what it changes, so concurrent ones
+-- (a push touching updated_at, a rename, the owner moving it out of a site)
+-- never write back each other's stale values.
+
+-- name: TouchProject :execrows
+UPDATE projects SET updated_at = ? WHERE id = ? AND deleted_at IS NULL;
+
+-- name: RenameProject :execrows
+UPDATE projects SET name = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;
+
+-- name: MoveProject :execrows
+UPDATE projects SET site_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;
 
 -- name: DeleteProject :execrows
 UPDATE projects SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL;

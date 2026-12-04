@@ -116,6 +116,11 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 	ctx := r.Context()
 	site := rq.res.Site
 	err := s.store.Tx(ctx, func(q store.Queries) error {
+		// Two owners demoting or removing each other at once must not both
+		// count two owners and leave none.
+		if err := q.LockKey(ctx, store.LockSite(site.ID)); err != nil {
+			return err
+		}
 		u, err := q.GetUserByUsername(ctx, r.PathValue("username"))
 		if errors.Is(err, store.ErrNotFound) {
 			return answer(http.StatusNotFound, "not-found", "There is no user with that name.")
@@ -160,6 +165,11 @@ func (s *Server) deleteMember(w http.ResponseWriter, r *http.Request, rq *reques
 	ctx := r.Context()
 	site := rq.res.Site
 	err := s.store.Tx(ctx, func(q store.Queries) error {
+		// Two owners demoting or removing each other at once must not both
+		// count two owners and leave none.
+		if err := q.LockKey(ctx, store.LockSite(site.ID)); err != nil {
+			return err
+		}
 		u, err := q.GetUserByUsername(ctx, r.PathValue("username"))
 		if err != nil {
 			return err

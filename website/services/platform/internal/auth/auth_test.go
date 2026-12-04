@@ -173,6 +173,7 @@ func TestCeremonyFailures(t *testing.T) {
 		{"wrong origin", func(a *softauthn.Authenticator) { a.Origin = "https://evil.example" }},
 		{"cross-origin iframe", func(a *softauthn.Authenticator) { a.CrossOrigin = true }},
 		{"top origin", func(a *softauthn.Authenticator) { a.CrossOrigin, a.TopOrigin = true, "https://evil.example" }},
+		{"top origin without crossOrigin", func(a *softauthn.Authenticator) { a.TopOrigin = "https://evil.example" }},
 		{"user not verified", func(a *softauthn.Authenticator) { a.SkipUserVerification = true }},
 	} {
 		t.Run("registration: "+tc.name, func(t *testing.T) {

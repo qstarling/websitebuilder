@@ -35,7 +35,7 @@ func Run(t *testing.T, open func(testing.TB) TestStore) {
 		{"Configurations", testConfigurations},
 		{"Transactions", testTransactions},
 		{"ConcurrentAdvance", testConcurrentAdvance},
-		{"LockSignupSerializes", testLockSignup},
+		{"LockKeySerializes", testLockKey},
 		{"Audit", testAudit},
 	}
 	for _, tc := range tests {
@@ -423,13 +423,23 @@ func testProjects(t *testing.T, s TestStore) {
 	}
 	p, err := s.GetProject(ctx, ids[0])
 	must(t, err)
-	p.Name, p.SiteID, p.UpdatedAt = "renamed", site.ID, at(9)
-	must(t, s.UpdateProject(ctx, p))
+	must(t, s.MoveProject(ctx, p.ID, site.ID, at(8)))
+	// Each update sets only its own column.
+	must(t, s.RenameProject(ctx, p.ID, "renamed", at(9)))
 	got2, err := s.GetProject(ctx, ids[0])
 	must(t, err)
 	if got2.Name != "renamed" || got2.SiteID != site.ID || !got2.UpdatedAt.Equal(at(9)) || got2.BytesUsed != 100 {
-		t.Errorf("updated %+v", got2)
+		t.Errorf("renamed %+v", got2)
 	}
+	must(t, s.MoveProject(ctx, p.ID, "", at(10)))
+	must(t, s.TouchProject(ctx, p.ID, at(11)))
+	got3, err := s.GetProject(ctx, ids[0])
+	must(t, err)
+	if got3.Name != "renamed" || got3.SiteID != "" || !got3.UpdatedAt.Equal(at(11)) {
+		t.Errorf("touched %+v", got3)
+	}
+	wantErr(t, s.TouchProject(ctx, deleted.ID, at(12)), store.ErrNotFound)
+	wantErr(t, s.RenameProject(ctx, deleted.ID, "x", at(12)), store.ErrNotFound)
 }
 
 func testBlobs(t *testing.T, s TestStore) {
@@ -669,15 +679,15 @@ func testAudit(t *testing.T, s TestStore) {
 	}
 }
 
-// testLockSignup holds LockSignup in one transaction and checks that a second
-// transaction gets past its own LockSignup only after the first commits. (On
+// testLockKey holds a key's lock in one transaction and checks that a second
+// transaction gets past its own LockKey only after the first commits. (On
 // SQLite the second waits earlier, at BEGIN IMMEDIATE; the order is the same.)
-func testLockSignup(t *testing.T, s TestStore) {
+func testLockKey(t *testing.T, s TestStore) {
 	locked, release := make(chan struct{}), make(chan struct{})
 	first := make(chan error, 1)
 	go func() {
 		first <- s.Tx(ctx, func(q store.Queries) error {
-			if err := q.LockSignup(ctx); err != nil {
+			if err := q.LockKey(ctx, store.LockSignup); err != nil {
 				return err
 			}
 			close(locked)
@@ -690,7 +700,7 @@ func testLockSignup(t *testing.T, s TestStore) {
 	second := make(chan error, 1)
 	go func() {
 		second <- s.Tx(ctx, func(q store.Queries) error {
-			if err := q.LockSignup(ctx); err != nil {
+			if err := q.LockKey(ctx, store.LockSignup); err != nil {
 				return err
 			}
 			through.Store(true)
@@ -699,7 +709,7 @@ func testLockSignup(t *testing.T, s TestStore) {
 	}()
 	time.Sleep(200 * time.Millisecond) // time enough for the second to get through, were it not blocked
 	if through.Load() {
-		t.Fatal("a second transaction took the signup lock while the first held it")
+		t.Fatal("a second transaction took the lock while the first held it")
 	}
 	close(release)
 	must(t, <-first)

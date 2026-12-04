@@ -1303,15 +1303,33 @@ func (q *Queries) ListUnusedRecoveryCodes(ctx context.Context, userID string) ([
 	return items, nil
 }
 
-const lockSignup = `-- name: LockSignup :exec
-SELECT pg_advisory_xact_lock(7253170431)
+const lockKey = `-- name: LockKey :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 `
 
-// Held until the transaction ends, so sign-ups that count the users and act
-// on the count run one at a time. The key is arbitrary but fixed.
-func (q *Queries) LockSignup(ctx context.Context) error {
-	_, err := q.db.ExecContext(ctx, lockSignup)
+// Held until the transaction ends: transactions that lock the same key run
+// one at a time. The key is hashed to the lock's 64-bit number.
+func (q *Queries) LockKey(ctx context.Context, key string) error {
+	_, err := q.db.ExecContext(ctx, lockKey, key)
 	return err
+}
+
+const moveProject = `-- name: MoveProject :execrows
+UPDATE projects SET site_id = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NULL
+`
+
+type MoveProjectParams struct {
+	SiteID    sql.NullString
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) MoveProject(ctx context.Context, arg MoveProjectParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, moveProject, arg.SiteID, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const putBlob = `-- name: PutBlob :execrows
@@ -1391,6 +1409,24 @@ func (q *Queries) RenameCredential(ctx context.Context, arg RenameCredentialPara
 	return result.RowsAffected()
 }
 
+const renameProject = `-- name: RenameProject :execrows
+UPDATE projects SET name = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NULL
+`
+
+type RenameProjectParams struct {
+	Name      string
+	UpdatedAt time.Time
+	ID        string
+}
+
+func (q *Queries) RenameProject(ctx context.Context, arg RenameProjectParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renameProject, arg.Name, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const sumOwnedBytes = `-- name: SumOwnedBytes :one
 SELECT CAST(COALESCE(SUM(bytes_used), 0) AS BIGINT) FROM projects WHERE owner_id = $1
 `
@@ -1418,6 +1454,27 @@ func (q *Queries) TakeCeremony(ctx context.Context, id string) (WebauthnCeremony
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const touchProject = `-- name: TouchProject :execrows
+
+UPDATE projects SET updated_at = $1 WHERE id = $2 AND deleted_at IS NULL
+`
+
+type TouchProjectParams struct {
+	UpdatedAt time.Time
+	ID        string
+}
+
+// Each update of a project sets only what it changes, so concurrent ones
+// (a push touching updated_at, a rename, the owner moving it out of a site)
+// never write back each other's stale values.
+func (q *Queries) TouchProject(ctx context.Context, arg TouchProjectParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, touchProject, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const touchSession = `-- name: TouchSession :execrows
@@ -1454,30 +1511,6 @@ func (q *Queries) UpdateCredentialUse(ctx context.Context, arg UpdateCredentialU
 		arg.SignCount,
 		arg.BackupState,
 		arg.LastUsedAt,
-		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const updateProject = `-- name: UpdateProject :execrows
-UPDATE projects SET name = $1, site_id = $2, updated_at = $3 WHERE id = $4 AND deleted_at IS NULL
-`
-
-type UpdateProjectParams struct {
-	Name      string
-	SiteID    sql.NullString
-	UpdatedAt time.Time
-	ID        string
-}
-
-func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, updateProject,
-		arg.Name,
-		arg.SiteID,
-		arg.UpdatedAt,
 		arg.ID,
 	)
 	if err != nil {

@@ -1303,6 +1303,24 @@ func (q *Queries) ListUnusedRecoveryCodes(ctx context.Context, userID string) ([
 	return items, nil
 }
 
+const moveProject = `-- name: MoveProject :execrows
+UPDATE projects SET site_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL
+`
+
+type MoveProjectParams struct {
+	SiteID    sql.NullString
+	UpdatedAt int64
+	ID        string
+}
+
+func (q *Queries) MoveProject(ctx context.Context, arg MoveProjectParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, moveProject, arg.SiteID, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const putBlob = `-- name: PutBlob :execrows
 INSERT INTO document_blobs (project_id, sha256, bytes, size) VALUES (?, ?, ?, ?)
 ON CONFLICT (project_id, sha256) DO NOTHING
@@ -1380,6 +1398,24 @@ func (q *Queries) RenameCredential(ctx context.Context, arg RenameCredentialPara
 	return result.RowsAffected()
 }
 
+const renameProject = `-- name: RenameProject :execrows
+UPDATE projects SET name = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL
+`
+
+type RenameProjectParams struct {
+	Name      string
+	UpdatedAt int64
+	ID        string
+}
+
+func (q *Queries) RenameProject(ctx context.Context, arg RenameProjectParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, renameProject, arg.Name, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const sumOwnedBytes = `-- name: SumOwnedBytes :one
 SELECT CAST(COALESCE(SUM(bytes_used), 0) AS INTEGER) FROM projects WHERE owner_id = ?
 `
@@ -1407,6 +1443,27 @@ func (q *Queries) TakeCeremony(ctx context.Context, id string) (WebauthnCeremony
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const touchProject = `-- name: TouchProject :execrows
+
+UPDATE projects SET updated_at = ? WHERE id = ? AND deleted_at IS NULL
+`
+
+type TouchProjectParams struct {
+	UpdatedAt int64
+	ID        string
+}
+
+// Each update of a project sets only what it changes, so concurrent ones
+// (a push touching updated_at, a rename, the owner moving it out of a site)
+// never write back each other's stale values.
+func (q *Queries) TouchProject(ctx context.Context, arg TouchProjectParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, touchProject, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const touchSession = `-- name: TouchSession :execrows
@@ -1443,30 +1500,6 @@ func (q *Queries) UpdateCredentialUse(ctx context.Context, arg UpdateCredentialU
 		arg.SignCount,
 		arg.BackupState,
 		arg.LastUsedAt,
-		arg.ID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const updateProject = `-- name: UpdateProject :execrows
-UPDATE projects SET name = ?, site_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL
-`
-
-type UpdateProjectParams struct {
-	Name      string
-	SiteID    sql.NullString
-	UpdatedAt int64
-	ID        string
-}
-
-func (q *Queries) UpdateProject(ctx context.Context, arg UpdateProjectParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, updateProject,
-		arg.Name,
-		arg.SiteID,
-		arg.UpdatedAt,
 		arg.ID,
 	)
 	if err != nil {

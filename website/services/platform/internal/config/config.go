@@ -432,6 +432,14 @@ func parseOrigin(raw string) (*url.URL, error) {
 		u.Fragment != "" || u.User != nil {
 		return nil, fmt.Errorf("%q must be an origin: http(s)://host[:port] with no path", raw)
 	}
+	// Browsers send Origin with the punycode form of a host, and the
+	// same-site guard compares registrable domains as ASCII, so a Unicode
+	// host would match nothing and could slip past the guard.
+	for _, r := range u.Host {
+		if r >= 0x80 {
+			return nil, fmt.Errorf("%q has a non-ASCII host: use its punycode form (xn--...)", raw)
+		}
+	}
 	u.Host = strings.ToLower(u.Host)
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
 }

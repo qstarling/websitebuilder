@@ -436,10 +436,16 @@ func (q queries) SumOwnedBytes(ctx context.Context, userID string) (int64, error
 	return one(q.q.SumOwnedBytes(ctx, userID))
 }
 
-func (q queries) UpdateProject(ctx context.Context, p store.Project) error {
-	return affected(q.q.UpdateProject(ctx, db.UpdateProjectParams{
-		Name: p.Name, SiteID: nullString(p.SiteID), UpdatedAt: toTime(p.UpdatedAt), ID: p.ID,
-	}))
+func (q queries) TouchProject(ctx context.Context, id string, at time.Time) error {
+	return affected(q.q.TouchProject(ctx, db.TouchProjectParams{UpdatedAt: toTime(at), ID: id}))
+}
+
+func (q queries) RenameProject(ctx context.Context, id, name string, at time.Time) error {
+	return affected(q.q.RenameProject(ctx, db.RenameProjectParams{Name: name, UpdatedAt: toTime(at), ID: id}))
+}
+
+func (q queries) MoveProject(ctx context.Context, id, siteID string, at time.Time) error {
+	return affected(q.q.MoveProject(ctx, db.MoveProjectParams{SiteID: nullString(siteID), UpdatedAt: toTime(at), ID: id}))
 }
 
 func (q queries) DeleteProject(ctx context.Context, id string, at time.Time) error {

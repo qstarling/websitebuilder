@@ -36,6 +36,13 @@ const (
 	KindImport     = "import"
 )
 
+// Lock keys for Queries.LockKey.
+const LockSignup = "signup"
+
+// LockUser and LockSite are the lock keys of one user's or site's invariants.
+func LockUser(id string) string { return "user:" + id }
+func LockSite(id string) string { return "site:" + id }
+
 // MainConfiguration is the configuration every project has and cannot delete.
 const MainConfiguration = "main"
 
@@ -222,10 +229,11 @@ type Store interface {
 // Queries are the reads and writes. A method that finds no row returns
 // ErrNotFound; one that would break a uniqueness rule returns ErrConflict.
 type Queries interface {
-	// LockSignup serializes sign-ups until the transaction ends, so counting
-	// the users and acting on the count (the first account becomes the admin
-	// and needs no invite) cannot interleave.
-	LockSignup(ctx context.Context) error
+	// LockKey serializes, until the transaction ends, the transactions that
+	// lock the same key, so one that counts rows and acts on the count (the
+	// first account becomes the admin; a user keeps one passkey; a site keeps
+	// one owner) cannot interleave with another doing the same.
+	LockKey(ctx context.Context, key string) error
 
 	CreateUser(ctx context.Context, u User) error
 	GetUser(ctx context.Context, id string) (User, error)
@@ -290,7 +298,10 @@ type Queries interface {
 	CountOwnedProjects(ctx context.Context, userID string) (int64, error)
 	// SumOwnedBytes is the storage a user's projects take, the deleted ones included.
 	SumOwnedBytes(ctx context.Context, userID string) (int64, error)
-	UpdateProject(ctx context.Context, p Project) error
+	// TouchProject sets only updated_at; RenameProject the name; MoveProject the site ("" for none).
+	TouchProject(ctx context.Context, id string, at time.Time) error
+	RenameProject(ctx context.Context, id, name string, at time.Time) error
+	MoveProject(ctx context.Context, id, siteID string, at time.Time) error
 	DeleteProject(ctx context.Context, id string, at time.Time) error
 	AddProjectBytes(ctx context.Context, id string, delta int64) error
 
