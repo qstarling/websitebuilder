@@ -13,6 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/quota"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
 
@@ -40,6 +41,10 @@ func (s *Server) failTx(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Retry-After", strconv.Itoa(he.retryAfter))
 		}
 		writeError(w, he.status, he.code, he.message)
+		return
+	}
+	if quota.IsExceeded(err) {
+		writeError(w, http.StatusForbidden, "quota-exceeded", err.Error())
 		return
 	}
 	s.fail(w, r, err)

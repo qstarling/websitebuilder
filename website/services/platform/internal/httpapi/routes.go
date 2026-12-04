@@ -50,5 +50,28 @@ func (s *Server) routeTable() []route {
 		{pattern: "GET " + api + "/account/sessions", policy: signedIn, handler: s.listSessions},
 		{pattern: "DELETE " + api + "/account/sessions", policy: signedIn, handler: s.deleteOtherSessions},
 		{pattern: "DELETE " + api + "/account/sessions/{session}", policy: signedIn, handler: s.deleteSession},
+
+		{pattern: "GET " + api + "/sites", policy: signedIn, handler: s.listSites},
+		{pattern: "POST " + api + "/sites", policy: signedIn, handler: s.createSite},
+		{pattern: "GET " + api + "/sites/{site}", policy: siteMember, handler: s.getSite},
+		{pattern: "DELETE " + api + "/sites/{site}", policy: siteOwner, handler: s.deleteSite},
+		{pattern: "PUT " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.putMember},
+		{pattern: "DELETE " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.deleteMember},
+
+		{pattern: "GET " + api + "/projects", policy: signedIn, handler: s.listProjects},
+		{pattern: "POST " + api + "/projects", policy: signedIn, handler: s.createProject},
+		{pattern: "GET " + api + "/projects/{id}", policy: projectUse, handler: s.getProject},
+		{pattern: "PATCH " + api + "/projects/{id}", policy: projectUse, handler: s.patchProject},
+		{pattern: "DELETE " + api + "/projects/{id}", policy: projectOwn, handler: s.deleteProject},
+		{pattern: "GET " + api + "/projects/{id}/configurations", policy: projectUse, handler: s.listConfigurations},
+		{pattern: "POST " + api + "/projects/{id}/configurations", policy: projectUse, handler: s.createConfiguration},
+		{pattern: "PATCH " + api + "/projects/{id}/configurations/{name}", policy: projectUse, handler: s.renameConfiguration},
+		{pattern: "DELETE " + api + "/projects/{id}/configurations/{name}", policy: projectUse, handler: s.deleteConfiguration},
+		{pattern: "GET " + api + "/projects/{id}/configurations/{name}/document", policy: projectUse, handler: s.getConfigurationDocument},
+		{pattern: "POST " + api + "/projects/{id}/configurations/{name}/revisions", policy: projectUse, handler: s.pushRevision},
+		{pattern: "POST " + api + "/projects/{id}/configurations/{name}/restore", policy: projectUse, handler: s.restoreRevision},
+		{pattern: "GET " + api + "/projects/{id}/revisions", policy: projectUse, handler: s.listRevisions},
+		{pattern: "GET " + api + "/projects/{id}/revisions/{rid}", policy: projectUse, handler: s.getRevision},
+		{pattern: "GET " + api + "/projects/{id}/revisions/{rid}/document", policy: projectUse, handler: s.getRevisionDocument},
 	}
 }

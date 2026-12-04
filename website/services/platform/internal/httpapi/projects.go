@@ -1,0 +1,252 @@
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/authz"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/quota"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
+)
+
+// maxProjectName bounds a project's name, in characters.
+const maxProjectName = 100
+
+type headView struct {
+	Name       string    `json:"name"`
+	RevisionID string    `json:"revisionId"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+type projectSummaryView struct {
+	ID             string     `json:"id"`
+	Name           string     `json:"name"`
+	SiteID         *string    `json:"siteId"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+	Configurations []headView `json:"configurations"`
+}
+
+type projectView struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	SiteID    *string   `json:"siteId"`
+	OwnerID   string    `json:"ownerId"`
+	Owner     bool      `json:"owner"`
+	BytesUsed int64     `json:"bytesUsed"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func viewProject(p store.Project, userID string) projectView {
+	return projectView{
+		ID: p.ID, Name: p.Name, SiteID: optional(p.SiteID), OwnerID: p.OwnerID, Owner: p.OwnerID == userID,
+		BytesUsed: p.BytesUsed, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+	}
+}
+
+func (s *Server) listProjects(w http.ResponseWriter, r *http.Request, rq *request) {
+	p, ok := page(w, r)
+	if !ok {
+		return
+	}
+	items, err := s.store.ListProjectsForUser(r.Context(), rq.actor.User.ID, p)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	out := list[projectSummaryView]{Items: make([]projectSummaryView, len(items))}
+	for i, it := range items {
+		heads := make([]headView, len(it.Configurations))
+		for j, c := range it.Configurations {
+			heads[j] = headView{Name: c.Name, RevisionID: c.RevisionID, UpdatedAt: c.UpdatedAt}
+		}
+		out.Items[i] = projectSummaryView{ID: it.ID, Name: it.Name, SiteID: optional(it.SiteID), UpdatedAt: it.UpdatedAt, Configurations: heads}
+	}
+	out.NextCursor = nextCursor(p, len(items), func() (time.Time, string) {
+		last := items[len(items)-1]
+		return last.CreatedAt, last.ID
+	})
+	writeJSON(w, http.StatusOK, out)
+}
+
+type createProjectBody struct {
+	Name     string          `json:"name"`
+	SiteID   string          `json:"siteId,omitempty"`
+	Document json.RawMessage `json:"document"`
+}
+
+type createdProjectView struct {
+	Project       projectView  `json:"project"`
+	Configuration string       `json:"configuration"`
+	Revision      revisionView `json:"revision"`
+}
+
+// createProject makes a project with its first revision and its main
+// configuration. With an Idempotency-Key, a retry returns the first answer.
+func (s *Server) createProject(w http.ResponseWriter, r *http.Request, rq *request) {
+	key, ok := idempotencyKey(w, r)
+	if !ok {
+		return
+	}
+	var body createProjectBody
+	if !s.readEnvelope(w, r, &body, func() json.RawMessage { return body.Document }) {
+		return
+	}
+	if !validText(body.Name, maxProjectName) {
+		writeError(w, http.StatusBadRequest, "bad-request", "A project's name is 1 to 100 characters.")
+		return
+	}
+	ctx := r.Context()
+	user := rq.actor.User
+	if key != "" && s.replayCreation(w, r, rq, key, body.Document) {
+		return
+	}
+	if body.SiteID != "" {
+		if err := authz.SiteForProject(ctx, s.store, rq.actor, body.SiteID); err != nil {
+			s.fail(w, r, err)
+			return
+		}
+	}
+	doc, ok := s.checkDocument(w, r, body.Document)
+	if !ok {
+		return
+	}
+	p := store.Project{ID: store.NewID(store.PrefixProject), OwnerID: user.ID, SiteID: body.SiteID, Name: body.Name,
+		CreatedAt: rq.now, UpdatedAt: rq.now}
+	cfg := store.Configuration{ID: store.NewID(store.PrefixConfiguration), ProjectID: p.ID, Name: store.MainConfiguration,
+		UpdatedBy: user.ID, UpdatedAt: rq.now}
+	rev := store.Revision{ID: store.NewID(store.PrefixRevision), ProjectID: p.ID, ConfigurationID: cfg.ID, BlobSHA256: doc.sha,
+		Size: int64(len(doc.raw)), SchemaVersion: doc.schema, AuthorID: user.ID, Kind: store.KindImport, IdempotencyKey: key,
+		CreatedAt: rq.now}
+	cfg.RevisionID = rev.ID
+	err := s.store.Tx(ctx, func(q store.Queries) error {
+		if err := quota.NewProject(ctx, q, s.cfg.Limits, user.ID); err != nil {
+			return err
+		}
+		if err := quota.Storage(ctx, q, user, rev.Size); err != nil {
+			return err
+		}
+		if err := q.CreateProject(ctx, p); err != nil {
+			return err
+		}
+		if _, err := q.PutBlob(ctx, store.Blob{ProjectID: p.ID, SHA256: doc.sha, Bytes: doc.raw, Size: rev.Size}); err != nil {
+			return err
+		}
+		if err := q.CreateRevision(ctx, rev); err != nil {
+			return err
+		}
+		if err := q.CreateConfiguration(ctx, cfg); err != nil {
+			return err
+		}
+		return q.AddProjectBytes(ctx, p.ID, rev.Size)
+	})
+	if err != nil {
+		s.failTx(w, r, err)
+		return
+	}
+	s.metrics.revisions.Inc()
+	p.BytesUsed = rev.Size
+	w.Header().Set("ETag", etag(rev.ID))
+	writeJSON(w, http.StatusCreated, createdProjectView{Project: viewProject(p, user.ID), Configuration: store.MainConfiguration, Revision: viewRevision(rev)})
+}
+
+// replayCreation answers a retried creation with the project it made. It
+// reports whether it answered.
+func (s *Server) replayCreation(w http.ResponseWriter, r *http.Request, rq *request, key string, raw []byte) bool {
+	ctx := r.Context()
+	rev, err := s.store.GetCreationByIdempotencyKey(ctx, rq.actor.User.ID, key)
+	if errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return true
+	}
+	if !sameDocument(rev, raw) {
+		writeError(w, http.StatusConflict, "idempotency-key-reused", "That Idempotency-Key was used for another request.")
+		return true
+	}
+	p, err := s.store.GetProject(ctx, rev.ProjectID)
+	if err != nil {
+		s.fail(w, r, err)
+		return true
+	}
+	w.Header().Set("ETag", etag(rev.ID))
+	writeJSON(w, http.StatusCreated, createdProjectView{Project: viewProject(p, rq.actor.User.ID), Configuration: store.MainConfiguration, Revision: viewRevision(rev)})
+	return true
+}
+
+func sameDocument(rev store.Revision, raw []byte) bool {
+	sum := sha256Sum(raw)
+	return bytes.Equal(rev.BlobSHA256, sum)
+}
+
+func (s *Server) getProject(w http.ResponseWriter, _ *http.Request, rq *request) {
+	writeJSON(w, http.StatusOK, viewProject(rq.res.Project, rq.actor.User.ID))
+}
+
+// patchProject renames a project (any role) or moves it in or out of a site
+// (its owner only, and only into a site they are a member of).
+func (s *Server) patchProject(w http.ResponseWriter, r *http.Request, rq *request) {
+	var body struct {
+		Name   *string         `json:"name"`
+		SiteID json.RawMessage `json:"siteId"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	p := rq.res.Project
+	if body.Name != nil {
+		if !validText(*body.Name, maxProjectName) {
+			writeError(w, http.StatusBadRequest, "bad-request", "A project's name is 1 to 100 characters.")
+			return
+		}
+		p.Name = *body.Name
+	}
+	if body.SiteID != nil {
+		var siteID *string
+		if err := json.Unmarshal(body.SiteID, &siteID); err != nil {
+			writeError(w, http.StatusBadRequest, "bad-request", "siteId is a site's ID or null.")
+			return
+		}
+		if !rq.res.ProjectOwner {
+			s.fail(w, r, authz.ErrForbidden)
+			return
+		}
+		p.SiteID = ""
+		if siteID != nil {
+			if err := authz.SiteForProject(r.Context(), s.store, rq.actor, *siteID); err != nil {
+				s.fail(w, r, err)
+				return
+			}
+			p.SiteID = *siteID
+		}
+	}
+	p.UpdatedAt = rq.now
+	if err := s.store.UpdateProject(r.Context(), p); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewProject(p, rq.actor.User.ID))
+}
+
+// deleteProject moves a project to the trash (soft delete); its owner only.
+func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request, rq *request) {
+	ctx := r.Context()
+	if err := s.store.DeleteProject(ctx, rq.res.Project.ID, rq.now); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.audit(ctx, rq, "project-delete", rq.actor.User.ID, rq.res.Project.ID)
+	w.WriteHeader(http.StatusNoContent)
+}
