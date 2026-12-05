@@ -4,13 +4,7 @@
  * back to what opened it. Mounting it opens it; the caller closes it by unmounting it, through `onClose`.
  */
 
-import { onCleanup, onMount, type JSX } from 'solid-js';
-
-/**
- * Numbers the dialogs' title IDs. A counter rather than Solid's createUniqueId, which no code in the editor's first
- * chunk uses: a Solid export only these lazy modules use would be kept in that chunk, which has little room.
- */
-let dialogs = 0;
+import { createUniqueId, onCleanup, onMount, type JSX } from 'solid-js';
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]';
 
@@ -22,7 +16,7 @@ export function ModalDialog(props: {
   class?: string;
 }): JSX.Element {
   let dialog!: HTMLDialogElement;
-  const titleId = `account-dialog-${++dialogs}`;
+  const titleId = createUniqueId();
   const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   /** Set as it unmounts, when the close it makes is the caller's own. */
   let unmounting = false;

@@ -1,5 +1,5 @@
 import { createEmptyDocument, type SiteDocument } from '@portfolio-blog/document';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from './api/client';
 import type { RemoteProjects, Revision } from './api/remote-projects';
 import { ProjectStore, memoryStorage, type ProjectMeta, type RemoteLink } from './projects';
@@ -43,8 +43,12 @@ function fakeClock() {
   };
 }
 
+/** Lets the promises started so far settle: microtasks, and the macrotasks of real async work (Web Crypto). */
 async function settle() {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
+  for (let round = 0; round < 5; round++) {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 }
 
 /**
@@ -96,9 +100,9 @@ function fakeServer() {
     async createProject(name: string, doc: SiteDocument, key: string) {
       calls.push(`create ${name} key ${key}`);
       failFirst();
-      const id = keys.get(key) ?? add(`prj_${next}`, 'main', doc);
+      const id = keys.get(key) ?? add('prj_new', 'main', doc);
       keys.set(key, id);
-      return { project: { id: 'prj_new', name }, configuration: 'main', revision: revision(id) };
+      return { project: { id: 'prj_new', name }, configuration: 'main', revision: { ...revision(id), sha256: await sha256(docs.get(id)!) } };
     },
     async restore(project: string, configuration: string, revisionId: string, head: string, key: string) {
       calls.push(`restore ${revisionId} if-match ${head} key ${key}`);
@@ -107,6 +111,12 @@ function fakeServer() {
     },
   } as unknown as RemoteProjects;
   return { remote, heads, docs, failures, calls, add };
+}
+
+/** pb-api's name for a document: the SHA-256 of its bytes, in hex. */
+async function sha256(doc: SiteDocument): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(doc)));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 const offline = () => new ApiError(0, 'network', 'The account server could not be reached.', null);
@@ -240,7 +250,7 @@ describe('pushing', () => {
     expect(t.link()).toMatchObject({ head: 'rev_2', syncedLocalRevision: 2 });
   });
 
-  it('leaves the push to the tab holding the project’s lock, and tries again later', async () => {
+  it('leaves the push, and the pull, to the tab holding the project’s lock, and tries again later', async () => {
     let held = true;
     const names: string[] = [];
     const locks: SyncLocks = {
@@ -253,8 +263,11 @@ describe('pushing', () => {
     await t.sync.start(t.target as unknown as Window);
     t.edit('A2');
     await t.clock.advance(PUSH_DELAY_MS);
-    expect(names).toEqual([`pb-sync:${t.open().id}`]);
-    expect(t.server.calls.filter((c) => c.startsWith('push'))).toEqual([]);
+    expect(new Set(names)).toEqual(new Set([`pb-sync:${t.open().id}`]));
+    // Neither the start's pull nor the push ran: the other tab's push may have made a head it has not linked yet,
+    // which a pull here would take for someone else's newer version.
+    expect(t.server.calls).toEqual([]);
+    expect(t.lastConflict()).toBeUndefined();
     held = false;
     await t.clock.advance(PUSH_DELAY_MS);
     expect(t.server.calls.filter((c) => c.startsWith('push'))).toHaveLength(1);
@@ -357,6 +370,41 @@ describe('a head that moved (412)', () => {
   });
 });
 
+describe('a head that moved without saying where', () => {
+  it('reads the head, so "keep mine" names a real revision', async () => {
+    const t = setup();
+    await t.sync.start(t.target as unknown as Window);
+    t.server.add('prj_1', 'main', site('Elsewhere'));
+    t.server.failures.push(new ApiError(412, 'head-moved', 'The configuration has changed.', 'req-412', { code: 'head-moved', message: '' }));
+    t.edit('Mine');
+    await t.clock.advance(PUSH_DELAY_MS);
+    expect(t.lastConflict()?.kind).toBe('remote-newer');
+    t.lastConflict()!.actions!.keepThisVersion();
+    await t.clock.advance(0);
+    expect(t.server.calls.at(-1)).toMatch(/^push main if-match rev_2 /);
+    expect(t.server.heads.get('prj_1/main')).toBe('rev_3');
+  });
+});
+
+describe('going offline', () => {
+  it('says once that it is offline, and once that it is back and synced', async () => {
+    const t = setup();
+    t.setOnline(false);
+    t.store.save(t.open().id, site('Unsent'));
+    t.server.failures.push(offline(), offline(), offline());
+    await t.sync.start(t.target as unknown as Window);
+    expect(t.statuses).toContain(OFFLINE);
+    expect(t.statuses).not.toContain(SYNCING);
+    await t.clock.advance(2_000 + 4_000);
+    expect(t.announced.filter((message) => message.startsWith('Offline'))).toHaveLength(1);
+    t.setOnline(true);
+    t.events.get('online')!();
+    await t.clock.advance(0);
+    expect(t.announced.at(-1)).toBe('Back online: your changes are synced.');
+    expect(t.statuses.at(-1)).toBe(SYNCED);
+  });
+});
+
 describe('pulling', () => {
   it('takes a newer head silently when the tab has nothing unsent, and asks nothing when the head is the same', async () => {
     const t = setup();
@@ -388,8 +436,9 @@ describe('pulling', () => {
     expect(t.lastConflict()?.kind).toBe('remote-deleted');
     t.lastConflict()!.actions!.keepThisVersion();
     await t.clock.advance(0);
-    expect(t.server.calls.at(-1)).toBe(`create Alpha key reupload:${t.open().id}:1:prj_1`);
-    expect(t.link()).toMatchObject({ projectId: 'prj_new', configuration: 'main', head: 'rev_2', syncedLocalRevision: 1 });
+    expect(t.server.calls.at(-1)).toBe(`create Alpha key reupload:${t.open().id}:${t.open().createdAt}:prj_1`);
+    // Linking waits for the document's hash (Web Crypto), which no fake clock moves.
+    await vi.waitFor(() => expect(t.link()).toMatchObject({ projectId: 'prj_new', configuration: 'main', head: 'rev_2', syncedLocalRevision: 1 }));
   });
 
   it('reads the head of a project when it opens', async () => {
@@ -405,10 +454,18 @@ describe('uploading, configurations and restoring', () => {
   it('uploads a local project with a key that makes a retry return the same project', async () => {
     const t = setup({ link: null });
     await t.sync.upload(t.open().id);
+    // Edited after an answer that was lost: the retry still finds the project the first try made.
+    t.store.save(t.open().id, site('A2'));
     await t.sync.upload(t.open().id);
-    expect(t.server.calls).toEqual([`create Alpha key upload:${t.open().id}:1`, `create Alpha key upload:${t.open().id}:1`]);
+    const key = `upload:${t.open().id}:${t.open().createdAt}`;
+    expect(t.server.calls).toEqual([`create Alpha key ${key}`, `create Alpha key ${key}`]);
     expect(t.server.docs.size).toBe(2);
-    expect(t.link()).toMatchObject({ userId: 'usr_a', projectId: 'prj_new', configuration: 'main', syncedLocalRevision: 1 });
+    // The answer was the first try's revision, so the edit is not counted as sent: it goes up with the next push.
+    expect(t.link()).toMatchObject({ userId: 'usr_a', projectId: 'prj_new', configuration: 'main', head: 'rev_2', syncedLocalRevision: 0 });
+    await t.clock.advance(PUSH_DELAY_MS);
+    expect(t.server.calls.at(-1)).toMatch(/^push main if-match rev_2 /);
+    expect(titleOf(t.server.docs.get(t.server.heads.get('prj_new/main')!))).toBe('A2');
+    expect(t.link()).toMatchObject({ syncedLocalRevision: 2 });
   });
 
   it('switches configuration after sending this one’s work, opening the other’s head', async () => {
@@ -423,6 +480,32 @@ describe('uploading, configurations and restoring', () => {
     ]);
     expect(t.shown).toEqual(['opened dark-theme: Dark']);
     expect(t.link()).toMatchObject({ configuration: 'dark-theme', head: 'rev_2', syncedLocalRevision: 3 });
+  });
+
+  it('waits for a push already on its way before switching, so a later save still reaches the old configuration', async () => {
+    const t = setup();
+    t.server.add('prj_1', 'dark-theme', site('Dark'));
+    await t.sync.start(t.target as unknown as Window);
+    // The scheduled push of A2 is held on its way.
+    const send = t.server.remote.push;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    (t.server.remote as { push: typeof send }).push = async (...args) => {
+      await held;
+      return send(...args);
+    };
+    t.edit('A2');
+    await t.clock.advance(PUSH_DELAY_MS);
+    // Meanwhile the person saves A3 and switches.
+    t.store.save(t.open().id, site('A3'));
+    const switching = t.sync.switchConfiguration('dark-theme');
+    await t.clock.advance(0);
+    expect(t.shown).toEqual([]);
+    release();
+    await switching;
+    expect(titleOf(t.server.docs.get(t.server.heads.get('prj_1/main')!))).toBe('A3');
+    expect(t.shown).toEqual(['opened dark-theme: Dark']);
+    expect(t.link()).toMatchObject({ configuration: 'dark-theme' });
   });
 
   it('refuses to switch or restore while a conflict is unsettled, or for a project not in the account', async () => {

@@ -11,7 +11,6 @@ import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import {
   deployDocument,
-  forgetSiteName,
   promoteDeploy,
   readHostSettings,
   readSiteName,
@@ -19,21 +18,9 @@ import {
   writeSiteName,
   type HostSettings,
 } from './hosting.js';
+import { downloadBlob } from './import-export';
 import { slugify, type StorageLike } from './projects';
-
-/** Where each project's site address (used for the sitemap and RSS feed) is remembered, by project id. */
-const SITE_URL_KEY_PREFIX = 'portfolio-builder-site-url:';
-
-/** Hands `blob` to the browser as a download. */
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  // Revoking right after click() can cancel the download in some browsers; give it time to start.
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
+import { SITE_URL_KEY_PREFIX, forgetPublishing } from './publish-keys';
 
 /**
  * The publishing engine (pages, feeds, the zip), fetched the first time the site is published: the editor's first
@@ -225,14 +212,7 @@ export function createPublishState(deps: PublishDeps) {
   }
 
   /** Forgets a deleted project's site address and site name. */
-  function forgetProject(id: string) {
-    try {
-      storage.removeItem(SITE_URL_KEY_PREFIX + id);
-    } catch {
-      // Only a convenience; nothing to do.
-    }
-    forgetSiteName(storage, id);
-  }
+  const forgetProject = (id: string) => forgetPublishing(storage, id);
 
   return {
     report,

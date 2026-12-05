@@ -207,9 +207,11 @@ function SignInDialog(props: { platform: PlatformContext }): JSX.Element {
 /** New recovery codes, shown this once: the server keeps only their hashes. */
 export function RecoveryCodesDialog(props: { codes: string[]; onClose(): void }): JSX.Element {
   const [copied, setCopied] = createSignal(false);
+  /** Set when Escape or × asked to close: the codes are gone once it does, so that is confirmed first. */
+  const [leaving, setLeaving] = createSignal(false);
   const copy = () => navigator.clipboard?.writeText(props.codes.join('\n')).then(() => setCopied(true), () => setCopied(false));
   return (
-    <ModalDialog title="Your recovery codes" onClose={props.onClose}>
+    <ModalDialog title="Your recovery codes" onClose={() => setLeaving(true)}>
       <p class="account-note">
         If you lose your passkeys, each of these codes signs you in once, to add a new one. Keep them somewhere safe:
         they are shown only now.
@@ -217,10 +219,20 @@ export function RecoveryCodesDialog(props: { codes: string[]; onClose(): void })
       <ol class="recovery-codes" aria-label="Recovery codes">
         <For each={props.codes}>{(code) => <li><code>{code}</code></li>}</For>
       </ol>
-      <div class="modal-actions">
-        <button class="button ghost" onClick={() => void copy()}>{copied() ? 'Copied' : 'Copy codes'}</button>
-        <button class="button primary" onClick={() => props.onClose()}>I have saved them</button>
-      </div>
+      <Show when={leaving()} fallback={
+        <div class="modal-actions">
+          <button class="button ghost" onClick={() => void copy()}>{copied() ? 'Copied' : 'Copy codes'}</button>
+          <button class="button primary" onClick={() => props.onClose()}>I have saved them</button>
+        </div>
+      }>
+        <div class="import-warning" role="alert">
+          <p class="account-note">These codes are not shown again. Close without saving them?</p>
+          <div class="modal-actions">
+            <button class="button ghost" ref={(el) => queueMicrotask(() => el.focus())} onClick={() => setLeaving(false)}>Back to the codes</button>
+            <button class="button" onClick={() => props.onClose()}>Close anyway</button>
+          </div>
+        </div>
+      </Show>
     </ModalDialog>
   );
 }

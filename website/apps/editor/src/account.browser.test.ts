@@ -20,7 +20,7 @@ import { promisify } from 'node:util';
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
+import { markSkipped, startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 import { axeViolations } from './test/axe';
 import { throttle } from './test/browser-throttle';
 
@@ -71,6 +71,7 @@ beforeAll(async () => {
     if (process.env.PB_REQUIRE_GO === '1') throw new Error('Go is not installed, and PB_REQUIRE_GO=1 needs it to build pb-api.');
     unavailable = 'Go is not installed, so pb-api cannot be built: the account browser tests are skipped.';
     console.warn(`\n[account.browser.test] SKIPPED: ${unavailable}\n`);
+    await markSkipped('account.browser', 'Go is not installed, so pb-api cannot be built');
     return;
   }
   workDir = await mkdtemp(join(tmpdir(), 'pb-account-test-'));
@@ -130,6 +131,8 @@ async function newDevice(): Promise<Device> {
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
     options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
   });
+  // Pushes follow saves after 50 ms rather than 3 s (see platform.tsx), so the tests wait on outcomes, not clocks.
+  await context.addInitScript(() => { (globalThis as { __pbSyncDelayMs?: number }).__pbSyncDelayMs = 50; });
   await page.goto(url);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
   return { context, page, cdp, authenticator: authenticatorId };
@@ -174,6 +177,10 @@ describe('the editor with an account server', () => {
     expect(await codes.first().textContent()).toMatch(/^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/);
     recoveryCodes = await codes.allTextContents();
     expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    // Escape does not lose them unasked.
+    await page.keyboard.press('Escape');
+    await dialog(page).getByText('Close without saving them?').waitFor();
+    await dialog(page).getByRole('button', { name: 'Back to the codes' }).click();
     await dialog(page).getByRole('button', { name: 'I have saved them' }).click();
     await page.getByRole('button', { name: 'Account: Avery' }).waitFor();
   });
@@ -192,8 +199,7 @@ describe('the editor with an account server', () => {
     await expect.poll(() => dialog(page).count()).toBe(0);
 
     await addHeading(page);
-    await expect.poll(() => status(page)).toContain('Syncing');
-    await expect.poll(() => status(page), { timeout: 15_000 }).toBe('All changes saved · Synced');
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
   });
 
   it('gives a second browser the account’s newer version as a conflict, which "Load newer" settles and Undo takes back', async (context) => {
@@ -216,17 +222,17 @@ describe('the editor with an account server', () => {
 
     // The laptop sends an edit; then the phone, still on the old head, edits too.
     await addHeading(laptop.page);
-    await expect.poll(() => status(laptop.page), { timeout: 15_000 }).toBe('All changes saved · Synced');
+    await expect.poll(() => status(laptop.page)).toBe('All changes saved · Synced');
     await phone.page.getByRole('button', { name: '+ text' }).click();
     const conflict = phone.page.locator('.save-conflict');
-    await conflict.getByText('Your account has a newer version').waitFor({ timeout: 15_000 });
+    await conflict.getByText('Your account has a newer version').waitFor();
     await conflict.getByRole('button', { name: 'Load newer version' }).click();
     await expect.poll(() => headings(phone.page)).toBe(synced + 1);
     expect(await conflict.count()).toBe(0);
     // Undo brings back the phone's own version, which then syncs on top.
     await phone.page.locator('.top-actions').getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => headings(phone.page)).toBe(synced);
-    await expect.poll(() => status(phone.page), { timeout: 15_000 }).toBe('All changes saved · Synced');
+    await expect.poll(() => status(phone.page)).toBe('All changes saved · Synced');
     phoneHeadings = synced;
     await closeDevice(phone);
   });
@@ -246,7 +252,7 @@ describe('the editor with an account server', () => {
     await page.getByRole('button', { name: 'Configuration: dark-theme' }).waitFor();
     await addHeading(page);
     await addHeading(page);
-    await expect.poll(() => status(page), { timeout: 15_000 }).toBe('All changes saved · Synced');
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
     expect(await headings(page)).toBe(onMain + 2);
 
     await page.getByRole('button', { name: 'Configuration: dark-theme' }).click();
@@ -320,7 +326,15 @@ describe('the editor with an account server', () => {
     await account.getByText('Tablet', { exact: true }).waitFor();
     // A recovery session cannot rename passkeys.
     expect(await account.getByRole('button', { name: /^Rename/ }).count()).toBe(0);
-    await account.getByRole('button', { name: 'Make new recovery codes' }).click();
+    // The recovery session gives way to a full one, signed in with the new passkey.
+    await account.getByText('Passkey added.').waitFor();
+    await account.getByRole('button', { name: 'Sign in with your new passkey' }).click();
+    await dialog(page).getByRole('button', { name: 'Not now' }).click();
+    await page.getByRole('button', { name: 'Account: Avery' }).waitFor();
+    expect(await page.locator('button.account-warning').count()).toBe(0);
+    await page.getByRole('button', { name: 'Account: Avery' }).click();
+    await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await dialog(page).getByRole('button', { name: 'Make new recovery codes' }).click();
     await expect.poll(() => dialog(page).getByRole('list', { name: 'Recovery codes' }).locator('li').count()).toBe(10);
     await dialog(page).getByRole('button', { name: 'I have saved them' }).click();
     await closeDevice(tablet);
@@ -339,8 +353,10 @@ describe('the editor with an account server', () => {
     await settings.getByRole('button', { name: 'Sign out all other sessions' }).click();
     await expect.poll(() => settings.locator('section', { hasText: 'Signed-in sessions' }).locator('li').count()).toBe(1);
     await settings.getByRole('button', { name: 'Delete Tablet 2' }).click();
+    await settings.getByRole('button', { name: 'Delete for good: Tablet 2' }).click();
     await expect.poll(() => settings.getByText('Tablet 2', { exact: true }).count()).toBe(0);
     await settings.getByRole('button', { name: /^Delete / }).click();
+    await settings.getByRole('button', { name: /^Delete for good: / }).click();
     await settings.getByRole('alert').getByText('only passkey').waitFor();
     await laptopPage.keyboard.press('Escape');
     await expect.poll(() => dialog(laptopPage).count()).toBe(0);

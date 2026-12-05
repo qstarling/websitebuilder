@@ -133,8 +133,17 @@ function isMeta(value: unknown): value is ProjectMeta {
   const meta = value as Record<string, unknown>;
   return typeof meta.id === 'string' && meta.id !== '' && typeof meta.name === 'string'
     && typeof meta.createdAt === 'number' && typeof meta.updatedAt === 'number'
-    && (meta.revision === undefined || typeof meta.revision === 'number')
-    && (meta.remote === undefined || isRemoteLink(meta.remote));
+    && (meta.revision === undefined || typeof meta.revision === 'number');
+}
+
+/**
+ * The project without a damaged link. A local project must never be lost over sync's metadata: dropping the whole
+ * entry would remove it from the index at the next write, and leave its document unlisted.
+ */
+function withSoundLink(meta: ProjectMeta): ProjectMeta {
+  if (meta.remote === undefined || isRemoteLink(meta.remote)) return meta;
+  const { remote: _damaged, ...rest } = meta;
+  return rest;
 }
 
 export class ProjectStore {
@@ -153,6 +162,7 @@ export class ProjectStore {
     const seen = new Set<string>();
     return projects
       .filter((meta): meta is ProjectMeta => isMeta(meta) && !seen.has(meta.id) && Boolean(seen.add(meta.id)))
+      .map(withSoundLink)
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 

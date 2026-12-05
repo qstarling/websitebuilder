@@ -9,7 +9,7 @@ import { For, Show, createSignal, type JSX } from 'solid-js';
 import { describeError } from './api/client';
 import { attempt, FormError } from './AccountMenu';
 import { ModalDialog } from './ModalDialog';
-import { addPasskey, deletePasskey, listPasskeys, newRecoveryCodes, renamePasskey, withSudo, type Passkey } from './passkeys';
+import { addPasskey, deletePasskey, listPasskeys, newRecoveryCodes, renamePasskey, signIn, withSudo, type Passkey } from './passkeys';
 import type { PlatformContext } from './platform';
 import { describeAge } from './projects';
 
@@ -25,8 +25,8 @@ interface SessionRow {
 const age = (iso: string | null) => (iso ? describeAge(Date.parse(iso)) : 'never');
 
 /**
- * A list read from the server, and a way to read it again. A signal rather than Solid's createResource, which the
- * editor's first chunk would then have to carry (see ModalDialog's counter).
+ * A list read from the server, and a way to read it again. A failed read goes to `failed`, which shows it in the
+ * dialog with what to do: a resource that failed would throw where it is read, replacing the dialog.
  */
 export function createList<T>(read: () => Promise<T[]>, failed: (error: unknown) => void) {
   const [items, setItems] = createSignal<T[]>([]);
@@ -52,30 +52,44 @@ export function AccountDialog(props: { platform: PlatformContext }): JSX.Element
   const run = (task: () => Promise<unknown>, done?: string) =>
     attempt(setBusy, setError, task).then((ok) => { if (ok && done) platform.announce(done); });
 
+  /** Set once a recovery session has added a passkey: it can now sign in properly. */
+  const [added, setAdded] = createSignal(false);
+
   function add(event: SubmitEvent) {
     event.preventDefault();
     const input = (event.currentTarget as HTMLFormElement).elements.namedItem('passkey-name') as HTMLInputElement;
     void run(async () => {
       await sudo(() => addPasskey(api, input.value));
       input.value = '';
+      if (recovery()) setAdded(true);
       await refetchPasskeys();
     }, 'Passkey added.');
   }
 
+  /** Ends the recovery session with a full one, signed in with the passkey just added. */
+  const signInWithNew = () => run(async () => platform.signedIn(await signIn(api)));
+
   return (
     <ModalDialog title="Your account" onClose={() => platform.setDialog(null)} class="account-dialog">
       <Show when={recovery()}>
-        <p class="import-warning account-warning-note" role="status">
-          You signed in with a recovery code. Add a passkey now: this session ends within the hour and can do nothing
-          else.
-        </p>
+        <Show when={added()} fallback={
+          <p class="import-warning account-warning-note" role="status">
+            You signed in with a recovery code. Add a passkey now: this session ends within the hour and can do nothing
+            else.
+          </p>
+        }>
+          <p class="import-warning account-warning-note" role="status">
+            Passkey added. Sign in with it to use the rest of your account.
+          </p>
+          <button class="button primary" disabled={busy()} onClick={() => void signInWithNew()}>Sign in with your new passkey</button>
+        </Show>
       </Show>
       <FormError error={error()} />
 
       <section aria-labelledby="passkeys-heading">
         <h3 id="passkeys-heading">Passkeys</h3>
         <ul class="account-list">
-          <For each={passkeys() ?? []}>
+          <For each={passkeys()}>
             {(passkey) => (
               <PasskeyRow passkey={passkey} busy={busy()} run={run} platform={platform} refetch={() => void refetchPasskeys()} sudo={sudo} canRename={!recovery()} />
             )}
@@ -101,7 +115,7 @@ export function AccountDialog(props: { platform: PlatformContext }): JSX.Element
         <section aria-labelledby="sessions-heading">
           <h3 id="sessions-heading">Signed-in sessions</h3>
           <ul class="account-list">
-            <For each={sessions() ?? []}>
+            <For each={sessions()}>
               {(session) => (
                 <li class="account-row">
                   <span>
@@ -148,6 +162,8 @@ function PasskeyRow(props: {
   canRename: boolean;
 }): JSX.Element {
   const [renaming, setRenaming] = createSignal(false);
+  /** Deleting takes a second press, as deleting a configuration does. */
+  const [confirming, setConfirming] = createSignal(false);
   const api = props.platform.api;
 
   function rename(event: SubmitEvent) {
@@ -165,7 +181,7 @@ function PasskeyRow(props: {
       <Show when={renaming()} fallback={
         <span>
           <strong>{props.passkey.name}</strong>
-          <small> · added {age(props.passkey.createdAt)} · last used {age(props.passkey.lastUsedAt)}{props.passkey.backupEligible ? ' · synced' : ''}</small>
+          <small> · added {age(props.passkey.createdAt)} · last used {age(props.passkey.lastUsedAt)}{props.passkey.backupState ? ' · synced' : ''}</small>
         </span>
       }>
         <form class="account-inline-form" onSubmit={rename}>
@@ -182,13 +198,20 @@ function PasskeyRow(props: {
           </Show>
           <button
             class="button small ghost danger-text"
-            aria-label={`Delete ${props.passkey.name}`}
+            aria-label={confirming() ? `Delete for good: ${props.passkey.name}` : `Delete ${props.passkey.name}`}
             disabled={props.busy}
-            onClick={() => void props.run(async () => {
-              await props.sudo(() => deletePasskey(api, props.passkey.id));
-              props.refetch();
-            }, 'Passkey deleted.')}
-          >Delete</button>
+            onClick={() => {
+              if (!confirming()) {
+                setConfirming(true);
+                return;
+              }
+              setConfirming(false);
+              void props.run(async () => {
+                await props.sudo(() => deletePasskey(api, props.passkey.id));
+                props.refetch();
+              }, 'Passkey deleted.');
+            }}
+          >{confirming() ? 'Delete for good' : 'Delete'}</button>
         </span>
       </Show>
     </li>

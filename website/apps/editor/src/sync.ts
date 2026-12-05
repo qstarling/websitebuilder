@@ -37,9 +37,22 @@ export interface SyncClock {
   clearTimeout(timer: unknown): void;
 }
 
-/** The part of the Web Locks API sync needs: a lock taken only when no other tab holds it. */
+/**
+ * The part of the Web Locks API sync needs: a lock taken only when no other tab holds it (`ifAvailable`, the
+ * callback then gets null), or waited for.
+ */
 export interface SyncLocks {
-  request<T>(name: string, options: { ifAvailable: true }, callback: (lock: unknown) => Promise<T>): Promise<T>;
+  request<T>(name: string, options: { ifAvailable?: boolean }, callback: (lock: unknown) => Promise<T>): Promise<T>;
+}
+
+export interface PushOptions {
+  /** Send the newest revision even when it seems sent ("keep mine" after a conflict). */
+  force?: boolean;
+  /**
+   * Wait for a push already under way (this tab's, or another's lock) and then send what is still unsent, rather
+   * than leaving it to later: for callers that go on to change the link (switching configuration, restoring).
+   */
+  wait?: boolean;
 }
 
 export interface SyncDeps {
@@ -66,6 +79,8 @@ export interface SyncDeps {
   /** A project's link changed (a push moved its head, an upload linked it): the menus showing it read it again. */
   linkChanged?(): void;
   clock?: SyncClock;
+  /** How long saves must pause before a push (PUSH_DELAY_MS); the longest wait is ten times it. */
+  pushDelayMs?: number;
   locks?: SyncLocks | null;
   online?(): boolean;
 }
@@ -80,6 +95,12 @@ function key(...parts: string[]): string {
   return parts.join(':').replace(/[^A-Za-z0-9._:/-]/g, '-').slice(0, 128);
 }
 
+/** The SHA-256 of `text` as UTF-8, in hex: how pb-api names a revision's document (`sha256`). */
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 export function createProjectSync(deps: SyncDeps) {
   const { remote, store } = deps;
   const clock: SyncClock = deps.clock ?? {
@@ -88,8 +109,11 @@ export function createProjectSync(deps: SyncDeps) {
     clearTimeout: (timer) => globalThis.clearTimeout(timer as number),
   };
   const online = deps.online ?? (() => navigator.onLine);
-  /** Projects this tab is pushing now, so one tab never sends the same project twice at once. */
-  const pushing = new Set<string>();
+  const pushDelay = deps.pushDelayMs ?? PUSH_DELAY_MS;
+  /** What this tab is doing under each project's lock (a push or a pull), so it never runs two at once. */
+  const inflight = new Map<string, Promise<unknown>>();
+  /** Set once going offline was announced, so the return is announced once too. */
+  let offlineAnnounced = false;
   let pushTimer: unknown = null;
   /** When the first push still waiting was asked for, so a steady stream of saves still syncs every 30 s. */
   let waitingSince: number | null = null;
@@ -122,18 +146,26 @@ export function createProjectSync(deps: SyncDeps) {
     if (conflicted) return;
     const linked = linkOf(deps.project().id);
     if (!linked) deps.setStatus(store.get(deps.project().id)?.remote ? 'Linked to another account: not synced' : NOT_LINKED);
-    else deps.setStatus(unsent(linked.meta, linked.link) ? SYNCING : SYNCED);
+    else if (!unsent(linked.meta, linked.link)) deps.setStatus(SYNCED);
+    else deps.setStatus(online() ? SYNCING : OFFLINE);
   }
 
-  /** Runs `task` holding the project's lock, or returns 'busy' when another tab (or this one) holds it. */
-  async function withLock<T>(id: string, task: () => Promise<T>): Promise<T | 'busy'> {
-    if (pushing.has(id)) return 'busy';
-    pushing.add(id);
+  /**
+   * Runs `task` holding the project's lock. Without `wait` it returns 'busy' when this tab or another holds it;
+   * with it, it waits its turn.
+   */
+  async function withLock<T>(id: string, task: () => Promise<T>, wait = false): Promise<T | 'busy'> {
+    if (!wait && inflight.has(id)) return 'busy';
+    for (let running = inflight.get(id); running; running = inflight.get(id)) await running.catch(() => {});
+    const name = `pb-sync:${id}`;
+    const run = deps.locks
+      ? deps.locks.request<T | 'busy'>(name, wait ? {} : { ifAvailable: true }, (lock) => (lock ? task() : Promise.resolve('busy')))
+      : task();
+    inflight.set(id, run);
     try {
-      if (!deps.locks) return await task();
-      return await deps.locks.request<T | 'busy'>(`pb-sync:${id}`, { ifAvailable: true }, (lock) => (lock ? task() : Promise.resolve('busy')));
+      return await run;
     } finally {
-      pushing.delete(id);
+      if (inflight.get(id) === run) inflight.delete(id);
     }
   }
 
@@ -183,10 +215,25 @@ export function createProjectSync(deps: SyncDeps) {
     deps.setStatus('Not synced: this project was deleted from your account');
   }
 
+  /** A 412 that did not say where the head is now: it is read, so "keep mine" names a real revision. */
+  async function learnHead(id: string) {
+    const linked = linkOf(id);
+    if (!linked) return;
+    try {
+      const fetched = await remote.getDocument(linked.link.projectId, linked.link.configuration);
+      if (fetched && isOpen(id)) remoteNewer(fetched.head);
+    } catch (error) {
+      failed(id, error);
+    }
+  }
+
   /** Answers a failed request: a conflict, a sign-out, a retry later, or a message. Returns the error's text. */
   function failed(id: string, error: unknown): string {
-    if (isApiError(error, 'head-moved') && isOpen(id)) remoteNewer((error as ApiError).body?.head?.id ?? '', (error as ApiError).body?.head?.author);
-    else if (isApiError(error, 'not-found') && isOpen(id)) remoteDeleted();
+    const moved = isApiError(error, 'head-moved') ? error.body?.head : undefined;
+    if (isApiError(error, 'head-moved') && isOpen(id)) {
+      if (moved?.id) remoteNewer(moved.id, moved.author);
+      else void learnHead(id);
+    } else if (isApiError(error, 'not-found') && isOpen(id)) remoteDeleted();
     else if (isApiError(error, 'unauthenticated')) deps.signedOut();
     else if (isApiError(error) && (error as ApiError).retryable) retryLater(id, error as ApiError);
     else if (isOpen(id)) {
@@ -198,6 +245,10 @@ export function createProjectSync(deps: SyncDeps) {
 
   function retryLater(id: string, error: ApiError) {
     if (isOpen(id)) deps.setStatus(error.code === 'network' ? OFFLINE : `Not synced yet, trying again: ${error.detail}`);
+    if (error.code === 'network' && !offlineAnnounced) {
+      offlineAnnounced = true;
+      deps.announce('Offline: changes are saved on this device, and sync once you are back online.');
+    }
     if (retryTimer !== null || stopped) return;
     const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** failures);
     failures++;
@@ -208,27 +259,31 @@ export function createProjectSync(deps: SyncDeps) {
   }
 
   /**
-   * Sends the project's newest local revision, if it has one the account lacks. `force` sends it even when it
-   * seems sent ("keep mine" after a conflict). Throws a SyncError when it could not, for callers that wait on it.
+   * Sends the project's newest local revision, if it has one the account lacks (see PushOptions). Throws a
+   * SyncError when it could not, for callers that wait on it.
    */
-  async function push(id: string, force = false): Promise<void> {
+  async function push(id: string, options: PushOptions = {}): Promise<void> {
     if (stopped) return;
     const outcome = await withLock(id, async () => {
       const linked = linkOf(id);
-      if (!linked || (!force && !unsent(linked.meta, linked.link))) return;
+      if (!linked || (!options.force && !unsent(linked.meta, linked.link))) return;
       const { meta, link } = linked;
       const doc = store.load(id);
       if (!doc) return;
-      if (isOpen(id)) deps.setStatus(SYNCING);
+      if (isOpen(id)) deps.setStatus(online() ? SYNCING : OFFLINE);
       const revision = revisionOf(meta);
       const pushed = await remote.push(link.projectId, link.configuration, doc, link.head, key('push', id, String(revision), link.head));
       failures = 0;
+      if (offlineAnnounced) {
+        offlineAnnounced = false;
+        deps.announce('Back online: your changes are synced.');
+      }
       // Another configuration may have opened meanwhile: the link is written only if it is still the one sent to.
       const current = store.get(id)?.remote;
       if (current && current.projectId === link.projectId && current.configuration === link.configuration && current.head === link.head) {
         setLink(id, { ...current, head: pushed.id, syncedLocalRevision: revision });
       }
-    }).catch((error: unknown) => {
+    }, options.wait).catch((error: unknown) => {
       throw new SyncError(failed(id, error));
     });
     if (outcome === 'busy') schedulePush();
@@ -249,7 +304,7 @@ export function createProjectSync(deps: SyncDeps) {
     if (pushTimer !== null) clock.clearTimeout(pushTimer);
     const started = waitingSince ?? clock.now();
     waitingSince = started;
-    const delay = Math.max(0, Math.min(PUSH_DELAY_MS, started + PUSH_MAX_WAIT_MS - clock.now()));
+    const delay = Math.max(0, Math.min(pushDelay, started + pushDelay * (PUSH_MAX_WAIT_MS / PUSH_DELAY_MS) - clock.now()));
     pushTimer = clock.setTimeout(() => {
       pushTimer = null;
       waitingSince = null;
@@ -258,11 +313,20 @@ export function createProjectSync(deps: SyncDeps) {
     }, delay);
   }
 
-  /** Reads the open project's head; takes it when this tab has nothing unsent, else raises the conflict. */
+  /**
+   * Reads the open project's head; takes it when this tab has nothing unsent, else raises the conflict. Under the
+   * project's lock, and not at all while a push holds it: a push in another tab could otherwise have made the head
+   * this reads before writing the link, which would look like someone else's newer version.
+   */
   async function pull(): Promise<void> {
     const id = deps.project().id;
+    if (stopped || conflicted || !linkOf(id)) return;
+    await withLock(id, () => pullLocked(id));
+  }
+
+  async function pullLocked(id: string): Promise<void> {
     const linked = linkOf(id);
-    if (stopped || conflicted || !linked || pushing.has(id)) return;
+    if (!linked) return;
     let fetched;
     try {
       fetched = await remote.getDocument(linked.link.projectId, linked.link.configuration, linked.link.head);
@@ -270,7 +334,7 @@ export function createProjectSync(deps: SyncDeps) {
       failed(id, error);
       return;
     }
-    if (!isOpen(id)) return;
+    if (!isOpen(id) || conflicted) return;
     const current = linkOf(id);
     if (!fetched || !current || fetched.head === current.link.head) {
       showSettled();
@@ -312,7 +376,7 @@ export function createProjectSync(deps: SyncDeps) {
     setLink(id, { ...linked.link, head: theirHead });
     clearConflict();
     try {
-      await push(id, true);
+      await push(id, { force: true, wait: true });
       deps.announce('This version is now the latest in your account. The other one is kept in its history.');
     } catch {
       // failed() has said why, or raised the conflict again.
@@ -342,13 +406,22 @@ export function createProjectSync(deps: SyncDeps) {
     const doc = store.load(id);
     if (!meta || !doc) throw new SyncError('That project could not be read from this device.');
     const revision = revisionOf(meta);
-    const idempotencyKey = replacing ? key('reupload', id, String(revision), replacing) : key('upload', id, String(revision));
+    // Not the revision: an upload whose answer was lost, retried after more edits, must still find the first.
+    const idempotencyKey = replacing ? key('reupload', id, String(meta.createdAt), replacing) : key('upload', id, String(meta.createdAt));
     const created = await remote.createProject(meta.name, doc, idempotencyKey);
-    setLink(id, { userId: deps.userId, projectId: created.project.id, configuration: MAIN_CONFIGURATION, head: created.revision.id, syncedLocalRevision: revision });
-    // Saves made while the upload was on its way go up with the next push.
+    // A retry answers with what the first try uploaded, which may be an older revision than this one: the link
+    // then counts nothing as sent, so this revision goes up on top of it.
+    const same = created.revision.sha256 === await sha256Hex(JSON.stringify(doc));
+    setLink(id, {
+      userId: deps.userId, projectId: created.project.id, configuration: MAIN_CONFIGURATION, head: created.revision.id,
+      syncedLocalRevision: same ? revision : 0,
+    });
+    // Saves made while the upload was on its way, or a retry's newer revision, go up with the next push.
     if (isOpen(id)) {
       showSettled();
       schedulePush();
+    } else if (!same) {
+      void push(id).catch(() => {});
     }
   }
 
@@ -362,7 +435,7 @@ export function createProjectSync(deps: SyncDeps) {
     if (!linked) throw new SyncError('This project is not in your account.');
     if (conflicted) throw new SyncError('Settle the conflict with your account’s version first.');
     deps.flushSave();
-    await push(id);
+    await push(id, { wait: true });
     const fetched = await remote.getDocument(linked.link.projectId, name).catch((error: unknown) => {
       throw new SyncError(describeError(error));
     });
@@ -383,7 +456,7 @@ export function createProjectSync(deps: SyncDeps) {
     const id = deps.project().id;
     if (conflicted) throw new SyncError('Settle the conflict with your account’s version first.');
     deps.flushSave();
-    await push(id);
+    await push(id, { wait: true });
     const linked = linkOf(id);
     if (!linked) throw new SyncError('This project is not in your account.');
     const { link } = linked;

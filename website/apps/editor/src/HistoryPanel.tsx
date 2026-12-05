@@ -85,7 +85,7 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
                       <button class="button small" aria-label={`Restore the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => void restore(revision)}>Restore</button>
                     </Show>
                     <button class="button small ghost" aria-label={`Open as a copy: the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => void openCopy(revision)}>Open as a copy</button>
-                    <button class="button small ghost" aria-label={`New configuration from here: the version from ${when(revision.createdAt)}`} onClick={() => setBranching(revision.id)}>New configuration from here</button>
+                    <button class="button small ghost" aria-label={`New configuration from here: the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => setBranching(revision.id)}>New configuration from here</button>
                   </span>
                 }>
                   <form class="account-inline-form" onSubmit={(event) => branch(revision, event)}>

@@ -55,6 +55,16 @@ function inlineMap(code: string, file: string) {
   return map;
 }
 
+/**
+ * Records that the test file `name` skipped, and why, as `<name>.skipped`: scripts/coverage-summary.mjs then does
+ * not hold the editor to coverage floors that count what the file would have run, and says so.
+ */
+export async function markSkipped(name: string, reason: string): Promise<void> {
+  if (!outDir) return;
+  await mkdir(outDir, { recursive: true });
+  await writeFile(join(outDir, `${name}.skipped`), JSON.stringify({ suite: name, package: 'apps/editor', reason }));
+}
+
 /** Converts what this test file's pages ran and writes it as `<name>.json`. */
 export async function writeCoverage(name: string): Promise<void> {
   if (!outDir || scripts.size === 0) return;

@@ -58,7 +58,7 @@ export function ConfigurationsMenu(props: { platform: PlatformContext; link: Rem
       const sync = platform.sync()!;
       // It starts from this configuration's latest work, so that is sent first.
       platform.flushSave();
-      await sync.push(platform.project().id);
+      await sync.push(platform.project().id, { wait: true });
       const from = sync.linked();
       if (!from) return;
       await platform.remote.createConfiguration(from.projectId, name, from.head);
@@ -143,7 +143,7 @@ export function ConfigurationsMenu(props: { platform: PlatformContext; link: Rem
                         <button
                           class="button small ghost danger-text"
                           aria-label={confirmDelete() === configuration.name ? `Delete for good: ${configuration.name}` : `Delete ${configuration.name}`}
-                          title={current() ? 'Switch to another configuration before deleting this one' : undefined}
+                          aria-describedby={current() ? 'configuration-delete-open' : undefined}
                           disabled={busy() || current()}
                           onClick={() => remove(configuration.name)}
                         >{confirmDelete() === configuration.name ? 'Delete for good' : 'Delete'}</button>
@@ -154,6 +154,7 @@ export function ConfigurationsMenu(props: { platform: PlatformContext; link: Rem
               }}
             </For>
           </ul>
+          <p id="configuration-delete-open" class="account-note">The open configuration cannot be deleted: switch to another first.</p>
           <form class="account-inline-form" onSubmit={create}>
             <label>New configuration<input name="configuration-name" placeholder="dark-theme" autocomplete="off" /></label>
             <button type="submit" class="button small primary" disabled={busy()}>Create and switch</button>

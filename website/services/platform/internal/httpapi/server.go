@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
@@ -56,6 +57,9 @@ type Server struct {
 	api      *http.ServeMux
 	routes   []route
 	editor   http.Handler
+	// hasUsers is set once an account is known to exist: accounts are never
+	// deleted (only disabled), so a signed-out GET /session stops counting them.
+	hasUsers atomic.Bool
 	// beforeWriteTx, set only by tests, runs between the route's authorization
 	// and the write's transaction, where access can change.
 	beforeWriteTx func(*http.Request)

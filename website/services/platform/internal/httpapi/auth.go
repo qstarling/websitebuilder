@@ -35,15 +35,30 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request, rq *request)
 		writeJSON(w, http.StatusOK, s.viewSession(rq.actor.User, rq.actor.Session))
 		return
 	}
-	mode := s.cfg.Signup
-	// The first account is always allowed, whatever -signup says.
-	if n, err := s.store.CountUsers(r.Context()); err != nil {
+	mode, err := s.signupMode(r.Context())
+	if err != nil {
 		s.fail(w, r, err)
 		return
-	} else if n == 0 {
-		mode = config.SignupOpen
 	}
 	writeJSON(w, http.StatusOK, signedOutView{SignupMode: mode})
+}
+
+// signupMode is -signup as the editor should see it: open while there is no
+// account yet, since the first one is always allowed. Anyone may ask, so the
+// users are counted only until one is found, and never with -signup open.
+func (s *Server) signupMode(ctx context.Context) (string, error) {
+	if s.cfg.Signup == config.SignupOpen || s.hasUsers.Load() {
+		return s.cfg.Signup, nil
+	}
+	n, err := s.store.CountUsers(ctx)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return config.SignupOpen, nil
+	}
+	s.hasUsers.Store(true)
+	return s.cfg.Signup, nil
 }
 
 func (s *Server) client(r *http.Request, rq *request) auth.ClientInfo {

@@ -49,6 +49,16 @@ export type PlatformDialog = 'signIn' | 'account' | 'history' | 'upload' | { rec
 
 export type Platform = ReturnType<typeof startPlatform>;
 
+/**
+ * In development only, `globalThis.__pbSyncDelayMs` shortens the pause before a push, so the browser tests need not
+ * wait out the real 3 seconds. Production builds drop this, as `import.meta.env.DEV` is false there.
+ */
+function testPushDelay(): number | undefined {
+  if (!import.meta.env.DEV) return undefined;
+  const delay = (globalThis as { __pbSyncDelayMs?: unknown }).__pbSyncDelayMs;
+  return typeof delay === 'number' ? delay : undefined;
+}
+
 export function startPlatform(deps: PlatformDeps) {
   const api = createApiClient({ base: deps.base });
   const remote = createRemoteProjects(api);
@@ -100,6 +110,7 @@ export function startPlatform(deps: PlatformDeps) {
       },
       linkChanged,
       locks: navigator.locks ?? null,
+      pushDelayMs: testPushDelay(),
     });
     setSync(started);
     void started.start();

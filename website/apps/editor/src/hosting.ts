@@ -20,11 +20,10 @@ import {
 import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import type { StorageLike } from './projects';
+import { SITE_NAME_KEY_PREFIX } from './publish-keys';
 
 /** The host's address and deploy token, shared by every project (like the asset server's). */
 const HOST_KEY = 'portfolio-builder-host';
-/** Each project's site name on the host, by project id. */
-const SITE_NAME_KEY_PREFIX = 'portfolio-builder-site-name:';
 
 export interface HostSettings {
   /** The host's deploy API, e.g. `http://localhost:8790`. */

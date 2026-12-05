@@ -7,7 +7,17 @@ import { createSignal, type Accessor } from 'solid-js';
 import { getDocumentErrors, parseDocument, serializeDocument, type SiteDocument, type ValidationIssue } from '@portfolio-blog/document';
 import { describeIssues, hasContent } from './editor-state';
 import { slugify } from './projects';
-import { downloadBlob } from './publish-state';
+
+/** Hands `blob` to the browser as a download. */
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  // Revoking right after click() can cancel the download in some browsers; give it time to start.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
 
 /** Downloads `doc` as `<project name>.json`. */
 export function exportDocument(doc: SiteDocument, projectName: string) {

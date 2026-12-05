@@ -176,12 +176,17 @@ describe('ProjectStore remote links', () => {
     expect(store.load(meta.id)?.pages.home?.title).toBe('Remote');
   });
 
-  it('loads an index written before links existed, and drops entries whose link is damaged', () => {
+  it('loads an index written before links existed, and keeps a project whose link is damaged, unlinked', () => {
     const { storage, store } = setup();
     const old = { id: 'old', name: 'Old', createdAt: 1, updatedAt: 2, revision: 3 };
     const damaged = { id: 'bad', name: 'Bad', createdAt: 1, updatedAt: 1, remote: { userId: 'usr_a' } };
     storage.setItem(INDEX_KEY, JSON.stringify({ version: 1, projects: [old, damaged] }));
-    expect(store.list()).toEqual([old]);
+    storage.setItem(PROJECT_KEY_PREFIX + 'bad', serializeDocument(site('Bad'))!);
+    expect(store.list()).toEqual([old, { id: 'bad', name: 'Bad', createdAt: 1, updatedAt: 1 }]);
+    // The next write keeps it, and its document still loads.
+    store.create('New', site('N'));
+    expect(store.get('bad')).toEqual({ id: 'bad', name: 'Bad', createdAt: 1, updatedAt: 1 });
+    expect(store.load('bad')?.pages.home?.title).toBe('Bad');
   });
 });
 
