@@ -1,6 +1,6 @@
 /**
  * Offered once signed in: the projects on this device that are in no account yet, to upload to this one. Each
- * upload has an Idempotency-Key made of the project and its revision, so trying again after a failure or a lost
+ * upload has an Idempotency-Key made of the project and its creation time, so trying again after a failure or a lost
  * answer never makes a second copy. "Not now" is remembered for this account on this device; the account menu
  * offers the dialog again.
  */
@@ -44,7 +44,6 @@ export function UploadLocalDialog(props: { platform: PlatformContext }): JSX.Ele
       }
     }
     setBusy(false);
-    platform.linkChanged();
     const failed = projects.filter((meta) => typeof outcomes()[meta.id] === 'object').length;
     platform.announce(failed === 0 ? 'Your projects are uploaded, and sync from now on.' : `${failed} project(s) could not be uploaded; try again.`, failed === 0 ? 'info' : 'error');
   }

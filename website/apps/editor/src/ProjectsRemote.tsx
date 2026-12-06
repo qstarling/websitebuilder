@@ -7,7 +7,7 @@
 import { For, Show, createSignal, type JSX } from 'solid-js';
 import { describeError } from './api/client';
 import type { ProjectSummary } from './api/remote-projects';
-import { attempt, FormError } from './AccountMenu';
+import { FormError, createRunner } from './account-ui';
 import type { PlatformContext } from './platform';
 import type { ProjectMeta } from './projects';
 import { BADGE_LABELS, accountOnly, badgeOf } from './remote-list';
@@ -24,7 +24,6 @@ export function ProjectBadge(props: { platform: PlatformContext; meta: ProjectMe
     setBusy(true);
     try {
       await platform.sync()!.upload(props.meta.id);
-      platform.linkChanged();
       platform.announce(`Uploaded ${props.meta.name} to your account.`);
     } catch (error) {
       platform.announce(`${props.meta.name} could not be uploaded: ${describeError(error)}`, 'error');
@@ -50,9 +49,8 @@ export function ProjectBadge(props: { platform: PlatformContext; meta: ProjectMe
 export function RemoteProjectsSection(props: { platform: PlatformContext }): JSX.Element {
   const platform = props.platform;
   const [projects, setProjects] = createSignal<ProjectSummary[]>([]);
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-  void attempt(setBusy, setError, async () => setProjects(await platform.remote.listAllProjects()));
+  const { busy, error, run } = createRunner();
+  void run(async () => setProjects(await platform.remote.listAllProjects()));
 
   const only = () => {
     const user = platform.account.user();
@@ -79,7 +77,7 @@ export function RemoteProjectsSection(props: { platform: PlatformContext }): JSX
                     class="button small"
                     aria-label={`Open ${project.name} from your account`}
                     disabled={busy()}
-                    onClick={() => void attempt(setBusy, setError, () => platform.openRemote(project.id, project.name))}
+                    onClick={() => void run(() => platform.openRemote(project.id, project.name))}
                   >Open</button>
                 </div>
               </li>

@@ -7,7 +7,7 @@
 
 import { For, Show, createSignal, type JSX } from 'solid-js';
 import { describeError } from './api/client';
-import { attempt, FormError } from './AccountMenu';
+import { DeleteButton, FormError, createRunner, readForm } from './account-ui';
 import { ModalDialog } from './ModalDialog';
 import { addPasskey, deletePasskey, listPasskeys, newRecoveryCodes, renamePasskey, signIn, withSudo, type Passkey } from './passkeys';
 import type { PlatformContext } from './platform';
@@ -28,7 +28,7 @@ const age = (iso: string | null) => (iso ? describeAge(Date.parse(iso)) : 'never
  * A list read from the server, and a way to read it again. A failed read goes to `failed`, which shows it in the
  * dialog with what to do: a resource that failed would throw where it is read, replacing the dialog.
  */
-export function createList<T>(read: () => Promise<T[]>, failed: (error: unknown) => void) {
+function createList<T>(read: () => Promise<T[]>, failed: (error: unknown) => void) {
   const [items, setItems] = createSignal<T[]>([]);
   const refetch = () => read().then(setItems, failed);
   void refetch();
@@ -39,9 +39,9 @@ export function AccountDialog(props: { platform: PlatformContext }): JSX.Element
   const platform = props.platform;
   const api = platform.api;
   const recovery = () => platform.account.state().kind === 'recovery';
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
-  const failed = (cause: unknown) => setError(describeError(cause));
+  const runner = createRunner();
+  const { busy, error } = runner;
+  const failed = (cause: unknown) => runner.setError(describeError(cause));
   const [passkeys, refetchPasskeys] = createList(() => listPasskeys(api), failed);
   // A recovery session may not list sessions.
   const [sessions, refetchSessions] = createList(
@@ -50,21 +50,27 @@ export function AccountDialog(props: { platform: PlatformContext }): JSX.Element
   );
   const sudo = <T,>(action: () => Promise<T>) => withSudo(api, action, platform.account.apply);
   const run = (task: () => Promise<unknown>, done?: string) =>
-    attempt(setBusy, setError, task).then((ok) => { if (ok && done) platform.announce(done); });
+    runner.run(task).then((ok) => { if (ok && done) platform.announce(done); });
 
   /** Set once a recovery session has added a passkey: it can now sign in properly. */
   const [added, setAdded] = createSignal(false);
 
   function add(event: SubmitEvent) {
-    event.preventDefault();
-    const input = (event.currentTarget as HTMLFormElement).elements.namedItem('passkey-name') as HTMLInputElement;
+    const form = event.currentTarget as HTMLFormElement;
+    const name = readForm(event)('passkey-name');
     void run(async () => {
-      await sudo(() => addPasskey(api, input.value));
-      input.value = '';
+      await sudo(() => addPasskey(api, name));
+      form.reset();
       if (recovery()) setAdded(true);
       await refetchPasskeys();
     }, 'Passkey added.');
   }
+
+  /** Signs out the sessions at `path` (one, or all others), and lists those left. */
+  const signOutSessions = (path: string, done: string) => run(async () => {
+    await api.request('DELETE', path);
+    await refetchSessions();
+  }, done);
 
   /** Ends the recovery session with a full one, signed in with the passkey just added. */
   const signInWithNew = () => run(async () => platform.signedIn(await signIn(api)));
@@ -127,10 +133,7 @@ export function AccountDialog(props: { platform: PlatformContext }): JSX.Element
                       class="button small ghost"
                       aria-label={`Sign out ${session.userAgent || 'unknown browser'}`}
                       disabled={busy()}
-                      onClick={() => void run(async () => {
-                        await api.request('DELETE', `/account/sessions/${encodeURIComponent(session.id)}`);
-                        await refetchSessions();
-                      }, 'That session is signed out.')}
+                      onClick={() => void signOutSessions(`/account/sessions/${encodeURIComponent(session.id)}`, 'That session is signed out.')}
                     >Sign out</button>
                   </Show>
                 </li>
@@ -140,10 +143,7 @@ export function AccountDialog(props: { platform: PlatformContext }): JSX.Element
           <button
             class="button small"
             disabled={busy() || sessions().length < 2}
-            onClick={() => void run(async () => {
-              await api.request('DELETE', '/account/sessions?others=1');
-              await refetchSessions();
-            }, 'Every other session is signed out.')}
+            onClick={() => void signOutSessions('/account/sessions?others=1', 'Every other session is signed out.')}
           >Sign out all other sessions</button>
         </section>
       </Show>
@@ -167,13 +167,24 @@ function PasskeyRow(props: {
   const api = props.platform.api;
 
   function rename(event: SubmitEvent) {
-    event.preventDefault();
-    const input = (event.currentTarget as HTMLFormElement).elements.namedItem('name') as HTMLInputElement;
+    const name = readForm(event)('name');
     void props.run(async () => {
-      await renamePasskey(api, props.passkey.id, input.value.trim());
+      await renamePasskey(api, props.passkey.id, name);
       setRenaming(false);
       props.refetch();
     });
+  }
+
+  function remove() {
+    if (!confirming()) {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
+    void props.run(async () => {
+      await props.sudo(() => deletePasskey(api, props.passkey.id));
+      props.refetch();
+    }, 'Passkey deleted.');
   }
 
   return (
@@ -196,22 +207,7 @@ function PasskeyRow(props: {
           <Show when={props.canRename}>
             <button class="button small ghost" aria-label={`Rename ${props.passkey.name}`} onClick={() => setRenaming(true)}>Rename</button>
           </Show>
-          <button
-            class="button small ghost danger-text"
-            aria-label={confirming() ? `Delete for good: ${props.passkey.name}` : `Delete ${props.passkey.name}`}
-            disabled={props.busy}
-            onClick={() => {
-              if (!confirming()) {
-                setConfirming(true);
-                return;
-              }
-              setConfirming(false);
-              void props.run(async () => {
-                await props.sudo(() => deletePasskey(api, props.passkey.id));
-                props.refetch();
-              }, 'Passkey deleted.');
-            }}
-          >{confirming() ? 'Delete for good' : 'Delete'}</button>
+          <DeleteButton name={props.passkey.name} confirming={confirming()} disabled={props.busy} onClick={remove} />
         </span>
       </Show>
     </li>

@@ -6,7 +6,7 @@
 
 import { For, Show, createSignal, type JSX } from 'solid-js';
 import type { Revision, RevisionKind } from './api/remote-projects';
-import { attempt, FormError } from './AccountMenu';
+import { FormError, createRunner, readForm } from './account-ui';
 import { ModalDialog } from './ModalDialog';
 import type { PlatformContext } from './platform';
 import type { RemoteLink } from './projects';
@@ -24,11 +24,9 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
   const platform = props.platform;
   const [revisions, setRevisions] = createSignal<Revision[]>([]);
   const [cursor, setCursor] = createSignal<string | undefined>();
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
+  const { busy, error, run } = createRunner();
   /** The revision a new configuration is being named for. */
   const [branching, setBranching] = createSignal<string | null>(null);
-  const run = (task: () => Promise<unknown>) => attempt(setBusy, setError, task);
 
   /** Reads the newest page again, or (`more`) the page after the last one shown. */
   const load = (more = false) => run(async () => {
@@ -54,8 +52,7 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
   });
 
   function branch(revision: Revision, event: SubmitEvent) {
-    event.preventDefault();
-    const name = ((event.currentTarget as HTMLFormElement).elements.namedItem('name') as HTMLInputElement).value.trim();
+    const name = readForm(event)('name');
     void run(async () => {
       await platform.remote.createConfiguration(props.link.projectId, name, revision.id);
       await platform.sync()!.switchConfiguration(name);

@@ -6,7 +6,7 @@
 
 import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
 import { CONFIGURATION_NAME, MAIN_CONFIGURATION, type Configuration } from './api/remote-projects';
-import { attempt, closeOnOutside, FormError } from './AccountMenu';
+import { DeleteButton, FormError, closeOnOutside, createRunner, readForm } from './account-ui';
 import type { PlatformContext } from './platform';
 import type { RemoteLink } from './projects';
 
@@ -16,15 +16,13 @@ export function ConfigurationsMenu(props: { platform: PlatformContext; link: Rem
   const platform = props.platform;
   const [open, setOpen] = createSignal(false);
   const [configurations, setConfigurations] = createSignal<Configuration[]>([]);
-  const [busy, setBusy] = createSignal(false);
-  const [error, setError] = createSignal<string | null>(null);
+  const { busy, error, setError, run } = createRunner();
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [confirmDelete, setConfirmDelete] = createSignal<string | null>(null);
   let menu: HTMLDivElement | undefined;
 
   onCleanup(closeOnOutside(() => menu, open, () => setOpen(false)));
 
-  const run = (task: () => Promise<unknown>) => attempt(setBusy, setError, task);
   const reload = async () => setConfigurations(await platform.remote.listConfigurations(props.link.projectId));
 
   function toggle() {
@@ -32,7 +30,6 @@ export function ConfigurationsMenu(props: { platform: PlatformContext; link: Rem
       setOpen(false);
       return;
     }
-    setError(null);
     setRenaming(null);
     setConfirmDelete(null);
     setOpen(true);
@@ -46,14 +43,16 @@ export function ConfigurationsMenu(props: { platform: PlatformContext; link: Rem
     platform.announce(`Switched to the ${name} configuration.`);
   });
 
+  /** Whether `name` may name a configuration; if not, the menu says why. */
+  function validName(name: string): boolean {
+    const valid = CONFIGURATION_NAME.test(name);
+    if (!valid) setError(`A configuration’s name is ${NAME_RULE}`);
+    return valid;
+  }
+
   function create(event: SubmitEvent) {
-    event.preventDefault();
-    const input = (event.currentTarget as HTMLFormElement).elements.namedItem('configuration-name') as HTMLInputElement;
-    const name = input.value.trim();
-    if (!CONFIGURATION_NAME.test(name)) {
-      setError(`A configuration’s name is ${NAME_RULE}`);
-      return;
-    }
+    const name = readForm(event)('configuration-name');
+    if (!validName(name)) return;
     void run(async () => {
       const sync = platform.sync()!;
       // It starts from this configuration's latest work, so that is sent first.
@@ -69,12 +68,8 @@ export function ConfigurationsMenu(props: { platform: PlatformContext; link: Rem
   }
 
   function rename(from: string, event: SubmitEvent) {
-    event.preventDefault();
-    const to = ((event.currentTarget as HTMLFormElement).elements.namedItem('name') as HTMLInputElement).value.trim();
-    if (!CONFIGURATION_NAME.test(to)) {
-      setError(`A configuration’s name is ${NAME_RULE}`);
-      return;
-    }
+    const to = readForm(event)('name');
+    if (!validName(to)) return;
     void run(async () => {
       await platform.remote.renameConfiguration(props.link.projectId, from, to);
       // The open one's new name is where its next push goes.
@@ -140,13 +135,13 @@ export function ConfigurationsMenu(props: { platform: PlatformContext; link: Rem
                     <Show when={configuration.name !== MAIN_CONFIGURATION && renaming() !== configuration.name}>
                       <span class="account-row-buttons">
                         <button class="button small ghost" aria-label={`Rename ${configuration.name}`} onClick={() => setRenaming(configuration.name)}>Rename</button>
-                        <button
-                          class="button small ghost danger-text"
-                          aria-label={confirmDelete() === configuration.name ? `Delete for good: ${configuration.name}` : `Delete ${configuration.name}`}
-                          aria-describedby={current() ? 'configuration-delete-open' : undefined}
+                        <DeleteButton
+                          name={configuration.name}
+                          confirming={confirmDelete() === configuration.name}
+                          describedBy={current() ? 'configuration-delete-open' : undefined}
                           disabled={busy() || current()}
                           onClick={() => remove(configuration.name)}
-                        >{confirmDelete() === configuration.name ? 'Delete for good' : 'Delete'}</button>
+                        />
                       </span>
                     </Show>
                   </li>
