@@ -20,7 +20,7 @@ import {
 } from './hosting.js';
 import { downloadBlob } from './import-export';
 import { slugify, type StorageLike } from './projects';
-import { SITE_URL_KEY_PREFIX, forgetPublishing } from './publish-keys';
+import { SITE_URL_KEY_PREFIX } from './publish-keys';
 
 /**
  * The publishing engine (pages, feeds, the zip), fetched the first time the site is published: the editor's first
@@ -211,9 +211,6 @@ export function createPublishState(deps: PublishDeps) {
     setDeployError(null);
   }
 
-  /** Forgets a deleted project's site address and site name. */
-  const forgetProject = (id: string) => forgetPublishing(storage, id);
-
   return {
     report,
     close: () => setReport(null),
@@ -236,6 +233,5 @@ export function createPublishState(deps: PublishDeps) {
     deploy,
     promote,
     openProject,
-    forgetProject,
   };
 }

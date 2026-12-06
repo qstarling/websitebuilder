@@ -72,14 +72,6 @@ export function writeSiteName(storage: StorageLike, projectId: string, name: str
   }
 }
 
-export function forgetSiteName(storage: StorageLike, projectId: string): void {
-  try {
-    storage.removeItem(SITE_NAME_KEY_PREFIX + projectId);
-  } catch {
-    // Only a convenience.
-  }
-}
-
 export type DeployOutcome =
   | { ok: true; deploy: DeployInfo; productionUrl: string }
   | { ok: false; message: string };
