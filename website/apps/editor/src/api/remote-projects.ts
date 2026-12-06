@@ -12,7 +12,7 @@ export const MAIN_CONFIGURATION = 'main';
 /** pb-api's rule for a configuration's name. */
 export const CONFIGURATION_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-export interface ListPage<T> {
+interface ListPage<T> {
   items: T[];
   nextCursor?: string;
 }
@@ -49,14 +49,14 @@ export interface Revision {
   createdAt: string;
 }
 
-export interface CreatedProject {
+interface CreatedProject {
   project: { id: string; name: string };
   configuration: string;
   revision: Revision;
 }
 
 /** A configuration's document as the account has it, and the revision it is. */
-export interface RemoteDocument {
+interface RemoteDocument {
   doc: SiteDocument;
   head: string;
 }

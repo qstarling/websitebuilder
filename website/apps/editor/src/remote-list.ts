@@ -6,7 +6,7 @@
 import type { ProjectSummary } from './api/remote-projects';
 import { revisionOf, type ProjectMeta } from './projects';
 
-export type SyncBadge = 'device' | 'synced' | 'unsynced' | 'other-account';
+type SyncBadge = 'device' | 'synced' | 'unsynced' | 'other-account';
 
 export const BADGE_LABELS: Record<SyncBadge, string> = {
   device: 'On this device',

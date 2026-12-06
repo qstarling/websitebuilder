@@ -24,7 +24,7 @@ export interface Passkey {
 }
 
 /** Why the browser's passkey prompt failed, for people. */
-export class PasskeyError extends Error {}
+class PasskeyError extends Error {}
 
 const webauthn = () => import('@simplewebauthn/browser');
 
@@ -58,7 +58,7 @@ async function use(api: ApiClient, beginPath: string, finishPath: string): Promi
   return (await api.request<Session>('POST', finishPath, { body: { ceremonyId: begin.ceremonyId, credential } })).data!;
 }
 
-export interface NewAccount {
+interface NewAccount {
   username: string;
   displayName: string;
   invite?: string;
@@ -81,7 +81,7 @@ export async function recover(api: ApiClient, username: string, code: string): P
 }
 
 /** Confirms it is still you, for the changes that need a recent passkey check. */
-export function reauthenticate(api: ApiClient): Promise<Session> {
+function reauthenticate(api: ApiClient): Promise<Session> {
   return use(api, '/auth/reauth/begin', '/auth/reauth/finish');
 }
 

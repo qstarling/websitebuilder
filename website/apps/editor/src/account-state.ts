@@ -35,12 +35,10 @@ export type AccountState =
 type SessionAnswer = Session | { user: null; signupMode: SignupMode };
 
 /** The state a session (or none) puts the account in. */
-export function stateOf(answer: SessionAnswer): AccountState {
+function stateOf(answer: SessionAnswer): AccountState {
   if (answer.user === null) return { kind: 'signedOut', signupMode: answer.signupMode };
   return answer.recovery ? { kind: 'recovery', session: answer } : { kind: 'signedIn', session: answer };
 }
-
-export type AccountStore = ReturnType<typeof createAccountState>;
 
 export function createAccountState(api: ApiClient) {
   const [state, setState] = createSignal<AccountState>({ kind: 'loading' });

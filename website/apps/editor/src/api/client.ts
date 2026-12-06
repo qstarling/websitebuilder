@@ -7,14 +7,8 @@
 export const CSRF_HEADER = 'X-PB-CSRF';
 const REQUEST_ID_HEADER = 'X-Request-ID';
 
-/** An issue pb-api found in a document it refused (422 invalid-document). */
-export interface DocumentIssue {
-  path: string;
-  message: string;
-}
-
 /** The configuration's head when a push was refused because it moved (412 head-moved). */
-export interface MovedHead {
+interface MovedHead {
   id: string;
   createdAt: string;
   author: string;
@@ -23,7 +17,6 @@ export interface MovedHead {
 interface ErrorBody {
   code: string;
   message: string;
-  issues?: DocumentIssue[];
   head?: MovedHead;
 }
 
@@ -75,7 +68,7 @@ export function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export interface RequestOptions {
+interface RequestOptions {
   body?: unknown;
   /** The revision a change is based on; sent quoted, as pb-api's ETags are. */
   ifMatch?: string;
@@ -85,7 +78,7 @@ export interface RequestOptions {
   text?: boolean;
 }
 
-export interface ApiResponse<T> {
+interface ApiResponse<T> {
   status: number;
   /** The answer; null for 204 and 304. */
   data: T | null;
@@ -93,7 +86,7 @@ export interface ApiResponse<T> {
   etag: string | null;
 }
 
-export interface ApiClientOptions {
+interface ApiClientOptions {
   /** The API's same-origin path, `/api/v1`. */
   base: string;
   fetch?: typeof fetch;
