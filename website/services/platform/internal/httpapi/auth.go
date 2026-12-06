@@ -20,8 +20,45 @@ func HashInvite(code string) []byte {
 	return sum[:]
 }
 
-func (s *Server) getSession(w http.ResponseWriter, _ *http.Request, rq *request) {
-	writeJSON(w, http.StatusOK, s.viewSession(rq.actor.User, rq.actor.Session))
+// signedOutView is GET /session without a session: no user, and how the
+// server takes new accounts, so the editor knows whether to offer sign-up
+// and an invite field.
+type signedOutView struct {
+	User       *userView `json:"user"`
+	SignupMode string    `json:"signupMode"`
+}
+
+// getSession answers 200 either way: browsers log a 401 as an error, and
+// the editor asks this on every start to learn whether anyone is signed in.
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request, rq *request) {
+	if rq.actor.SignedIn() {
+		writeJSON(w, http.StatusOK, s.viewSession(rq.actor.User, rq.actor.Session))
+		return
+	}
+	mode, err := s.signupMode(r.Context())
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, signedOutView{SignupMode: mode})
+}
+
+// signupMode is -signup as the editor should see it: open while there is no
+// account yet, since the first one is always allowed. Anyone may ask, so the
+// users are counted only until one is found, and never with -signup open.
+func (s *Server) signupMode(ctx context.Context) (string, error) {
+	if s.cfg.Signup == config.SignupOpen || s.hasUsers.Load() {
+		return s.cfg.Signup, nil
+	}
+	n, err := s.store.CountUsers(ctx)
+	if err != nil {
+		return "", err
+	}
+	if n == 0 {
+		return config.SignupOpen, nil
+	}
+	s.hasUsers.Store(true)
+	return s.cfg.Signup, nil
 }
 
 func (s *Server) client(r *http.Request, rq *request) auth.ClientInfo {

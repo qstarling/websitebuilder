@@ -7,12 +7,12 @@
 
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack } from 'solid-js';
 import { DEFAULT_SCENE_CONTROLS, sceneLighting } from '@portfolio-blog/renderer';
+import { wrapTab } from './dialog-focus';
 import type { InspectorApi } from './Inspector';
 import { model3dProperties, modelAsset } from './scene-editing';
 import type { SceneEditor } from './scene-state';
 import type { ProjectedHotspot } from './scene-viewport';
 
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
 /** How far, in px, a press on a hotspot marker must move before it is a drag rather than a click. */
 const DRAG_THRESHOLD = 3;
 
@@ -105,22 +105,6 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
     else scene.closeDialog();
   }
 
-  /** Tab and Shift+Tab wrap round the dialog's controls, so focus never leaves it while it is open. */
-  function trapTab(event: KeyboardEvent) {
-    const focusable = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (!first || !last) return;
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || !dialog.contains(active))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-
   function onKeyDown(event: KeyboardEvent) {
     const inField = event.target instanceof Element && event.target.closest('input, textarea, select') !== null;
     if (event.key === 'Escape') {
@@ -129,7 +113,7 @@ export function SceneDialog(props: { api: InspectorApi; scene: SceneEditor; scen
       lastEscape = performance.now();
       escape();
     } else if (event.key === 'Tab') {
-      trapTab(event);
+      wrapTab(dialog, event);
     } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'z' && !inField) {
       // The editor's own shortcuts wait while a dialog is open; undo here is the dialog's.
       event.preventDefault();

@@ -31,6 +31,24 @@ export interface ProjectMeta {
    * work since it last read or wrote the project. Missing from indexes written before it existed: read as 0.
    */
   revision?: number;
+  /** The account project this one is kept in sync with, when it is linked to one (see `sync.ts`). */
+  remote?: RemoteLink;
+}
+
+/**
+ * Where a project lives in the account, and how far this device has sent it there. The device's copy stays the
+ * source of truth; the account's is a replica that `sync.ts` keeps up to date.
+ */
+export interface RemoteLink {
+  /** The account it belongs to: it is never sent to another one signed in on this device. */
+  userId: string;
+  projectId: string;
+  /** The configuration shown and pushed to (`main`, `dark-theme`...). */
+  configuration: string;
+  /** The configuration's revision this copy is based on: the If-Match of the next push. */
+  head: string;
+  /** The local `revision` that `head` holds; anything saved after it is not in the account yet. */
+  syncedLocalRevision: number;
 }
 
 /**
@@ -103,12 +121,29 @@ export function describeAge(then: number, now = Date.now()): string {
   return new Date(then).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+function isRemoteLink(value: unknown): value is RemoteLink {
+  if (typeof value !== 'object' || value === null) return false;
+  const link = value as Record<string, unknown>;
+  return typeof link.userId === 'string' && typeof link.projectId === 'string' && typeof link.configuration === 'string'
+    && typeof link.head === 'string' && typeof link.syncedLocalRevision === 'number';
+}
+
 function isMeta(value: unknown): value is ProjectMeta {
   if (typeof value !== 'object' || value === null) return false;
   const meta = value as Record<string, unknown>;
   return typeof meta.id === 'string' && meta.id !== '' && typeof meta.name === 'string'
     && typeof meta.createdAt === 'number' && typeof meta.updatedAt === 'number'
     && (meta.revision === undefined || typeof meta.revision === 'number');
+}
+
+/**
+ * The project without a damaged link. A local project must never be lost over sync's metadata: dropping the whole
+ * entry would remove it from the index at the next write, and leave its document unlisted.
+ */
+function withSoundLink(meta: ProjectMeta): ProjectMeta {
+  if (meta.remote === undefined || isRemoteLink(meta.remote)) return meta;
+  const { remote: _damaged, ...rest } = meta;
+  return rest;
 }
 
 export class ProjectStore {
@@ -127,6 +162,7 @@ export class ProjectStore {
     const seen = new Set<string>();
     return projects
       .filter((meta): meta is ProjectMeta => isMeta(meta) && !seen.has(meta.id) && Boolean(seen.add(meta.id)))
+      .map(withSoundLink)
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
@@ -164,12 +200,16 @@ export class ProjectStore {
     return { status: 'saved', revision };
   }
 
-  /** Adds a project holding `doc`. The name is made unique among the existing projects. */
-  create(name: string, doc: SiteDocument): ProjectMeta {
+  /**
+   * Adds a project holding `doc`. The name is made unique among the existing projects. With `remote`, it is a
+   * project from the account, linked to it as synced at its first revision.
+   */
+  create(name: string, doc: SiteDocument, remote?: RemoteLink): ProjectMeta {
     const projects = this.list();
     const id = createUniqueId('project', (candidate) => projects.some((meta) => meta.id === candidate));
     const at = this.now();
     const meta: ProjectMeta = { id, name: uniqueName(cleanName(name), projects.map((p) => p.name)), createdAt: at, updatedAt: at, revision: 1 };
+    if (remote) meta.remote = { ...remote, syncedLocalRevision: 1 };
     const json = serializeDocument(doc);
     if (json === null) throw new Error('The document could not be serialized.');
     this.storage.setItem(PROJECT_KEY_PREFIX + id, json);
@@ -185,6 +225,14 @@ export class ProjectStore {
     const next = uniqueName(cleanName(name, current.name), others);
     this.update(id, (meta) => ({ ...meta, name: next }));
     return next;
+  }
+
+  /**
+   * Links a project to its account copy, or unlinks it (null). Neither its revision nor its edit time moves: the
+   * document did not change, so other tabs see nothing newer to load.
+   */
+  setRemote(id: string, link: RemoteLink | null): void {
+    this.update(id, ({ remote: _old, ...meta }) => (link ? { ...meta, remote: link } : meta));
   }
 
   /** A copy of a project, named "<name> copy". Null if the original cannot be read. */

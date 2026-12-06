@@ -62,15 +62,37 @@ export interface SavingDeps {
   busy(): boolean;
   /** Downloads the open project as JSON: done once when the storage fills up, so a copy is safe on disk. */
   downloadCopy(): void;
+  /** Called after every save this tab made, with the project's revision: where `sync.ts` hears of new work. */
+  onSaved?(revision: number): void;
 }
+
+/**
+ * Why saving or syncing stopped for the open project: another tab deleted it or saved newer work (`deleted`,
+ * `newer`), or the account's copy moved on or went (`remote-newer`, `remote-deleted`). A remote conflict stops only
+ * syncing: this device keeps saving, so the work is never only in the tab.
+ */
+export type SaveConflict = 'deleted' | 'newer' | 'remote-newer' | 'remote-deleted';
+
+/** What the conflict banner's buttons do for a remote conflict; `sync.ts` supplies them with the conflict. */
+export interface RemoteConflictActions {
+  loadNewer(): void;
+  keepThisVersion(): void;
+}
+
+const isRemote = (kind: SaveConflict | null) => kind?.startsWith('remote-') === true;
 
 export function createSaving(deps: SavingDeps) {
   const { store } = deps;
   /**
-   * Set when the open project changed under this tab: another tab deleted it, or saved newer work.
-   * Saves are refused until the person picks what to keep, so neither tab's work is lost silently.
+   * Set when the open project changed under this tab (see SaveConflict). Over another tab, saves are refused until
+   * the person picks what to keep, so neither tab's work is lost silently.
    */
-  const [conflict, setConflict] = createSignal<'deleted' | 'newer' | null>(null);
+  const [conflict, setConflict] = createSignal<SaveConflict | null>(null);
+  let remoteActions: RemoteConflictActions | null = null;
+  /** Whether saving stopped over another tab on this device (not over the account's copy, which stops only syncing). */
+  const tabConflict = () => conflict() !== null && !isRemote(conflict());
+  /** How the account's copy stands ("Synced"), shown after the local status; null when there is no account. */
+  const [syncStatus, setSyncStatus] = createSignal<string | null>(null);
   /** Set while the last save failed for want of storage: the open project's edits are only in this tab. */
   const [storageFull, setStorageFull] = createSignal(false);
   /** Whether a copy was downloaded since the storage last filled up, so each time it fills gives one download. */
@@ -78,16 +100,21 @@ export function createSaving(deps: SavingDeps) {
   /** The open project's revision as this tab last read or wrote it. */
   let savedRevision = revisionOf(deps.project());
 
-  const savedStatus = () => (deps.persistent ? 'All changes saved' : 'Saved until this tab closes');
+  const savedStatus = () => {
+    const local = deps.persistent ? 'All changes saved' : 'Saved until this tab closes';
+    const sync = syncStatus();
+    return sync === null ? local : `${local} · ${sync}`;
+  };
 
   /** Marks `revision` of the open project as what this tab has saved, and says so. */
   function markSaved(revision: number) {
     savedRevision = revision;
-    setConflict(null);
+    if (!isRemote(conflict())) setConflict(null);
     setStorageFull(false);
     copied = false;
     deps.setStatus(savedStatus());
     deps.refreshProjects();
+    deps.onSaved?.(revision);
   }
 
   /**
@@ -148,7 +175,7 @@ export function createSaving(deps: SavingDeps) {
       return;
     }
     if (revisionOf(meta) === savedRevision) return;
-    if (!saver.pending() && !deps.busy() && conflict() === null && loadNewerVersion()) return;
+    if (!saver.pending() && !deps.busy() && !tabConflict() && loadNewerVersion()) return;
     markConflict('newer');
   }
 
@@ -182,11 +209,26 @@ export function createSaving(deps: SavingDeps) {
   return {
     conflict,
     storageFull,
+    syncStatus,
+    /** Shows how the account's copy stands beside the local status, once nothing local needs saying. */
+    setSyncStatus(text: string | null) {
+      setSyncStatus(text);
+      if (!saver.pending() && !storageFull() && !tabConflict()) deps.setStatus(savedStatus());
+    },
+    /**
+     * Shows (or, with null, clears) a conflict with the account's copy. A conflict between tabs on this device
+     * comes first: it is not replaced, since its banner is what keeps the work from being lost.
+     */
+    setRemoteConflict(kind: 'remote-newer' | 'remote-deleted' | null, actions: RemoteConflictActions | null = null) {
+      if (tabConflict()) return;
+      remoteActions = actions;
+      setConflict(kind);
+    },
     /**
      * Whether the tab holds edits that are not in storage: a save that failed for want of room, one held back by a
      * conflict with another tab, or one still waiting for typing to pause.
      */
-    unsaved: () => storageFull() || conflict() !== null || saver.pending(),
+    unsaved: () => storageFull() || tabConflict() || saver.pending(),
     /** "Save again" once the storage has room: saves now, without waiting for another edit. */
     retry: () => {
       saver.cancel();
@@ -196,14 +238,23 @@ export function createSaving(deps: SavingDeps) {
     schedule: saver.schedule,
     flush: saver.flush,
     cancel: saver.cancel,
-    /** Called when a project opens: it is saved as it is. */
-    opened: (meta: ProjectMeta) => markSaved(revisionOf(meta)),
+    /** Called when a project opens: it is saved as it is, and whatever the last one conflicted with is forgotten. */
+    opened(meta: ProjectMeta) {
+      remoteActions = null;
+      setConflict(null);
+      markSaved(revisionOf(meta));
+    },
     /** "Load newer version" after a conflict; if there is none to load any more, the project was deleted. */
     loadNewer() {
-      if (!loadNewerVersion()) markConflict('deleted');
+      if (isRemote(conflict())) remoteActions?.loadNewer();
+      else if (!loadNewerVersion()) markConflict('deleted');
     },
     /** "Keep this tab's version" after a conflict: saves it over what the other tab wrote. */
     keepThisVersion() {
+      if (isRemote(conflict())) {
+        remoteActions?.keepThisVersion();
+        return;
+      }
       saver.cancel();
       if (conflict() === 'deleted') deps.createProject(deps.project().name, deps.document());
       else save(true);

@@ -1,0 +1,54 @@
+/* The account side of the editor (platform.tsx): loaded with it, only when the editor has an account server. */
+.account-bar { display: flex; align-items: center; gap: 7px; }
+.account-bar .button.small { margin: 0; }
+.account-menu { position: relative; display: flex; align-items: center; gap: 7px; }
+.account-button { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-button::after, .configuration-button::after { content: " \25BE"; color: #6c6c65; font-size: 10px; }
+.account-menu-list, .configuration-list {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; display: grid; gap: 4px; min-width: 240px; padding: 10px;
+  border: 1px solid #d4d4cd; border-radius: 8px; background: #fafaf7; box-shadow: 0 12px 36px rgba(0, 0, 0, .16);
+}
+.account-menu-list .button.small, .configuration-list .button.small { margin: 0; justify-content: flex-start; text-align: left; }
+.account-who { margin: 0 0 6px; color: #4b4b45; font-size: 11px; line-height: 1.4; }
+.account-warning { border-color: #e8c79c; background: #fff7ec; color: #5c3410; }
+
+.account-modal { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; overflow: auto; }
+.account-modal::backdrop { background: rgba(22, 22, 20, .35); backdrop-filter: blur(4px); }
+.account-modal-body { display: grid; gap: 12px; padding: 16px 18px 18px; font-size: 12px; }
+.account-modal-body > .button { justify-self: start; }
+.account-modal-body .modal-actions { padding: 0; }
+.account-modal-body .import-error, .account-modal-body .import-warning { margin: 0; }
+.account-modal-body section { display: grid; gap: 8px; }
+.account-modal-body h3 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #4b4b45; }
+.account-note { margin: 0; color: #5f5f58; line-height: 1.5; }
+.account-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.account-links .button.small { margin: 0; }
+.account-form { display: grid; gap: 8px; }
+.account-form label, .account-inline-form label { display: grid; gap: 4px; font-weight: 600; }
+.account-form input, .account-inline-form input {
+  height: 32px; padding: 0 9px; border: 1px solid #d9d9d2; border-radius: 6px; background: white; font: inherit; font-weight: 400;
+}
+.account-form small { color: #6b6b64; }
+.account-inline-form { display: flex; flex-wrap: wrap; align-items: end; gap: 6px; }
+.account-inline-form .button.small { margin: 0; }
+.account-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.account-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #e0e0d9; border-radius: 7px; background: white; }
+.account-row.current { border-color: #171717; }
+.account-row small { color: #6b6b64; }
+.account-row .button.small { margin: 0; }
+.account-row-buttons { display: flex; flex-wrap: wrap; gap: 4px; flex: 0 0 auto; }
+.recovery-codes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 18px; margin: 0; padding-left: 22px; }
+.recovery-codes code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; }
+
+.configuration-menu { position: relative; }
+.configuration-button { font-family: "SFMono-Regular", Consolas, monospace; }
+.configuration-list [aria-current="true"] { border-color: #171717; }
+.configuration-list .account-inline-form input { width: 150px; }
+.sync-badge { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 9px; background: #ecece6; color: #4b4b45; font-size: 10px; font-weight: 600; }
+.sync-badge.synced { background: #e5f2e6; color: #2f5f34; }
+.sync-badge.unsynced { background: #fff2dc; color: #7a4a0e; }
+.sync-badge.remote { background: #e8effc; color: #244a8a; }
+.remote-projects { padding: 0 16px 16px; }
+.remote-projects h3 { margin: 0 0 8px; font-size: 12px; }
+.history-list .account-row { align-items: flex-start; }
+.history-list .account-row-buttons { justify-content: flex-end; max-width: 55%; }

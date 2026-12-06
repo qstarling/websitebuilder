@@ -21,7 +21,7 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping; and the vector geometry as a second module (`@portfolio-blog/layout/vector`), loaded on demand. |
 | `website/packages/scene-runtime/` | `@portfolio-blog/scene-runtime` | What a published page with a 3D scene loads: a 1 KB boot script, the viewer (three.js and its glTF loader) and the scene-interaction Wasm, each named by its hash. Also three.js, the module and the viewer's lights for the editor. |
 | `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small in-view animation script, and the 3D scene runtime, only to sites that use them. |
-| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), 3D scenes (models, hotspots, the camera, lights and keys, in a live 3D view), write blog posts and portfolio projects, preview, and download the published site. |
+| `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), 3D scenes (models, hotspots, the camera, lights and keys, in a live 3D view), write blog posts and portfolio projects, preview, and download the published site. Served by pb-api, it also signs in with passkeys and syncs projects to your account, with their history and configurations (see [Accounts and sync](#accounts-and-sync)). |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host. |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, validates uploaded glTF/GLB models and optimises them into one meshopt-compressed GLB, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
@@ -246,6 +246,40 @@ When publishing, the images can be copied into the site (`assets/<file>`) or lef
 Every copied file is checked against the hash in its name, and if any is missing or wrong nothing is written. Without
 bundling, pages link to the asset server, and publishing warns when that is `localhost`, which visitors cannot reach.
 
+## Accounts and sync
+
+The editor works without any server: projects live in the browser's storage. Served by `pb-api`
+([`website/services/platform`](website/services/platform/README.md)), it also has accounts, and keeps each project
+you upload in your account, with its history and named configurations:
+
+- **Sign in** (top right) with a passkey, create an account, or use a recovery code. A new account's ten recovery
+  codes are shown once. The account menu opens **Passkeys and sessions** (add, rename and delete passkeys, new
+  recovery codes, sign out other sessions) and **Sign out**; the editor keeps working on the device after that.
+- After signing in, the editor offers to upload the projects on this device. Uploaded projects sync: a moment after
+  you stop typing, the project is sent to your account, and the status line says **Synced**. Offline, it waits and
+  sends what is left when the connection is back, or the next time the editor starts. The **Projects** dialog marks
+  each project **On this device**, **Synced** or **Not synced**, and lists the projects in your account that this
+  device does not have; **Open** downloads one.
+- When another device or tab sent a newer version first, a banner says so: **Load newer version** shows it (Undo
+  brings yours back), and **Keep this tab's version** sends yours on top. Nothing is lost either way: every
+  version stays in the history.
+- **History** lists a configuration's versions: **Restore** one (as a new version, so a restore is undone by
+  restoring again), **Open as a copy**, or start a **New configuration from here**. The configuration menu (`main ▾`)
+  switches between configurations, such as a `dark-theme` variant of the site, and makes, renames and deletes them.
+
+The editor finds the API through `<meta name="pb-api" content="/api/v1">` in its page, which pb-api writes when it
+serves the editor (`-editor-dir`). Behind a reverse proxy that serves the editor beside pb-api, build it with
+`PB_API_PATH=/api/v1 pnpm --filter @portfolio-blog/editor build`. Only a path on the editor's own origin counts.
+Without the meta the editor asks no server anything. To develop against pb-api, run it beside the dev server, which
+proxies `/api` to it, and open the editor at `http://localhost:5173` (passkeys need the host name, not `127.0.0.1`):
+
+```sh
+# in website/services/platform
+PB_API_SECRET=$(openssl rand -hex 32) go run ./cmd/pb-api serve -dev -migrate -allow-origin http://localhost:5173
+# in website, in another terminal
+PB_API_URL=http://127.0.0.1:8791 pnpm --filter @portfolio-blog/editor dev
+```
+
 ## When something goes wrong in the editor
 
 A part of the editor that fails to render (the canvas, the properties panel, or one of its sections: style, image,
@@ -278,6 +312,9 @@ browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
   run from `website/`.
 - Go checks for the asset pipeline: `gofmt -l .`, `go vet ./...` and `go test -race ./...`, run from
   `website/services/asset-pipeline/`.
+- `apps/editor/src/account.browser.test.ts` builds pb-api with Go and runs the editor against it, with Chromium's
+  virtual passkey authenticator. Without Go it skips and says so; CI sets `PB_REQUIRE_GO=1`, which makes that a
+  failure.
 - CI (`.github/workflows/ci.yml`) runs all of the above on every pull request, and `cargo deny check licenses bans
   sources` (permissive licences, no duplicate crates, crates.io only; exceptions go in `website/deny.toml`, each with
   a reason). Known vulnerabilities are checked by `.github/workflows/advisories.yml`, daily, on main, and on pull

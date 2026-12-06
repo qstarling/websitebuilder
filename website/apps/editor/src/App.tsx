@@ -3,8 +3,9 @@
  * canvas, the panels and the dialogs, and lays them out. What each part does lives in its module.
  */
 
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { For, Show, createComponent, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner, untrack } from 'solid-js';
 import type { Page, SiteDocument } from '@portfolio-blog/document';
+import { apiPath } from './api/endpoint';
 import { createAssetState } from './asset-state';
 import { CanvasView, ViewportControls, type PreviewWidth } from './Canvas';
 import { createCanvas } from './canvas-state';
@@ -25,15 +26,25 @@ import { ProjectSwitcher, ProjectsDialog } from './ProjectsMenu';
 import { OnDemandPanel, onDemand } from './on-demand';
 import { createProjectsMenu } from './projects-menu';
 import { ProjectStore, openInitialProject, type ProjectMeta } from './projects';
-import { PublishDialog } from './PublishDialog';
-import { createPublishState } from './publish-state';
-import { createSaving, openStorage } from './saving';
+import type { Platform } from './platform';
+import { forgetPublishing } from './publish-keys';
+import type { PublishState } from './publish-state';
+import type { PublishDialog } from './PublishDialog';
+import { createSaving, openStorage, type SaveConflict } from './saving';
 import { createSelection } from './selection';
 import { Sidebar } from './Sidebar';
 import { insertionPoint } from './tree-editing';
 import { createVectorEditor } from './vector-state';
 import { VectorToolbar } from './VectorToolbar';
 import { makeStarterDocument } from './starter-documents';
+
+/** What the conflict banner says about each conflict. */
+const CONFLICT_MESSAGES: Record<SaveConflict, string> = {
+  deleted: 'This project was deleted in another tab, so changes here are not being saved.',
+  newer: 'Another tab saved newer changes to this project, so changes here are not being saved.',
+  'remote-newer': 'Your account has a newer version of this project, so changes here are saved on this device but not synced.',
+  'remote-deleted': 'This project was deleted from your account, so changes here are saved on this device only.',
+};
 
 /** The theme editor, fetched the first time the Theme tab opens. */
 const themeEditor = onDemand(() => import('./ThemeEditor').then((module) => module.ThemeEditor), 'The theme editor');
@@ -51,6 +62,8 @@ export default function App() {
   /** Whether a 3D element's view (a dialog of the scene panel's own) is open. */
   const [sceneDialogOpen, setSceneDialogOpen] = createSignal(false);
   const notices = createNotices();
+  /** The account side (platform.tsx), once loaded: only when the page names an account server. */
+  const [platform, setPlatform] = createSignal<Platform | null>(null);
 
   // The parts below refer to each other (a commit schedules a save, a save refreshes the projects
   // menu, opening a project resets them all), so some are reached through closures made before they exist.
@@ -64,7 +77,24 @@ export default function App() {
   const { document, tryCommit, commit } = doc;
   const sel = createSelection(document, () => fields.set(null));
   const activePage = createMemo<Page | undefined>(() => document().pages[sel.activePageId()]);
-  const publishing = createPublishState({ storage, document, project, setStatus });
+  const owner = getOwner();
+  /** Publishing (its state, its dialog and the publishing engine), fetched the first time the site is published. */
+  const [publishing, setPublishing] = createSignal<{ state: PublishState; Dialog: typeof PublishDialog } | null>(null);
+  let publishingLoad: Promise<{ state: PublishState; Dialog: typeof PublishDialog }> | null = null;
+  function loadPublishing() {
+    publishingLoad ??= Promise.all([import('./publish-state'), import('./PublishDialog')]).then(([state, dialog]) => {
+      const loaded = { state: runWithOwner(owner, () => state.createPublishState({ storage, document, project, setStatus }))!, Dialog: dialog.PublishDialog };
+      setPublishing(loaded);
+      return loaded;
+    });
+    // A failed load is tried again on the next Publish.
+    publishingLoad.catch(() => { publishingLoad = null; });
+    return publishingLoad;
+  }
+  const publish = () => loadPublishing().then(
+    (loaded) => loaded.state.publish(),
+    () => setStatus('Publish failed: the publishing tools could not be loaded. Check your connection and try again.'),
+  );
   const menu = createProjectsMenu({
     store,
     project,
@@ -72,7 +102,7 @@ export default function App() {
     flushSave: () => saving.flush(),
     cancelSave: () => saving.cancel(),
     openInEditor,
-    forgetProject: publishing.forgetProject,
+    forgetProject: (id) => forgetPublishing(storage, id),
   });
   const saving = createSaving({
     store,
@@ -85,6 +115,7 @@ export default function App() {
     replaceDocument: doc.replace,
     busy: () => canvas.dragging() || vector.busy(),
     downloadCopy: () => exportProject(),
+    onSaved: () => platform()?.saved(),
   });
   const removed = createRemovalNotices({ notices, document, undo: doc.undo });
   const actions = createEditorActions({ document, selection: sel, commit, setStatus, removed });
@@ -101,13 +132,13 @@ export default function App() {
   function closeDialog(): boolean {
     if (importing.isOpen()) importing.close();
     else if (menu.isOpen()) menu.close();
-    else if (publishing.report()) publishing.close();
+    else if (publishing()?.state.report()) publishing()!.state.close();
     else return false;
     return true;
   }
   const onKey = createShortcutHandler({
     closeDialog,
-    dialogOpen: () => importing.isOpen() || menu.isOpen() || publishing.report() !== null || sceneDialogOpen(),
+    dialogOpen: () => importing.isOpen() || menu.isOpen() || Boolean(publishing()?.state.report()) || sceneDialogOpen() || platform()?.dialogOpen() === true,
     hasSelection: () => sel.selectedNodeId() !== null,
     clearSelection: () => sel.setSelectedNodeId(null),
     stopEditingComponent() {
@@ -176,6 +207,32 @@ export default function App() {
   setCrashState({ exportProject, unsaved: saving.unsaved });
   onMount(() => onCleanup(reportUncaughtErrors(notices)));
 
+  // With an account server, its code loads after the editor starts; without one, nothing is fetched.
+  const apiBase = apiPath(globalThis.document);
+  if (apiBase !== null) {
+    import('./platform').then((module) => runWithOwner(owner, () => setPlatform(module.startPlatform({
+      base: apiBase,
+      store,
+      storage,
+      project,
+      editing: () => saving.unsaved() || canvas.dragging() || vector.busy(),
+      flushSave: () => saving.flush(),
+      replaceDocument(shown, meta) {
+        doc.replace(shown);
+        setProject(meta);
+        saving.opened(meta);
+      },
+      openInEditor(meta, opened) {
+        openInEditor(meta, opened);
+        menu.close();
+      },
+      refreshProjects: menu.refresh,
+      setSyncStatus: saving.setSyncStatus,
+      setRemoteConflict: saving.setRemoteConflict,
+      notices,
+    }))), (error: unknown) => notices.show({ tone: 'error', message: `Syncing with your account is off: its code did not load (${String(error)}). Reload to try again.` }));
+  }
+
   /** Shows `opened` as the open project, starting with a clean slate: no undo history, selection or drag. */
   function openInEditor(meta: ProjectMeta, opened: SiteDocument) {
     canvas.reset();
@@ -184,10 +241,11 @@ export default function App() {
     doc.reset(opened);
     sel.reset(opened);
     fields.set(null);
-    publishing.openProject(meta.id);
+    publishing()?.state.openProject(meta.id);
     menu.reset();
     store.setLastOpened(meta.id);
     saving.opened(meta);
+    platform()?.opened();
   }
 
   /**
@@ -266,27 +324,24 @@ export default function App() {
         </div>
         <div class="status" classList={{ warning: saving.conflict() !== null || saving.storageFull() }}><span class="status-dot" />{status()}</div>
         <div class="top-actions">
+          <Show when={platform()}>{(loaded) => <PanelBoundary name="account menu">{untrack(() => loaded().TopBar())}</PanelBoundary>}</Show>
           <button class="button ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={doc.history().past.length === 0} onClick={doc.undo}>Undo</button>
           <button class="button ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={doc.history().future.length === 0} onClick={doc.redo}>Redo</button>
           <span class="top-divider" aria-hidden="true" />
           <button class="button ghost" onClick={importing.open}>Import</button>
           <button class="button ghost" onClick={exportProject}>Export</button>
-          <button class="button primary" onClick={publishing.publish}>Publish</button>
+          <button class="button primary" onClick={() => void publish()}>Publish</button>
         </div>
       </header>
       {/* Outside the workspace, so it shows whether a page, a post or a project is open. */}
       <Show when={saving.conflict()}>
         {(kind) => (
           <div class="save-conflict" role="alert">
-            <span>
-              {kind() === 'deleted'
-                ? 'This project was deleted in another tab, so changes here are not being saved.'
-                : 'Another tab saved newer changes to this project, so changes here are not being saved.'}
-            </span>
-            <Show when={kind() === 'newer'}>
+            <span>{CONFLICT_MESSAGES[kind()]}</span>
+            <Show when={kind().endsWith('newer')}>
               <button class="button small" onClick={saving.loadNewer}>Load newer version</button>
             </Show>
-            <button class="button small" onClick={saving.keepThisVersion}>{kind() === 'deleted' ? 'Keep as new project' : 'Keep this tab’s version'}</button>
+            <button class="button small" onClick={saving.keepThisVersion}>{kind().endsWith('deleted') ? 'Keep as new project' : 'Keep this tab’s version'}</button>
           </div>
         )}
       </Show>
@@ -370,8 +425,8 @@ export default function App() {
       </aside>
 
       <ImportDialog state={importing} document={document} />
-      <ProjectsDialog menu={menu} project={project} persistent={persistent} />
-      <PublishDialog publish={publishing} document={document} />
+      <ProjectsDialog menu={menu} project={project} persistent={persistent} extras={platform()} />
+      <Show when={publishing()}>{(loaded) => createComponent(loaded().Dialog, { publish: loaded().state, document })}</Show>
       <NoticeArea notices={notices} />
     </main>
   );

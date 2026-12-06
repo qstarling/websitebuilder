@@ -14,7 +14,7 @@
     "test": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "../schema/**"],
-      "env": ["SKIP_BROWSER", "BROWSER_CPU_THROTTLE"],
+      "env": ["SKIP_BROWSER", "BROWSER_CPU_THROTTLE", "PB_REQUIRE_GO"],
       "passThroughEnv": ["PLAYWRIGHT_BROWSERS_PATH"]
     },
     "lint": {

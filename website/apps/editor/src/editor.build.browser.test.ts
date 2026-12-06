@@ -80,6 +80,22 @@ async function selectCube(page: Page): Promise<void> {
   await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="cube"]').click();
 }
 
+/**
+ * `entry` and the chunks it imports statically (`import{…}from"./x.js"`, not `import("./x.js")`), transitively, with
+ * `preloaded` (the page's modulepreload links): every chunk the browser fetches before the editor runs.
+ */
+async function startupChunks(entry: string, preloaded: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  const queue = [entry, ...preloaded];
+  for (let chunk = queue.pop(); chunk !== undefined; chunk = queue.pop()) {
+    if (found.has(chunk)) continue;
+    found.add(chunk);
+    const code = await readFile(join(outDir, 'assets', chunk), 'utf8');
+    for (const match of code.matchAll(/\bimport\s*(?:[\w$*{}\s,]+?\s*from\s*)?["']\.\/([^"']+\.js)["']/g)) queue.push(match[1]!);
+  }
+  return found;
+}
+
 describe('editor build', () => {
   it('loads the layout solver in a chunk of its own, after the editor starts', async (context) => {
     if (!browser) return context.skip();
@@ -119,20 +135,27 @@ describe('editor build', () => {
     await page.context().close();
   });
 
-  it('keeps the first chunk under 450 KB, with three.js, the scene panel and publishing in chunks of their own', async (context) => {
+  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel and publishing in chunks of their own', async (context) => {
     if (!browser) return context.skip();
     const html = await readFile(join(outDir, 'index.html'), 'utf8');
     const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
     expect(entry).toBeDefined();
-    const size = (await stat(join(outDir, 'assets', entry!))).size;
-    expect(size).toBeLessThan(450_000);
+    // The entry and every chunk loaded with it: those it imports statically, and any the page preloads. A chunk
+    // split out of the entry but still loaded at start would otherwise pass while costing the same.
+    const startup = await startupChunks(entry!, [...html.matchAll(/<link rel="modulepreload"[^>]* href="\/assets\/([^"]+\.js)"/g)].map((m) => m[1]!));
+    let size = 0;
+    for (const chunk of startup) size += (await stat(join(outDir, 'assets', chunk))).size;
+    expect(size).toBeLessThan(440_000);
     const chunks = await readdir(join(outDir, 'assets'));
     expect(chunks.some((name) => /^scene-3d-.*\.js$/.test(name))).toBe(true);
     expect(chunks.some((name) => /^ScenePanel-.*\.js$/.test(name))).toBe(true);
-    // three.js is not in the first chunk, nor the publishing engine (publishSite's errors name this code).
-    const first = await readFile(join(outDir, 'assets', entry!), 'utf8');
-    expect(first).not.toContain('WebGLRenderer');
-    expect(first).not.toContain('missing-scene-runtime');
+    expect(chunks.some((name) => /^PublishDialog-.*\.js$/.test(name))).toBe(true);
+    // Not loaded at start: three.js, the publishing engine (publishSite's errors name this code), the publish
+    // dialog (its deploy buttons) and the account side.
+    for (const chunk of startup) {
+      const code = await readFile(join(outDir, 'assets', chunk), 'utf8');
+      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF']) expect(code).not.toContain(absent);
+    }
   });
 
   it('keeps the 3D view\'s chunk within its budget, with the scene module as a .wasm file of its own', async (context) => {

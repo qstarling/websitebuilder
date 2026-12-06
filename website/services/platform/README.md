@@ -33,7 +33,7 @@ Settings that are not secret are flags (`pb-api serve -h` lists them all):
 | `-signup` | `invite` | `open`, `invite` (needs an invite code) or `closed`. The first account is always allowed, and becomes the admin. |
 | `-max-document-mb`, `-quota-mb`, `-max-projects` | 2, 500, 100 | The largest document, an account's storage, and the projects an account may own. |
 | `-trusted-proxy` | | CIDRs of reverse proxies whose `X-Forwarded-For` is believed. |
-| `-editor-dir`, `-assets-url`, `-host-url` | | Serve the built editor at `/`. Its Content-Security-Policy lets it reach pb-assets and pb-host at those origins (any localhost port too with `-dev`). |
+| `-editor-dir`, `-assets-url`, `-host-url` | | Serve the built editor at `/`, its page with `<meta name="pb-api" content="/api/v1">` (replacing any a build wrote), which turns on the editor's accounts and sync. Its Content-Security-Policy lets it reach pb-assets and pb-host at those origins (any localhost port too with `-dev`). |
 | `-migrate` | off | Apply pending migrations at start. Without it, `serve` refuses to start while any are pending. |
 | `-dev` | off | Allow an `http://localhost` public URL, and the non-`Secure` `pb_session` cookie that needs. |
 | `-allow-same-site-sites` | off | Let `-sites-url` share a registrable domain with `-public-url` (unsafe). |
@@ -52,7 +52,9 @@ Secrets come only from the environment, so they never show in a process listing:
 Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case", "message": "…"}}`. Lists are
 `{"items": [...], "nextCursor": "…"}`, newest first, with `?limit=` (default 50, at most 200) and `?cursor=`.
 
-- **Session and sign-in**: `GET /session`; `POST /auth/register/begin|finish`, `/auth/login/begin|finish` (discoverable
+- **Session and sign-in**: `GET /session`, which answers 200 either way: the session, or `{"user": null,
+  "signupMode": "open"|"invite"|"closed"}` when signed out (`open` while there is no account yet), so the editor
+  learns whether to offer sign-up without a failed request; `POST /auth/register/begin|finish`, `/auth/login/begin|finish` (discoverable
   passkeys), `/auth/reauth/begin|finish`, `/auth/recover` and `/auth/logout`. Each ceremony's begin returns
   `{ceremonyId, options}`. The client passes `options` to `navigator.credentials`, then sends `{ceremonyId,
   credential}` to the finish.

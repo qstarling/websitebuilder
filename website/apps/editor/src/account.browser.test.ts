@@ -1,0 +1,377 @@
+/**
+ * The editor with a real account server: pb-api, built from website/services/platform and run on SQLite in a
+ * temporary folder, behind the Vite dev server's /api proxy (PB_API_URL, which also writes the page's pb-api meta).
+ * Passkeys come from Chromium's virtual authenticator (the DevTools protocol's WebAuthn domain), so no person or
+ * device is needed. It covers creating an account, uploading and syncing a project, a second browser's conflict
+ * with the account's newer version, configurations and history, and signing out.
+ *
+ * It needs Go to build pb-api: without Go it skips, saying so, unless PB_REQUIRE_GO=1 (as in CI's verify job,
+ * which installs Go for it) makes that a failure. Like the other browser tests it needs Chromium, or
+ * SKIP_BROWSER=1 to skip.
+ */
+import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright';
+import { createServer, type ViteDevServer } from 'vite';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { markSkipped, startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
+import { axeViolations } from './test/axe';
+import { throttle } from './test/browser-throttle';
+
+const platformDir = fileURLToPath(new URL('../../../services/platform', import.meta.url));
+let browser: Browser | undefined;
+let server: ViteDevServer | undefined;
+let api: ChildProcess | undefined;
+let workDir = '';
+let url = '';
+/** Why the suite cannot run here, shown as each test skips. */
+let unavailable: string | null = null;
+const apiLog: string[] = [];
+
+/** A port nothing listens on now. */
+async function freePort(): Promise<number> {
+  const probe = createNetServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const port = (probe.address() as { port: number }).port;
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+/** Waits until pb-api answers its health check. */
+async function waitForApi(apiUrl: string) {
+  for (let tries = 0; tries < 200; tries++) {
+    if (api?.exitCode !== null) throw new Error(`pb-api exited:\n${apiLog.join('')}`);
+    try {
+      if ((await fetch(`${apiUrl}/healthz`)).ok) return;
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`pb-api did not start:\n${apiLog.join('')}`);
+}
+
+beforeAll(async () => {
+  try {
+    browser = await chromium.launch();
+  } catch (error) {
+    if (process.env.SKIP_BROWSER === '1') return;
+    throw new Error(`Chromium could not be launched; install it with \`pnpm exec playwright install chromium\`, or set SKIP_BROWSER=1. ${String(error)}`);
+  }
+  try {
+    await promisify(execFile)('go', ['version']);
+  } catch {
+    // CI sets PB_REQUIRE_GO: there a missing Go is a broken job, not a reason to skip.
+    if (process.env.PB_REQUIRE_GO === '1') throw new Error('Go is not installed, and PB_REQUIRE_GO=1 needs it to build pb-api.');
+    unavailable = 'Go is not installed, so pb-api cannot be built: the account browser tests are skipped.';
+    console.warn(`\n[account.browser.test] SKIPPED: ${unavailable}\n`);
+    await markSkipped('account.browser', 'Go is not installed, so pb-api cannot be built');
+    return;
+  }
+  workDir = await mkdtemp(join(tmpdir(), 'pb-account-test-'));
+  const binary = join(workDir, 'pb-api');
+  await promisify(execFile)('go', ['build', '-o', binary, './cmd/pb-api'], { cwd: platformDir });
+
+  const apiPort = await freePort();
+  // The editor's origin is localhost, not 127.0.0.1: a passkey's relying party ID must be the page's host.
+  process.env.PB_API_URL = `http://127.0.0.1:${apiPort}`;
+  server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
+    logLevel: 'error',
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-account-test', import.meta.url)),
+    server: { port: 0, strictPort: false, host: 'localhost' },
+  });
+  await server.listen();
+  url = server.resolvedUrls!.local[0]!.replace('127.0.0.1', 'localhost');
+  const origin = new URL(url).origin;
+
+  api = spawn(binary, [
+    'serve', '-dev', '-migrate', '-addr', `127.0.0.1:${apiPort}`, '-public-url', `http://localhost:${apiPort}`,
+    '-rp-id', 'localhost', '-allow-origin', origin, '-signup', 'open', '-log-level', 'warn',
+  ], {
+    env: { ...process.env, PB_API_SECRET: randomBytes(32).toString('hex'), PB_API_DATABASE_URL: `sqlite:${join(workDir, 'pb-api.db')}` },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  api.stdout?.on('data', (chunk: Buffer) => apiLog.push(chunk.toString()));
+  api.stderr?.on('data', (chunk: Buffer) => apiLog.push(chunk.toString()));
+  await waitForApi(`http://127.0.0.1:${apiPort}`);
+}, 240_000);
+
+afterAll(async () => {
+  await writeCoverage('account.browser');
+  await browser?.close();
+  await server?.close();
+  api?.kill();
+  delete process.env.PB_API_URL;
+  if (workDir) await rm(workDir, { recursive: true, force: true });
+});
+
+interface Device {
+  context: BrowserContext;
+  page: Page;
+  cdp: CDPSession;
+  authenticator: string;
+}
+
+/** A browser profile of its own (its own storage and cookies) with a virtual passkey authenticator. */
+async function newDevice(): Promise<Device> {
+  const context = await browser!.newContext();
+  const page = await context.newPage();
+  await startCoverage(page);
+  await throttle(page);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true },
+  });
+  // Pushes follow saves after 50 ms rather than 3 s (see platform.tsx), so the tests wait on outcomes, not clocks.
+  await context.addInitScript(() => { (globalThis as { __pbSyncDelayMs?: number }).__pbSyncDelayMs = 50; });
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+  return { context, page, cdp, authenticator: authenticatorId };
+}
+
+async function closeDevice(device: Device) {
+  await takeCoverage(device.page);
+  await device.context.close();
+}
+
+/** The open project's document as this device saved it. */
+async function savedDocument(page: Page): Promise<{ nodes: Record<string, { type: string }> }> {
+  return page.evaluate(() => {
+    const id = localStorage.getItem('portfolio-builder-last-project');
+    return JSON.parse(localStorage.getItem(`portfolio-builder-project:${id}`) ?? '{}');
+  });
+}
+const headings = async (page: Page) => Object.values((await savedDocument(page)).nodes).filter((node) => node.type === 'heading').length;
+const status = (page: Page) => page.locator('.status').textContent();
+const addHeading = (page: Page) => page.getByRole('button', { name: '+ heading' }).click();
+const dialog = (page: Page) => page.locator('dialog[open]');
+
+let laptop: Device;
+let recoveryCodes: string[] = [];
+/** The headings in the version the phone left in the account. */
+let phoneHeadings = 0;
+
+describe('the editor with an account server', () => {
+  it('creates an account with a passkey, and shows its recovery codes once', async (context) => {
+    if (!browser) return context.skip();
+    if (unavailable) return context.skip(unavailable);
+    laptop = await newDevice();
+    const { page } = laptop;
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await dialog(page).getByRole('button', { name: 'Create an account' }).click();
+    await dialog(page).getByLabel('Username').fill('avery');
+    await dialog(page).getByLabel('Display name').fill('Avery');
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await dialog(page).getByRole('button', { name: 'Create account with a passkey' }).click();
+    const codes = dialog(page).getByRole('list', { name: 'Recovery codes' }).locator('li');
+    await expect.poll(() => codes.count()).toBe(10);
+    expect(await codes.first().textContent()).toMatch(/^[a-z0-9]{4}(-[a-z0-9]{4}){3}$/);
+    recoveryCodes = await codes.allTextContents();
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    // Escape does not lose them unasked.
+    await page.keyboard.press('Escape');
+    await dialog(page).getByText('Close without saving them?').waitFor();
+    await dialog(page).getByRole('button', { name: 'Back to the codes' }).click();
+    await dialog(page).getByRole('button', { name: 'I have saved them' }).click();
+    await page.getByRole('button', { name: 'Account: Avery' }).waitFor();
+  });
+
+  it('uploads a local project, and syncs each edit', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    // Signing in offers this device's projects.
+    const upload = dialog(page);
+    await upload.getByRole('heading', { name: 'Upload projects from this device' }).waitFor();
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await upload.getByRole('checkbox', { name: /My site/ }).check();
+    await upload.getByRole('button', { name: 'Upload 1 project' }).click();
+    await expect.poll(() => status(page)).toContain('Synced');
+    await upload.getByRole('button', { name: 'Done' }).click();
+    await expect.poll(() => dialog(page).count()).toBe(0);
+
+    await addHeading(page);
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
+  });
+
+  it('gives a second browser the account’s newer version as a conflict, which "Load newer" settles and Undo takes back', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    // The same passkey on a second device, as a synced passkey would be.
+    const { credentials } = await laptop.cdp.send('WebAuthn.getCredentials', { authenticatorId: laptop.authenticator });
+    const phone = await newDevice();
+    for (const credential of credentials) await phone.cdp.send('WebAuthn.addCredential', { authenticatorId: phone.authenticator, credential });
+    await phone.page.getByRole('button', { name: 'Sign in' }).click();
+    await dialog(phone.page).getByRole('button', { name: 'Sign in with a passkey' }).click();
+    // Its own starter project is offered for upload: not now.
+    await dialog(phone.page).getByRole('button', { name: 'Not now' }).click();
+    await phone.page.getByRole('button', { name: /^Projects:/ }).click();
+    const remoteRow = phone.page.locator('.remote-projects li').filter({ hasText: 'My site' });
+    await remoteRow.getByText('In your account only').waitFor();
+    await remoteRow.getByRole('button', { name: 'Open' }).click();
+    await expect.poll(() => status(phone.page)).toContain('Synced');
+    const synced = await headings(phone.page);
+    expect(synced).toBe(await headings(laptop.page));
+
+    // The laptop sends an edit; then the phone, still on the old head, edits too.
+    await addHeading(laptop.page);
+    await expect.poll(() => status(laptop.page)).toBe('All changes saved · Synced');
+    await phone.page.getByRole('button', { name: '+ text' }).click();
+    const conflict = phone.page.locator('.save-conflict');
+    await conflict.getByText('Your account has a newer version').waitFor();
+    await conflict.getByRole('button', { name: 'Load newer version' }).click();
+    await expect.poll(() => headings(phone.page)).toBe(synced + 1);
+    expect(await conflict.count()).toBe(0);
+    // Undo brings back the phone's own version, which then syncs on top.
+    await phone.page.locator('.top-actions').getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => headings(phone.page)).toBe(synced);
+    await expect.poll(() => status(phone.page)).toBe('All changes saved · Synced');
+    phoneHeadings = synced;
+    await closeDevice(phone);
+  });
+
+  it('makes a dark-theme configuration, and restores main to an older revision through the history', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    // The laptop takes the phone's version (it has nothing unsent) when it next looks.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => headings(page)).toBe(phoneHeadings);
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
+    const onMain = phoneHeadings;
+
+    await page.getByRole('button', { name: 'Configuration: main' }).click();
+    await page.getByLabel('New configuration').fill('dark-theme');
+    await page.getByRole('button', { name: 'Create and switch' }).click();
+    await page.getByRole('button', { name: 'Configuration: dark-theme' }).waitFor();
+    await addHeading(page);
+    await addHeading(page);
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
+    expect(await headings(page)).toBe(onMain + 2);
+
+    await page.getByRole('button', { name: 'Configuration: dark-theme' }).click();
+    await page.locator('.configuration-list').getByRole('button', { name: 'main', exact: true }).click();
+    await page.getByRole('button', { name: 'Configuration: main' }).waitFor();
+    await expect.poll(() => headings(page)).toBe(onMain);
+
+    await page.getByRole('button', { name: 'History' }).click();
+    const history = dialog(page);
+    const rows = history.locator('.history-list li');
+    await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(3);
+    // The oldest revision is the upload.
+    const first = rows.last();
+    expect(await first.textContent()).toContain('Uploaded');
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await first.getByRole('button', { name: /^Restore/ }).click();
+    await expect.poll(() => rows.first().textContent()).toContain('Restored');
+    // The upload, before either device added its heading.
+    await expect.poll(() => headings(page)).toBe(onMain - 1);
+    await history.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
+
+    // A configuration can be renamed, and deleted (after a second press); its revisions stay in the history.
+    await page.getByRole('button', { name: 'Configuration: main' }).click();
+    const list = page.locator('.configuration-list');
+    await list.getByRole('button', { name: 'Rename dark-theme' }).waitFor();
+    expect(await axeViolations(page, '.account-bar')).toBe('');
+    await list.getByRole('button', { name: 'Rename dark-theme' }).click();
+    await list.getByLabel('New name for dark-theme').fill('dark');
+    await list.getByRole('button', { name: 'Rename', exact: true }).click();
+    await list.getByRole('button', { name: 'Delete dark', exact: true }).click();
+    await list.getByRole('button', { name: 'Delete for good: dark' }).click();
+    await expect.poll(() => list.getByRole('button', { name: 'dark', exact: true }).count()).toBe(0);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => list.count()).toBe(0);
+  });
+
+  it('opens an old revision as a separate copy on this device', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    await page.getByRole('button', { name: 'History' }).click();
+    const rows = dialog(page).locator('.history-list li');
+    await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(3);
+    await rows.nth(1).getByRole('button', { name: /^Open as a copy/ }).click();
+    await expect.poll(() => dialog(page).count()).toBe(0);
+    await expect.poll(() => status(page)).toBe('All changes saved · On this device only');
+    expect(await page.getByRole('button', { name: /^Projects: My site \(/ }).count()).toBe(1);
+    // The copy is in no account: its row offers Upload.
+    await page.getByRole('button', { name: /^Projects:/ }).click();
+    const projects = page.locator('.projects-modal');
+    await projects.getByText('On this device', { exact: true }).waitFor();
+    await projects.getByRole('button', { name: /^Upload My site \(/ }).click();
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
+    await projects.getByRole('button', { name: 'Close' }).click();
+  });
+
+  it('signs in with a recovery code on a new device, which adds a passkey; the account dialog manages passkeys and sessions', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const tablet = await newDevice();
+    const { page } = tablet;
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await dialog(page).getByRole('button', { name: /Use a recovery code/ }).click();
+    await dialog(page).getByLabel('Username').fill('avery');
+    await dialog(page).getByLabel('Recovery code').fill(recoveryCodes[0]!);
+    await dialog(page).getByRole('button', { name: 'Use recovery code' }).click();
+    const account = dialog(page);
+    await account.getByText('You signed in with a recovery code').waitFor();
+    await page.locator('button.account-warning').waitFor();
+    await account.getByLabel('New passkey’s name').fill('Tablet');
+    await account.getByRole('button', { name: 'Add a passkey' }).click();
+    await account.getByText('Tablet', { exact: true }).waitFor();
+    // A recovery session cannot rename passkeys.
+    expect(await account.getByRole('button', { name: /^Rename/ }).count()).toBe(0);
+    // The recovery session gives way to a full one, signed in with the new passkey.
+    await account.getByText('Passkey added.').waitFor();
+    await account.getByRole('button', { name: 'Sign in with your new passkey' }).click();
+    await dialog(page).getByRole('button', { name: 'Not now' }).click();
+    await page.getByRole('button', { name: 'Account: Avery' }).waitFor();
+    expect(await page.locator('button.account-warning').count()).toBe(0);
+    await page.getByRole('button', { name: 'Account: Avery' }).click();
+    await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await dialog(page).getByRole('button', { name: 'Make new recovery codes' }).click();
+    await expect.poll(() => dialog(page).getByRole('list', { name: 'Recovery codes' }).locator('li').count()).toBe(10);
+    await dialog(page).getByRole('button', { name: 'I have saved them' }).click();
+    await closeDevice(tablet);
+
+    // On the laptop, a full session: its sessions, and its passkeys, of which the last cannot go.
+    const laptopPage = laptop.page;
+    await laptopPage.getByRole('button', { name: 'Account: Avery' }).click();
+    await laptopPage.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    const settings = dialog(laptopPage);
+    await settings.getByText('This browser').waitFor();
+    expect(await axeViolations(laptopPage, 'dialog[open]')).toBe('');
+    await settings.getByRole('button', { name: 'Rename Tablet' }).click();
+    await settings.getByLabel('Passkey name').fill('Tablet 2');
+    await settings.getByRole('button', { name: 'Save' }).click();
+    await settings.getByText('Tablet 2', { exact: true }).waitFor();
+    await settings.getByRole('button', { name: 'Sign out all other sessions' }).click();
+    await expect.poll(() => settings.locator('section', { hasText: 'Signed-in sessions' }).locator('li').count()).toBe(1);
+    await settings.getByRole('button', { name: 'Delete Tablet 2' }).click();
+    await settings.getByRole('button', { name: 'Delete for good: Tablet 2' }).click();
+    await expect.poll(() => settings.getByText('Tablet 2', { exact: true }).count()).toBe(0);
+    await settings.getByRole('button', { name: /^Delete / }).click();
+    await settings.getByRole('button', { name: /^Delete for good: / }).click();
+    await settings.getByRole('alert').getByText('only passkey').waitFor();
+    await laptopPage.keyboard.press('Escape');
+    await expect.poll(() => dialog(laptopPage).count()).toBe(0);
+  });
+
+  it('signs out, and the editor keeps working on this device', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    await page.getByRole('button', { name: 'Account: Avery' }).click();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('button', { name: 'Sign in' }).waitFor();
+    const before = await headings(page);
+    await addHeading(page);
+    await expect.poll(() => headings(page)).toBe(before + 1);
+    await expect.poll(() => status(page)).toBe('All changes saved');
+    await closeDevice(laptop);
+  });
+});

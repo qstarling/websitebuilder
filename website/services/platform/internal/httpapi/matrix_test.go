@@ -166,7 +166,7 @@ func matrix() map[string]row {
 			return call{path: "/metrics", header: []string{"Authorization", "Bearer metrics-token-for-tests"}}
 		}, want: everyone},
 
-		"GET /api/v1/session": {call: get(api + "/session"), want: anySignIn},
+		"GET /api/v1/session": {call: get(api + "/session"), want: everyone},
 		"POST /api/v1/auth/register/begin": {call: func(_ *matrixFixture, actor string) call {
 			return call{path: api + "/auth/register/begin", body: map[string]any{"username": "new-" + actor, "displayName": "N"}}
 		}, want: everyone},

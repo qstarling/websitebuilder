@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { HostStore, createHost } from '@portfolio-blog/host';
-import { deployDocument, forgetSiteName, promoteDeploy, readHostSettings, readSiteName, writeHostSettings, writeSiteName } from './hosting.js';
+import { deployDocument, promoteDeploy, readHostSettings, readSiteName, writeHostSettings, writeSiteName } from './hosting.js';
 import type { StorageLike } from './projects';
+import { forgetPublishing } from './publish-keys';
 
 const TOKEN = 'editor-test-token';
 let dir: string;
@@ -111,7 +112,7 @@ describe('hosting settings', () => {
     expect(readSiteName(storage, 'p1', 'My Portfolio')).toBe('my-portfolio');
     writeSiteName(storage, 'p1', 'folio');
     expect(readSiteName(storage, 'p1', 'My Portfolio')).toBe('folio');
-    forgetSiteName(storage, 'p1');
+    forgetPublishing(storage, 'p1');
     expect(readSiteName(storage, 'p1', 'My Portfolio')).toBe('my-portfolio');
   });
 });
