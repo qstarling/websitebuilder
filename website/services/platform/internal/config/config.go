@@ -8,6 +8,7 @@
 package config
 
 import (
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -22,6 +23,8 @@ import (
 	"time"
 
 	"golang.org/x/net/publicsuffix"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
 // Environment variables holding secrets.
@@ -30,6 +33,8 @@ const (
 	EnvSecret       = "PB_API_SECRET"
 	EnvSecretFile   = "PB_API_SECRET_FILE"
 	EnvMetricsToken = "PB_API_METRICS_TOKEN"
+	// EnvSigningKeyFile names the Ed25519 key (PKCS #8 PEM) that signs deploy and upload tokens.
+	EnvSigningKeyFile = "PB_API_SIGNING_KEY_FILE"
 )
 
 // DefaultDatabaseURL is a SQLite file next to where the server runs.
@@ -78,6 +83,8 @@ type Config struct {
 	DatabaseURL  string
 	Secret       []byte
 	MetricsToken string
+	// SigningKey signs deploy and upload tokens; nil when none is configured.
+	SigningKey ed25519.PrivateKey
 }
 
 // Limits are the rate limits and quotas. The ones without a flag keep their
@@ -90,13 +97,18 @@ type Limits struct {
 	MaxSites         int
 	MaxPasskeys      int
 
-	RegisterPerIP      Rate
-	LoginPerIP         Rate
-	MaxOpenCeremonies  int
-	RecoverPerUsername Rate
-	RecoverPerIP       Rate
-	PerUser            Rate
-	PushesPerProject   Rate
+	RegisterPerIP       Rate
+	LoginPerIP          Rate
+	MaxOpenCeremonies   int
+	RecoverPerUsername  Rate
+	RecoverPerIP        Rate
+	PerUser             Rate
+	PushesPerProject    Rate
+	MaxAPITokens        int
+	DeployTokensPerUser Rate
+	UploadTokensPerUser Rate
+	CLILoginPerIP       Rate
+	CLIPollPerIP        Rate
 }
 
 // Rate is N events per Per.
@@ -108,19 +120,24 @@ type Rate struct {
 // DefaultLimits are the limits the spec sets.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxDocumentBytes:   2 << 20,
-		QuotaBytes:         500 << 20,
-		MaxProjects:        100,
-		MaxConfigs:         20,
-		MaxSites:           10,
-		MaxPasskeys:        20,
-		RegisterPerIP:      Rate{5, time.Hour},
-		LoginPerIP:         Rate{30, time.Minute},
-		MaxOpenCeremonies:  20,
-		RecoverPerUsername: Rate{5, 15 * time.Minute},
-		RecoverPerIP:       Rate{20, time.Hour},
-		PerUser:            Rate{600, time.Minute},
-		PushesPerProject:   Rate{120, time.Hour},
+		MaxDocumentBytes:    2 << 20,
+		QuotaBytes:          500 << 20,
+		MaxProjects:         100,
+		MaxConfigs:          20,
+		MaxSites:            10,
+		MaxPasskeys:         20,
+		RegisterPerIP:       Rate{5, time.Hour},
+		LoginPerIP:          Rate{30, time.Minute},
+		MaxOpenCeremonies:   20,
+		RecoverPerUsername:  Rate{5, 15 * time.Minute},
+		RecoverPerIP:        Rate{20, time.Hour},
+		PerUser:             Rate{600, time.Minute},
+		PushesPerProject:    Rate{120, time.Hour},
+		MaxAPITokens:        20,
+		DeployTokensPerUser: Rate{60, time.Hour},
+		UploadTokensPerUser: Rate{60, time.Hour},
+		CLILoginPerIP:       Rate{10, time.Hour},
+		CLIPollPerIP:        Rate{60, time.Minute},
 	}
 }
 
@@ -131,8 +148,8 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 	fs.SetOutput(output)
 	f := registerFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintf(output, "Usage: pb-api serve [flags]\n\nSecrets come from $%s, $%s (or $%s) and $%s.\n\n",
-			EnvDatabaseURL, EnvSecret, EnvSecretFile, EnvMetricsToken)
+		fmt.Fprintf(output, "Usage: pb-api serve [flags]\n\nSecrets come from $%s, $%s (or $%s), $%s and $%s.\n\n",
+			EnvDatabaseURL, EnvSecret, EnvSecretFile, EnvMetricsToken, EnvSigningKeyFile)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -381,6 +398,17 @@ func (c *Config) readSecrets(getenv func(string) string) error {
 		return err
 	}
 	c.Secret = secret
+	if file := getenv(EnvSigningKeyFile); file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return fmt.Errorf("$%s: %w", EnvSigningKeyFile, err)
+		}
+		key, err := tokens.ParsePrivateKey(data)
+		if err != nil {
+			return fmt.Errorf("$%s: %w", EnvSigningKeyFile, err)
+		}
+		c.SigningKey = key
+	}
 	return nil
 }
 

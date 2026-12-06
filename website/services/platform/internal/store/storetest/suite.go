@@ -37,6 +37,8 @@ func Run(t *testing.T, open func(testing.TB) TestStore) {
 		{"ConcurrentAdvance", testConcurrentAdvance},
 		{"LockKeySerializes", testLockKey},
 		{"Audit", testAudit},
+		{"APITokens", testAPITokens},
+		{"CLILogins", testCLILogins},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

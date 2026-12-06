@@ -22,9 +22,14 @@ const (
 	other     = "other"      // a signed-in user with nothing shared
 	recovery  = "recovery"   // the owner, through a recovery session
 	expired   = "expired"    // the owner's session, expired
+	// API tokens, sent by a CLI (no Origin), all of them the owner's.
+	tokenAll    = "token"            // every scope, for the shared site
+	tokenRead   = "token-read"       // projects:read only, for the shared site
+	tokenOther  = "token-other-site" // every scope, for another of the owner's sites
+	tokenBroken = "token-unknown"    // well-formed, but no such token
 )
 
-var actors = []string{anonymous, owner, editor, nonMember, other, recovery, expired}
+var actors = []string{anonymous, owner, editor, nonMember, other, recovery, expired, tokenAll, tokenRead, tokenOther, tokenBroken}
 
 // Outcomes: ok is anything but a refusal by authn or authz.
 const (
@@ -32,6 +37,12 @@ const (
 	unauth    = "unauthenticated"
 	forbidden = "forbidden"
 	notFound  = "not-found"
+	// API token refusals.
+	tokenNotAllowed = "token-not-allowed"
+	wrongScope      = "insufficient-scope"
+	invalidToken    = "invalid-token"
+	tokenRequired   = "token-required"
+	csrfFailed      = "csrf-failed"
 )
 
 // matrixFixture is the world each matrix request runs in.
@@ -41,6 +52,10 @@ type matrixFixture struct {
 	project string
 	first   string // the project's first revision, main's head
 	siteID  string
+	// tokens are API token IDs: each signed-in actor's own spare one, and the token actors'.
+	tokens map[string]string
+	// userCode is a CLI login waiting for approval.
+	userCode string
 }
 
 func newMatrixFixture(t *testing.T, open func(testing.TB) storetest.TestStore) *matrixFixture {
@@ -84,7 +99,45 @@ func newMatrixFixture(t *testing.T, open func(testing.TB) storetest.TestStore) *
 		t.Fatal(err)
 	}
 	f.clients[expired] = &client{h: h, authn: alice.authn, ip: "10.9.9.9", cookie: token, csrf: alice.csrf, header: http.Header{}}
+
+	expect(t, alice.do("POST", api+"/sites", map[string]any{"name": "alice-other"}), http.StatusCreated, "")
+	f.tokens = map[string]string{}
+	for _, tc := range []struct {
+		actor  string
+		sites  []string
+		scopes []string
+	}{
+		{tokenAll, []string{"shared"}, []string{"deploy", "promote", "projects:read"}},
+		{tokenRead, []string{"shared"}, []string{"projects:read"}},
+		{tokenOther, []string{"alice-other"}, []string{"deploy", "promote", "projects:read"}},
+	} {
+		secret, id := f.createToken(alice, map[string]any{"name": tc.actor, "sites": tc.sites, "scopes": tc.scopes})
+		f.clients[tc.actor] = h.bearer(secret)
+		f.tokens[tc.actor] = id
+	}
+	broken := "pbt_aaaaaaaa_" + strings.Repeat("A", 43)
+	h.noteSecret(broken)
+	f.clients[tokenBroken] = h.bearer(broken)
+	for _, actor := range []string{owner, editor, nonMember, other} {
+		_, f.tokens[actor] = f.createToken(f.clients[actor], map[string]any{"name": "spare", "allSites": true, "scopes": []string{"deploy"}})
+	}
+
+	r = h.anonymous().do("POST", api+"/cli/login", map[string]any{"name": "laptop"})
+	expect(t, r, http.StatusOK, "")
+	var login cliLoginView
+	r.decode(t, &login)
+	f.userCode = login.UserCode
 	return f
+}
+
+// createToken makes an API token as c and returns its secret and ID.
+func (f *matrixFixture) createToken(c *client, body map[string]any) (string, string) {
+	f.h.t.Helper()
+	r := c.do("POST", api+"/account/tokens", body)
+	expect(f.h.t, r, http.StatusCreated, "")
+	var out createdTokenView
+	r.decode(f.h.t, &out)
+	return out.Token, out.APIToken.ID
 }
 
 // call is one request of the matrix, made for an actor.
@@ -114,15 +167,56 @@ func all(outcome string) map[string]string {
 	return m
 }
 
+// withTokens adds the API token actors' outcomes to a session policy's: all, read
+// and other are the tokens' (scoped to the shared site, read-only, and for
+// another site); the unknown token is always refused.
+func withTokens(m map[string]string, all, read, other string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		out[k] = v
+	}
+	out[tokenAll], out[tokenRead], out[tokenOther], out[tokenBroken] = all, read, other, invalidToken
+	return out
+}
+
+// withCLI sets every token actor's outcome.
+func withCLI(m map[string]string, outcome string) map[string]string {
+	m = withTokens(m, outcome, outcome, outcome)
+	m[tokenBroken] = outcome
+	return m
+}
+
+// sessionOnly is a session policy's outcomes, with every token refused.
+func sessionOnly(m map[string]string) map[string]string {
+	return withTokens(m, tokenNotAllowed, tokenNotAllowed, tokenNotAllowed)
+}
+
 // Expectations by policy.
 var (
-	everyone     = all(ok)
-	anySignIn    = map[string]string{anonymous: unauth, owner: ok, editor: ok, nonMember: ok, other: ok, recovery: ok, expired: unauth}
-	fullSignIn   = map[string]string{anonymous: unauth, owner: ok, editor: ok, nonMember: ok, other: ok, recovery: forbidden, expired: unauth}
-	useProject   = map[string]string{anonymous: unauth, owner: ok, editor: ok, nonMember: notFound, other: notFound, recovery: forbidden, expired: unauth}
-	ownProject   = map[string]string{anonymous: unauth, owner: ok, editor: forbidden, nonMember: notFound, other: notFound, recovery: forbidden, expired: unauth}
+	// everyone is for the CLI's pre-session routes, which do not look at credentials at all.
+	everyone = all(ok)
+	// browsers is for the browser's pre-session routes: the CLI sends no Origin.
+	browsers = withCLI(all(ok), csrfFailed)
+	// publicRead is for public routes that read a session or a token when one is sent.
+	publicRead   = withTokens(all(ok), ok, ok, ok)
+	anySignInS   = map[string]string{anonymous: unauth, owner: ok, editor: ok, nonMember: ok, other: ok, recovery: ok, expired: unauth}
+	fullSignInS  = map[string]string{anonymous: unauth, owner: ok, editor: ok, nonMember: ok, other: ok, recovery: forbidden, expired: unauth}
+	useProjectS  = map[string]string{anonymous: unauth, owner: ok, editor: ok, nonMember: notFound, other: notFound, recovery: forbidden, expired: unauth}
+	ownProjectS  = map[string]string{anonymous: unauth, owner: ok, editor: forbidden, nonMember: notFound, other: notFound, recovery: forbidden, expired: unauth}
+	anySignIn    = sessionOnly(anySignInS)
+	fullSignIn   = sessionOnly(fullSignInS)
+	useProject   = sessionOnly(useProjectS)
+	ownProject   = sessionOnly(ownProjectS)
 	memberOfSite = useProject
 	ownerOfSite  = ownProject
+	// Routes API tokens may use, by the scope that admits them.
+	anyToken     = withTokens(fullSignInS, ok, ok, ok)
+	readProjectS = withTokens(fullSignInS, ok, ok, ok)
+	readProject  = withTokens(useProjectS, ok, ok, notFound)
+	deploySite   = withTokens(useProjectS, ok, wrongScope, notFound)
+	deployScope  = withTokens(fullSignInS, ok, wrongScope, ok)
+	onlyTokens   = withTokens(map[string]string{anonymous: unauth, owner: tokenRequired, editor: tokenRequired, nonMember: tokenRequired,
+		other: tokenRequired, recovery: tokenRequired, expired: unauth}, ok, ok, ok)
 )
 
 func get(path string) func(*matrixFixture, string) call {
@@ -160,23 +254,23 @@ func (f *matrixFixture) ownPasskey(actor string) string {
 func matrix() map[string]row {
 	fake := map[string]any{"ceremonyId": "cer_aaaaaaaaaaaaaaaaaaaaaaaaaa", "credential": json.RawMessage(`{}`)}
 	return map[string]row{
-		"GET /healthz": {call: get("/healthz"), want: everyone},
-		"GET /readyz":  {call: get("/readyz"), want: everyone},
+		"GET /healthz": {call: get("/healthz"), want: publicRead},
+		"GET /readyz":  {call: get("/readyz"), want: publicRead},
 		"GET /metrics": {call: func(*matrixFixture, string) call {
 			return call{path: "/metrics", header: []string{"Authorization", "Bearer metrics-token-for-tests"}}
 		}, want: everyone},
 
-		"GET /api/v1/session": {call: get(api + "/session"), want: everyone},
+		"GET /api/v1/session": {call: get(api + "/session"), want: publicRead},
 		"POST /api/v1/auth/register/begin": {call: func(_ *matrixFixture, actor string) call {
 			return call{path: api + "/auth/register/begin", body: map[string]any{"username": "new-" + actor, "displayName": "N"}}
-		}, want: everyone},
-		"POST /api/v1/auth/register/finish": {call: with(api+"/auth/register/finish", fake), want: everyone, loose: true},
-		"POST /api/v1/auth/login/begin":     {call: with(api+"/auth/login/begin", map[string]any{}), want: everyone},
-		"POST /api/v1/auth/login/finish":    {call: with(api+"/auth/login/finish", fake), want: everyone, loose: true},
+		}, want: browsers},
+		"POST /api/v1/auth/register/finish": {call: with(api+"/auth/register/finish", fake), want: browsers, loose: true},
+		"POST /api/v1/auth/login/begin":     {call: with(api+"/auth/login/begin", map[string]any{}), want: browsers},
+		"POST /api/v1/auth/login/finish":    {call: with(api+"/auth/login/finish", fake), want: browsers, loose: true},
 		"POST /api/v1/auth/reauth/begin":    {call: with(api+"/auth/reauth/begin", map[string]any{}), want: fullSignIn},
 		"POST /api/v1/auth/reauth/finish":   {call: with(api+"/auth/reauth/finish", fake), want: fullSignIn, loose: true},
 		"POST /api/v1/auth/recover": {call: with(api+"/auth/recover", map[string]any{"username": "alice", "code": "wrong"}),
-			want: everyone, loose: true},
+			want: browsers, loose: true},
 		"POST /api/v1/auth/logout": {call: with(api+"/auth/logout", map[string]any{}), want: anySignIn, fresh: true},
 
 		"GET /api/v1/account":                  {call: get(api + "/account"), want: fullSignIn},
@@ -198,7 +292,35 @@ func matrix() map[string]row {
 			return call{path: api + "/account/sessions/" + f.ownSession(actor)}
 		}, want: fullSignIn, fresh: true},
 
-		"GET /api/v1/sites": {call: get(api + "/sites"), want: fullSignIn},
+		"GET /api/v1/account/tokens": {call: get(api + "/account/tokens"), want: fullSignIn},
+		"POST /api/v1/account/tokens": {call: with(api+"/account/tokens", map[string]any{"name": "ci", "allSites": true,
+			"scopes": []string{"projects:read"}}), want: fullSignIn},
+		"DELETE /api/v1/account/tokens/{token}": {call: func(f *matrixFixture, actor string) call {
+			id, ok := f.tokens[actor]
+			if !ok {
+				id = f.tokens[owner]
+			}
+			return call{path: api + "/account/tokens/" + id}
+		}, want: fullSignIn, fresh: true},
+		"DELETE /api/v1/account/tokens/current": {call: get(api + "/account/tokens/current"), want: onlyTokens, fresh: true},
+
+		"POST /api/v1/cli/login": {call: with(api+"/cli/login", map[string]any{"name": "laptop"}), want: everyone},
+		// An unknown device code is 410 expired-token: not a refusal by authn or authz.
+		"POST /api/v1/cli/login/poll": {call: with(api+"/cli/login/poll", map[string]any{"deviceCode": "nothing-like-it"}),
+			want: everyone, loose: true},
+		"GET /api/v1/cli/login/{code}": {call: func(f *matrixFixture, _ string) call {
+			return call{path: api + "/cli/login/" + f.userCode}
+		}, want: fullSignIn},
+		"POST /api/v1/cli/login/approve": {call: func(f *matrixFixture, _ string) call {
+			return call{path: api + "/cli/login/approve", body: map[string]any{"userCode": f.userCode, "allSites": true,
+				"scopes": []string{"deploy"}}}
+		}, want: fullSignIn, fresh: true},
+
+		"GET /api/v1/deploy-keys":                 {call: get(api + "/deploy-keys"), want: publicRead},
+		"POST /api/v1/sites/{site}/deploy-tokens": {call: with(api+"/sites/shared/deploy-tokens", map[string]any{}), want: deploySite},
+		"POST /api/v1/upload-tokens":              {call: with(api+"/upload-tokens", map[string]any{}), want: deployScope},
+
+		"GET /api/v1/sites": {call: get(api + "/sites"), want: anyToken},
 		"POST /api/v1/sites": {call: func(_ *matrixFixture, actor string) call {
 			return call{path: api + "/sites", body: map[string]any{"name": "site-" + actor}}
 		}, want: fullSignIn},
@@ -208,18 +330,18 @@ func matrix() map[string]row {
 			want: ownerOfSite, fresh: true},
 		"DELETE /api/v1/sites/{site}/members/{username}": {call: get(api + "/sites/shared/members/bob"), want: ownerOfSite, fresh: true},
 
-		"GET /api/v1/projects": {call: get(api + "/projects"), want: fullSignIn},
+		"GET /api/v1/projects": {call: get(api + "/projects"), want: readProjectS},
 		"POST /api/v1/projects": {call: func(f *matrixFixture, _ string) call {
 			return call{path: api + "/projects", body: map[string]any{"name": "Mine", "document": corpusDocument(f.h.t, "valid/empty.json")}}
 		}, want: fullSignIn},
-		"GET /api/v1/projects/{id}": {call: func(f *matrixFixture, _ string) call { return call{path: f.p("")} }, want: useProject},
+		"GET /api/v1/projects/{id}": {call: func(f *matrixFixture, _ string) call { return call{path: f.p("")} }, want: readProject},
 		"PATCH /api/v1/projects/{id}": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p(""), body: map[string]any{"name": "Renamed"}}
 		}, want: useProject},
 		"DELETE /api/v1/projects/{id}": {call: func(f *matrixFixture, _ string) call { return call{path: f.p("")} }, want: ownProject, fresh: true},
 		"GET /api/v1/projects/{id}/configurations": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p("/configurations")}
-		}, want: useProject},
+		}, want: readProject},
 		"POST /api/v1/projects/{id}/configurations": {call: func(f *matrixFixture, actor string) call {
 			return call{path: f.p("/configurations"), body: map[string]any{"name": "c-" + strings.ReplaceAll(actor, "-", ""), "fromRevision": f.first}}
 		}, want: useProject},
@@ -231,7 +353,7 @@ func matrix() map[string]row {
 		}, want: useProject, fresh: true},
 		"GET /api/v1/projects/{id}/configurations/{name}/document": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p("/configurations/main/document")}
-		}, want: useProject},
+		}, want: readProject},
 		"POST /api/v1/projects/{id}/configurations/{name}/revisions": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p("/configurations/main/revisions"), header: []string{"If-Match", etag(f.first)},
 				body: map[string]any{"document": corpusDocument(f.h.t, "valid/rich.json"), "kind": "checkpoint"}}
@@ -242,13 +364,13 @@ func matrix() map[string]row {
 		}, want: useProject, fresh: true},
 		"GET /api/v1/projects/{id}/revisions": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p("/revisions")}
-		}, want: useProject},
+		}, want: readProject},
 		"GET /api/v1/projects/{id}/revisions/{rid}": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p("/revisions/" + f.first)}
-		}, want: useProject},
+		}, want: readProject},
 		"GET /api/v1/projects/{id}/revisions/{rid}/document": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p("/revisions/" + f.first + "/document")}
-		}, want: useProject},
+		}, want: readProject},
 	}
 }
 
@@ -321,6 +443,12 @@ func scanLogs(t *testing.T, h *harness) {
 	logs := h.logs.String()
 	if !strings.Contains(logs, `"msg":"request"`) {
 		t.Fatal("nothing was logged")
+	}
+	// No API token or deploy/upload token, whoever's, may be logged.
+	for _, prefix := range []string{"pbt_", "pbdt1."} {
+		if strings.Contains(logs, prefix) {
+			t.Errorf("a token (%s…) is in the log", prefix)
+		}
 	}
 	h.secretsMu.Lock()
 	defer h.secretsMu.Unlock()

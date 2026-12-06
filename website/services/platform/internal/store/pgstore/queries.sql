@@ -253,3 +253,63 @@ INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, crea
 -- Held until the transaction ends: transactions that lock the same key run
 -- one at a time. The key is hashed to the lock's 64-bit number.
 SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(key)::text, 0));
+
+-- name: CreateAPIToken :exec
+INSERT INTO api_tokens (id, user_id, name, secret_hash, scopes, all_sites, created_at, expires_at, last_used_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+
+-- name: AddAPITokenSite :exec
+INSERT INTO api_token_sites (token_id, site_id) VALUES ($1, $2);
+
+-- name: GetAPIToken :one
+SELECT * FROM api_tokens WHERE id = $1;
+
+-- name: ListAPITokens :many
+SELECT * FROM api_tokens WHERE user_id = $1 ORDER BY created_at DESC, id DESC;
+
+-- name: ListAPITokenSites :many
+SELECT ts.token_id, s.id, s.name
+FROM api_token_sites ts JOIN sites s ON s.id = ts.site_id JOIN api_tokens t ON t.id = ts.token_id
+WHERE t.user_id = $1
+ORDER BY s.name;
+
+-- name: CountAPITokens :one
+SELECT COUNT(*) FROM api_tokens WHERE user_id = sqlc.arg(user_id) AND expires_at > sqlc.arg(now);
+
+-- name: DeleteAPIToken :execrows
+DELETE FROM api_tokens WHERE user_id = $1 AND id = $2;
+
+-- name: TouchAPIToken :execrows
+UPDATE api_tokens SET last_used_at = $1 WHERE id = $2;
+
+-- name: DeleteExpiredAPITokens :exec
+DELETE FROM api_tokens WHERE expires_at <= $1;
+
+-- name: CreateCLILogin :exec
+INSERT INTO cli_logins (device_code_hash, user_code, name, ip_prefix, created_at, expires_at, last_polled_at, approved_by,
+                        scopes, site_ids, all_sites, denied, token_id)
+VALUES ($1, $2, $3, $4, $5, $6, NULL, NULL, '', '', FALSE, FALSE, NULL);
+
+-- name: GetCLILogin :one
+SELECT * FROM cli_logins WHERE device_code_hash = $1;
+
+-- name: GetCLILoginByUserCode :one
+SELECT * FROM cli_logins WHERE user_code = $1;
+
+-- name: SetCLILoginPolled :execrows
+UPDATE cli_logins SET last_polled_at = $1 WHERE device_code_hash = $2;
+
+-- name: ApproveCLILogin :execrows
+UPDATE cli_logins SET approved_by = sqlc.arg(approved_by), scopes = sqlc.arg(scopes), site_ids = sqlc.arg(site_ids),
+                      all_sites = sqlc.arg(all_sites)
+WHERE user_code = sqlc.arg(user_code) AND approved_by IS NULL AND NOT denied AND expires_at > sqlc.arg(now);
+
+-- name: DenyCLILogin :execrows
+UPDATE cli_logins SET denied = TRUE
+WHERE user_code = sqlc.arg(user_code) AND approved_by IS NULL AND NOT denied AND expires_at > sqlc.arg(now);
+
+-- name: DeleteCLILogin :execrows
+DELETE FROM cli_logins WHERE device_code_hash = $1;
+
+-- name: DeleteExpiredCLILogins :exec
+DELETE FROM cli_logins WHERE expires_at <= $1;

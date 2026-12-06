@@ -11,6 +11,20 @@ import (
 	"time"
 )
 
+const addAPITokenSite = `-- name: AddAPITokenSite :exec
+INSERT INTO api_token_sites (token_id, site_id) VALUES ($1, $2)
+`
+
+type AddAPITokenSiteParams struct {
+	TokenID string
+	SiteID  string
+}
+
+func (q *Queries) AddAPITokenSite(ctx context.Context, arg AddAPITokenSiteParams) error {
+	_, err := q.db.ExecContext(ctx, addAPITokenSite, arg.TokenID, arg.SiteID)
+	return err
+}
+
 const addProjectBytes = `-- name: AddProjectBytes :execrows
 UPDATE projects SET bytes_used = bytes_used + $1 WHERE id = $2
 `
@@ -54,6 +68,52 @@ func (q *Queries) AdvanceConfiguration(ctx context.Context, arg AdvanceConfigura
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const approveCLILogin = `-- name: ApproveCLILogin :execrows
+UPDATE cli_logins SET approved_by = $1, scopes = $2, site_ids = $3,
+                      all_sites = $4
+WHERE user_code = $5 AND approved_by IS NULL AND NOT denied AND expires_at > $6
+`
+
+type ApproveCLILoginParams struct {
+	ApprovedBy sql.NullString
+	Scopes     string
+	SiteIds    string
+	AllSites   bool
+	UserCode   string
+	Now        time.Time
+}
+
+func (q *Queries) ApproveCLILogin(ctx context.Context, arg ApproveCLILoginParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, approveCLILogin,
+		arg.ApprovedBy,
+		arg.Scopes,
+		arg.SiteIds,
+		arg.AllSites,
+		arg.UserCode,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const countAPITokens = `-- name: CountAPITokens :one
+SELECT COUNT(*) FROM api_tokens WHERE user_id = $1 AND expires_at > $2
+`
+
+type CountAPITokensParams struct {
+	UserID string
+	Now    time.Time
+}
+
+func (q *Queries) CountAPITokens(ctx context.Context, arg CountAPITokensParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countAPITokens, arg.UserID, arg.Now)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const countConfigurations = `-- name: CountConfigurations :one
@@ -138,6 +198,38 @@ func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const createAPIToken = `-- name: CreateAPIToken :exec
+INSERT INTO api_tokens (id, user_id, name, secret_hash, scopes, all_sites, created_at, expires_at, last_used_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+`
+
+type CreateAPITokenParams struct {
+	ID         string
+	UserID     string
+	Name       string
+	SecretHash []byte
+	Scopes     string
+	AllSites   bool
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastUsedAt sql.NullTime
+}
+
+func (q *Queries) CreateAPIToken(ctx context.Context, arg CreateAPITokenParams) error {
+	_, err := q.db.ExecContext(ctx, createAPIToken,
+		arg.ID,
+		arg.UserID,
+		arg.Name,
+		arg.SecretHash,
+		arg.Scopes,
+		arg.AllSites,
+		arg.CreatedAt,
+		arg.ExpiresAt,
+		arg.LastUsedAt,
+	)
+	return err
+}
+
 const createAuditEvent = `-- name: CreateAuditEvent :exec
 INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
@@ -161,6 +253,33 @@ func (q *Queries) CreateAuditEvent(ctx context.Context, arg CreateAuditEventPara
 		arg.IpPrefix,
 		arg.RequestID,
 		arg.CreatedAt,
+	)
+	return err
+}
+
+const createCLILogin = `-- name: CreateCLILogin :exec
+INSERT INTO cli_logins (device_code_hash, user_code, name, ip_prefix, created_at, expires_at, last_polled_at, approved_by,
+                        scopes, site_ids, all_sites, denied, token_id)
+VALUES ($1, $2, $3, $4, $5, $6, NULL, NULL, '', '', FALSE, FALSE, NULL)
+`
+
+type CreateCLILoginParams struct {
+	DeviceCodeHash []byte
+	UserCode       string
+	Name           string
+	IpPrefix       string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+}
+
+func (q *Queries) CreateCLILogin(ctx context.Context, arg CreateCLILoginParams) error {
+	_, err := q.db.ExecContext(ctx, createCLILogin,
+		arg.DeviceCodeHash,
+		arg.UserCode,
+		arg.Name,
+		arg.IpPrefix,
+		arg.CreatedAt,
+		arg.ExpiresAt,
 	)
 	return err
 }
@@ -457,6 +576,35 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 	return err
 }
 
+const deleteAPIToken = `-- name: DeleteAPIToken :execrows
+DELETE FROM api_tokens WHERE user_id = $1 AND id = $2
+`
+
+type DeleteAPITokenParams struct {
+	UserID string
+	ID     string
+}
+
+func (q *Queries) DeleteAPIToken(ctx context.Context, arg DeleteAPITokenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteAPIToken, arg.UserID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteCLILogin = `-- name: DeleteCLILogin :execrows
+DELETE FROM cli_logins WHERE device_code_hash = $1
+`
+
+func (q *Queries) DeleteCLILogin(ctx context.Context, deviceCodeHash []byte) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteCLILogin, deviceCodeHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteConfiguration = `-- name: DeleteConfiguration :execrows
 DELETE FROM configurations WHERE id = $1
 `
@@ -484,6 +632,24 @@ func (q *Queries) DeleteCredential(ctx context.Context, arg DeleteCredentialPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteExpiredAPITokens = `-- name: DeleteExpiredAPITokens :exec
+DELETE FROM api_tokens WHERE expires_at <= $1
+`
+
+func (q *Queries) DeleteExpiredAPITokens(ctx context.Context, expiresAt time.Time) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredAPITokens, expiresAt)
+	return err
+}
+
+const deleteExpiredCLILogins = `-- name: DeleteExpiredCLILogins :exec
+DELETE FROM cli_logins WHERE expires_at <= $1
+`
+
+func (q *Queries) DeleteExpiredCLILogins(ctx context.Context, expiresAt time.Time) error {
+	_, err := q.db.ExecContext(ctx, deleteExpiredCLILogins, expiresAt)
+	return err
 }
 
 const deleteExpiredCeremonies = `-- name: DeleteExpiredCeremonies :exec
@@ -591,6 +757,24 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID string) error {
 	return err
 }
 
+const denyCLILogin = `-- name: DenyCLILogin :execrows
+UPDATE cli_logins SET denied = TRUE
+WHERE user_code = $1 AND approved_by IS NULL AND NOT denied AND expires_at > $2
+`
+
+type DenyCLILoginParams struct {
+	UserCode string
+	Now      time.Time
+}
+
+func (q *Queries) DenyCLILogin(ctx context.Context, arg DenyCLILoginParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, denyCLILogin, arg.UserCode, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const disableUser = `-- name: DisableUser :execrows
 UPDATE users SET disabled_at = $1 WHERE id = $2
 `
@@ -606,6 +790,27 @@ func (q *Queries) DisableUser(ctx context.Context, arg DisableUserParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const getAPIToken = `-- name: GetAPIToken :one
+SELECT id, user_id, name, secret_hash, scopes, all_sites, created_at, expires_at, last_used_at FROM api_tokens WHERE id = $1
+`
+
+func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) {
+	row := q.db.QueryRowContext(ctx, getAPIToken, id)
+	var i ApiToken
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Name,
+		&i.SecretHash,
+		&i.Scopes,
+		&i.AllSites,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.LastUsedAt,
+	)
+	return i, err
 }
 
 const getBlob = `-- name: GetBlob :one
@@ -625,6 +830,56 @@ func (q *Queries) GetBlob(ctx context.Context, arg GetBlobParams) (DocumentBlob,
 		&i.Sha256,
 		&i.Bytes,
 		&i.Size,
+	)
+	return i, err
+}
+
+const getCLILogin = `-- name: GetCLILogin :one
+SELECT device_code_hash, user_code, name, ip_prefix, created_at, expires_at, last_polled_at, approved_by, scopes, site_ids, all_sites, denied, token_id FROM cli_logins WHERE device_code_hash = $1
+`
+
+func (q *Queries) GetCLILogin(ctx context.Context, deviceCodeHash []byte) (CliLogin, error) {
+	row := q.db.QueryRowContext(ctx, getCLILogin, deviceCodeHash)
+	var i CliLogin
+	err := row.Scan(
+		&i.DeviceCodeHash,
+		&i.UserCode,
+		&i.Name,
+		&i.IpPrefix,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.LastPolledAt,
+		&i.ApprovedBy,
+		&i.Scopes,
+		&i.SiteIds,
+		&i.AllSites,
+		&i.Denied,
+		&i.TokenID,
+	)
+	return i, err
+}
+
+const getCLILoginByUserCode = `-- name: GetCLILoginByUserCode :one
+SELECT device_code_hash, user_code, name, ip_prefix, created_at, expires_at, last_polled_at, approved_by, scopes, site_ids, all_sites, denied, token_id FROM cli_logins WHERE user_code = $1
+`
+
+func (q *Queries) GetCLILoginByUserCode(ctx context.Context, userCode string) (CliLogin, error) {
+	row := q.db.QueryRowContext(ctx, getCLILoginByUserCode, userCode)
+	var i CliLogin
+	err := row.Scan(
+		&i.DeviceCodeHash,
+		&i.UserCode,
+		&i.Name,
+		&i.IpPrefix,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.LastPolledAt,
+		&i.ApprovedBy,
+		&i.Scopes,
+		&i.SiteIds,
+		&i.AllSites,
+		&i.Denied,
+		&i.TokenID,
 	)
 	return i, err
 }
@@ -932,6 +1187,79 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.DisabledAt,
 	)
 	return i, err
+}
+
+const listAPITokenSites = `-- name: ListAPITokenSites :many
+SELECT ts.token_id, s.id, s.name
+FROM api_token_sites ts JOIN sites s ON s.id = ts.site_id JOIN api_tokens t ON t.id = ts.token_id
+WHERE t.user_id = $1
+ORDER BY s.name
+`
+
+type ListAPITokenSitesRow struct {
+	TokenID string
+	ID      string
+	Name    string
+}
+
+func (q *Queries) ListAPITokenSites(ctx context.Context, userID string) ([]ListAPITokenSitesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listAPITokenSites, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAPITokenSitesRow
+	for rows.Next() {
+		var i ListAPITokenSitesRow
+		if err := rows.Scan(&i.TokenID, &i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAPITokens = `-- name: ListAPITokens :many
+SELECT id, user_id, name, secret_hash, scopes, all_sites, created_at, expires_at, last_used_at FROM api_tokens WHERE user_id = $1 ORDER BY created_at DESC, id DESC
+`
+
+func (q *Queries) ListAPITokens(ctx context.Context, userID string) ([]ApiToken, error) {
+	rows, err := q.db.QueryContext(ctx, listAPITokens, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ApiToken
+	for rows.Next() {
+		var i ApiToken
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Name,
+			&i.SecretHash,
+			&i.Scopes,
+			&i.AllSites,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.LastUsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listConfigurations = `-- name: ListConfigurations :many
@@ -1427,6 +1755,23 @@ func (q *Queries) RenameProject(ctx context.Context, arg RenameProjectParams) (i
 	return result.RowsAffected()
 }
 
+const setCLILoginPolled = `-- name: SetCLILoginPolled :execrows
+UPDATE cli_logins SET last_polled_at = $1 WHERE device_code_hash = $2
+`
+
+type SetCLILoginPolledParams struct {
+	LastPolledAt   sql.NullTime
+	DeviceCodeHash []byte
+}
+
+func (q *Queries) SetCLILoginPolled(ctx context.Context, arg SetCLILoginPolledParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setCLILoginPolled, arg.LastPolledAt, arg.DeviceCodeHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const sumOwnedBytes = `-- name: SumOwnedBytes :one
 SELECT CAST(COALESCE(SUM(bytes_used), 0) AS BIGINT) FROM projects WHERE owner_id = $1
 `
@@ -1454,6 +1799,23 @@ func (q *Queries) TakeCeremony(ctx context.Context, id string) (WebauthnCeremony
 		&i.ExpiresAt,
 	)
 	return i, err
+}
+
+const touchAPIToken = `-- name: TouchAPIToken :execrows
+UPDATE api_tokens SET last_used_at = $1 WHERE id = $2
+`
+
+type TouchAPITokenParams struct {
+	LastUsedAt sql.NullTime
+	ID         string
+}
+
+func (q *Queries) TouchAPIToken(ctx context.Context, arg TouchAPITokenParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, touchAPIToken, arg.LastUsedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const touchProject = `-- name: TouchProject :execrows

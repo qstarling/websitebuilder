@@ -31,6 +31,10 @@ type signedOutView struct {
 // getSession answers 200 either way: browsers log a 401 as an error, and
 // the editor asks this on every start to learn whether anyone is signed in.
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request, rq *request) {
+	if rq.actor.Token != nil {
+		writeJSON(w, http.StatusOK, tokenSessionView{User: viewUser(rq.actor.User), Token: viewAPIToken(*rq.actor.Token)})
+		return
+	}
 	if rq.actor.SignedIn() {
 		writeJSON(w, http.StatusOK, s.viewSession(rq.actor.User, rq.actor.Session))
 		return

@@ -5,14 +5,18 @@
 //	pb-api migrate up|status             apply or list database migrations
 //	pb-api invite create [-days n]       print a new invite code
 //	pb-api user disable <username>       disable an account and end its sessions
+//	pb-api keys generate -out <file>     write a new token signing key, print its public key
+//	pb-api site claim -name <site> -owner <username>
+//	                                     give an existing pb-host site an owner
 //
 // Secrets come from the environment: PB_API_DATABASE_URL, PB_API_SECRET (or
-// PB_API_SECRET_FILE) and PB_API_METRICS_TOKEN.
+// PB_API_SECRET_FILE), PB_API_METRICS_TOKEN and PB_API_SIGNING_KEY_FILE.
 package main
 
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -31,6 +35,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/pgstore"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/sqlitestore"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
 const usage = `Usage:
@@ -38,6 +43,10 @@ const usage = `Usage:
   pb-api migrate up|status         Apply pending database migrations, or list them
   pb-api invite create [-days n]   Print a new invite code (for -signup invite)
   pb-api user disable <username>   Disable an account and end its sessions
+  pb-api keys generate -out <file> Write a new deploy-token signing key (PKCS #8 PEM, mode 0600)
+                                   and print its public key list for pb-host and pb-assets
+  pb-api site claim -name <site> -owner <username>
+                                   Give a site that already exists on pb-host an owner here
 
 Run "pb-api serve -h" for the server's flags. The database is $PB_API_DATABASE_URL
 (default sqlite:./pb-api.db, or postgres://...).
@@ -66,6 +75,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return invite(ctx, args[1:], stdout, stderr, getenv)
 	case "user":
 		return user(ctx, args[1:], stdout, stderr, getenv)
+	case "keys":
+		return keys(args[1:], stdout, stderr)
+	case "site":
+		return site(ctx, args[1:], stdout, stderr, getenv)
 	}
 	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 	return 2
@@ -128,6 +141,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	if cfg.MetricsToken == "" {
 		log.Info("metrics are off: set " + config.EnvMetricsToken + " to serve /metrics")
 	}
+	if cfg.SigningKey == nil {
+		log.Info("deploy and upload tokens are off: set " + config.EnvSigningKeyFile + " (see pb-api keys generate)")
+	}
 	log.Info("pb-api listening", "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
 	go sweep(ctx, st, log)
 	if err := httpapi.Run(ctx, cfg.Addr, srv, log); err != nil && !errors.Is(err, context.Canceled) {
@@ -146,11 +162,16 @@ func newServer(cfg *config.Config, st store.Store, log *slog.Logger) (*httpapi.S
 	if err != nil {
 		return nil, err
 	}
+	var signer *tokens.Signer
+	if cfg.SigningKey != nil {
+		signer = tokens.NewSigner(cfg.SigningKey)
+	}
 	return httpapi.New(httpapi.Config{
 		Store: st, Validator: validator, Passkeys: passkeys, Secret: cfg.Secret,
 		PublicURL: cfg.PublicURL.String(), AllowedOrigins: cfg.AllowedOrigins, CookieSecure: cfg.CookieSecure(),
 		Signup: cfg.Signup, Limits: cfg.Limits, TrustedProxies: cfg.TrustedProxies, MetricsToken: cfg.MetricsToken,
 		Editor: httpapi.EditorConfig{Dir: cfg.EditorDir, AssetsURL: cfg.AssetsURL, HostURL: cfg.HostURL, Dev: cfg.Dev},
+		Signer: signer, HostURL: cfg.HostURL, AssetsURL: cfg.AssetsURL,
 		Logger: log,
 	})
 }
@@ -172,6 +193,12 @@ func sweep(ctx context.Context, st store.Store, log *slog.Logger) {
 		}
 		if err := st.DeleteExpiredCeremonies(ctx, now); err != nil {
 			log.Warn("sweeping ceremonies failed", "error", err.Error())
+		}
+		if err := st.DeleteExpiredAPITokens(ctx, now); err != nil {
+			log.Warn("sweeping API tokens failed", "error", err.Error())
+		}
+		if err := st.DeleteExpiredCLILogins(ctx, now); err != nil {
+			log.Warn("sweeping CLI logins failed", "error", err.Error())
 		}
 	}
 }
@@ -290,5 +317,108 @@ func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 		return 1
 	}
 	fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", args[1])
+	return 0
+}
+
+// keys generate writes a new signing key, readable only by its owner, and
+// prints the public key list pb-host and pb-assets verify tokens with.
+func keys(args []string, stdout, stderr io.Writer) int {
+	const keysUsage = "Usage: pb-api keys generate -out <file>\n"
+	if len(args) == 0 || args[0] != "generate" {
+		fmt.Fprint(stderr, keysUsage)
+		return 2
+	}
+	fs := flag.NewFlagSet("keys generate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	out := fs.String("out", "", "file to write the private key to (it must not exist)")
+	if err := fs.Parse(args[1:]); err != nil || *out == "" || fs.NArg() > 0 {
+		fmt.Fprint(stderr, keysUsage)
+		return 2
+	}
+	key, pemBytes, err := tokens.GenerateKey()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if _, err := f.Write(pemBytes); err != nil {
+		f.Close()
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if err := f.Close(); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	list, _ := json.Marshal([]tokens.PublicKey{tokens.NewSigner(key).PublicKey()})
+	fmt.Fprintf(stderr, "wrote the signing key to %s; set %s to it. The public key list for pb-host and pb-assets:\n",
+		*out, config.EnvSigningKeyFile)
+	fmt.Fprintln(stdout, string(list))
+	return 0
+}
+
+// site claim records a site that already exists on pb-host, with its owner,
+// so its deploys can go through pb-api's tokens.
+func site(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
+	const siteUsage = "Usage: pb-api site claim -name <site> -owner <username>\n"
+	if len(args) == 0 || args[0] != "claim" {
+		fmt.Fprint(stderr, siteUsage)
+		return 2
+	}
+	fs := flag.NewFlagSet("site claim", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	name := fs.String("name", "", "the site's name on pb-host")
+	owner := fs.String("owner", "", "the username of its owner")
+	if err := fs.Parse(args[1:]); err != nil || *name == "" || *owner == "" || fs.NArg() > 0 {
+		fmt.Fprint(stderr, siteUsage)
+		return 2
+	}
+	if !httpapi.IsSiteName(*name) {
+		fmt.Fprintf(stderr, "%q is not a site name: 1 to 49 lowercase letters, digits and single hyphens.\n", *name)
+		return 2
+	}
+	st, err := openStore(ctx, databaseURL(getenv))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer st.Close()
+	if err := store.CheckMigrations(ctx, st, false); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	now := store.Now()
+	err = st.Tx(ctx, func(q store.Queries) error {
+		u, err := q.GetUserByUsername(ctx, *owner)
+		if err != nil {
+			return err
+		}
+		s := store.Site{ID: store.NewID(store.PrefixSite), Name: *name, CreatedBy: u.ID, CreatedAt: now}
+		if err := q.CreateSite(ctx, s); err != nil {
+			return err
+		}
+		if err := q.PutSiteMember(ctx, s.ID, u.ID, store.RoleOwner); err != nil {
+			return err
+		}
+		return q.CreateAuditEvent(ctx, store.AuditEvent{
+			ID: store.NewID(store.PrefixAudit), UserID: u.ID, Kind: "site-claim", Target: s.ID, CreatedAt: now,
+		})
+	})
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		fmt.Fprintf(stderr, "No user %q.\n", *owner)
+		return 1
+	case errors.Is(err, store.ErrConflict):
+		fmt.Fprintf(stderr, "A site called %q is already in pb-api.\n", *name)
+		return 1
+	case err != nil:
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "claimed %s for %s\n", *name, *owner)
 	return 0
 }

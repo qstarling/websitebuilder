@@ -64,13 +64,17 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request, rq *reques
 		s.fail(w, r, err)
 		return
 	}
-	out := list[projectSummaryView]{Items: make([]projectSummaryView, len(items))}
-	for i, it := range items {
+	out := list[projectSummaryView]{Items: make([]projectSummaryView, 0, len(items))}
+	for _, it := range items {
+		// A token sees only its sites' projects; the page may then hold fewer, and its cursor still moves on.
+		if !rq.actor.Reaches(it.SiteID) {
+			continue
+		}
 		heads := make([]headView, len(it.Configurations))
 		for j, c := range it.Configurations {
 			heads[j] = headView{Name: c.Name, RevisionID: c.RevisionID, UpdatedAt: c.UpdatedAt}
 		}
-		out.Items[i] = projectSummaryView{ID: it.ID, Name: it.Name, SiteID: optional(it.SiteID), UpdatedAt: it.UpdatedAt, Configurations: heads}
+		out.Items = append(out.Items, projectSummaryView{ID: it.ID, Name: it.Name, SiteID: optional(it.SiteID), UpdatedAt: it.UpdatedAt, Configurations: heads})
 	}
 	out.NextCursor = nextCursor(p, len(items), func() (time.Time, string) {
 		last := items[len(items)-1]

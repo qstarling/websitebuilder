@@ -11,6 +11,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
@@ -25,16 +26,47 @@ var (
 	// but managing passkeys and recovery codes.
 	ErrRecoverySession = errors.New("authz: a recovery session can only add a passkey")
 	ErrReauthRequired  = errors.New("authz: authenticate again first")
+	// ErrTokenNotAllowed is returned when an API token is used on a route
+	// that only a signed-in browser session may use.
+	ErrTokenNotAllowed = errors.New("authz: API tokens cannot use this route")
+	// ErrInsufficientScope is returned when an API token lacks the scope a route needs.
+	ErrInsufficientScope = errors.New("authz: the API token lacks the scope this needs")
+	// ErrTokenRequired is returned when a route is only for API tokens.
+	ErrTokenRequired = errors.New("authz: only an API token can use this route")
 )
+
+// API token scopes.
+const (
+	ScopeDeploy       = "deploy"
+	ScopePromote      = "promote"
+	ScopeProjectsRead = "projects:read"
+	// AnyToken, as a route's Token, admits every API token.
+	AnyToken = "*"
+)
+
+// Scopes are the scopes a token may have.
+var Scopes = []string{ScopeDeploy, ScopePromote, ScopeProjectsRead}
 
 // SudoWindow is how recently a session must have authenticated for a Sudo policy.
 const SudoWindow = 15 * time.Minute
 
-// Actor is who is making a request: a signed-in user and their session, or
-// nobody (the zero Actor).
+// Actor is who is making a request: a signed-in user and their session, a
+// user's API token, or nobody (the zero Actor).
 type Actor struct {
 	User    store.User
 	Session store.Session
+	// Token is set when the request carried an API token instead of a session.
+	Token *store.APIToken
+}
+
+// Reaches reports whether the actor's token, if any, extends to siteID ("" is
+// no site: a project of the user's own). A session reaches everything its
+// user does; a token only its sites, unless it has all of them.
+func (a Actor) Reaches(siteID string) bool {
+	if a.Token == nil || a.Token.AllSites {
+		return true
+	}
+	return siteID != "" && slices.ContainsFunc(a.Token.Sites, func(s store.SiteRef) bool { return s.ID == siteID })
 }
 
 // SignedIn reports whether there is a user.
@@ -85,6 +117,13 @@ type Policy struct {
 	Recovery bool
 	Resource Resource
 	Need     Need
+	// Token is the scope that admits API tokens (AnyToken for any); "" refuses them.
+	Token string
+	// TokenOnly routes are only for API tokens.
+	TokenOnly bool
+	// AnyOrigin lets requests without a browser's Origin through the CSRF
+	// check: the CLI's pre-session routes, which carry no credentials.
+	AnyOrigin bool
 }
 
 // Resources are what Check loaded for a request.
@@ -167,6 +206,18 @@ func checkAuth(p Policy, a Actor, now time.Time) error {
 	if !a.SignedIn() {
 		return ErrUnauthenticated
 	}
+	if a.Token != nil {
+		switch {
+		case p.Token == "":
+			return ErrTokenNotAllowed
+		case p.Token != AnyToken && !slices.Contains(a.Token.Scopes, p.Token):
+			return ErrInsufficientScope
+		}
+		return nil
+	}
+	if p.TokenOnly {
+		return ErrTokenRequired
+	}
 	if a.Session.Recovery && !p.Recovery {
 		return ErrRecoverySession
 	}
@@ -186,6 +237,9 @@ func checkProject(ctx context.Context, q store.Queries, a Actor, id string, need
 	}
 	if err != nil {
 		return Resources{}, err
+	}
+	if !a.Reaches(p.SiteID) {
+		return Resources{}, ErrHidden
 	}
 	owner := p.OwnerID == a.User.ID
 	if !owner {
@@ -210,6 +264,9 @@ func checkSite(ctx context.Context, q store.Queries, a Actor, name string, need 
 	}
 	if err != nil {
 		return Resources{}, err
+	}
+	if !a.Reaches(s.ID) {
+		return Resources{}, ErrHidden
 	}
 	role, err := q.GetSiteRole(ctx, s.ID, a.User.ID)
 	if errors.Is(err, store.ErrNotFound) {
