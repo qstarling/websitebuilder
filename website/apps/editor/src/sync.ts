@@ -31,7 +31,7 @@ export const SYNCING = 'Syncing…';
 export const OFFLINE = 'Offline: syncs once you are back online';
 export const NOT_LINKED = 'On this device only';
 
-export interface SyncClock {
+interface SyncClock {
   now(): number;
   setTimeout(run: () => void, ms: number): unknown;
   clearTimeout(timer: unknown): void;
@@ -45,7 +45,7 @@ export interface SyncLocks {
   request<T>(name: string, options: { ifAvailable?: boolean }, callback: (lock: unknown) => Promise<T>): Promise<T>;
 }
 
-export interface PushOptions {
+interface PushOptions {
   /** Send the newest revision even when it seems sent ("keep mine" after a conflict). */
   force?: boolean;
   /**
@@ -86,7 +86,7 @@ export interface SyncDeps {
 }
 
 /** Why a push or pull did not finish, for the caller that waits on it (switching configurations, restoring). */
-export class SyncError extends Error {}
+class SyncError extends Error {}
 
 export type ProjectSync = ReturnType<typeof createProjectSync>;
 
@@ -229,13 +229,13 @@ export function createProjectSync(deps: SyncDeps) {
 
   /** Answers a failed request: a conflict, a sign-out, a retry later, or a message. Returns the error's text. */
   function failed(id: string, error: unknown): string {
-    const moved = isApiError(error, 'head-moved') ? error.body?.head : undefined;
     if (isApiError(error, 'head-moved') && isOpen(id)) {
+      const moved = error.body?.head;
       if (moved?.id) remoteNewer(moved.id, moved.author);
       else void learnHead(id);
     } else if (isApiError(error, 'not-found') && isOpen(id)) remoteDeleted();
     else if (isApiError(error, 'unauthenticated')) deps.signedOut();
-    else if (isApiError(error) && (error as ApiError).retryable) retryLater(id, error as ApiError);
+    else if (isApiError(error) && error.retryable) retryLater(id, error);
     else if (isOpen(id)) {
       deps.setStatus(`Not synced: ${describeError(error)}`);
       deps.announce(`This project could not be synced: ${describeError(error)}`, 'error');
@@ -302,9 +302,8 @@ export function createProjectSync(deps: SyncDeps) {
   function schedulePush() {
     if (stopped) return;
     if (pushTimer !== null) clock.clearTimeout(pushTimer);
-    const started = waitingSince ?? clock.now();
-    waitingSince = started;
-    const delay = Math.max(0, Math.min(pushDelay, started + pushDelay * (PUSH_MAX_WAIT_MS / PUSH_DELAY_MS) - clock.now()));
+    waitingSince ??= clock.now();
+    const delay = Math.max(0, Math.min(pushDelay, waitingSince + pushDelay * (PUSH_MAX_WAIT_MS / PUSH_DELAY_MS) - clock.now()));
     pushTimer = clock.setTimeout(() => {
       pushTimer = null;
       waitingSince = null;
@@ -398,7 +397,7 @@ export function createProjectSync(deps: SyncDeps) {
 
   /**
    * Uploads a local project as a new account project and links it. The Idempotency-Key is the project and its
-   * revision, so a retry after a lost answer links the project the first try made rather than a second one.
+   * creation time, so a retry after a lost answer links the project the first try made rather than a second one.
    */
   async function upload(id: string, replacing?: string): Promise<void> {
     deps.flushSave();
@@ -425,6 +424,13 @@ export function createProjectSync(deps: SyncDeps) {
     }
   }
 
+  /** Before the link changes: refused during a conflict, else unsent work is saved and sent, so it is in the history. */
+  async function sendFirst(id: string): Promise<void> {
+    if (conflicted) throw new SyncError('Settle the conflict with your account’s version first.');
+    deps.flushSave();
+    await push(id, { wait: true });
+  }
+
   /**
    * Shows another configuration of the open project: its work so far is saved and sent first, so nothing is left
    * behind, then the other configuration's head opens in its place. Needs the server; throws a SyncError if not.
@@ -433,9 +439,7 @@ export function createProjectSync(deps: SyncDeps) {
     const id = deps.project().id;
     const linked = linkOf(id);
     if (!linked) throw new SyncError('This project is not in your account.');
-    if (conflicted) throw new SyncError('Settle the conflict with your account’s version first.');
-    deps.flushSave();
-    await push(id, { wait: true });
+    await sendFirst(id);
     const fetched = await remote.getDocument(linked.link.projectId, name).catch((error: unknown) => {
       throw new SyncError(describeError(error));
     });
@@ -454,9 +458,7 @@ export function createProjectSync(deps: SyncDeps) {
    */
   async function restore(revisionId: string): Promise<void> {
     const id = deps.project().id;
-    if (conflicted) throw new SyncError('Settle the conflict with your account’s version first.');
-    deps.flushSave();
-    await push(id, { wait: true });
+    await sendFirst(id);
     const linked = linkOf(id);
     if (!linked) throw new SyncError('This project is not in your account.');
     const { link } = linked;

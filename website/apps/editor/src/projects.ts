@@ -200,7 +200,10 @@ export class ProjectStore {
     return { status: 'saved', revision };
   }
 
-  /** Adds a project holding `doc`. The name is made unique among the existing projects. */
+  /**
+   * Adds a project holding `doc`. The name is made unique among the existing projects. With `remote`, it is a
+   * project from the account, linked to it as synced at its first revision.
+   */
   create(name: string, doc: SiteDocument, remote?: RemoteLink): ProjectMeta {
     const projects = this.list();
     const id = createUniqueId('project', (candidate) => projects.some((meta) => meta.id === candidate));
@@ -230,11 +233,6 @@ export class ProjectStore {
    */
   setRemote(id: string, link: RemoteLink | null): void {
     this.update(id, ({ remote: _old, ...meta }) => (link ? { ...meta, remote: link } : meta));
-  }
-
-  /** Keeps a project from the account on this device, linked to it as synced at its first revision. */
-  createFromRemote(meta: { name: string; remote: RemoteLink }, doc: SiteDocument): ProjectMeta {
-    return this.create(meta.name, doc, meta.remote);
   }
 
   /** A copy of a project, named "<name> copy". Null if the original cannot be read. */

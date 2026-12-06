@@ -84,11 +84,13 @@ const isRemote = (kind: SaveConflict | null) => kind?.startsWith('remote-') === 
 export function createSaving(deps: SavingDeps) {
   const { store } = deps;
   /**
-   * Set when the open project changed under this tab: another tab deleted it, or saved newer work.
-   * Saves are refused until the person picks what to keep, so neither tab's work is lost silently.
+   * Set when the open project changed under this tab (see SaveConflict). Over another tab, saves are refused until
+   * the person picks what to keep, so neither tab's work is lost silently.
    */
   const [conflict, setConflict] = createSignal<SaveConflict | null>(null);
   let remoteActions: RemoteConflictActions | null = null;
+  /** Whether saving stopped over another tab on this device (not over the account's copy, which stops only syncing). */
+  const tabConflict = () => conflict() !== null && !isRemote(conflict());
   /** How the account's copy stands ("Synced"), shown after the local status; null when there is no account. */
   const [syncStatus, setSyncStatus] = createSignal<string | null>(null);
   /** Set while the last save failed for want of storage: the open project's edits are only in this tab. */
@@ -173,7 +175,7 @@ export function createSaving(deps: SavingDeps) {
       return;
     }
     if (revisionOf(meta) === savedRevision) return;
-    if (!saver.pending() && !deps.busy() && (conflict() === null || isRemote(conflict())) && loadNewerVersion()) return;
+    if (!saver.pending() && !deps.busy() && !tabConflict() && loadNewerVersion()) return;
     markConflict('newer');
   }
 
@@ -211,14 +213,14 @@ export function createSaving(deps: SavingDeps) {
     /** Shows how the account's copy stands beside the local status, once nothing local needs saying. */
     setSyncStatus(text: string | null) {
       setSyncStatus(text);
-      if (!saver.pending() && !storageFull() && (conflict() === null || isRemote(conflict()))) deps.setStatus(savedStatus());
+      if (!saver.pending() && !storageFull() && !tabConflict()) deps.setStatus(savedStatus());
     },
     /**
      * Shows (or, with null, clears) a conflict with the account's copy. A conflict between tabs on this device
      * comes first: it is not replaced, since its banner is what keeps the work from being lost.
      */
     setRemoteConflict(kind: 'remote-newer' | 'remote-deleted' | null, actions: RemoteConflictActions | null = null) {
-      if (!isRemote(conflict()) && conflict() !== null) return;
+      if (tabConflict()) return;
       remoteActions = actions;
       setConflict(kind);
     },
@@ -226,7 +228,7 @@ export function createSaving(deps: SavingDeps) {
      * Whether the tab holds edits that are not in storage: a save that failed for want of room, one held back by a
      * conflict with another tab, or one still waiting for typing to pause.
      */
-    unsaved: () => storageFull() || (conflict() !== null && !isRemote(conflict())) || saver.pending(),
+    unsaved: () => storageFull() || tabConflict() || saver.pending(),
     /** "Save again" once the storage has room: saves now, without waiting for another edit. */
     retry: () => {
       saver.cancel();

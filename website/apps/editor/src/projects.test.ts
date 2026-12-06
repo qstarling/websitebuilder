@@ -169,7 +169,7 @@ describe('ProjectStore remote links', () => {
   it('creates a project from the account, linked as synced at its first revision', () => {
     const { store } = setup();
     store.create('Alpha', site('Local'));
-    const meta = store.createFromRemote({ name: 'Alpha', remote: { ...link, syncedLocalRevision: 7 } }, site('Remote'));
+    const meta = store.create('Alpha', site('Remote'), { ...link, syncedLocalRevision: 7 });
     expect(meta.name).toBe('Alpha 2');
     expect(meta.remote).toEqual({ ...link, syncedLocalRevision: 1 });
     expect(store.get(meta.id)?.remote).toEqual(meta.remote);

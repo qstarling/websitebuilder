@@ -42,7 +42,7 @@ export interface PlatformDeps {
 /** How long a sync notice stays: long enough to read. */
 const NOTICE_MS = 8_000;
 /** Where "Not now" on the upload offer is remembered, per account. */
-export const UPLOAD_DISMISSED_KEY = 'portfolio-builder-upload-dismissed:';
+const UPLOAD_DISMISSED_KEY = 'portfolio-builder-upload-dismissed:';
 
 /** The account dialog that is open; recovery codes, after a new account, lead on to signing it in. */
 export type PlatformDialog = 'signIn' | 'account' | 'history' | 'upload' | { recoveryCodes: string[]; after?: Session };
@@ -102,7 +102,7 @@ export function startPlatform(deps: PlatformDeps) {
       showRemote: deps.replaceDocument,
       openProject: deps.openInEditor,
       setStatus: deps.setSyncStatus,
-      setConflict: (kind, actions) => deps.setRemoteConflict(kind, actions ?? null),
+      setConflict: deps.setRemoteConflict,
       announce,
       signedOut: () => {
         account.signedOut();
@@ -186,10 +186,9 @@ export function startPlatform(deps: PlatformDeps) {
     if (!user) return;
     const fetched = await remote.getDocument(projectId, MAIN_CONFIGURATION);
     if (!fetched) return;
-    const meta = deps.store.createFromRemote(
-      { name, remote: { userId: user.id, projectId, configuration: MAIN_CONFIGURATION, head: fetched.head, syncedLocalRevision: 1 } },
-      fetched.doc,
-    );
+    const meta = deps.store.create(name, fetched.doc, {
+      userId: user.id, projectId, configuration: MAIN_CONFIGURATION, head: fetched.head, syncedLocalRevision: 1,
+    });
     linkChanged();
     deps.openInEditor(meta, fetched.doc);
   }
