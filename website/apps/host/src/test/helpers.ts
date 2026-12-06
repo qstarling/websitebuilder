@@ -1,9 +1,10 @@
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { request as httpRequest, createServer, type Server } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseDeployKeys, type DeployKeys } from '../deploy-tokens.js';
 import { createHost, type Host, type HostConfig } from '../server.js';
 import { HostStore, type StoreLimits } from '../store.js';
 
@@ -98,6 +99,26 @@ export async function startTestHost(config: Partial<Omit<HostConfig, 'store'>> =
         server.closeAllConnections();
       });
       await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Signs a payload as pb-api would. */
+export function signToken(key: KeyObject, payload: Record<string, unknown>): string {
+  const signed = `pbdt1.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
+  return `${signed}.${sign(null, Buffer.from(signed), key).toString('base64url')}`;
+}
+
+/** A signing key, and the deploy keys that check its tokens. */
+export function testSigner(kid = 'test-key'): { keys: DeployKeys; publicKey: string; token(claims: Record<string, unknown>): string } {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const x = (publicKey.export({ format: 'jwk' }) as { x: string }).x;
+  return {
+    keys: parseDeployKeys(JSON.stringify([{ kid, publicKey: x }])),
+    publicKey: x,
+    token: (claims) => {
+      const now = Math.floor(Date.now() / 1000);
+      return signToken(privateKey, { kid, iss: 'pb-api', aud: 'pb-host', sub: 'usr_alice', act: ['read', 'deploy'], iat: now, nbf: now, exp: now + 900, jti: `jti-${Math.random()}`, ...claims });
     },
   };
 }

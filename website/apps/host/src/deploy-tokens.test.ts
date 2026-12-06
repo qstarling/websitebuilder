@@ -1,0 +1,61 @@
+import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { signToken } from './test/helpers.js';
+import { TokenError, authorizeClaims, parseDeployKeys, verifyToken, type DeployKeys } from './deploy-tokens.js';
+
+interface Vectors {
+  now: number;
+  skewSeconds: number;
+  keys: { kid: string; publicKey: string }[];
+  cases: { name: string; token: string; audience: string; site: string; action: string; want: string; sub?: string }[];
+}
+
+/** The vectors pb-api's Go tests write, and pb-api, pb-assets and this host all check. */
+const vectors = JSON.parse(
+  readFileSync(fileURLToPath(new URL('../../../services/platform/internal/tokens/testdata/vectors.json', import.meta.url)), 'utf8'),
+) as Vectors;
+
+describe('the shared token vectors', () => {
+  const keys = parseDeployKeys(JSON.stringify(vectors.keys));
+  it('are all there', () => {
+    expect(vectors.cases.length).toBeGreaterThanOrEqual(30);
+    expect(vectors.skewSeconds).toBe(60);
+  });
+  for (const vector of vectors.cases) {
+    it(vector.name, () => {
+      let got = 'ok';
+      try {
+        const claims = verifyToken(vector.token, keys, vector.audience, vectors.now);
+        authorizeClaims(claims, vector.site === '' ? undefined : vector.site, vector.action);
+        if (vector.sub !== undefined) expect(claims.sub).toBe(vector.sub);
+      } catch (error) {
+        if (!(error instanceof TokenError)) throw error;
+        got = error.reason;
+      }
+      expect(got).toBe(vector.want);
+    });
+  }
+});
+
+describe('deploy keys', () => {
+  it('refuses lists that are not keys', () => {
+    const good = Buffer.alloc(32).toString('base64url');
+    for (const text of ['nope', '{}', '[]', '[{"publicKey":"x"}]', `[{"kid":"a","publicKey":"AAAA"}]`,
+      `[{"kid":"a","publicKey":"${good}"},{"kid":"a","publicKey":"${good}"}]`, `[null]`]) {
+      expect(() => parseDeployKeys(text)).toThrow();
+    }
+  });
+
+  it('checks optional claims\' types', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const x = (publicKey.export({ format: 'jwk' }) as { x: string }).x;
+    const keys: DeployKeys = parseDeployKeys(JSON.stringify([{ kid: 'k', publicKey: x }]));
+    const base = { kid: 'k', iss: 'pb-api', aud: 'pb-host', sub: 'usr_a', site: 'blog', act: ['deploy'], iat: 100, nbf: 100, exp: 1000, jti: 'j' };
+    expect(verifyToken(signToken(privateKey, { ...base, rev: null, qb: null }), keys, 'pb-host', 200).site).toBe('blog');
+    for (const bad of [{ rev: 5 }, { qb: -1 }, { qb: 1.5 }, { act: [1] }, { site: false }, { iat: 0 }]) {
+      expect(() => verifyToken(signToken(privateKey, { ...base, ...bad }), keys, 'pb-host', 200)).toThrow('malformed');
+    }
+  });
+});

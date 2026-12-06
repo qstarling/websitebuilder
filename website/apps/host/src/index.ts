@@ -9,5 +9,7 @@ export { HostStore, HostError, DEFAULT_LIMITS } from './store.js';
 export type { DeployFile, DeployFileInput, DeployRecord, DeployStatus, SiteRecord, StoreLimits } from './store.js';
 export { isDeployId, isSha256, isSiteName, sitePathProblem, SITE_NAME, PREVIEW_SEPARATOR } from './names.js';
 export { contentTypeFor, isFingerprinted } from './content-types.js';
+export { parseDeployKeys, verifyToken, authorizeClaims, TokenError, TOKEN_PREFIX } from './deploy-tokens.js';
+export type { DeployKeys, TokenClaims, TokenReason } from './deploy-tokens.js';
 export { main, parseServeArgs, startHost, USAGE } from './cli.js';
 export type { ServeOptions } from './cli.js';
