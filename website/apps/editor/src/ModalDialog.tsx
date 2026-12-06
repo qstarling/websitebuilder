@@ -5,8 +5,7 @@
  */
 
 import { createUniqueId, onCleanup, onMount, type JSX } from 'solid-js';
-
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]';
+import { focusableIn, wrapTab } from './dialog-focus';
 
 export function ModalDialog(props: {
   title: string;
@@ -21,12 +20,10 @@ export function ModalDialog(props: {
   /** Set as it unmounts, when the close it makes is the caller's own. */
   let unmounting = false;
 
-  const focusable = () => [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
-
   onMount(() => {
     dialog.showModal();
     // The first control after Close, when there is one: what the dialog is for, rather than closing it.
-    const controls = focusable();
+    const controls = focusableIn(dialog);
     (controls[1] ?? controls[0])?.focus();
   });
   onCleanup(() => {
@@ -36,29 +33,12 @@ export function ModalDialog(props: {
     queueMicrotask(() => { if (opener?.isConnected) opener.focus(); });
   });
 
-  /** Tab and Shift+Tab wrap round the dialog's controls, so focus never leaves it while it is open. */
-  function trapTab(event: KeyboardEvent) {
-    if (event.key !== 'Tab') return;
-    const controls = focusable();
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    if (!first || !last) return;
-    const active = document.activeElement;
-    if (event.shiftKey && (active === first || !dialog.contains(active))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (active === last || !dialog.contains(active))) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-
   return (
     <dialog
       ref={dialog}
       class={`modal account-modal ${props.class ?? ''}`}
       aria-labelledby={titleId}
-      onKeyDown={trapTab}
+      onKeyDown={(event) => wrapTab(dialog, event)}
       // Escape: the caller closes it, so its state and the dialog agree.
       onCancel={(event) => {
         event.preventDefault();
