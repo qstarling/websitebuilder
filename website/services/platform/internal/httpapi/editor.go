@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -44,7 +45,7 @@ func withAPIMeta(page []byte) []byte {
 	}
 	if i := bytes.Index(bytes.ToLower(page), []byte("<head>")); i >= 0 {
 		at := i + len("<head>")
-		return append(append(append([]byte{}, page[:at]...), apiMeta...), page[at:]...)
+		return slices.Concat(page[:at], []byte(apiMeta), page[at:])
 	}
 	return append([]byte(apiMeta), page...)
 }
