@@ -32,6 +32,7 @@ import type { PublishState } from './publish-state';
 import type { PublishDialog } from './PublishDialog';
 import { createSaving, openStorage, type SaveConflict } from './saving';
 import { createSelection } from './selection';
+import { timelineOpen } from './timeline-dock-state';
 import { Sidebar } from './Sidebar';
 import { insertionPoint } from './tree-editing';
 import { createVectorEditor } from './vector-state';
@@ -48,6 +49,8 @@ const CONFLICT_MESSAGES: Record<SaveConflict, string> = {
 
 /** The theme editor, fetched the first time the Theme tab opens. */
 const themeEditor = onDemand(() => import('./ThemeEditor').then((module) => module.ThemeEditor), 'The theme editor');
+/** The Timeline dock, fetched the first time it opens. */
+const timelineDock = onDemand(() => import('./TimelineDock').then((module) => module.TimelineDock), 'The motion timeline');
 
 export default function App() {
   const { storage, persistent } = openStorage();
@@ -391,11 +394,21 @@ export default function App() {
             </div>
           )}
         </Show>
-        <div class="canvas-stage">
+        {/* Focusable, so a page taller than the stage (with the Timeline dock open, say) can be scrolled with the keyboard. */}
+        <div class="canvas-stage" tabIndex={0} role="region" aria-label="Canvas">
           <PanelBoundary name="canvas">
             <CanvasView canvas={canvas} vector={vector} previewWidth={previewWidth()} hasPage={hasCanvasPage()} />
           </PanelBoundary>
         </div>
+        <Show when={timelineOpen()}>
+          <div class="timeline-slot">
+            <OnDemandPanel
+              component={timelineDock}
+              props={{ api: contentApi, get rootId() { return sel.insertionRoot(); }, get selectedId() { return sel.selectedNodeId(); }, select: sel.setSelectedNodeId }}
+              what="motion timeline"
+            />
+          </div>
+        </Show>
       </section>
 
       <aside class="right-panel">

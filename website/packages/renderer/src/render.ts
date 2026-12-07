@@ -361,7 +361,7 @@ export function renderPageStill(doc: SiteDocument, pageId: string, options: Rend
   return renderRun(doc, pageId, options, null);
 }
 
-/** Collects a page's plays before it renders (`collectMotion` in `page.ts`). */
+/** Collects a page's plays before it renders (`collect` in `page.ts`). */
 export type MotionCollector = (doc: SiteDocument, pageId: string, tokens: TokenIndex, children: Map<string, Node[]>) => MotionSheet;
 
 /**

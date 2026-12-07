@@ -335,6 +335,9 @@ button { cursor: pointer; }
 }
 .component-banner .button.small { margin: 0; }
 .workspace:has(.component-banner) { grid-template-rows: 47px auto auto 1fr; }
+/* The Timeline dock's slot, below the canvas. */
+.workspace:has(> .timeline-slot) { grid-template-rows: 47px auto 1fr auto; }
+.workspace:has(> .component-banner):has(> .timeline-slot) { grid-template-rows: 47px auto auto 1fr auto; }
 
 .element-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 16px; }
 .element-actions .button.small { margin: 0; }
@@ -349,6 +352,7 @@ button { cursor: pointer; }
 .page-item.draft span::after { content: " · draft"; color: #6e6756; font-weight: 600; }
 .page-item small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace.hidden { display: none; }
+.canvas-stage:focus-visible { outline: 2px solid #ff5a36; outline-offset: -2px; }
 .toolbar-title { color: #55554e; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
 .content-stage { min-height: 0; display: grid; grid-template-columns: minmax(260px, 0.9fr) minmax(0, 1.1fr); }
 .content-stage.listing-only { grid-template-columns: minmax(0, 1fr); }

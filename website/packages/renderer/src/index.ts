@@ -49,6 +49,7 @@ export {
   previewAnimationCss,
 } from './animation.js';
 export { MOTION_SCRIPT } from './motion-script.js';
+export { playTargets, scrubAnimationCss, type PlayRef, type ScrubAt } from './scrub.js';
 export type { MarkdownContext } from './markdown.js';
 export type { FeedLink, HtmlDocumentOptions } from './render.js';
 export { ASSET_FILE_PATTERN, assetFiles, imageVariants, pictureSources } from './assets.js';

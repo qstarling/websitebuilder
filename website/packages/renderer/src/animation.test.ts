@@ -11,6 +11,8 @@ import {
   renderHtmlDocument,
   renderPage,
   renderPageStill,
+  playTargets,
+  scrubAnimationCss,
 } from './index.js';
 import { count, makeDoc, node, tokens } from './test/fixtures.js';
 
@@ -572,5 +574,107 @@ describe('animations: every trigger together', () => {
     expect(animationWarnings(broken, 'home', 'a')).toHaveLength(1);
     expect(animationWarnings(broken, 'home', 'b')).toEqual([]);
     expect(animationWarnings(broken, 'nowhere', 'title')).toEqual([]);
+  });
+});
+
+describe('animations: inside components', () => {
+  /** A component `card` (a button `go` and a text `body`) shown by two instances, with `plays` on the nodes they name. */
+  function cardDoc(plays: Record<string, NodeAnimation[]>) {
+    return motionDoc(plays, [
+      node('card', 'container', null),
+      node('go', 'button', 'card', { order: 0, properties: { label: 'Go' } }),
+      node('body', 'text', 'card', { order: 1, properties: { text: 'Hi' } }),
+      node('one', 'component', 'home', { order: 3, properties: { component: 'card' } }),
+      node('two', 'component', 'home', { order: 4, properties: { component: 'card' } }),
+    ]);
+  }
+
+  it('looks for a source in the same component inside that copy of it only, so each instance plays its own', () => {
+    const { css, html } = renderPage(cardDoc({ body: [play('click', { triggerNodeId: 'go' }), play('in-view', { triggerNodeId: 'go' })], card: [play('hover', { triggerNodeId: 'go' })] }), 'home');
+    expect(supportsRules(css, HAS)).toEqual([
+      `${sel('card')}:has(${sel('go')}[aria-pressed="true"]) ${sel('body')} { --pb-m0: ${fadeAt(100)}; }`,
+      `${sel('card')}:has(${sel('go')}[data-pb-toggled][aria-pressed="false"]) ${sel('body')} { --pb-m0: pb-anim-fade_r 400ms ease-out 100ms 1 reverse both; }`,
+      `.pb-in-view-ready ${sel('body')} { --pb-m1: ${fadeAt(100, 'pb-anim-fade_n2')} paused; }`,
+      `.pb-in-view-ready ${sel('card')}:has(${sel('go')}.pb-in-view) ${sel('body')} { --pb-m1: ${fadeAt(100, 'pb-anim-fade_n2')}; }`,
+    ]);
+    // The component's root is the target itself: the state is looked for inside it.
+    expect(supportsRules(css, HAS, true)).toEqual([`${sel('card')}:has(${sel('go')}:hover) { --pb-m0: ${fadeAt(100)}; }`]);
+    expect(count(html, 'data-pb-toggle=""')).toBe(2);
+  });
+
+  it('keeps :root for a source and a target that are not in the same component', () => {
+    const { css } = renderPage(cardDoc({ title: [play('click', { triggerNodeId: 'go' })], body: [play('hover', { triggerNodeId: 'menu' })] }), 'home');
+    expect(supportsRules(css, HAS)[0]).toBe(`:root:has(${sel('go')}[aria-pressed="true"]) ${sel('title')} { --pb-m0: ${fadeAt(100)}; }`);
+    expect(supportsRules(css, HAS, true)).toEqual([`:root:has(${sel('menu')}:hover) ${sel('body')} { --pb-m0: ${fadeAt(100)}; }`]);
+  });
+
+  it('warns when a node in a component is started from another component, whose every copy starts every copy of it', () => {
+    const doc = cardDoc({ title: [play('click', { triggerNodeId: 'go' })], body: [play('hover', { triggerNodeId: 'ping' }), play('focus', { triggerNodeId: 'menu' })] });
+    doc.nodes.badge = node('badge', 'container', null);
+    doc.nodes.ping = node('ping', 'button', 'badge', { order: 0, properties: { label: 'Ping' } });
+    doc.nodes.three = node('three', 'component', 'home', { order: 5, properties: { component: 'badge' } });
+    const { warnings } = renderPage(doc, 'home');
+    expect(warnings.filter((warning) => warning.code === 'invalid-animation')).toEqual([
+      { code: 'invalid-animation', message: 'An animation is started by "ping" in another component, so every copy of it starts every copy of this one.', nodeId: 'body' },
+    ]);
+  });
+
+  it('gives the component editor the warnings about a node inside a component', () => {
+    const doc = cardDoc({ body: [play('click', { triggerNodeId: 'body' }), { timelineId: 'nope', trigger: 'load' }], go: [play('hover', { triggerNodeId: 'menu' })] });
+    expect(animationWarnings(doc, 'card', 'body').map((warning) => warning.message)).toEqual([
+      'A click animation must be started by a button without a link, and "body" is not a button; it was skipped.',
+      'Animation references missing timeline "nope"; it was skipped.',
+    ]);
+    // A source on a page is fine: a page showing the component can start it.
+    expect(animationWarnings(doc, 'card', 'go')).toEqual([]);
+    expect(animationWarnings(doc, 'card', 'body')).toEqual(renderPage(doc, 'home').warnings.filter((warning) => warning.nodeId === 'body'));
+    expect(animationWarnings(doc, 'go', 'body')).toEqual([]);
+  });
+});
+
+describe('animations: scrubbing', () => {
+  const at = (time: number) => ({ time });
+
+  it('shows each play paused at the moment: its start less the time, including the play delay', () => {
+    const doc = motionDoc({ title: [play('load', { delay: 50 }), play('hover', { iterations: 'infinite' })] });
+    const plays = [{ nodeId: 'title', index: 0 }, { nodeId: 'title', index: 1 }];
+    expect(scrubAnimationCss(doc, plays, at(0))).toBe(
+      '@keyframes pb-anim-fade {\n  0% { opacity: 0; }\n  100% { opacity: 1; }\n}\n'
+        + `html ${sel('title')} { animation: ${fadeAt(150)} paused, pb-anim-fade 400ms ease-out 100ms infinite both paused !important; }`,
+    );
+    expect(scrubAnimationCss(doc, plays.slice(0, 1), at(350))).toContain(`animation: ${fadeAt(-200)} paused !important;`);
+  });
+
+  it('gives each child of a stagger its own offset', () => {
+    const doc = motionDoc({ list: [play('in-view', { stagger: { step: 80, from: 'last' } })] });
+    const css = scrubAnimationCss(doc, [{ nodeId: 'list', index: 0 }], at(100));
+    expect(css.split('\n').slice(4)).toEqual([
+      `html ${sel('a')} { animation: ${fadeAt(160)} paused !important; }`,
+      `html ${sel('b')} { animation: ${fadeAt(80)} paused !important; }`,
+      `html ${sel('c')} { animation: ${fadeAt(0)} paused !important; }`,
+    ]);
+    expect(playTargets(motionDoc({}), 'list', { step: 80, from: 'center' })).toEqual([['a', 80], ['b', 0], ['c', 80]]);
+    expect(playTargets(motionDoc({}), 'list', undefined)).toEqual([['list', 0]]);
+    const bad = motionDoc({ list: [play('in-view', { stagger: { step: -1 } })] });
+    expect(scrubAnimationCss(bad, [{ nodeId: 'list', index: 0 }], at(0))).not.toContain('html');
+  });
+
+  it('maps a scroll cue\'s progress onto a second-long play, and leaves out plays that are missing or do nothing', () => {
+    const doc = motionDoc({ title: [play('scroll', { scroll: { source: 'page' } }), { timelineId: 'nope', trigger: 'load' }] });
+    doc.animations.empty = { id: 'empty', type: 'custom', keyframes: [] as never };
+    doc.nodes.a = { ...doc.nodes.a!, animations: [{ timelineId: 'empty', trigger: 'load' }] };
+    const plays = [{ nodeId: 'title', index: 0 }, { nodeId: 'title', index: 1 }, { nodeId: 'title', index: 7 }, { nodeId: 'gone', index: 0 }, { nodeId: 'a', index: 0 }];
+    expect(scrubAnimationCss(doc, plays, { progress: 40 }).split('\n').at(-1)).toBe(`html ${sel('title')} { animation: pb-anim-fade 1000ms ease-out -400ms 1 both paused !important; }`);
+    expect(scrubAnimationCss(doc, [], at(0))).toBe('');
+  });
+
+  it('runs a scroll play only over its link\'s start to end, for the view and the page, and over all of it when they are not valid', () => {
+    const last = (link: { source: 'view' | 'page'; start: number; end: number }, progress: number) =>
+      scrubAnimationCss(motionDoc({ title: [play('scroll', { scroll: link })] }), [{ nodeId: 'title', index: 0 }], { progress }).split('\n').at(-1);
+    const shown = (duration: number, delay: number) => `html ${sel('title')} { animation: pb-anim-fade ${duration}ms ease-out ${delay}ms 1 both paused !important; }`;
+    // 20 % to 70 %: 500 ms from 200 ms. At 45 % the play is half through, before 20 % it shows its first frame.
+    expect(last({ source: 'view', start: 20, end: 70 }, 45)).toBe(shown(500, -250));
+    expect(last({ source: 'page', start: 20, end: 70 }, 10)).toBe(shown(500, 100));
+    expect(last({ source: 'page', start: 80, end: 20 }, 40)).toBe(shown(1000, -400));
   });
 });

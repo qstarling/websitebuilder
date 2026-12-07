@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 import { ASSET_SERVER, CUBE, CUBE_ASSET, CUBE_FILE } from '../test/cube';
 import { makeStarterDocument } from './starter-documents';
+import { timelinePage } from './test-documents';
 
 const AXE_SOURCE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -116,6 +117,18 @@ describe('accessibility (axe)', () => {
   it('the Inspector with a text element selected: content, layout, style and animation', async () => {
     await canvas().locator('[data-node-id="name"]').click();
     await page.locator('.style-section').waitFor();
+    await expectAccessible(page);
+  });
+
+  it('the Timeline dock, open with a row\'s keyframes shown and a keyframe selected', async () => {
+    await importDocument(timelinePage());
+    await canvas().locator('[data-node-id="hero"]').click();
+    await page.getByRole('button', { name: 'Open timeline' }).click();
+    const dock = page.getByRole('region', { name: 'Motion timeline' });
+    await dock.getByRole('button', { name: 'Keyframes of Hero, rise' }).click();
+    await dock.getByRole('slider', { name: 'Keyframe of Hero' }).first().focus();
+    await dock.locator('.timeline-keyframe input').first().waitFor();
+    await dock.locator('.timeline-help summary').click();
     await expectAccessible(page);
   });
 

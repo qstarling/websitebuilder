@@ -9,23 +9,37 @@ import { MotionSheet } from './motion.js';
 import { MAX_RENDERED_NODES, indexChildren, renderRun, walkPage, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
-/** The page's plays, collected from every node it renders, children first, before any of it is rendered. */
-function collectMotion(doc: SiteDocument, pageId: string, tokens: TokenIndex, children: Map<string, Node[]>): MotionSheet {
+/**
+ * The plays of the nodes `renderPage` renders under `rootId`, children first, collected before any of it renders.
+ * `rootId` is a page, or a component's root (`component`, collected after its subtree): in a component, a play may be
+ * started by a node anywhere in the document, as the pages that show it decide.
+ */
+function collect(doc: SiteDocument, rootId: string, tokens: TokenIndex, children: Map<string, Node[]>, component?: Node): MotionSheet {
   const nodes: Node[] = [];
-  walkPage(doc, children, pageId, MAX_RENDERED_NODES, (node) => nodes.push(node));
-  const motion = new MotionSheet(doc, tokens, children, new Set(nodes.map((node) => node.id)));
+  walkPage(doc, children, rootId, MAX_RENDERED_NODES, (node) => nodes.push(node));
+  if (component) nodes.push(component);
+  const sources = component ? Object.keys(doc.nodes) : nodes.map((node) => node.id);
+  const motion = new MotionSheet(doc, tokens, children, new Set(sources));
   for (const node of nodes) motion.add(node);
   return motion;
 }
 
+/** Node `id` when it is a component's root (a detached node), else undefined. */
+function componentRoot(doc: SiteDocument, id: string): Node | undefined {
+  const node = isRecord(doc.nodes) && Object.hasOwn(doc.nodes, id) ? doc.nodes[id] : undefined;
+  return isRecord(node) && node.parentId === null ? node : undefined;
+}
+
 /**
- * The warnings `renderPage` gives about node `nodeId`'s animations on page `pageId`, for an editor to show beside
- * them without rendering the page.
+ * The warnings `renderPage` gives about node `nodeId`'s animations on page `rootId`, for an editor to show beside
+ * them without rendering the page. `rootId` may also be the root of the component the node is in: then they are the
+ * warnings any page showing the component would give.
  */
-export function animationWarnings(doc: SiteDocument, pageId: string, nodeId: string): RenderWarning[] {
-  if (!isRecord(doc.pages) || !Object.hasOwn(doc.pages, pageId)) return [];
+export function animationWarnings(doc: SiteDocument, rootId: string, nodeId: string): RenderWarning[] {
+  const component = componentRoot(doc, rootId);
+  if (!component && !(isRecord(doc.pages) && Object.hasOwn(doc.pages, rootId))) return [];
   const ignore = () => {};
-  return collectMotion(doc, pageId, buildTokenIndex(doc.tokens, ignore), indexChildren(doc, ignore)).takeWarnings(nodeId);
+  return collect(doc, rootId, buildTokenIndex(doc.tokens, ignore), indexChildren(doc, ignore), component).takeWarnings(nodeId);
 }
 
 /**
@@ -37,7 +51,7 @@ export function animationWarnings(doc: SiteDocument, pageId: string, nodeId: str
  * reported in `warnings`; this function only throws for invalid *options*.
  */
 export function renderPage(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
-  return renderRun(doc, pageId, options, collectMotion);
+  return renderRun(doc, pageId, options, collect);
 }
 
 /**

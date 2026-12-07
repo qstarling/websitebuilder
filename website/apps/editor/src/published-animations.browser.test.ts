@@ -166,6 +166,22 @@ describe(`published animations (${engine})`, () => {
     await close(site);
   });
 
+  it('plays a click inside a component only in the instance whose button was pressed', async () => {
+    const site = await openPublished();
+    const inside = (instance: string, id: string) => site.locator(`[data-node-id="${instance}"] [data-node-id="${id}"]`);
+    const name = (instance: string) => inside(instance, 'chipText').evaluate((el) => getComputedStyle(el).animationName);
+    await expect.poll(() => inside('chipB', 'chipToggle').getAttribute('aria-pressed')).toBe('false');
+    await inside('chipA', 'chipToggle').click();
+    expect(await inside('chipA', 'chipToggle').getAttribute('aria-pressed')).toBe('true');
+    expect(await name('chipA')).toBe('pb-anim-x');
+    expect(await name('chipB')).toBe('none');
+    await inside('chipB', 'chipToggle').click();
+    await inside('chipA', 'chipToggle').click();
+    expect(await name('chipA')).toBe('pb-anim-x_r');
+    expect(await name('chipB')).toBe('pb-anim-x');
+    await close(site);
+  });
+
   it('plays a focus animation while something in its element has focus', async () => {
     const site = await openPublished();
     expect(await animationCount(site, 'form')).toBe(0);

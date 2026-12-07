@@ -135,7 +135,7 @@ describe('editor build', () => {
     await page.context().close();
   });
 
-  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing and the motion code in chunks of their own', async (context) => {
+  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code and the Timeline dock in chunks of their own', async (context) => {
     if (!browser) return context.skip();
     const html = await readFile(join(outDir, 'index.html'), 'utf8');
     const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
@@ -150,13 +150,18 @@ describe('editor build', () => {
     expect(chunks.some((name) => /^scene-3d-.*\.js$/.test(name))).toBe(true);
     expect(chunks.some((name) => /^ScenePanel-.*\.js$/.test(name))).toBe(true);
     expect(chunks.some((name) => /^PublishDialog-.*\.js$/.test(name))).toBe(true);
+    const dock = chunks.find((name) => /^TimelineDock-.*\.js$/.test(name));
+    expect(dock).toBeDefined();
+    expect(startup.has(dock!)).toBe(false);
     // Not loaded at start: three.js, the publishing engine (publishSite's errors name this code), the publish
     // dialog (its deploy buttons), the account side, and the motion code (the canvas renders still, with
     // renderPageStill: the Animation panel's chunk brings the rest).
     const motion = ['prefers-reduced-motion: no-preference', 'pb-in-view-ready'];
     for (const chunk of startup) {
       const code = await readFile(join(outDir, 'assets', chunk), 'utf8');
-      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion]) expect(code).not.toContain(absent);
+      // The Timeline dock and its model (its keyboard help, its sliders' words, its cue names) load with the dock.
+      const timeline = ['timeline-help-keys', 'Stagger step of', 'Scrolling: page'];
+      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline]) expect(code).not.toContain(absent);
     }
     // It is still built, in a chunk loaded later (shared by the Animation panel and publishing).
     const scripts = await Promise.all(chunks.filter((name) => name.endsWith('.js')).map((chunk) => readFile(join(outDir, 'assets', chunk), 'utf8')));
