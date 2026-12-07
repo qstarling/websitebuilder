@@ -87,7 +87,8 @@ Why the defaults are what they are:
 - A document is at most 2 MiB, as in the editor; pb-assets takes 600 uploads an hour (`-uploads-per-hour`).
 
 A load test signs up many users from one address: raise `register` on that server
-(`-limit register=1000/m`), and `project-push` when its users push more often than every 10 s.
+(`-limit register=1000/m`). Users that push more often than every 10 s also need `project-push` and `user` raised:
+with no pause, one user pushes about 20 times a second.
 
 ## Back up
 
@@ -250,6 +251,9 @@ pb-api retention run            # does it
 duration keeps forever. `-retain-daily` cannot be shorter than `-retain-all`. A pruned document is gone from the
 database: only a backup taken before the prune still has it.
 
+Pruning does not shrink a SQLite file: the pages it frees are reused by later writes. `pb-api backup` (`VACUUM INTO`)
+writes a compacted copy, which `pb-api restore` can put in its place.
+
 ## Monitor
 
 Each service answers `GET /healthz` (the process is up) and `GET /metrics` (Prometheus text, with its token).
@@ -297,19 +301,23 @@ A baseline from `pb-load` against `pb-api serve` on SQLite, with pb-api held to 
 | Load | Pushes | Push p50 / p95 / p99 | Other reads p95 | Errors |
 | --- | --- | --- | --- | --- |
 | 50 users, one push every 10 s (the editor's most), 60 s | 300 (5/s) | 3 ms / 23 ms / 37 ms | ≤ 13 ms | none |
-| 20 users, no pause, 60 s | 27,162 (450/s) | 11 ms / 19 ms / 960 ms | 18 ms | none |
+| 20 users, no pause, 120 s | 60,430 (500/s) | 9 ms / 27 ms / 770 ms | 21 ms | none |
 
-So one CPU serves about 450 pushes a second, about 4,500 editors pushing as often as the editor allows; in practice
-editors push far less often. The p99 of the saturated run comes from SQLite's write lock and WAL checkpoints. Under
-that sustained load the write-ahead log grew to 2.4 GB next to a 0.9 GB database, since a checkpoint cannot finish
-while reads never stop. Leave disk space for it, and move to PostgreSQL when writes are steady at hundreds a
-second.
+So one CPU serves about 500 pushes a second, about 5,000 editors pushing as often as the editor allows; in practice
+editors push far less often. The p99 of the saturated run comes from SQLite's write lock and WAL checkpoints.
+
+Under a steady load SQLite's own checkpoints never find a moment without readers, so its write-ahead log (the
+`-wal` file) would grow without end: by about 3 GB a minute in this run. `serve` therefore truncates it every 5
+seconds, retrying for up to 2 s while other checkpoints are running, and trying again 5 s later when readers keep it
+from finishing. In the saturated run the WAL stayed under 100 MB and was empty once the load stopped. Watch the
+`-wal` file's size on a busy server, and move to PostgreSQL when writes are steady at hundreds a second.
 
 To measure your own server, run pb-load against a staging copy (its users and projects stay behind):
 
 ```sh
-pb-api serve … -signup open -limit register=1000/m     # on the server being measured
-pb-load -url https://staging.example.com -users 50 -duration 2m            # the editor's cadence
+# on the server being measured (project-push and user only for -push-every below 10s)
+pb-api serve … -signup open -limit register=1000/m -limit project-push=100000/h -limit user=100000/m
+pb-load -url https://staging.example.com -users 50 -duration 2m                 # the editor's cadence
 pb-load -url https://staging.example.com -users 20 -duration 1m -push-every 0   # as fast as it goes
 ```
 
