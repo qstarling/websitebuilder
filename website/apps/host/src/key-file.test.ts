@@ -1,4 +1,5 @@
-import { rm, writeFile } from 'node:fs/promises';
+import { rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { watchKeyFile, type KeyFile } from './key-file.js';
@@ -63,6 +64,30 @@ describe('the deploy key file', () => {
     // Mended, it is read again.
     await writeFile(path, list(k1));
     await vi.waitFor(() => expect(file.current().size).toBe(1));
+  });
+
+  it('sees a swap that keeps the size and modification time, and counts a file left broken once', async () => {
+    const errors: Error[] = [];
+    const { path, file } = await keyFile(list(k1), (error) => errors.push(error));
+    const { atime, mtime } = await stat(path);
+    // Whole, by rename: a check between writeFile's truncation and its write would see an empty file.
+    const replace = async (text: string) => {
+      await writeFile(`${path}.new`, text);
+      await utimes(`${path}.new`, atime, mtime);
+      await rename(`${path}.new`, path);
+    };
+    expect(list(k2)).toHaveLength(list(k1).length);
+    await replace(list(k2));
+    await vi.waitFor(() => expect(file.current().has(k2.kid)).toBe(true));
+
+    await replace('broken');
+    await vi.waitFor(() => expect(file.reloadFailures()).toBe(1));
+    await sleep(100); // ten more checks
+    expect(file.reloadFailures()).toBe(1);
+    expect(errors).toHaveLength(1);
+    await replace('broken, differently');
+    await vi.waitFor(() => expect(file.reloadFailures()).toBe(2));
+    expect(file.current().has(k2.kid)).toBe(true);
   });
 
   it('must be readable at the start', async () => {

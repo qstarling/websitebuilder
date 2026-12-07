@@ -224,8 +224,9 @@ then counts against its user (`sub`) and their quota (`qb`):
   else stops the server from starting, naming the line. M3's `ledger.json` is converted the first time, and kept as
   `ledger.json.migrated`. Only one pb-assets process may use a store folder: the ledger takes no lock.
 - **At most 200 uploads an hour** per user (`429 rate-limited`, with `Retry-After`).
-- The key file is checked every 30 seconds and read again when it changes, so a key rotation needs no restart; a
-  file that cannot be read or parsed keeps the last keys, and is logged and counted.
+- The key file is read every 30 seconds and used again when its content changes, so a key rotation needs no
+  restart; a file that cannot be read or parsed keeps the last keys, and is logged and counted once per broken
+  content or error.
 - Refusals are `401 token-expired`, `401 token-invalid` or `403 not-allowed`. A token signed with a key the file no
   longer lists (after a rotation) is answered `401 token-expired`, so the client asks pb-api for a new one. Log lines of an upload carry its `sub`
   and `jti`, never the token. This verifier is pb-api's, in `internal/uploadtoken`, and runs pb-api's shared vectors.

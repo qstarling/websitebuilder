@@ -81,7 +81,7 @@ node apps/host/dist/bin.js serve \
 | `--custom-domain` | | `<host>=<site>`: also serve a site's production deploy at your own domain; repeatable |
 | `--keep-deploys` | `20` | Finished deploys kept per site, besides production; older ones are deleted |
 | `--max-file-mb` / `--max-deploy-mb` | `100` / `1024` | Largest file, and largest deploy |
-| `--deploy-keys` | `$PB_HOST_DEPLOY_KEYS` | pb-api's public keys, `[{ "kid", "publicKey" }]` as `pb-api keys generate` or `keys public` prints them, or `GET /api/v1/deploy-keys`' `{ "items": [...] }`: accept its deploy tokens. Each kid must be its key's. The file is checked every 30 seconds and read again when it changes, so a key rotation needs no restart; a file that cannot be read keeps the last keys |
+| `--deploy-keys` | `$PB_HOST_DEPLOY_KEYS` | pb-api's public keys, `[{ "kid", "publicKey" }]` as `pb-api keys generate` or `keys public` prints them, or `GET /api/v1/deploy-keys`' `{ "items": [...] }`: accept its deploy tokens. Each kid must be its key's. The file is read every 30 seconds and used again when its content changes, so a key rotation needs no restart; a file that cannot be read or parsed keeps the last keys, and is counted once per broken content or error |
 | `--allow-no-token` | | Listen beyond this computer without a token or deploy keys (when a proxy in front checks who deploys) |
 
 What you set up around it, with any provider:

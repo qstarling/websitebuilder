@@ -92,3 +92,53 @@ func TestKeyFileIsReadAgainWhenItChanges(t *testing.T) {
 		t.Error("an empty key list was opened")
 	}
 }
+
+// A swap that keeps the size and modification time is seen, and a file left
+// broken is counted once, however many checks see it.
+func TestKeyFileComparesContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "keys.json")
+	next := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{5}, ed25519.SeedSize))
+	if err := os.WriteFile(path, keyList(testKey), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := OpenKeyFile(path, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replace := func(data []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace(keyList(next))
+	keys.check()
+	if _, ok := keys.Current()[uploadtoken.KeyID(next.Public().(ed25519.PublicKey))]; !ok {
+		t.Fatal("a same-size, same-time swap was missed")
+	}
+	replace([]byte("broken"))
+	for range 3 {
+		keys.check()
+	}
+	replace([]byte("broken, differently"))
+	keys.check()
+	keys.check()
+	if got := keys.Failures(); got != 2 {
+		t.Fatalf("%d failures for two broken contents", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	keys.check()
+	keys.check()
+	if got := keys.Failures(); got != 3 || len(keys.Current()) != 1 {
+		t.Fatalf("a missing file: %d failures, %d keys", got, len(keys.Current()))
+	}
+}
