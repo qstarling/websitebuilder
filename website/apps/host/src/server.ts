@@ -196,7 +196,8 @@ export function createHost(config: HostConfig): Host {
   const latency = registry.histogram('pb_host_http_request_duration_seconds', 'Time to answer an HTTP request, by route.', ['route']);
   const authFailures = registry.counter('pb_host_auth_failures_total', 'API requests refused for their credentials, by reason.', ['reason']);
   const now = config.now ?? Date.now;
-  const legacyToken = config.token === '' ? undefined : config.token;
+  const legacyToken = config.token || undefined;
+  const metricsToken = config.metricsToken || undefined;
 
   const siteOrigin = (label: string) => `${sites.protocol}//${label}.${sites.host}`;
   const productionUrl = (site: string) => {
@@ -293,9 +294,9 @@ export function createHost(config: HostConfig): Host {
   /** Whether the request may read the metrics: with the metrics token, the legacy token, or on an open host. */
   function metricsAllowed(req: IncomingMessage): boolean {
     const given = bearer(req);
-    if (config.metricsToken !== undefined && config.metricsToken !== '' && sameToken(given, config.metricsToken)) return true;
+    if (metricsToken !== undefined && sameToken(given, metricsToken)) return true;
     if (legacyToken !== undefined) return sameToken(given, legacyToken);
-    return config.deployKeys === undefined && (config.metricsToken === undefined || config.metricsToken === '');
+    return config.deployKeys === undefined && metricsToken === undefined;
   }
 
   async function handleApi(req: IncomingMessage, res: ServerResponse, info: RequestInfo): Promise<void> {

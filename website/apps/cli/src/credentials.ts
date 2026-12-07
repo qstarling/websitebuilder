@@ -46,28 +46,7 @@ export const isApiToken = (value: string): boolean => /^pbt_[a-z2-7]{8}_[A-Za-z0
 export async function readCredentials(env: Env): Promise<Credentials | null> {
   const fromEnv = env.PB_API_TOKEN?.trim();
   const path = credentialsPath(env);
-  let saved: Partial<Credentials> | null = null;
-  if (path !== null) {
-    let mode: number;
-    try {
-      const info = await lstat(path);
-      if (!info.isFile()) throw new CredentialsError(`${path} is not a plain file; remove it and run pb login again.`);
-      mode = info.mode;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      mode = -1;
-    }
-    if (mode !== -1) {
-      if ((mode & 0o077) !== 0) {
-        throw new CredentialsError(`${path} can be read by other users, so it is not used. Run: chmod 600 ${path}`);
-      }
-      try {
-        saved = JSON.parse(await readFile(path, 'utf8')) as Partial<Credentials>;
-      } catch {
-        throw new CredentialsError(`${path} is not valid JSON; remove it and run pb login again.`);
-      }
-    }
-  }
+  const saved = path === null ? null : await readSaved(path);
   const apiUrl = env.PB_API_URL?.trim() || (typeof saved?.apiUrl === 'string' ? saved.apiUrl : '');
   if (fromEnv) {
     if (!isApiToken(fromEnv)) throw new CredentialsError('$PB_API_TOKEN is not an API token (pbt_…).');
@@ -79,6 +58,24 @@ export async function readCredentials(env: Env): Promise<Credentials | null> {
     throw new CredentialsError(`${path} is not what pb login writes; remove it and run pb login again.`);
   }
   return { apiUrl, token: saved.token, source: 'file', ...(typeof saved.username === 'string' ? { username: saved.username } : {}) };
+}
+
+/** The saved file's contents, or null when there is none. Refuses a file others can read. */
+async function readSaved(path: string): Promise<Partial<Credentials> | null> {
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!info.isFile()) throw new CredentialsError(`${path} is not a plain file; remove it and run pb login again.`);
+  if ((info.mode & 0o077) !== 0) throw new CredentialsError(`${path} can be read by other users, so it is not used. Run: chmod 600 ${path}`);
+  try {
+    return JSON.parse(await readFile(path, 'utf8')) as Partial<Credentials>;
+  } catch {
+    throw new CredentialsError(`${path} is not valid JSON; remove it and run pb login again.`);
+  }
 }
 
 /** Saves credentials, readable only by their owner, replacing the file in one step. */
