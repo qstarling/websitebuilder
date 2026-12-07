@@ -61,18 +61,15 @@ func backup(ctx context.Context, args []string, stdout, stderr io.Writer, getenv
 	}
 	st, err := openExisting(ctx, url)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	defer st.Close()
 	if err := ops.BackupSQLite(ctx, st.DB(), *out); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	info, err := os.Stat(*out)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	fmt.Fprintf(stdout, "backed up %d bytes to %s\n", info.Size(), *out)
 	return 0
@@ -96,14 +93,12 @@ func restore(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 		return 2
 	}
 	if err := replaceDatabase(ctx, *from, path, *force, *revoke); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	fmt.Fprintf(stdout, "restored %s to %s\n%s\n", *from, path, endedMessage(*revoke))
 	st, err := openStore(ctx, url)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	defer st.Close()
 	return checkDatabase(ctx, st, false, false, stdout, stderr)
@@ -182,18 +177,29 @@ func copyPrivate(from, to string) error {
 		return err
 	}
 	defer src.Close()
-	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	return writePrivate(to, src)
+}
+
+// writePrivate writes r to a new file only its owner can read, synced to disk.
+func writePrivate(path string, r io.Reader) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(dst, src)
+	_, err = io.Copy(f, r)
 	if err == nil {
-		err = dst.Sync()
+		err = f.Sync()
 	}
-	if closeErr := dst.Close(); err == nil {
+	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	return err
+}
+
+// fail prints err and returns 1, a failed command's exit code.
+func fail(stderr io.Writer, err error) int {
+	fmt.Fprintln(stderr, err)
+	return 1
 }
 
 // check prints the database's report, after ending restored credentials when asked.
@@ -207,8 +213,7 @@ func check(ctx context.Context, args []string, stdout, stderr io.Writer, getenv 
 	}
 	st, err := openExisting(ctx, databaseURL(getenv))
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	defer st.Close()
 	return checkDatabase(ctx, st, *after, *revoke, stdout, stderr)
@@ -218,8 +223,7 @@ func check(ctx context.Context, args []string, stdout, stderr io.Writer, getenv 
 // AfterRestore when asked, and prints Check's report: 1 on any problem.
 func checkDatabase(ctx context.Context, st store.Migrator, afterRestore, revoke bool, stdout, stderr io.Writer) int {
 	if err := ops.CheckSchema(ctx, st); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	if err := store.CheckMigrations(ctx, st, false); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -230,15 +234,13 @@ func checkDatabase(ctx context.Context, st store.Migrator, afterRestore, revoke 
 	}
 	if afterRestore {
 		if err := ops.AfterRestore(ctx, st, revoke); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
+			return fail(stderr, err)
 		}
 		fmt.Fprintln(stdout, endedMessage(revoke))
 	}
 	r, err := ops.Check(ctx, st)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	r.Write(stdout)
 	if !r.OK() {

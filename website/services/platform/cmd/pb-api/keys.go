@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
@@ -47,28 +48,16 @@ func keysGenerate(args []string, stdout, stderr io.Writer) int {
 	}
 	key, pemBytes, err := tokens.GenerateKey()
 	if err == nil {
-		err = writeNew(*out, pemBytes)
+		err = writePrivate(*out, bytes.NewReader(pemBytes))
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	fmt.Fprintf(stderr, "wrote the signing key to %s; set %s to it.\n%sThe public key list for pb-host and pb-assets:\n",
 		*out, config.EnvSigningKeyFile, rotation)
-	return printKeys(stdout, []tokens.PublicKey{tokens.NewSigner(key).PublicKey()})
-}
-
-// writeNew writes data to a new file only its owner can read.
-func writeNew(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return err
+	data, _ := json.Marshal([]tokens.PublicKey{tokens.NewSigner(key).PublicKey()})
+	fmt.Fprintln(stdout, string(data))
+	return 0
 }
 
 // keysPublic prints the public key list of private key files, each readable
@@ -85,10 +74,10 @@ func keysPublic(files []string, stdout, stderr io.Writer) int {
 	}
 	data, _ := json.Marshal(list)
 	if _, err := tokens.ParseKeyList(data); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
-	return printKeys(stdout, list)
+	fmt.Fprintln(stdout, string(data))
+	return 0
 }
 
 func readPrivateKey(file string) (ed25519.PrivateKey, error) {
@@ -104,12 +93,6 @@ func readPrivateKey(file string) (ed25519.PrivateKey, error) {
 		return nil, err
 	}
 	return tokens.ParsePrivateKey(data)
-}
-
-func printKeys(stdout io.Writer, list []tokens.PublicKey) int {
-	data, _ := json.Marshal(list)
-	fmt.Fprintln(stdout, string(data))
-	return 0
 }
 
 // logSigningKeys says which key signs tokens and which others /deploy-keys
