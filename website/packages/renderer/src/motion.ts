@@ -105,6 +105,10 @@ export class MotionSheet {
     private readonly onPage: ReadonlySet<string>,
   ) {}
 
+  private get nodes(): SiteDocument['nodes'] {
+    return isRecord(this.doc.nodes) ? this.doc.nodes : {};
+  }
+
   /** Whether the page needs `MOTION_SCRIPT`: it has an `in-view` or `click` play, or a scroll play that may fall back to one. */
   get needsScript(): boolean {
     return this.inView.size > 0 || this.toggles.size > 0;
@@ -170,7 +174,7 @@ export class MotionSheet {
 
   /** The node whose state starts a play: `triggerNodeId`, or the node itself. A click's must render as a `<button>`. */
   private source(node: Node, id: unknown, trigger: Trigger, fail: (message: string) => void): Node | null {
-    const nodes = isRecord(this.doc.nodes) ? this.doc.nodes : {};
+    const nodes = this.nodes;
     const found = id === undefined ? node : typeof id === 'string' && Object.hasOwn(nodes, id) && isRecord(nodes[id]) ? nodes[id] : undefined;
     if (!found) {
       fail(`An animation is started by node "${String(id)}", which does not exist`);
@@ -198,7 +202,7 @@ export class MotionSheet {
 
   /** The nodes above `id`, nearest first, stopping at a page, a missing parent or a cycle. */
   private ancestors(id: string): Node[] {
-    const nodes = isRecord(this.doc.nodes) ? this.doc.nodes : {};
+    const nodes = this.nodes;
     const found: Node[] = [];
     const seen = new Set([id]);
     let parentId = Object.hasOwn(nodes, id) ? nodes[id]?.parentId : undefined;
@@ -260,8 +264,7 @@ export class MotionSheet {
     const scroll = view
       ? { timeline: 'view()', range: `${range} ${from} ${range} ${to}`, entry: range === 'entry' }
       : { timeline: 'scroll(root block)', range: link.start === undefined && link.end === undefined ? 'normal' : `${from} ${to}`, entry: false };
-    const self = nodeSelector(node.id);
-    this.push(node.id, 'own', { ...base, iterations: '1', extraDelay: 0, source: self, relation: 'self', scroll });
+    this.push(node.id, 'own', { ...base, iterations: '1', extraDelay: 0, source: nodeSelector(node.id), relation: 'self', scroll });
     if (scroll.entry) this.inView.add(node.id);
   }
 
@@ -314,10 +317,8 @@ function blockCss(block: (typeof BLOCKS)[number], rules: readonly string[]): str
  * in-view script's mark.
  */
 function when(x: string, entry: Entry, state: string, ready = false): string {
-  const prefix = ready ? '.pb-in-view-ready' : '';
-  if (entry.relation === 'other') return `${prefix || ':root'}:has(${entry.source}${state}) ${x}`;
-  const lead = prefix === '' ? '' : `${prefix} `;
-  return entry.relation === 'self' ? `${lead}${x}${state}` : `${lead}${entry.source}${state} ${x}`;
+  if (entry.relation === 'other') return `${ready ? '.pb-in-view-ready' : ':root'}:has(${entry.source}${state}) ${x}`;
+  return `${ready ? '.pb-in-view-ready ' : ''}${entry.relation === 'self' ? `${x}${state}` : `${entry.source}${state} ${x}`}`;
 }
 
 /** Writes one element's rules: just its `animation` list when every play is on load, its slots otherwise. */
@@ -351,8 +352,9 @@ function writeSlots(x: string, slots: readonly Slot[], blocks: string[][], keyfr
 
 /**
  * The scroll slots of one element, where the browser can link animations to scrolling: each slot runs once, with
- * no delay, over its range (a time duration on a scroll timeline becomes the whole range), and the timeline and range lists line up with the element's slots. Elsewhere a view
- * play over `entry` plays once in view, for the timeline's own duration and delay, and the rest stay still.
+ * no delay, over its range (a time duration on a scroll timeline becomes the whole range), and the timeline and
+ * range lists line up with the element's slots. Elsewhere a view play over `entry` plays once in view, for the
+ * timeline's own duration and delay, and the rest stay still.
  */
 function writeScroll(x: string, slots: readonly Slot[], blocks: string[][]): void {
   const scrolling = slots.filter((slot) => slot.entry.scroll);
