@@ -44,6 +44,6 @@ describe('schema generator', () => {
       const declarations = types.match(new RegExp(`export (?:interface|type) ${name}\\b`, 'g')) ?? [];
       expect(declarations, name).toHaveLength(1);
     }
-    expect(schemas).toContain('export const SCHEMA_VERSION = 9 as const;');
+    expect(schemas).toContain('export const SCHEMA_VERSION = 10 as const;');
   });
 });
