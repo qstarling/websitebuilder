@@ -1,0 +1,63 @@
+/* The Timeline dock (TimelineDock.tsx), loaded with it. */
+.timeline-dock {
+  --timeline-labels: 190px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid #c9c9c2;
+  background: #fafaf7;
+  color: #181818;
+  font-size: 12px;
+}
+.timeline-dock:focus { outline: none; }
+.timeline-resize { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: ns-resize; z-index: 3; }
+.timeline-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid #e6e6df; }
+.timeline-header label { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.timeline-header select { height: 28px; max-width: 280px; }
+.timeline-header .button.small { height: 28px; }
+.timeline-readout { min-width: 120px; font-variant-numeric: tabular-nums; color: #3d3d38; }
+.timeline-close { margin-left: auto; }
+.timeline-empty { padding: 12px; }
+.timeline-body { position: relative; flex: 1; min-height: 0; overflow: auto; }
+.timeline-row { display: flex; min-height: 34px; border-bottom: 1px solid #ecece6; }
+.timeline-labels {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: 0 0 var(--timeline-labels);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  background: #fafaf7;
+  border-right: 1px solid #e6e6df;
+}
+.timeline-name { flex: 1; min-width: 0; overflow: hidden; padding: 4px 6px; border: 0; border-radius: 5px; background: none; text-align: left; text-overflow: ellipsis; white-space: nowrap; color: #181818; }
+.timeline-name:hover { background: #ecece6; }
+.timeline-disclosure { width: 26px; height: 26px; border: 1px solid #d8d8d2; border-radius: 5px; background: #fff; color: #181818; }
+.timeline-lane-name { padding-left: 24px; color: #4f4f49; }
+.timeline-lane { position: relative; flex: 0 0 auto; }
+.timeline-ruler { position: sticky; top: 0; z-index: 3; background: #f1f1ec; }
+.timeline-ruler .timeline-labels { background: #f1f1ec; color: #4f4f49; }
+.timeline-tick { position: absolute; top: 4px; padding-left: 3px; border-left: 1px solid #a3a39b; color: #4f4f49; font-size: 10px; pointer-events: none; }
+.timeline-playhead { position: absolute; top: 2px; width: 12px; height: 28px; margin-left: -6px; border-radius: 3px; background: #b23a1e; cursor: ew-resize; }
+.timeline-playline { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #b23a1e; pointer-events: none; z-index: 1; }
+.timeline-bar { position: absolute; top: 8px; height: 16px; border-radius: 4px; background: #2f56b8; cursor: grab; }
+/* A 24 px target around the 10 px handle drawn at the bar's end. */
+.timeline-handle { position: absolute; top: 4px; width: 24px; height: 24px; cursor: ew-resize; }
+.timeline-handle::before { content: ""; position: absolute; top: 2px; left: 7px; width: 10px; height: 20px; box-sizing: border-box; border: 2px solid #fff; border-radius: 3px; background: #172b5e; }
+.timeline-sub-bar { position: absolute; top: 26px; height: 6px; border-radius: 3px; background: #6f8fd8; pointer-events: none; }
+/* The step handle is the one sub-bar to grab, drawn over the others it may overlap. */
+.timeline-step { z-index: 1; height: 8px; top: 25px; background: #172b5e; cursor: ew-resize; pointer-events: auto; }
+.timeline-keyframes { min-height: 28px; background: #fdfdfb; }
+.timeline-diamond { position: absolute; top: 8px; width: 12px; height: 12px; transform: rotate(45deg); background: #181818; cursor: ew-resize; }
+/* Selected: a ring and a round shape, not only a colour. */
+.timeline-diamond.selected { border-radius: 50%; transform: none; background: #b23a1e; box-shadow: 0 0 0 3px #fff, 0 0 0 5px #b23a1e; }
+.timeline-dock [role="slider"]:focus-visible { outline: 2px solid #b23a1e; outline-offset: 3px; }
+.timeline-dock button:focus-visible, .timeline-dock select:focus-visible, .timeline-help summary:focus-visible { outline: 2px solid #b23a1e; outline-offset: 2px; }
+.timeline-keyframe { margin: 0; padding: 8px 12px 8px calc(var(--timeline-labels) + 12px); border-bottom: 1px solid #ecece6; }
+.timeline-keyframe .keyframe { max-width: 360px; border-top: 0; }
+.timeline-help { padding: 6px 12px; border-top: 1px solid #e6e6df; }
+.timeline-help summary { cursor: pointer; font-weight: 600; }
+.timeline-help ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.5; }
