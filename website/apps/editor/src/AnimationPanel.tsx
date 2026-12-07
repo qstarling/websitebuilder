@@ -128,7 +128,7 @@ export function AnimationPanel(props: { api: ContentEditorApi; node: Node }): JS
           </Show>
         </select>
       </label>
-      <button class="button small ghost" onClick={(event) => openTimeline(event.currentTarget)}>Open timeline</button>
+      <button class="button small ghost" data-timeline-opener onClick={(event) => openTimeline(event.currentTarget)}>Open timeline</button>
       <Show when={editing() !== null ? getTimeline(doc(), editing()!) : undefined}>
         {(timeline) => <TimelineEditor api={props.api} node={props.node} timeline={timeline()} onDeleted={() => setEditing(null)} />}
       </Show>

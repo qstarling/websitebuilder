@@ -153,6 +153,38 @@ describe('timeline dock', () => {
     expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
   });
 
+  it('saves a keyframe dragged onto another as one step, merged, and keeps nudging the same keyframe after it passes another', async () => {
+    await openDock();
+    await dock().getByRole('button', { name: 'Keyframes of Hero, rise' }).click();
+    const frames = () => slider('Keyframe of Hero').evaluateAll((els) => els.map((el) => el.getAttribute('aria-valuetext')));
+    await drag(slider('Keyframe of Hero').last(), -240);
+    await expect.poll(frames).toEqual(['Keyframe at 0 %, 0 ms, selected']);
+    await undo();
+    await expect.poll(frames).toEqual(['Keyframe at 0 %, 0 ms, selected', 'Keyframe at 100 %, 1 s']);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
+    // N adds a frame at the playhead (55 %); the first frame then passes it with Shift+Right, and keeps going.
+    await slider('Playhead').focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('PageUp');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight');
+    await expect.poll(() => valueText(slider('Playhead'))).toBe('550 ms of 1 s');
+    await slider('Keyframe of Hero').first().focus();
+    await page.keyboard.press('n');
+    await expect.poll(frames).toEqual(['Keyframe at 0 %, 0 ms, selected', 'Keyframe at 55 %, 550 ms', 'Keyframe at 100 %, 1 s']);
+    for (let i = 0; i < 6; i++) await page.keyboard.press('Shift+ArrowRight');
+    await expect.poll(frames).toEqual(['Keyframe at 55 %, 550 ms', 'Keyframe at 60 %, 600 ms, selected', 'Keyframe at 100 %, 1 s']);
+    expect(await focusedLabel()).toBe('Keyframe of Hero');
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-valuetext'))).toBe('Keyframe at 60 %, 600 ms, selected');
+  });
+
+  it('lengthens a timeline from its duration handle', async () => {
+    await openDock();
+    const duration = slider('Duration of rise');
+    await duration.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect.poll(() => valueText(duration)).toBe('1.01 s');
+    await expect.poll(() => valueText(slider('Playhead'))).toBe('0 ms of 1.01 s');
+  });
+
   it('changes a stagger\'s step by dragging its second child', async () => {
     await openDock();
     await dock().locator('select[name="timeline-cue"]').selectOption({ label: 'When “List” scrolls into view' });
@@ -169,6 +201,32 @@ describe('timeline dock', () => {
     await page.keyboard.press('Escape');
     await expect.poll(() => dock().count()).toBe(0);
     expect(await focusedLabel()).toBe('Open timeline');
+  });
+
+  it('gives focus to the Open timeline button shown now when its opener has gone, else to the canvas', async () => {
+    const closeDock = async () => {
+      await dock().getByRole('button', { name: 'Close' }).click();
+      await expect.poll(() => dock().count()).toBe(0);
+      return page.evaluate(() => {
+        const at = document.activeElement;
+        return [at?.hasAttribute('data-timeline-opener') ? 'Open timeline' : at?.className, at?.hasAttribute('data-first-opener')];
+      });
+    };
+    const editCard = async () => {
+      await page.locator('.component-name', { hasText: 'Card' }).click();
+      await page.getByRole('status').filter({ hasText: 'Editing component' }).waitFor();
+    };
+    await openDock();
+    await page.getByRole('button', { name: 'Open timeline' }).evaluate((el) => el.setAttribute('data-first-opener', ''));
+    // Editing a component selects nothing, so the Animation panel and its button go while the dock stays.
+    await editCard();
+    await expect.poll(() => page.getByRole('button', { name: 'Open timeline' }).count()).toBe(0);
+    await page.locator('.layer-item', { hasText: 'Card text' }).click();
+    expect(await closeDock()).toEqual(['Open timeline', false]);
+    await openDock();
+    await editCard();
+    await expect.poll(() => page.getByRole('button', { name: 'Open timeline' }).count()).toBe(0);
+    expect(await closeDock()).toEqual(['canvas-stage', false]);
   });
 
   it('shows a component\'s own animation warnings while it is edited', async () => {

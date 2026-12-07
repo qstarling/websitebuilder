@@ -221,9 +221,9 @@ export const barText = (track: Track, unit: Axis['unit']): string => `${track.na
 /** A duration handle: "600 ms, shared by 3 elements". */
 export const durationText = (track: Track): string => `${formatValue(track.duration)}${track.sharedBy > 1 ? `, shared by ${track.sharedBy} elements` : ''}`;
 
-/** A keyframe diamond: "opacity keyframe at 40 %, 240 ms"; `property` null for a whole frame. */
-export const diamondText = (property: string | null, time: number, duration: number): string =>
-  `${property === null ? 'Keyframe' : `${property} keyframe`} at ${Math.round(time * 100)} %, ${formatValue(time * duration)}`;
+/** A keyframe diamond: "opacity keyframe at 40 %, 240 ms", without the ms on a scroll axis; `property` null for a whole frame. */
+export const diamondText = (property: string | null, time: number, duration: number, unit: Axis['unit']): string =>
+  `${property === null ? 'Keyframe' : `${property} keyframe`} at ${Math.round(time * 100)} %${unit === '%' ? '' : `, ${formatValue(time * duration)}`}`;
 
 // =============================================================================
 // Lanes and keyframes
@@ -328,6 +328,12 @@ export function removeFromLane(doc: SiteDocument, id: string, index: number, pro
     }
     return frames.length > 1 ? frames.filter((_, i) => i !== index) : frames;
   });
+}
+
+/** The frame at `time` (rounded as a move rounds it) that sets `property`, any frame there for null; -1 when none. */
+export function frameAt(timeline: Timeline, time: number, property: string | null): number {
+  const at = frameTime(time);
+  return timeline.keyframes.findIndex((frame) => frame.time === at && (property === null || Object.hasOwn(frame.properties, property)));
 }
 
 /** Where the playhead is on a track's first play, as a keyframe time (0–1). */

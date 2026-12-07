@@ -157,6 +157,9 @@ export class MotionSheet {
     if (trigger === 'scroll') return this.addScroll(node, play, base, warn, fail);
     const source = trigger === 'load' ? node : this.source(node, play.triggerNodeId, trigger, fail);
     if (!source) return;
+    if (this.acrossComponents(source.id, node.id)) {
+      warn({ code: 'invalid-animation', message: `An animation is started by "${source.id}" in another component, so every copy of it starts every copy of this one.`, nodeId: node.id });
+    }
     const entry = { ...base, iterations: iterationCount(play.iterations, node.id, warn), extraDelay: this.playDelay(play.delay, node.id, warn), source: nodeSelector(source.id) };
     if (play.stagger === undefined) this.push(node.id, 'own', { ...entry, ...this.where(source.id, node.id) });
     else {
@@ -223,6 +226,13 @@ export class MotionSheet {
     return root !== undefined && root === this.componentRoot(sourceId, this.ancestors(sourceId)) ? { relation: 'other', scope: nodeSelector(root) } : { relation: 'other' };
   }
 
+  /** Whether `targetId` is in a component and `sourceId` in another: no copy of one is tied to a copy of the other. */
+  private acrossComponents(sourceId: string, targetId: string): boolean {
+    const target = this.componentRoot(targetId, this.ancestors(targetId));
+    const source = this.componentRoot(sourceId, this.ancestors(sourceId));
+    return target !== undefined && source !== undefined && source !== target;
+  }
+
   /** The root of the component node `id` belongs to (`above` are its ancestors), or undefined when it is on a page. */
   private componentRoot(id: string, above: readonly Node[]): string | undefined {
     const top = above.length > 0 ? above[above.length - 1] : this.nodes[id];
@@ -250,12 +260,7 @@ export class MotionSheet {
     if (['iterations', 'delay', 'triggerNodeId', 'stagger'].some((key) => play[key] !== undefined)) {
       warn({ code: 'invalid-animation', message: 'A scroll animation follows scrolling, so its iterations, delay, triggerNodeId and stagger were ignored.', nodeId: node.id });
     }
-    const percent = (value: unknown, fallback: number) => (value === undefined ? fallback : typeof value === 'number' && value >= 0 && value <= 100 ? value : Number.NaN);
-    let [start, end] = [percent(link.start, 0), percent(link.end, 100)];
-    if (!(start < end)) {
-      warn({ code: 'invalid-animation', message: 'A scroll link\'s start must be less than its end, both from 0 to 100; 0 and 100 were used.', nodeId: node.id });
-      [start, end] = [0, 100];
-    }
+    const [start, end] = scrollSpan(link, () => warn({ code: 'invalid-animation', message: 'A scroll link\'s start must be less than its end, both from 0 to 100; 0 and 100 were used.', nodeId: node.id }));
     const [from, to] = [`${formatNumber(start)}%`, `${formatNumber(end)}%`];
     const view = link.source === 'view';
     const range = view && SCROLL_RANGES.has(String(link.range)) ? String(link.range) : 'cover';
@@ -300,6 +305,15 @@ export class MotionSheet {
       return { entry, name, property: `--pb-m${i}` };
     });
   }
+}
+
+/** A scroll link's start and end percents: 0 and 100 when left out, and both (after calling `bad`) when not valid. */
+export function scrollSpan(link: Record<string, unknown>, bad: () => void): [number, number] {
+  const percent = (value: unknown, fallback: number) => (value === undefined ? fallback : typeof value === 'number' && value >= 0 && value <= 100 ? value : Number.NaN);
+  const [start, end] = [percent(link.start, 0), percent(link.end, 100)];
+  if (start < end) return [start, end];
+  bad();
+  return [0, 100];
 }
 
 /** A play's own `delay` in ms, or 0 (after calling `bad`) when it is not a number within the limit. */

@@ -153,8 +153,9 @@ describe('timeline model: geometry, snapping and keys', () => {
     expect(barText(hero!, 'ms')).toBe('Hero, fade, starts at 240 ms');
     expect(durationText(hero!)).toBe('400 ms, shared by 2 elements');
     expect(durationText({ ...hero!, sharedBy: 1 })).toBe('400 ms');
-    expect(diamondText('opacity', 0.4, 600)).toBe('opacity keyframe at 40 %, 240 ms');
-    expect(diamondText(null, 1, 600)).toBe('Keyframe at 100 %, 600 ms');
+    expect(diamondText('opacity', 0.4, 600, 'ms')).toBe('opacity keyframe at 40 %, 240 ms');
+    expect(diamondText(null, 1, 600, 'ms')).toBe('Keyframe at 100 %, 600 ms');
+    expect(diamondText('opacity', 0.4, 50, '%')).toBe('opacity keyframe at 40 %');
     expect(formatValue(-1500)).toBe('-1.5 s');
   });
 

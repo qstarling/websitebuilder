@@ -10,7 +10,7 @@
 
 import { Index, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import { getTimeline, type SiteDocument } from '@portfolio-blog/document';
-import { scrubAnimationCss } from '@portfolio-blog/renderer';
+import { MAX_ANIMATION_TIME, scrubAnimationCss } from '@portfolio-blog/renderer';
 import { setPreviewCss, stopAnimation } from './animation-preview';
 import type { ContentEditorApi } from './ContentEditor';
 import { MAX_STAGGER_STEP } from './animation-editing';
@@ -24,6 +24,7 @@ import {
   cueLength,
   cuesOf,
   diamondText,
+  frameAt,
   durationText,
   formatValue,
   lanesOf,
@@ -135,9 +136,14 @@ function createDock(props: TimelineDockProps) {
   const length = () => (axis().unit === '%' ? 100 : cueLength(tracks()));
   const [zoom, setZoom] = createSignal(1);
   const [message, setMessage] = createSignal('');
+  /** Says `text` in the live region: cleared first, so the same words twice are said twice. */
+  const announce = (text: string) => {
+    setMessage('');
+    setTimeout(() => setMessage(text));
+  };
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = createSignal<Selected | null>(null);
-  const playback = createPlayback({ shown, cue, axis, length, announce: setMessage });
+  const playback = createPlayback({ shown, cue, axis, length, announce });
   createEffect(on(cueKey, () => playback.stop(false), { defer: true }));
 
   /**
@@ -151,7 +157,10 @@ function createDock(props: TimelineDockProps) {
     return {
       set(value: number, drag: boolean) {
         last = value;
-        if (!drag) return void props.api.editField(key(), prepare()(props.api.document(), value));
+        if (!drag) {
+          if (props.api.editField(key(), prepare()(props.api.document(), value))) done?.(value);
+          return;
+        }
         dragging ??= prepare();
         setDraft(dragging(props.api.document(), value));
       },
@@ -177,7 +186,7 @@ function createDock(props: TimelineDockProps) {
     zoom,
     setZoom,
     message,
-    announce: setMessage,
+    announce,
     edits,
     ...playback,
     /** Where `value` is drawn in a lane, past a gutter that keeps a diamond at the start clear of the labels. */
@@ -337,13 +346,13 @@ function TrackRow(props: { dock: Dock; track: Track }): JSX.Element {
   const dock = props.dock;
   const track = () => props.track;
   const scroll = () => dock.axis().unit === '%';
-  const lanesId = () => `timeline-lanes-${track().nodeId}-${track().index}`.replace(/[^\w-]/g, '_');
+  const lanesId = () => lanesElementId(track());
   return (
     <>
       <div class="timeline-row">
         <div class="timeline-labels">
           <button class="timeline-name" title={`Select ${track().name}`} onClick={() => dock.props.select(track().nodeId)}>{track().name}</button>
-          <button class="timeline-disclosure" aria-expanded={dock.isExpanded(track())} aria-controls={lanesId()} aria-label={`Keyframes of ${track().name}, ${track().timeline.id}`} onClick={() => dock.toggleLanes(track())}>
+          <button id={`${lanesId()}-toggle`} class="timeline-disclosure" aria-expanded={dock.isExpanded(track())} aria-controls={lanesId()} aria-label={`Keyframes of ${track().name}, ${track().timeline.id}`} onClick={() => dock.toggleLanes(track())}>
             {dock.isExpanded(track()) ? '▾' : '▸'}
           </button>
         </div>
@@ -355,13 +364,17 @@ function TrackRow(props: { dock: Dock; track: Track }): JSX.Element {
       </div>
       <Show when={dock.isExpanded(track())}>
         <div id={lanesId()} role="group" aria-label={`Keyframes of ${track().name}`}>
-          <Index each={lanesOf(track().timeline)}>{(lane) => <LaneRow dock={dock} track={track()} lane={lane()} />}</Index>
+          {/* From the saved document, not a drag's draft: a keyframe dragged onto another must not take its diamond away mid-drag. */}
+          <Index each={lanesOf(getTimeline(dock.props.api.document(), track().timeline.id) ?? track().timeline)}>{(lane) => <LaneRow dock={dock} track={track()} lane={lane()} />}</Index>
           <SelectedKeyframe dock={dock} track={track()} />
         </div>
       </Show>
     </>
   );
 }
+
+/** The id of a row's lanes; its disclosure's is this plus `-toggle`. */
+const lanesElementId = (track: Track) => `timeline-lanes-${track.nodeId}-${track.index}`.replace(/[^\w-]/g, '_');
 
 const barStyle = (dock: Dock, track: Track, offset = 0): JSX.CSSProperties => ({
   left: `${dock.px(track.start + offset)}px`,
@@ -381,11 +394,12 @@ function BarSliders(props: { dock: Dock; track: Track }): JSX.Element {
     <>
       <Slider class="timeline-bar" label={`Start of ${track().name}`} value={track().start} range={range()} scale={dock.scale()} text={barText(track(), 'ms')} style={barStyle(dock, track())} snap={snapMs} {...start} />
       <Slider
-        class="timeline-handle" label={`Duration of ${track().timeline.id}`} value={track().duration} range={{ ...dock.steps(), min: 0, max: Math.max(dock.axis().max, track().duration) }}
+        class="timeline-handle" label={`Duration of ${track().timeline.id}`} value={track().duration} range={{ ...dock.steps(), min: 0, max: MAX_ANIMATION_TIME }}
         scale={dock.scale()} text={durationText(track())} style={{ left: `${dock.px(track().start + track().duration) - 12}px` }}
         snap={(value) => snapMs(track().start + value) - track().start} {...duration}
       />
-      <Index each={track().children.filter((child) => child.offset > 0)}>
+      {/* The step handle stays at a step of 0, where it starts with the first child, so the step can be raised again. */}
+      <Index each={track().children.filter((child) => child.offset > 0 || child.nodeId === track().step?.nodeId)}>
         {(child) => (
           <Show when={child().nodeId === track().step?.nodeId} fallback={<div class="timeline-sub-bar" aria-hidden="true" style={barStyle(dock, track(), child().offset)} />}>
             <StepSlider dock={dock} track={track()} offset={child().offset} />
@@ -421,7 +435,7 @@ function LaneRow(props: { dock: Dock; track: Track; lane: Lane }): JSX.Element {
   return (
     <div class="timeline-row timeline-keyframes">
       <span class="timeline-labels timeline-lane-name">{name()}</span>
-      <div class="timeline-lane" role="group" aria-label={`${name()} of ${props.track.name}`} style={{ width: `${dock.px(dock.axis().max) + 24}px` }}>
+      <div class="timeline-lane" role="group" data-property={props.lane.property ?? ''} aria-label={`${name()} of ${props.track.name}`} style={{ width: `${dock.px(dock.axis().max) + 24}px` }}>
         <Index each={props.lane.diamonds}>{(diamond) => <DiamondSlider dock={dock} track={props.track} lane={props.lane} diamond={diamond()} />}</Index>
       </div>
     </div>
@@ -433,10 +447,14 @@ function DiamondSlider(props: { dock: Dock; track: Track; lane: Lane; diamond: D
   const id = () => props.track.timeline.id;
   const property = () => props.lane.property;
   const key = () => (property() === null ? nudgeKey.frame(id(), props.diamond.index) : nudgeKey.property(id(), property()!));
+  let element: HTMLElement | undefined;
+  /** Where a drag has the diamond: its lane shows the saved frames, so the dragged one is drawn here. */
+  const [dragAt, setDragAt] = createSignal<number | null>(null);
   const move = dock.edits(key, (): Apply => {
     const [timeline, index, moved] = [id(), props.diamond.index, property()];
     return (doc, value) => (moved === null ? moveKeyframe(doc, timeline, index, value / 100) : moveKeyframeProperty(doc, timeline, index, moved, value / 100));
-  });
+  }, (value) => followFrame(dock, props.track, property(), value / 100, element?.parentElement ?? null));
+  const at = () => dragAt() ?? props.diamond.time * 100;
   const isSelected = () => {
     const current = dock.selected();
     return current?.nodeId === props.track.nodeId && current.index === props.track.index && current.frame === props.diamond.index;
@@ -445,16 +463,36 @@ function DiamondSlider(props: { dock: Dock; track: Track; lane: Lane; diamond: D
   const playheadPercent = () => timeOnTrack(props.track, dock.time()) * 100;
   return (
     <Slider
-      class="timeline-diamond" selected={isSelected()} label={`${property() ?? 'Keyframe'} of ${props.track.name}`} value={props.diamond.time * 100}
+      ref={(el) => (element = el)} frame={props.diamond.index}
+      class="timeline-diamond" selected={isSelected()} label={`${property() ?? 'Keyframe'} of ${props.track.name}`} value={at()}
       range={{ min: 0, max: 100, small: 1, big: 10, page: 10 }} scale={(props.track.duration * dock.scale()) / 100}
-      text={`${diamondText(property(), props.diamond.time, props.track.duration)}${isSelected() ? ', selected' : ''}`}
-      style={{ left: `${dock.px(props.track.start + props.diamond.time * props.track.duration) - 6}px` }}
+      text={`${diamondText(property(), at() / 100, props.track.duration, dock.axis().unit)}${isSelected() ? ', selected' : ''}`}
+      style={{ left: `${dock.px(props.track.start + (at() / 100) * props.track.duration) - 6}px` }}
       snap={(value) => snap(value, [playheadPercent()], 1, SNAP_PX / ((props.track.duration * dock.scale()) / 100))}
       onFocus={select}
       onKeyDown={(event) => diamondKey(event, dock, props.track, property(), props.diamond, select)}
-      {...move}
+      set={(value, drag) => { if (drag) setDragAt(value); move.set(value, drag); }}
+      end={(commit) => { setDragAt(null); move.end(commit); }}
     />
   );
+}
+
+/**
+ * After a keyframe moved to `time` (merged into another frame, or split off into a new one), selects the frame it is
+ * now and puts focus on its diamond in `lane`, so the next key moves the same keyframe.
+ */
+function followFrame(dock: Dock, track: Track, property: string | null, time: number, lane: Element | null): void {
+  const timeline = getTimeline(dock.props.api.document(), track.timeline.id);
+  const frame = timeline ? frameAt(timeline, time, property) : -1;
+  if (frame < 0) return;
+  dock.setSelected({ nodeId: track.nodeId, index: track.index, frame });
+  lane?.querySelector<HTMLElement>(`[data-frame="${frame}"]`)?.focus();
+}
+
+/** After a diamond of `lane` was removed: focus on the one now at its place (or the one before), else on the row's disclosure. */
+function focusAfterRemoval(lane: Element | null, position: number, property: string | null, track: Track): void {
+  const diamonds = lane?.isConnected && lane.getAttribute('data-property') === (property ?? '') ? [...lane.querySelectorAll<HTMLElement>('[role="slider"]')] : [];
+  (diamonds[Math.min(position, diamonds.length - 1)] ?? document.getElementById(`${lanesElementId(track)}-toggle`))?.focus();
 }
 
 /** Delete or Backspace removes the diamond, Enter goes to its values, N adds a keyframe at the playhead. */
@@ -464,8 +502,11 @@ function diamondKey(event: KeyboardEvent, dock: Dock, track: Track, property: st
   if (event.key === 'Delete' || event.key === 'Backspace') {
     event.preventDefault();
     const next = removeFromLane(api.document(), id, diamond.index, property);
+    const lane = (event.currentTarget as Element).parentElement;
+    const position = lane ? [...lane.children].indexOf(event.currentTarget as Element) : 0;
     if (next !== api.document() && api.commit(next)) {
       dock.setSelected(null);
+      focusAfterRemoval(lane, position, property, track);
       dock.announce('Keyframe removed');
       api.removed('Keyframe removed');
     }
@@ -534,20 +575,27 @@ interface SliderProps {
   end?(commit: boolean): void;
   onKeyDown?(event: KeyboardEvent): void;
   onFocus?(): void;
+  ref?(element: HTMLDivElement): void;
+  /** A keyframe diamond's frame index, as `data-frame`, for focus to find it after a move. */
+  frame?: number;
 }
 
 const within = (value: number, range: SliderRange) => Math.min(range.max, Math.max(range.min, value));
 
 /** A handle with slider semantics: keys step it, a pointer drags it (Alt: no snapping), Escape drops a drag. */
 function Slider(props: SliderProps): JSX.Element {
-  let drag: { pointer: number; from: number; value: number } | null = null;
+  let drag: { pointer: number; from: number; value: number; moved?: number } | null = null;
   const position = (event: PointerEvent) => (props.vertical ? -event.clientY : event.clientX);
-  function finish(element: Element, commit: boolean) {
+  /** Ends a drag: saved when `commit` and it ended somewhere else than it started, dropped otherwise. */
+  function finish(element: Element | null, commit: boolean) {
     if (!drag) return;
-    if (element.hasPointerCapture(drag.pointer)) element.releasePointerCapture(drag.pointer);
+    if (element?.hasPointerCapture(drag.pointer)) element.releasePointerCapture(drag.pointer);
+    const changed = drag.moved !== undefined && drag.moved !== drag.value;
     drag = null;
-    props.end?.(commit);
+    props.end?.(commit && changed);
   }
+  // A handle taken away mid-drag drops its draft.
+  onCleanup(() => finish(null, false));
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === 'Escape' && drag) {
       event.preventDefault();
@@ -561,6 +609,7 @@ function Slider(props: SliderProps): JSX.Element {
   }
   return (
     <div
+      ref={props.ref} data-frame={props.frame}
       role="slider" tabIndex={0} class={props.class} classList={{ selected: props.selected === true }} style={props.style}
       aria-label={props.label} aria-orientation={props.vertical ? 'vertical' : 'horizontal'}
       aria-valuemin={props.range.min} aria-valuemax={props.range.max} aria-valuenow={Math.round(props.value)} aria-valuetext={props.text}
@@ -576,7 +625,8 @@ function Slider(props: SliderProps): JSX.Element {
       onPointerMove={(event) => {
         if (!drag || event.pointerId !== drag.pointer) return;
         const value = within(drag.value + (position(event) - drag.from) / props.scale, props.range);
-        props.set(event.altKey || !props.snap ? value : within(props.snap(value), props.range), true);
+        drag.moved = event.altKey || !props.snap ? value : within(props.snap(value), props.range);
+        props.set(drag.moved, true);
       }}
       onPointerUp={(event) => finish(event.currentTarget, true)}
       onPointerCancel={(event) => finish(event.currentTarget, false)}

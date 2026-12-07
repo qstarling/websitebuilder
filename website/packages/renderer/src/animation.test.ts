@@ -608,6 +608,17 @@ describe('animations: inside components', () => {
     expect(supportsRules(css, HAS, true)).toEqual([`:root:has(${sel('menu')}:hover) ${sel('body')} { --pb-m0: ${fadeAt(100)}; }`]);
   });
 
+  it('warns when a node in a component is started from another component, whose every copy starts every copy of it', () => {
+    const doc = cardDoc({ title: [play('click', { triggerNodeId: 'go' })], body: [play('hover', { triggerNodeId: 'ping' }), play('focus', { triggerNodeId: 'menu' })] });
+    doc.nodes.badge = node('badge', 'container', null);
+    doc.nodes.ping = node('ping', 'button', 'badge', { order: 0, properties: { label: 'Ping' } });
+    doc.nodes.three = node('three', 'component', 'home', { order: 5, properties: { component: 'badge' } });
+    const { warnings } = renderPage(doc, 'home');
+    expect(warnings.filter((warning) => warning.code === 'invalid-animation')).toEqual([
+      { code: 'invalid-animation', message: 'An animation is started by "ping" in another component, so every copy of it starts every copy of this one.', nodeId: 'body' },
+    ]);
+  });
+
   it('gives the component editor the warnings about a node inside a component', () => {
     const doc = cardDoc({ body: [play('click', { triggerNodeId: 'body' }), { timelineId: 'nope', trigger: 'load' }], go: [play('hover', { triggerNodeId: 'menu' })] });
     expect(animationWarnings(doc, 'card', 'body').map((warning) => warning.message)).toEqual([
@@ -655,5 +666,15 @@ describe('animations: scrubbing', () => {
     const plays = [{ nodeId: 'title', index: 0 }, { nodeId: 'title', index: 1 }, { nodeId: 'title', index: 7 }, { nodeId: 'gone', index: 0 }, { nodeId: 'a', index: 0 }];
     expect(scrubAnimationCss(doc, plays, { progress: 40 }).split('\n').at(-1)).toBe(`html ${sel('title')} { animation: pb-anim-fade 1000ms ease-out -400ms 1 both paused !important; }`);
     expect(scrubAnimationCss(doc, [], at(0))).toBe('');
+  });
+
+  it('runs a scroll play only over its link\'s start to end, for the view and the page, and over all of it when they are not valid', () => {
+    const last = (link: { source: 'view' | 'page'; start: number; end: number }, progress: number) =>
+      scrubAnimationCss(motionDoc({ title: [play('scroll', { scroll: link })] }), [{ nodeId: 'title', index: 0 }], { progress }).split('\n').at(-1);
+    const shown = (duration: number, delay: number) => `html ${sel('title')} { animation: pb-anim-fade ${duration}ms ease-out ${delay}ms 1 both paused !important; }`;
+    // 20 % to 70 %: 500 ms from 200 ms. At 45 % the play is half through, before 20 % it shows its first frame.
+    expect(last({ source: 'view', start: 20, end: 70 }, 45)).toBe(shown(500, -250));
+    expect(last({ source: 'page', start: 20, end: 70 }, 10)).toBe(shown(500, 100));
+    expect(last({ source: 'page', start: 80, end: 20 }, 40)).toBe(shown(1000, -400));
   });
 });

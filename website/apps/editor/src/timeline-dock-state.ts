@@ -20,9 +20,13 @@ export function openTimeline(from: HTMLElement | null): void {
   setAsks((count) => count + 1);
 }
 
-/** Closes the dock and gives focus back to the control that opened it, if it is still there. */
+/**
+ * Closes the dock and gives focus back to the control that opened it; when that is gone (another node was selected),
+ * to the Open timeline button shown now, else to the canvas.
+ */
 export function closeTimeline(): void {
   setOpen(false);
-  if (opener?.isConnected) opener.focus();
+  const back = opener?.isConnected ? opener : document.querySelector<HTMLElement>('[data-timeline-opener]') ?? document.querySelector<HTMLElement>('.canvas-stage');
+  back?.focus();
   opener = null;
 }

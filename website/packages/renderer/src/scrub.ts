@@ -8,7 +8,7 @@ import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import { animationShorthand, iterationCount, keyframesCss, keyframesName, timelineCss } from './animation.js';
 import { buildTokenIndex, isRecord } from './css.js';
 import { nodeSelector } from './escape.js';
-import { playDelay, staggerOffsets } from './motion.js';
+import { playDelay, scrollSpan, staggerOffsets } from './motion.js';
 import { indexChildren } from './render.js';
 
 /** One play: the `index`-th entry of node `nodeId`'s `animations`. */
@@ -17,11 +17,11 @@ export interface PlayRef {
   index: number;
 }
 
-/** A moment of a cue: `time` ms after its trigger, or for a scroll cue, `progress` percent of the way through. */
+/** A moment of a cue: `time` ms after its trigger, or for a scroll cue, `progress` percent of the way through its scrolling (a play runs over its link's start to end). */
 export type ScrubAt = { time: number } | { progress: number };
 
-/** How long a scroll play lasts while it is scrubbed, in ms: progress p is p·10 ms into it. */
-const SCROLL_SCRUB_MS = 1000;
+/** The ms a percent of scrolling lasts while a scroll cue is scrubbed: progress p is p·10 ms into it. */
+const SCROLL_SCRUB_MS = 10;
 
 /**
  * The CSS that shows `plays` still at `at`: their keyframes, and per element one `animation` list of paused plays.
@@ -37,7 +37,7 @@ export function scrubAnimationCss(doc: SiteDocument, plays: readonly PlayRef[], 
   const keyframes = new Map<string, string>();
   const lists = new Map<string, string[]>();
   const scroll = 'progress' in at;
-  const now = scroll ? at.progress * (SCROLL_SCRUB_MS / 100) : at.time;
+  const now = scroll ? at.progress * SCROLL_SCRUB_MS : at.time;
   for (const { nodeId, index } of plays) {
     const node = isRecord(doc.nodes) && Object.hasOwn(doc.nodes, nodeId) ? doc.nodes[nodeId] : undefined;
     const play: unknown = Array.isArray(node?.animations) ? node.animations[index] : undefined;
@@ -46,9 +46,10 @@ export function scrubAnimationCss(doc: SiteDocument, plays: readonly PlayRef[], 
     if (!css) continue;
     const name = keyframesName(play.timelineId);
     keyframes.set(name, keyframesCss(name, css));
-    const timing = scroll ? { ...css, duration: SCROLL_SCRUB_MS, delay: 0 } : css;
-    const iterations = scroll ? '1' : iterationCount(play.iterations, nodeId, ignore);
-    const extra = scroll ? 0 : playDelay(play.delay, ignore);
+    const span = scroll ? scrollSpan(isRecord(play.scroll) ? play.scroll : {}, ignore) : null;
+    const timing = span ? { ...css, duration: (span[1] - span[0]) * SCROLL_SCRUB_MS, delay: 0 } : css;
+    const iterations = span ? '1' : iterationCount(play.iterations, nodeId, ignore);
+    const extra = span ? span[0] * SCROLL_SCRUB_MS : playDelay(play.delay, ignore);
     for (const [target, offset] of targets(nodeId, play.stagger, children)) {
       const value = `${animationShorthand(name, timing, iterations, extra + offset - now)} paused`;
       lists.set(target, [...(lists.get(target) ?? []), value]);
