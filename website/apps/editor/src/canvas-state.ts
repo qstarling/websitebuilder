@@ -6,7 +6,7 @@
 import { createEffect, createMemo, createResource, createSignal, onCleanup, onMount, type Accessor } from 'solid-js';
 import type { Node, SiteDocument } from '@portfolio-blog/document';
 import type { Frame, Guide, LayoutSolver, PageLayout, Point } from '@portfolio-blog/layout';
-import { renderPage } from '@portfolio-blog/renderer';
+import { renderPageStill } from '@portfolio-blog/renderer';
 import type { CommitOptions } from './history';
 import { activeBreakpoint, setRect, type Rect } from './layout-editing';
 import { isElement } from './PreviewFrame';
@@ -99,7 +99,8 @@ export function createCanvas(deps: CanvasDeps) {
 
   // The canvas shows exactly what the shared renderer produces, in a sandboxed frame as wide as the
   // Desktop, Tablet or Mobile button says, so the page's breakpoints are measured against it.
-  const rendered = createMemo(() => renderPage(shownView(), deps.viewRoot()));
+  // Still: the canvas holds animations still, so it needs none of their CSS (the Animation panel previews one at a time).
+  const rendered = createMemo(() => renderPageStill(shownView(), deps.viewRoot()));
 
   // The layout solver knows where every element is at the frame's width, from the document alone:
   // it drives dragging, snapping and the numbers in the Layout panel. Text sizes it cannot work out

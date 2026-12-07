@@ -24,12 +24,19 @@ export type NodeType =
   | "component"
   | "interactive";
 /**
- * What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), or the node first scrolling into view (`in-view`, which needs the small script the publisher adds; without it the node shows without animating).
+ * What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), the node first scrolling into view (`in-view`, which needs the small motion script the publisher adds; without it the node shows without animating), the node or something inside it having focus (`focus`), the trigger button being pressed (`click`, a toggle that needs the motion script), or scrolling (`scroll`, whose progress follows the scroll position; see `scroll`).
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "AnimationTrigger".
  */
-export type AnimationTrigger = "load" | "hover" | "in-view";
+export type AnimationTrigger = "load" | "hover" | "in-view" | "focus" | "click" | "scroll";
+/**
+ * What a scroll-linked animation follows: the node crossing the viewport (`view`) or the whole page scrolling (`page`).
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "ScrollSource".
+ */
+export type ScrollSource = "view" | "page";
 /**
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "AnimationType".
@@ -107,7 +114,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 9;
+  schemaVersion: 10;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -429,6 +436,53 @@ export interface NodeAnimation {
    * How many times the timeline plays: a whole number, or `infinite`. Default 1.
    */
   iterations?: number | "infinite";
+  /**
+   * Ms added to the timeline's delay for this play only, to build sequences. Default 0.
+   */
+  delay?: number;
+  /**
+   * The node whose hover, focus, click or in-view state starts this play. Default: this node. For `click` it must render as a `<button>` (a `button` node without a link, not inside a link block), which the renderer checks.
+   */
+  triggerNodeId?: string;
+  stagger?: Stagger;
+  scroll?: ScrollLink;
+}
+/**
+ * Plays the animation on each direct child of the node in turn instead of on the node itself: child i gets i x `step` ms of extra delay, counted from `from`.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "Stagger".
+ */
+export interface Stagger {
+  /**
+   * Ms between one child starting and the next.
+   */
+  step: number;
+  /**
+   * Which child starts first. Default `first`.
+   */
+  from?: "first" | "last" | "center";
+}
+/**
+ * How a `scroll` animation follows scrolling. Where the browser cannot link animations to scrolling, the node shows still, except that a `view` link over `entry` plays once when the node scrolls into view.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "ScrollLink".
+ */
+export interface ScrollLink {
+  source: ScrollSource;
+  /**
+   * The part of the node's way across the viewport the animation spans (`view` only). Default `cover`.
+   */
+  range?: "cover" | "contain" | "entry" | "exit";
+  /**
+   * Where in the range the animation starts, in %. Default 0.
+   */
+  start?: number;
+  /**
+   * Where in the range it ends, in %; more than `start`. Default 100.
+   */
+  end?: number;
 }
 /**
  * Keyframe-based animation timeline.

@@ -1,6 +1,6 @@
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
-  IN_VIEW_SCRIPT,
+  MOTION_SCRIPT,
   assetFiles,
   collectTags,
   escapeHtml,
@@ -77,11 +77,11 @@ function isoTime(value: unknown): string | undefined {
 export const ASSETS_DIR = 'assets';
 
 /**
- * Where the script that starts `in-view` animations is written, named like the asset files by the first 12 hex digits
- * of its SHA-256, so it can be cached forever and a new version gets a new name. A test checks the digits against the
- * script, since publishing is synchronous and cannot hash it here.
+ * Where the script that starts `in-view` animations and toggles `click` ones is written, named like the asset files by
+ * the first 12 hex digits of its SHA-256, so it can be cached forever and a new version gets a new name. A test checks
+ * the digits against the script, since publishing is synchronous and cannot hash it here.
  */
-export const IN_VIEW_SCRIPT_PATH = `${ASSETS_DIR}/in-view.c40ab36a495d.js`;
+export const MOTION_SCRIPT_PATH = `${ASSETS_DIR}/motion.348b4f064360.js`;
 
 /**
  * Assets the published pages show, sorted by id: images on image nodes, and the models and posters of the scenes
@@ -158,7 +158,8 @@ const LOCAL_HOST = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0
 
 /**
  * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript but the
- * small script at {@link IN_VIEW_SCRIPT_PATH} on pages with `in-view` animations, which work as plain CSS otherwise),
+ * small motion script at {@link MOTION_SCRIPT_PATH} on pages with `in-view` or `click` animations or scroll-linked
+ * ones that may fall back to playing in view; the rest are plain CSS),
  * one per published post and project, one per collection listing, and for a collection with a listing one per
  * tag plus a tag index. When `siteUrl` is given it also writes `sitemap.xml`, `robots.txt`, and (when the posts
  * have a listing) an RSS feed of the newest posts at `feed.xml`, which every page links to.
@@ -353,7 +354,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
   // reserved whether or not a page needs them, so whether a route is allowed never depends on the animations or scenes.
   const assetPaths = new Set([
     ...assets.map((asset) => asset.path.toLowerCase()),
-    IN_VIEW_SCRIPT_PATH.toLowerCase(),
+    MOTION_SCRIPT_PATH.toLowerCase(),
     ...(sceneRuntime?.files ?? []).map((file) => file.path.toLowerCase()),
   ]);
   for (const [index, page] of pages.entries()) {
@@ -407,12 +408,12 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     ...(options.bundleAssets === true ? { assetPath: `/${ASSETS_DIR}` } : {}),
     now,
     ...(writeFeed ? { feed: { href: `${siteBase}/${FEED_PATH}`, title: feedTitle } } : {}),
-    inViewScript: `${basePath ?? ''}/${IN_VIEW_SCRIPT_PATH}`,
+    motionScript: `${basePath ?? ''}/${MOTION_SCRIPT_PATH}`,
     ...(sceneRuntime === undefined
       ? {}
       : { sceneBootScript: `${basePath ?? ''}/${sceneRuntime.boot}`, sceneWasm: `${basePath ?? ''}/${sceneRuntime.wasm}` }),
   };
-  let needsInViewScript = false;
+  let needsMotionScript = false;
   const scenePages: string[] = [];
   for (const page of pages) {
     let rendered: RenderResult;
@@ -434,14 +435,14 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     for (const warning of rendered.warnings) {
       warnings.push({ ...warning, ...about });
     }
-    if (rendered.inView) needsInViewScript = true;
+    if (rendered.motionScript) needsMotionScript = true;
     if (rendered.scenes) scenePages.push(page.route);
     files.push({ path: page.path, content: rendered.html, contentType: HTML });
   }
 
-  // Only sites with in-view animations get the script; every other site stays free of JavaScript.
-  if (needsInViewScript) {
-    files.push({ path: IN_VIEW_SCRIPT_PATH, content: IN_VIEW_SCRIPT, contentType: 'text/javascript; charset=utf-8' });
+  // Only sites with animations that need it get the script; every other site stays free of JavaScript.
+  if (needsMotionScript) {
+    files.push({ path: MOTION_SCRIPT_PATH, content: MOTION_SCRIPT, contentType: 'text/javascript; charset=utf-8' });
   }
 
   // Likewise the scene runtime, only for sites with a 3D scene. Without it they would publish as posters with no way

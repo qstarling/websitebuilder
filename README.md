@@ -20,7 +20,7 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/crates/wasm-json-bridge/` | (Rust crate) | The Wasm exports the crates above answer JSON requests through. |
 | `website/packages/layout/` | `@portfolio-blog/layout` | The layout solver built to WebAssembly, with a typed API for solving, hit-testing and snapping; and the vector geometry as a second module (`@portfolio-blog/layout/vector`), loaded on demand. |
 | `website/packages/scene-runtime/` | `@portfolio-blog/scene-runtime` | What a published page with a 3D scene loads: a 1 KB boot script, the viewer (three.js and its glTF loader) and the scene-interaction Wasm, each named by its hash. Also three.js, the module and the viewer's lights for the editor. |
-| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small in-view animation script, and the 3D scene runtime, only to sites that use them. |
+| `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small motion script, and the 3D scene runtime, only to sites that use them. |
 | `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), 3D scenes (models, hotspots, the camera, lights and keys, in a live 3D view), write blog posts and portfolio projects, preview, and download the published site. Served by pb-api, it also signs in with passkeys and syncs projects to your account, with their history and configurations (see [Accounts and sync](#accounts-and-sync)). |
 | `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host; `pb login`, `pb logout` and `pb whoami` sign it in to an account. |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
@@ -108,8 +108,12 @@ excerpts and tags, and every page links to it from its `<head>`.
 
 A document's `animations` are timelines: a type (`fade`, `slide`, `scale`, `rotate` or `custom`), keyframes at
 times from 0 to 1, a duration, a delay and an easing. A node plays timelines through its `animations` list, each
-with a trigger: `load` (when the page loads), `hover` (while hovered) or `in-view` (the first time it scrolls into
-view), and optionally a number of plays or `infinite`. A preset whose keyframes are empty plays its built-in motion.
+with a trigger: `load` (when the page loads), `hover` (while hovered), `in-view` (the first time it scrolls into
+view), `focus` (while it or something inside it has focus), `click` (while a button is pressed: a toggle) or
+`scroll` (its progress follows scrolling, as the element crosses the view or as the page scrolls), and optionally a
+number of plays or `infinite`. A preset whose keyframes are empty plays its built-in motion. A play can wait an extra
+`delay`, be started by another element (`triggerNodeId`: its hover, focus, click or scrolling into view), or play on
+each child of its element in turn (`stagger`, from the first, the last or the center child), which builds sequences.
 
 The renderer writes each timeline as a CSS `@keyframes` rule and each node's animations as `animation` rules, all
 inside `@media screen and (prefers-reduced-motion: no-preference)`, so visitors who ask for reduced motion see none
@@ -118,11 +122,15 @@ and a printed page shows everything as it is. Hover animations also need `(hover
 may only animate opacity, `translate`, `scale`, `rotate`, `transform`, `filter`, colours and `box-shadow`, and their
 values pass the same checks as styles: a value must be safe to place in a stylesheet and, for the properties the
 renderer knows (opacity, lengths, colours, transforms, filters, shadows, common keywords), fit that property's value
-grammar, so `opacity: red` is skipped with a warning. `load` and `hover` are plain CSS. `in-view` needs
-`assets/in-view.<hash>.js`, which the publisher writes, and links from the pages that use it, only when some page
-does; it is an external file, so a `script-src 'self'` policy allows it. Pages load it in their head, before the first
-paint, so nothing is painted and then snapped back to its first keyframe. Elements are only held at their first
-keyframe once the script runs, so with JavaScript off, or if the script fails to load, everything is shown, unanimated.
+grammar, so `opacity: red` is skipped with a warning. `load`, `hover`, `focus` and `scroll` are plain CSS; a play
+started by an element that is not an ancestor uses `:has()`. `scroll` uses `animation-timeline` where the browser has
+it; elsewhere the element shows still, except that a play over the view's `entry` plays once as it scrolls into view.
+`in-view` and `click` need `assets/motion.<hash>.js`, which the publisher writes, and links from the pages that use
+it, only when some page does; it is an external file, so a `script-src 'self'` policy allows it. Pages load it in
+their head, before the first paint, so nothing is painted and then snapped back to its first keyframe. Elements are
+only held at their first keyframe once the script runs, and a click button only claims a pressed state
+(`aria-pressed`) once the script sets it, so with JavaScript off, or if the script fails to load, everything is
+shown, unanimated.
 
 In the editor, the **Animation** section of an element's properties adds a new or existing timeline, picks what
 starts it, and opens the timeline to edit its type, timing and keyframes. The canvas holds the page's animations

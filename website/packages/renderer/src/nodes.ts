@@ -23,8 +23,10 @@ export interface NodeContext {
    * asset pipeline gave them. See `RenderOptions.assetPath`.
    */
   assetPath?: string;
-  /** Nodes with an `in-view` animation, marked `data-pb-in-view` for the script that starts them. */
+  /** Sources of `in-view` plays, marked `data-pb-in-view` for the motion script that starts them. */
   inViewNodes?: ReadonlySet<string>;
+  /** Buttons that start `click` plays, marked `data-pb-toggle` for the motion script that toggles them. */
+  toggleNodes?: ReadonlySet<string>;
   /** Where the host serves the scene-interaction Wasm (`RenderOptions.sceneWasm`). */
   sceneWasm?: string;
   /** Set when the page has a scene the viewer can enhance, so the boot script and scene CSS are added. */
@@ -264,6 +266,7 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
     'data-node-id': node.id,
     class: `pb-node pb-${known ? node.type : 'unknown'}`,
     'data-pb-in-view': ctx.inViewNodes?.has(node.id) ? '' : undefined,
+    'data-pb-toggle': ctx.toggleNodes?.has(node.id) ? '' : undefined,
   };
 
   switch (node.type) {

@@ -174,7 +174,7 @@ func TestDocumentRefusals(t *testing.T) {
 		expect(t, alice.push(id, "main", first, corpusDocument(t, "invalid/schema-version-8.json")),
 			http.StatusUnprocessableEntity, "unsupported-schema-version")
 		// At most 50 issues.
-		many := map[string]any{"schemaVersion": 9, "tokens": map[string]any{}, "pages": map[string]any{}, "animations": map[string]any{}}
+		many := map[string]any{"schemaVersion": 10, "tokens": map[string]any{}, "pages": map[string]any{}, "animations": map[string]any{}}
 		nodes := map[string]any{}
 		for i := range 80 {
 			nodes[strings.Repeat("n", i+1)] = map[string]any{"id": "x"}
@@ -188,13 +188,13 @@ func TestDocumentRefusals(t *testing.T) {
 			t.Errorf("%d issues", len(e.Error.Issues))
 		}
 
-		big := []byte(`{"schemaVersion":9,"pad":"` + strings.Repeat("x", 2<<20) + `"}`)
+		big := []byte(`{"schemaVersion":10,"pad":"` + strings.Repeat("x", 2<<20) + `"}`)
 		expect(t, alice.push(id, "main", first, big), http.StatusRequestEntityTooLarge, "document-too-large")
 		expect(t, alice.push(id, "main", first, corpusDocument(t, "valid/empty.json"), "Content-Type", "text/plain"),
 			http.StatusUnsupportedMediaType, "unsupported-media-type")
 		deep := []byte(strings.Repeat("[", 70) + strings.Repeat("]", 70))
 		expect(t, alice.push(id, "main", first, deep), http.StatusBadRequest, "bad-request")
-		raw := []byte(`{"document":{"schemaVersion":9,"x":"` + "\xff" + `"},"kind":"autosave"}`)
+		raw := []byte(`{"document":{"schemaVersion":10,"x":"` + "\xff" + `"},"kind":"autosave"}`)
 		expect(t, alice.do("POST", api+"/projects/"+id+"/configurations/main/revisions", raw, "If-Match", etag(first)),
 			http.StatusBadRequest, "bad-request")
 		expect(t, alice.do("POST", api+"/projects/"+id+"/configurations/main/revisions",

@@ -14,6 +14,8 @@ import type { Node, NodeType, SiteDocument, ThemeTokens } from '@portfolio-blog/
 import { MIGRATIONS, runMigrations, type MigrationRegistry } from './migrations.js';
 import { createUniqueId } from './ids.js';
 import { pointer } from './pointer.js';
+import { getChildren, getDescendantIds, type ChildrenIndex } from './tree.js';
+import { withoutNodes } from './animations.js';
 import {
   getContentItemSchemaErrors,
   getContentListingSchemaErrors,
@@ -24,6 +26,7 @@ import {
 } from './schema-validators.js';
 
 export { MIGRATIONS, runMigrations } from './migrations.js';
+export { buildChildrenIndex, getChildren, getDescendantIds, type ChildrenIndex } from './tree.js';
 export { createUniqueId } from './ids.js';
 export {
   CONTENT_DEFAULTS,
@@ -47,14 +50,21 @@ export type { ContentKind } from './content.js';
 export {
   DEFAULT_TIMELINE_DURATION,
   addTimeline,
+  clickSources,
   defaultKeyframes,
   getAnimationReferenceIssues,
   getTimeline,
   hasTimeline,
+  isClickSource,
   nodesUsingTimeline,
   removeTimeline,
   setNodeAnimations,
+  setPlayDelay,
+  setScrollLink,
+  setStagger,
+  setTriggerSource,
   updateTimeline,
+  withTrigger,
 } from './animations.js';
 export type { AnimationReferenceIssue } from './animations.js';
 export {
@@ -103,8 +113,11 @@ export type {
   SceneAction,
   SceneControls,
   SceneView,
+  ScrollLink,
+  ScrollSource,
   ShadowMap,
   SiteDocument,
+  Stagger,
   SpacingMap,
   StyleRefs,
   ThemeTokens,
@@ -205,61 +218,6 @@ export function createNode(
   return { id, type, parentId, order, properties };
 }
 
-/** Each parent id (a node or page) mapped to its direct children, ordered by `order`. */
-export type ChildrenIndex = ReadonlyMap<string, readonly Node[]>;
-
-const byOrder = (a: Node, b: Node): number => (a.order ?? 0) - (b.order ?? 0);
-
-/**
- * Builds a parent → children index in one pass over the nodes. Build it once and
- * pass it to `getChildren` / `getDescendantIds` when walking many nodes, instead
- * of rescanning the whole document for every parent.
- */
-export function buildChildrenIndex(doc: SiteDocument): ChildrenIndex {
-  const index = new Map<string, Node[]>();
-  for (const node of Object.values(doc.nodes)) {
-    if (node.parentId === null || node.parentId === undefined) continue;
-    const siblings = index.get(node.parentId);
-    if (siblings) siblings.push(node);
-    else index.set(node.parentId, [node]);
-  }
-  for (const siblings of index.values()) siblings.sort(byOrder);
-  return index;
-}
-
-/**
- * Returns the direct children of a node/page, ordered by `order`.
- */
-export function getChildren(doc: SiteDocument, parentId: string, index?: ChildrenIndex): Node[] {
-  if (index) return [...(index.get(parentId) ?? [])];
-  return Object.values(doc.nodes)
-    .filter((node) => node.parentId === parentId)
-    .sort(byOrder);
-}
-
-/**
- * Returns the set of IDs for every descendant of a node/page (excluding itself).
- * Runs in time linear in the number of nodes.
- */
-export function getDescendantIds(
-  doc: SiteDocument,
-  parentId: string,
-  index: ChildrenIndex = buildChildrenIndex(doc),
-): Set<string> {
-  const ids = new Set<string>();
-  const stack: string[] = [parentId];
-  while (stack.length > 0) {
-    const current = stack.pop() as string;
-    for (const child of index.get(current) ?? []) {
-      if (!ids.has(child.id)) {
-        ids.add(child.id);
-        stack.push(child.id);
-      }
-    }
-  }
-  return ids;
-}
-
 /**
  * Returns the top-level nodes of a page: the nodes whose `parentId` is the page,
  * ordered by `order`. Nodes on other pages and detached nodes are not included.
@@ -297,15 +255,13 @@ export function addNodeToParent(
 }
 
 /**
- * Removes a node and all of its descendants, returning an updated document.
+ * Removes a node and all of its descendants, returning an updated document. Plays that other nodes start from a
+ * removed node are started by their own node again.
  */
 export function removeNodeWithDescendants(doc: SiteDocument, id: string): SiteDocument {
   const ids = getDescendantIds(doc, id);
   ids.add(id);
-  const nodes = Object.fromEntries(
-    Object.entries(doc.nodes).filter(([nodeId]) => !ids.has(nodeId)),
-  );
-  return { ...doc, nodes };
+  return { ...doc, nodes: withoutNodes(doc.nodes, ids) };
 }
 
 // =============================================================================

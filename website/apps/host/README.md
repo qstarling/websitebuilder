@@ -104,7 +104,8 @@ Nothing here is specific to a provider. Deploying to a static hosting service in
 `pb-host` sends no `Content-Security-Policy`; if the proxy in front adds one, it must allow what published pages
 use. Pages keep their CSS inline, in a `<style>` element, and load scripts only from their own origin, never inline:
 
-- `script-src 'self'` is enough for every page without a 3D scene, the in-view animation script included.
+- `script-src 'self'` is enough for every page without a 3D scene, the motion script (in-view animations and click
+  toggles) included.
 - Pages with a 3D scene also need **`script-src 'self' 'wasm-unsafe-eval'`**: the viewer runs the camera maths as
   WebAssembly, and three.js's meshopt decoder is WebAssembly too. Under plain `'self'` the scenes show their poster
   and the list of hotspots (with one console warning), as they do without JavaScript. Publishing says so with a

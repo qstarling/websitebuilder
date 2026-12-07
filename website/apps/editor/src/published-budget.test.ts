@@ -1,6 +1,6 @@
 /**
  * Size budgets for what a visitor downloads from a published site: the sample portfolio the editor starts with,
- * plus a page with every kind of animation trigger (which brings the in-view script) and a vector. Each budget is
+ * plus a page with every kind of animation trigger (which brings the motion script) and a vector. Each budget is
  * what the files measured when it was set, with room to grow by about a quarter; a change that needs more should
  * say so by raising it here. The scene runtime's files have their budgets in packages/scene-runtime/src/files.test.ts,
  * and the editor's own chunks in editor.build.browser.test.ts.
@@ -21,6 +21,7 @@ function fixtureSite() {
       ...node,
       id: `animated-${node.id}`,
       parentId: node.parentId === 'home' ? 'animated' : node.parentId && `animated-${node.parentId}`,
+      ...(node.animations ? { animations: node.animations.map((play) => (play.triggerNodeId ? { ...play, triggerNodeId: `animated-${play.triggerNodeId}` } : play)) } : {}),
     };
   }
   doc.animations = { ...doc.animations, ...animated.animations };
@@ -37,17 +38,23 @@ describe('published page budgets', () => {
 
   it('keeps each page, its CSS and its scripts within budget', () => {
     for (const { path, content } of result.files) {
-      if (path.endsWith('.js')) expect(typeof content === 'string' ? Buffer.byteLength(content) : content.length, path).toBeLessThanOrEqual(BUDGET.scriptBytes);
+      if (path.endsWith('.js')) expect(typeof content === 'string' ? Buffer.byteLength(content) : content.length, path).toBeLessThanOrEqual(SCRIPT_BYTES);
       if (!path.endsWith('.html')) continue;
       const html = content as string;
-      expect(Buffer.byteLength(html), path).toBeLessThanOrEqual(BUDGET.htmlBytes);
-      expect(gzipSync(html).length, path).toBeLessThanOrEqual(BUDGET.htmlGzip);
+      const budget = path === 'animated/index.html' ? ANIMATED_BUDGET : BUDGET;
       // The page's CSS is inline, in its <style> elements.
       const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].reduce((sum, match) => sum + Buffer.byteLength(match[1]!), 0);
-      expect(css, path).toBeLessThanOrEqual(BUDGET.cssBytes);
+      expect(Buffer.byteLength(html), path).toBeLessThanOrEqual(budget.htmlBytes);
+      expect(gzipSync(html).length, path).toBeLessThanOrEqual(budget.htmlGzip);
+      expect(css, path).toBeLessThanOrEqual(budget.cssBytes);
     }
   });
 });
 
-// Measured when set: the home page 3,471 bytes (1,264 gzipped) with 2,519 of CSS; the in-view script 646 bytes.
-const BUDGET = { htmlBytes: 4_400, htmlGzip: 1_600, cssBytes: 3_200, scriptBytes: 800 };
+// Measured when set: the home page 3,471 bytes (1,264 gzipped) with 2,519 of CSS.
+const BUDGET = { htmlBytes: 4_400, htmlGzip: 1_600, cssBytes: 3_200 };
+// The animated test page plays every kind of trigger, stagger and source, so it has a budget of its own. Measured
+// when set (W3a): 8,167 bytes (1,700 gzipped) with 6,333 of CSS.
+const ANIMATED_BUDGET = { htmlBytes: 10_200, htmlGzip: 2_100, cssBytes: 7_900 };
+// The motion script measured 1,182 bytes; the renderer's own test caps it at 1,500.
+const SCRIPT_BYTES = 1_500;

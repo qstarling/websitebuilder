@@ -67,12 +67,13 @@ describe('SchemaValidator', () => {
     const valid = (animations: unknown) => validator.validateDef(node(animations), 'SiteDocument', 'Node');
     expect(valid([{ timelineId: 'fade-in', trigger: 'load' }])).toBe(true);
     expect(valid([{ timelineId: 'a', trigger: 'hover', iterations: 3 }, { timelineId: 'b', trigger: 'in-view', iterations: 'infinite' }])).toBe(true);
-    expect(valid([{ timelineId: 'a', trigger: 'click' }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'click', triggerNodeId: 'b', delay: 5 }])).toBe(true);
+    expect(valid([{ timelineId: 'a', trigger: 'press' }])).toBe(false);
     expect(valid([{ trigger: 'load' }])).toBe(false);
     expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 0 }])).toBe(false);
     expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 1.5 }])).toBe(false);
     expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 'forever' }])).toBe(false);
-    expect(valid([{ timelineId: 'a', trigger: 'load', delay: 5 }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', speed: 5 }])).toBe(false);
     expect(valid({ timelineId: 'a', trigger: 'load' })).toBe(false);
   });
 

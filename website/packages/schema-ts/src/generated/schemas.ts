@@ -5,7 +5,7 @@
  */
 
 /** Current document format version, taken from `schemaVersion.const` in the site document schema. */
-export const SCHEMA_VERSION = 9 as const;
+export const SCHEMA_VERSION = 10 as const;
 
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -25,7 +25,7 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 9,
+      "const": 10,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": {
@@ -329,11 +329,14 @@ export const siteDocumentSchema = {
       }
     },
     "AnimationTrigger": {
-      "description": "What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), or the node first scrolling into view (`in-view`, which needs the small script the publisher adds; without it the node shows without animating).",
+      "description": "What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), the node first scrolling into view (`in-view`, which needs the small motion script the publisher adds; without it the node shows without animating), the node or something inside it having focus (`focus`), the trigger button being pressed (`click`, a toggle that needs the motion script), or scrolling (`scroll`, whose progress follows the scroll position; see `scroll`).",
       "enum": [
         "load",
         "hover",
-        "in-view"
+        "in-view",
+        "focus",
+        "click",
+        "scroll"
       ]
     },
     "NodeAnimation": {
@@ -363,6 +366,168 @@ export const siteDocumentSchema = {
             {
               "const": "infinite"
             }
+          ]
+        },
+        "delay": {
+          "type": "number",
+          "minimum": -600000,
+          "maximum": 600000,
+          "description": "Ms added to the timeline's delay for this play only, to build sequences. Default 0."
+        },
+        "triggerNodeId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The node whose hover, focus, click or in-view state starts this play. Default: this node. For `click` it must render as a `<button>` (a `button` node without a link, not inside a link block), which the renderer checks."
+        },
+        "stagger": {
+          "$ref": "#/$defs/Stagger"
+        },
+        "scroll": {
+          "$ref": "#/$defs/ScrollLink"
+        }
+      },
+      "if": {
+        "required": [
+          "trigger"
+        ],
+        "properties": {
+          "trigger": {
+            "const": "scroll"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "scroll"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "iterations"
+              ]
+            },
+            {
+              "required": [
+                "delay"
+              ]
+            },
+            {
+              "required": [
+                "triggerNodeId"
+              ]
+            },
+            {
+              "required": [
+                "stagger"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "scroll"
+          ]
+        },
+        "if": {
+          "required": [
+            "trigger"
+          ],
+          "properties": {
+            "trigger": {
+              "const": "load"
+            }
+          }
+        },
+        "then": {
+          "not": {
+            "required": [
+              "triggerNodeId"
+            ]
+          }
+        }
+      }
+    },
+    "Stagger": {
+      "type": "object",
+      "description": "Plays the animation on each direct child of the node in turn instead of on the node itself: child i gets i x `step` ms of extra delay, counted from `from`.",
+      "required": [
+        "step"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "step": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10000,
+          "description": "Ms between one child starting and the next."
+        },
+        "from": {
+          "enum": [
+            "first",
+            "last",
+            "center"
+          ],
+          "description": "Which child starts first. Default `first`."
+        }
+      }
+    },
+    "ScrollSource": {
+      "description": "What a scroll-linked animation follows: the node crossing the viewport (`view`) or the whole page scrolling (`page`).",
+      "enum": [
+        "view",
+        "page"
+      ]
+    },
+    "ScrollLink": {
+      "type": "object",
+      "description": "How a `scroll` animation follows scrolling. Where the browser cannot link animations to scrolling, the node shows still, except that a `view` link over `entry` plays once when the node scrolls into view.",
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/ScrollSource"
+        },
+        "range": {
+          "enum": [
+            "cover",
+            "contain",
+            "entry",
+            "exit"
+          ],
+          "description": "The part of the node's way across the viewport the animation spans (`view` only). Default `cover`."
+        },
+        "start": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Where in the range the animation starts, in %. Default 0."
+        },
+        "end": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Where in the range it ends, in %; more than `start`. Default 100."
+        }
+      },
+      "if": {
+        "required": [
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "const": "page"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "range"
           ]
         }
       }

@@ -1,6 +1,6 @@
 /** Documents the tests build. Not part of the editor. */
 
-import { addNodeToParent, createEmptyDocument, type SiteDocument } from '@portfolio-blog/document';
+import { addNodeToParent, createEmptyDocument, type Node, type ScrollLink, type SiteDocument, type Timeline } from '@portfolio-blog/document';
 import { insertInstance } from './components';
 
 /**
@@ -24,22 +24,51 @@ export function nestedComponents(levels: number): SiteDocument {
 }
 
 /**
- * A page with a heading that fades in when the page loads, a spacer taller than the window, and below it a
- * heading that fades in when scrolled into view.
+ * A page with every kind of play, each on its own elements:
+ * - at the top, a heading that fades in on load, and a card that fades in slowly and pulses while hovered;
+ * - a button that toggles a fade (`x`) on a panel, a form whose fade plays while something in it has focus, and a
+ *   heading whose fade plays while another heading (not an ancestor) is hovered;
+ * - below a spacer taller than the window, a heading that fades in when scrolled into view;
+ * - below another, a list whose three items fade in in turn, 80 ms apart, when the list scrolls into view;
+ * - below another, three scroll-linked fades: one over the entry of its own element, one over its cover, one over
+ *   the page, with room below to scroll past them.
  */
 export function animatedPage(): SiteDocument {
   const doc = createEmptyDocument();
   doc.pages.home = { id: 'home', route: '/', title: 'Home' };
-  doc.animations.fade = { id: 'fade', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 200 };
-  doc.nodes.top = { id: 'top', type: 'heading', parentId: 'home', order: 0, properties: { text: 'Top' }, animations: [{ timelineId: 'fade', trigger: 'load' }] };
-  // A slow fade on load, so a hover is sure to come while it still plays, and a pulse while hovered.
-  doc.animations.slowFade = { id: 'slowFade', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 20000 };
-  doc.animations.pulse = { id: 'pulse', type: 'scale', keyframes: [{ time: 0, properties: {} }], duration: 500 };
-  doc.nodes.card = {
-    id: 'card', type: 'heading', parentId: 'home', order: 0.5, properties: { text: 'Card' },
-    animations: [{ timelineId: 'slowFade', trigger: 'load' }, { timelineId: 'pulse', trigger: 'hover', iterations: 'infinite' }],
+  const timeline = (id: string, type: Timeline['type'], more: Partial<Timeline>) => {
+    doc.animations[id] = { id, type, keyframes: [{ time: 0, properties: {} }], ...more };
   };
-  doc.nodes.spacer = { id: 'spacer', type: 'container', parentId: 'home', order: 1, style: { height: 3000 } };
-  doc.nodes.below = { id: 'below', type: 'heading', parentId: 'home', order: 2, properties: { text: 'Below' }, animations: [{ timelineId: 'fade', trigger: 'in-view' }] };
+  timeline('fade', 'fade', { duration: 200 });
+  timeline('x', 'fade', { duration: 200 });
+  timeline('line', 'fade', { easing: 'linear' });
+  // A slow fade, so a hover or focus is sure to come while it still plays, and a pulse while hovered.
+  timeline('slowFade', 'fade', { duration: 20000 });
+  timeline('pulse', 'scale', { duration: 500 });
+  const add = (id: string, type: Node['type'], order: number, extra: Partial<Node> = {}, parentId = 'home') => {
+    doc.nodes[id] = { id, type, parentId, order, ...extra };
+  };
+  const heading = (text: string) => ({ properties: { text } });
+  const spacer = (id: string, order: number) => add(id, 'container', order, { style: { height: 3000 } });
+  const scrollLinked = (id: string, order: number, scroll: ScrollLink) =>
+    add(id, 'container', order, { style: { height: 200 }, animations: [{ timelineId: 'line', trigger: 'scroll', scroll }] });
+  add('top', 'heading', 0, { ...heading('Top'), animations: [{ timelineId: 'fade', trigger: 'load' }] });
+  add('card', 'heading', 0.5, { ...heading('Card'), animations: [{ timelineId: 'slowFade', trigger: 'load' }, { timelineId: 'pulse', trigger: 'hover', iterations: 'infinite' }] });
+  add('toggle', 'button', 0.6, { properties: { label: 'Toggle' } });
+  add('panel', 'heading', 0.7, { ...heading('Panel'), animations: [{ timelineId: 'x', trigger: 'click', triggerNodeId: 'toggle' }] });
+  add('form', 'container', 0.8, { animations: [{ timelineId: 'slowFade', trigger: 'focus' }] });
+  add('send', 'button', 0, { properties: { label: 'Send' } }, 'form');
+  add('source', 'heading', 0.9, heading('Hover me'));
+  add('target', 'heading', 0.95, { ...heading('Target'), animations: [{ timelineId: 'slowFade', trigger: 'hover', triggerNodeId: 'source' }] });
+  spacer('spacer', 1);
+  add('below', 'heading', 2, { ...heading('Below'), animations: [{ timelineId: 'fade', trigger: 'in-view' }] });
+  spacer('spacer2', 3);
+  add('list', 'container', 4, { animations: [{ timelineId: 'fade', trigger: 'in-view', stagger: { step: 80 } }] });
+  for (const i of [0, 1, 2]) add(`item${i}`, 'text', i, { properties: { text: `Item ${i}` } }, 'list');
+  spacer('spacer3', 5);
+  scrollLinked('entry', 6, { source: 'view', range: 'entry' });
+  scrollLinked('cover', 7, { source: 'view' });
+  scrollLinked('pageLinked', 8, { source: 'page' });
+  spacer('spacer4', 9);
   return doc;
 }

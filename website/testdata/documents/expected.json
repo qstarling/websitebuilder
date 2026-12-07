@@ -142,5 +142,33 @@
   "iterations-fractional.json": {
     "code": "invalid-document",
     "paths": []
+  },
+  "scroll-without-link.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "scroll-link-on-hover.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "scroll-with-iterations.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "load-with-trigger-node.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "stagger-negative-step.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "scroll-page-with-range.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "trigger-unknown.json": {
+    "code": "invalid-document",
+    "paths": []
   }
 }

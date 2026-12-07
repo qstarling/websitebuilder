@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { keyframeValueProblem } from './animation.js';
 import { PROPERTIES_WITH_GRAMMAR, cssValueProblem } from './css-values.js';
 import { buildTokenIndex, resolveDeclaration } from './css.js';
-import { renderPage } from './render.js';
+import { renderPage } from './page.js';
 import { makeDoc, node, tokens } from './test/fixtures.js';
 
 const valid = (property: string, values: string[]) =>
