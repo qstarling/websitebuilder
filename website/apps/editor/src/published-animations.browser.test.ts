@@ -80,6 +80,12 @@ const frames = (site: Page, count: number) =>
     requestAnimationFrame(step);
   }), count);
 const markedReady = (site: Page) => site.evaluate(() => document.documentElement.classList.contains('pb-in-view-ready'));
+/** Scrolls the element into view and waits for the motion script to mark it in view. */
+async function scrollIn(site: Page, id: string): Promise<void> {
+  await node(site, id).scrollIntoViewIfNeeded();
+  await expect.poll(() => node(site, id).getAttribute('class')).toContain('pb-in-view');
+}
+const isFocused = (site: Page, id: string) => node(site, id).evaluate((el) => el === document.activeElement);
 
 describe(`published animations (${engine})`, () => {
   it('fades in on load, and holds an element below the fold until it scrolls into view', async () => {
@@ -88,8 +94,7 @@ describe(`published animations (${engine})`, () => {
     expect(await style(site, 'top', 'opacity')).toBe('1');
     await expect.poll(() => markedReady(site)).toBe(true);
     expect(await style(site, 'below', 'opacity')).toBe('0');
-    await node(site, 'below').scrollIntoViewIfNeeded();
-    await expect.poll(() => node(site, 'below').getAttribute('class')).toContain('pb-in-view');
+    await scrollIn(site, 'below');
     await finished(site, 'below');
     expect(await style(site, 'below', 'opacity')).toBe('1');
     await close(site);
@@ -134,8 +139,7 @@ describe(`published animations (${engine})`, () => {
       expect(await style(site, id, 'opacity')).toBe('0');
       expect(await node(site, id).evaluate((el) => el.getAnimations().map((animation) => animation.playState))).toEqual(['paused']);
     }
-    await node(site, 'list').scrollIntoViewIfNeeded();
-    await expect.poll(() => node(site, 'list').getAttribute('class')).toContain('pb-in-view');
+    await scrollIn(site, 'list');
     // The offsets are in the CSS, so reading them involves no race with the clock.
     expect(await Promise.all(items.map((id) => style(site, id, 'animationDelay')))).toEqual(['0s', '0.08s', '0.16s']);
     for (const id of items) await finished(site, id);
@@ -149,7 +153,7 @@ describe(`published animations (${engine})`, () => {
     await expect.poll(() => toggle.getAttribute('aria-pressed')).toBe('false');
     expect(await style(site, 'panel', 'animationName')).toBe('none');
     await toggle.focus();
-    expect(await toggle.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await isFocused(site, 'toggle')).toBe(true);
     await site.keyboard.press('Enter');
     expect(await toggle.getAttribute('aria-pressed')).toBe('true');
     expect(await style(site, 'panel', 'animationName')).toBe('pb-anim-x');
@@ -167,10 +171,10 @@ describe(`published animations (${engine})`, () => {
     expect(await animationCount(site, 'form')).toBe(0);
     const send = node(site, 'send');
     await send.focus();
-    expect(await send.evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await isFocused(site, 'send')).toBe(true);
     await expect.poll(() => animationCount(site, 'form')).toBe(1);
     await send.blur();
-    expect(await send.evaluate((el) => el === document.activeElement)).toBe(false);
+    expect(await isFocused(site, 'send')).toBe(false);
     await expect.poll(() => animationCount(site, 'form')).toBe(0);
     await close(site);
   });
@@ -208,8 +212,7 @@ describe(`published animations (${engine})`, () => {
     } else {
       await expect.poll(() => markedReady(site)).toBe(true);
       expect(await style(site, 'entry', 'opacity')).toBe('0');
-      await node(site, 'entry').scrollIntoViewIfNeeded();
-      await expect.poll(() => node(site, 'entry').getAttribute('class')).toContain('pb-in-view');
+      await scrollIn(site, 'entry');
       await finished(site, 'entry');
       expect(await style(site, 'entry', 'opacity')).toBe('1');
       for (const id of ['cover', 'pageLinked']) {
