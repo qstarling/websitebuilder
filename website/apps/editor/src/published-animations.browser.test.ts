@@ -5,7 +5,7 @@
  * PB_BROWSER names (`firefox`, `webkit`), as CI's browser matrix runs it. Without the browser every test fails,
  * saying how to install it, unless SKIP_BROWSER=1 is set.
  */
-import { IN_VIEW_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
+import { MOTION_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { animatedPage } from './test-documents';
@@ -44,11 +44,11 @@ beforeEach((context) => {
 /** Opens the published `animatedPage()` in a new context with `options`, served under a strict script policy. */
 async function openPublished(options: BrowserContextOptions = {}): Promise<Page> {
   const site = await (await browser!.newContext(options)).newPage();
-  const html = renderHtmlDocument(animatedPage(), 'home', { inViewScript: '/in-view.js' }).html;
-  // No inline script may run: the in-view script works as a same-origin file.
+  const html = renderHtmlDocument(animatedPage(), 'home', { motionScript: '/motion.js' }).html;
+  // No inline script may run: the motion script works as a same-origin file.
   const headers = { 'content-security-policy': "script-src 'self'" };
   await site.route(`${ORIGIN}/animated/`, (route) => route.fulfill({ body: html, contentType: 'text/html', headers }));
-  await site.route(`${ORIGIN}/in-view.js`, (route) => route.fulfill({ body: IN_VIEW_SCRIPT, contentType: 'text/javascript', headers }));
+  await site.route(`${ORIGIN}/motion.js`, (route) => route.fulfill({ body: MOTION_SCRIPT, contentType: 'text/javascript', headers }));
   await site.goto(`${ORIGIN}/animated/`);
   return site;
 }

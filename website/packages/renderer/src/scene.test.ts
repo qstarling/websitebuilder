@@ -243,10 +243,10 @@ describe('3D scenes', () => {
   });
 
   it('adds the boot script as a module only to pages with a scene', () => {
-    const options = { sceneBootScript: '/assets/scene-boot.0123456789ab.js', inViewScript: '/assets/in-view.js' };
+    const options = { sceneBootScript: '/assets/scene-boot.0123456789ab.js', motionScript: '/assets/motion.js' };
     const withScene = renderHtmlDocument(doc(), 'home', options).html;
     expect(withScene).toContain('<script type="module" src="/assets/scene-boot.0123456789ab.js"></script>');
-    expect(withScene).not.toContain('in-view.js');
+    expect(withScene).not.toContain('motion.js');
     const plain = renderHtmlDocument(makeDoc([node('t', 'text', 'home', { properties: { text: 'Hi' } })]), 'home', options).html;
     expect(plain).not.toContain('<script');
   });

@@ -1,5 +1,5 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
-import { MotionSheet } from './animation.js';
+import { MotionSheet } from './motion.js';
 import { buildTokenIndex, type TokenIndex } from './css.js';
 import { escapeCssString, escapeHtml, nodeSelector, normalizeBasePath, sanitizeUrl } from './escape.js';
 import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } from './flow.js';
@@ -65,9 +65,8 @@ interface Run extends NodeContext {
   breakpoints: ReadonlyMap<string, number>;
   children: Map<string, Node[]>;
   sheet: Stylesheet;
-  /** The page's animation rules and keyframes. Shared by component instances: a node is only added once. */
-  motion: MotionSheet;
-  inViewNodes: ReadonlySet<string>;
+  /** The page's animation rules and keyframes, collected before it renders; null for a still render. */
+  motion: MotionSheet | null;
   visited: Set<string>;
   /** Components already rendered once: their CSS is in the sheet, so later instances add none. */
   styledComponents: Set<string>;
@@ -236,10 +235,39 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
     }
   }
   run.sheet.add(0, selector, base);
-  run.motion.add(node, run.warn);
+  for (const warning of run.motion?.takeWarnings(node.id) ?? []) run.warn(warning);
 
   const inner = node.type === 'component' ? renderInstance(node, depth, run) : isLeaf ? '' : rendered.html;
   return { html: renderElement(node, inner, run, rects), rects };
+}
+
+/**
+ * Walks the nodes `renderPage` renders for `pageId`, as `renderChildren` and `renderInstance` do, and returns how many
+ * it entered, stopping once the count passes `limit`. `visit` sees each node within the limit after its children and
+ * before the content of a component it shows: the order the renderer finishes them in.
+ */
+function walkPage(doc: SiteDocument, children: Map<string, Node[]>, pageId: string, limit: number, visit?: (node: Node) => void): number {
+  let count = 0;
+  const walk = (parentId: string, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
+    for (const child of children.get(parentId) ?? []) {
+      if (count > limit) return;
+      if (visited.has(child.id) || depth >= MAX_DEPTH) continue;
+      visited.add(child.id);
+      walkNode(child, depth, visited, expanding);
+    }
+  };
+  const walkNode = (node: Node, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
+    count += 1;
+    const within = count <= limit;
+    walk(node.id, depth + 1, visited, expanding);
+    if (within) visit?.(node);
+    if (node.type !== 'component' || count > limit) return;
+    const { id, component } = componentOf(doc, node);
+    if (!component || expanding.includes(id)) return;
+    walkNode(component, depth + 1, new Set([id]), [...expanding, id]);
+  };
+  walk(pageId, 0, new Set([pageId]), []);
+  return count;
 }
 
 /**
@@ -249,28 +277,24 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
  */
 export function renderedNodeCount(doc: SiteDocument, pageId: string, limit = MAX_RENDERED_NODES): number {
   if (!isRecord(doc) || !isRecord(doc.pages) || !Object.hasOwn(doc.pages, pageId)) return 0;
-  const children = indexChildren(doc, () => {});
-  let count = 0;
-  // The same walk as `renderChildren` and `renderInstance`, without the output.
-  const walk = (parentId: string, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
-    for (const child of children.get(parentId) ?? []) {
-      if (count > limit) return;
-      if (visited.has(child.id) || depth >= MAX_DEPTH) continue;
-      visited.add(child.id);
-      count += 1;
-      walkNode(child, depth, visited, expanding);
-    }
-  };
-  const walkNode = (node: Node, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
-    walk(node.id, depth + 1, visited, expanding);
-    if (node.type !== 'component' || count > limit) return;
-    const { id, component } = componentOf(doc, node);
-    if (!component || expanding.includes(id)) return;
-    count += 1;
-    walkNode(component, depth + 1, new Set([id]), [...expanding, id]);
-  };
-  walk(pageId, 0, new Set([pageId]), []);
-  return count;
+  return walkPage(doc, indexChildren(doc, () => {}), pageId, limit);
+}
+
+/** The page's plays, collected from every node it renders, children first, before any of it is rendered. */
+function collectMotion(doc: SiteDocument, pageId: string, tokens: TokenIndex, children: Map<string, Node[]>): MotionSheet {
+  const motion = new MotionSheet(doc, tokens, children);
+  walkPage(doc, children, pageId, MAX_RENDERED_NODES, (node) => motion.add(node));
+  return motion;
+}
+
+/**
+ * The warnings `renderPage` gives about node `nodeId`'s animations on page `pageId`, for an editor to show beside
+ * them without rendering the page.
+ */
+export function animationWarnings(doc: SiteDocument, pageId: string, nodeId: string): RenderWarning[] {
+  if (!isRecord(doc.pages) || !Object.hasOwn(doc.pages, pageId)) return [];
+  const ignore = () => {};
+  return collectMotion(doc, pageId, buildTokenIndex(doc.tokens, ignore), indexChildren(doc, ignore)).takeWarnings(nodeId);
 }
 
 /** The pages of `doc` that render more than {@link MAX_RENDERED_NODES} nodes, so are cut short. */
@@ -354,6 +378,19 @@ export function baseCss(root: string, tokens: TokenIndex, mode: 'media' | 'conta
  * reported in `warnings`; this function only throws for invalid *options*.
  */
 export function renderPage(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
+  return renderRun(doc, pageId, options, true);
+}
+
+/**
+ * `renderPage` without motion: no animation rules, no marks for the motion script and no warnings about
+ * animations, as for a canvas that holds the page still. It leaves the animation code out of a bundle that only
+ * uses this.
+ */
+export function renderPageStill(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
+  return renderRun(doc, pageId, options, false);
+}
+
+function renderRun(doc: SiteDocument, pageId: string, options: RenderOptions, moving: boolean): RenderResult {
   const { root, basePath, mode, assetPath } = checkOptions(options);
   const breakpoints = buildBreakpoints(options.breakpoints);
 
@@ -367,7 +404,8 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
   }
 
   const tokens = buildTokenIndex(doc.tokens, warn);
-  const motion = new MotionSheet(doc, tokens);
+  const children = indexChildren(doc, warn);
+  const motion = moving ? collectMotion(doc, pageId, tokens, children) : null;
   const run: Run = {
     doc,
     warn,
@@ -375,10 +413,10 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
     ...(assetPath === undefined ? {} : { assetPath }),
     tokens,
     breakpoints,
-    children: indexChildren(doc, warn),
+    children,
     sheet: new Stylesheet(),
     motion,
-    inViewNodes: motion.inView,
+    ...(motion ? { inViewNodes: motion.inView, toggleNodes: motion.toggles } : {}),
     ...(options.sceneWasm === undefined ? {} : { sceneWasm: options.sceneWasm }),
     scenes: { found: false },
     visited: new Set([pageId]),
@@ -393,14 +431,14 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
 
   const html = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
   const scenes = run.scenes!.found;
-  const css = [baseCss(root, tokens, mode), scenes ? sceneCss(`:where(${root})`) : '', run.sheet.toCss(mode), motion.toCss()]
+  const css = [baseCss(root, tokens, mode), scenes ? sceneCss(`:where(${root})`) : '', run.sheet.toCss(mode), motion?.toCss()]
     .filter(Boolean)
     .join('\n');
   return {
     html,
     css,
     warnings,
-    ...(motion.inView.size > 0 ? { inView: true as const } : {}),
+    ...(motion?.needsScript ? { motionScript: true as const } : {}),
     ...(scenes ? { scenes: true as const } : {}),
   };
 }
@@ -419,10 +457,11 @@ export interface HtmlDocumentOptions extends RenderOptions {
   /** An RSS feed to link from the head (`<link rel="alternate" type="application/rss+xml">`). */
   feed?: FeedLink;
   /**
-   * Where the host serves `IN_VIEW_SCRIPT`, e.g. `/assets/in-view.0123456789ab.js` (used as given: put any base path
-   * in front). Pages with `in-view` animations load it with a `<script src>` in their head; other pages do not.
+   * Where the host serves `MOTION_SCRIPT`, e.g. `/assets/motion.0123456789ab.js` (used as given: put any base path in
+   * front). Pages that need it (`RenderResult.motionScript`) load it with a `<script src>` in their head; other pages
+   * do not.
    */
-  inViewScript?: string;
+  motionScript?: string;
   /**
    * Where the host serves the scene runtime's boot script (`assets/scene-boot.<h>.js`), used as given. Pages with a 3D
    * scene load it as a module script (deferred, so it runs once the page is parsed); other pages do not.
@@ -435,7 +474,7 @@ export interface HtmlDocumentOptions extends RenderOptions {
  * Uses the page's `title` and `description`, and the viewport meta that makes breakpoints meaningful on phones.
  */
 export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', feed, inViewScript, sceneBootScript, ...renderOptions } = options;
+  const { lang = 'en', feed, motionScript, sceneBootScript, ...renderOptions } = options;
   const result = renderPage(doc, pageId, renderOptions);
   if (result.html === '') return result;
 
@@ -445,7 +484,7 @@ export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: H
     title: typeof page?.title === 'string' ? page.title : '',
     description: typeof page?.description === 'string' ? page.description : '',
     feed,
-    script: result.inView ? inViewScript : undefined,
+    script: result.motionScript ? motionScript : undefined,
     moduleScript: result.scenes ? sceneBootScript : undefined,
   });
 }
@@ -469,7 +508,7 @@ export function wrapHtmlDocument(
   const feed = meta.feed !== undefined && feedHref !== null && /^https?:\/\//i.test(feedHref)
     ? `\n<link rel="alternate" type="application/rss+xml" title="${escapeHtml(meta.feed.title)}" href="${escapeHtml(feedHref)}">`
     : '';
-  // Same-origin and external, so it runs under a `script-src 'self'` policy. Not deferred: see `IN_VIEW_SCRIPT`.
+  // Same-origin and external, so it runs under a `script-src 'self'` policy. Not deferred: see `MOTION_SCRIPT`.
   const scriptUrl = meta.script === undefined ? null : sanitizeUrl(meta.script);
   const moduleUrl = meta.moduleScript === undefined ? null : sanitizeUrl(meta.moduleScript);
   const script = (scriptUrl === null ? '' : `\n<script src="${escapeHtml(scriptUrl)}"></script>`)
