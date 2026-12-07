@@ -41,6 +41,9 @@ func newMetrics(s *Server) *metrics {
 	}
 	r.NewGaugeFunc("pb_api_db_open_connections", "Open database connections.",
 		func() float64 { return float64(s.store.OpenConnections()) })
+	if s.cfg.Signer != nil {
+		r.NewInfo("pb_api_signing_key_info", "The kid of the key deploy and upload tokens are signed with.", "kid", s.cfg.Signer.Kid())
+	}
 	return m
 }
 

@@ -36,11 +36,28 @@ func TestKeysAndSiteClaim(t *testing.T) {
 	if err != nil || tokens.NewSigner(parsed).PublicKey() != list[0] {
 		t.Fatalf("the key does not match its public key: %v", err)
 	}
+	// keys public merges keys' public halves, and needs keys only their owner reads.
+	second := filepath.Join(dir, "second.pem")
+	if code, _, _ := runCmd(t, env, "keys", "generate", "-out", second); code != 0 {
+		t.Fatal("generate a second key")
+	}
+	code, stdout, stderr = runCmd(t, env, "keys", "public", key, second)
+	var merged []tokens.PublicKey
+	if err := json.Unmarshal([]byte(stdout), &merged); code != 0 || err != nil || len(merged) != 2 || merged[0] != list[0] {
+		t.Fatalf("keys public: %d %s %s", code, stdout, stderr)
+	}
+	if code, _, stderr := runCmd(t, env, "keys", "public", key, key); code != 1 || !strings.Contains(stderr, "twice") {
+		t.Errorf("a key twice: %d %s", code, stderr)
+	}
+	_ = os.Chmod(second, 0o644)
+	if code, _, stderr := runCmd(t, env, "keys", "public", second); code != 1 || !strings.Contains(stderr, "chmod 600") {
+		t.Errorf("a readable key: %d %s", code, stderr)
+	}
 	// It never overwrites a key.
 	if code, _, _ := runCmd(t, env, "keys", "generate", "-out", key); code != 1 {
 		t.Errorf("overwrote a key: %d", code)
 	}
-	for _, args := range [][]string{{"keys"}, {"keys", "generate"}, {"site"}, {"site", "claim", "-name", "blog"},
+	for _, args := range [][]string{{"keys"}, {"keys", "generate"}, {"keys", "public"}, {"site"}, {"site", "claim", "-name", "blog"},
 		{"site", "claim", "-name", "Bad Name", "-owner", "a"}} {
 		if code, _, _ := runCmd(t, env, args...); code != 2 {
 			t.Errorf("%v: %d", args, code)

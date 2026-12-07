@@ -1,11 +1,14 @@
 package config
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
 const testSecret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
@@ -106,6 +109,39 @@ func TestSecretMessagesNeverEchoTheValue(t *testing.T) {
 	_, err := parse(t, []string{"-dev"}, map[string]string{EnvSecret: "hunter2-not-a-real-secret"})
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("error %v", err)
+	}
+}
+
+func TestPublishKeys(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	active, activePEM, _ := tokens.GenerateKey()
+	next, _, _ := tokens.GenerateKey()
+	nextKey := tokens.NewSigner(next).PublicKey()
+	vars := map[string]string{EnvSecret: testSecret, EnvSigningKeyFile: write("active.pem", string(activePEM))}
+	list := func(keys ...tokens.PublicKey) string { data, _ := json.Marshal(keys); return string(data) }
+
+	c, err := parse(t, []string{"-dev", "-publish-keys", write("ok.json", `{"items":`+list(nextKey)+`}`)}, vars)
+	if err != nil || len(c.PublishKeys) != 1 || c.PublishKeys[0] != nextKey {
+		t.Fatalf("%+v %v", c, err)
+	}
+	wrongKid := tokens.PublicKey{Kid: "0123456789abcdef", PublicKey: nextKey.PublicKey}
+	for name, text := range map[string]string{
+		"bad kid": list(wrongKid), "active": list(nextKey, tokens.NewSigner(active).PublicKey()), "not json": "x",
+	} {
+		if _, err := parse(t, []string{"-dev", "-publish-keys", write(name, text)}, vars); err == nil ||
+			!strings.Contains(err.Error(), "-publish-keys") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := parse(t, []string{"-dev", "-publish-keys", filepath.Join(dir, "missing")}, vars); err == nil {
+		t.Error("a missing file")
 	}
 }
 

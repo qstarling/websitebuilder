@@ -20,6 +20,7 @@ go run ./cmd/pb-api serve -public-url https://builder.example.com -migrate
 go run ./cmd/pb-api invite create -days 7                      # an invite code, for -signup invite
 go run ./cmd/pb-api user disable alice                         # disable an account and end its sessions
 go run ./cmd/pb-api keys generate -out signing.pem > keys.json # the token signing key, and its public key list
+go run ./cmd/pb-api keys public old.pem signing.pem > keys.json # the public key list of several signing keys
 go run ./cmd/pb-api site claim -name blog -owner alice         # a site already on pb-host, owned by alice here
 go run ./cmd/pb-api backup -out backups/$(date +%F).db         # a consistent copy of the SQLite database, mode 0600
 go run ./cmd/pb-api restore -from backups/2026-12-01.db -force # with pb-api stopped; ends the restored sessions
@@ -42,6 +43,7 @@ Settings that are not secret are flags (`pb-api serve -h` lists them all):
 | `-max-document-mb`, `-quota-mb`, `-max-projects` | 2, 500, 100 | The largest document, an account's storage, and the projects an account may own. |
 | `-trusted-proxy` | | CIDRs of reverse proxies whose `X-Forwarded-For` is believed. |
 | `-editor-dir`, `-assets-url`, `-host-url` | | Serve the built editor at `/`, its page with `<meta name="pb-api" content="/api/v1">` (replacing any a build wrote), which turns on the editor's accounts and sync. Its Content-Security-Policy lets it reach pb-assets and pb-host at those origins (any localhost port too with `-dev`). `-host-url` and `-assets-url` are also returned with deploy and upload tokens: without them (or a signing key) those endpoints answer `503 not-configured`. |
+| `-publish-keys` | | A JSON public key list (`pb-api keys public old.pem`) that `GET /api/v1/deploy-keys` lists after the active signing key's: the retiring or next key of a rotation. It may not hold the active key, and each kid must be its key's. |
 | `-migrate` | off | Apply pending migrations at start. Without it, `serve` refuses to start while any are pending. |
 | `-dev` | off | Allow an `http://localhost` public URL, and the non-`Secure` `pb_session` cookie that needs. |
 | `-allow-same-site-sites` | off | Let `-sites-url` share a registrable domain with `-public-url` (unsafe). |

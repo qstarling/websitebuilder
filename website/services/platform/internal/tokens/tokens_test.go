@@ -72,6 +72,25 @@ func TestVectors(t *testing.T) {
 	}
 }
 
+// TestKeyListVectors runs the shared key list vectors through ParseKeys.
+func TestKeyListVectors(t *testing.T) {
+	v := MakeVectors()
+	if len(v.KeyLists) < 6 {
+		t.Fatalf("only %d key lists", len(v.KeyLists))
+	}
+	for _, c := range v.KeyLists {
+		t.Run(c.Name, func(t *testing.T) {
+			keys, err := ParseKeys([]byte(c.JSON))
+			if got := map[bool]string{true: "ok", false: "invalid"}[err == nil]; got != c.Want {
+				t.Fatalf("got %s (%v), want %s", got, err, c.Want)
+			}
+			if err == nil && len(keys) != 2 {
+				t.Fatalf("%d keys", len(keys))
+			}
+		})
+	}
+}
+
 func TestKeysRoundTrip(t *testing.T) {
 	key, pemBytes, err := GenerateKey()
 	if err != nil {

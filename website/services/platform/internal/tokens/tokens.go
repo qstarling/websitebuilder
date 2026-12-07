@@ -179,30 +179,60 @@ type PublicKey struct {
 	PublicKey string `json:"publicKey"`
 }
 
-// ParseKeys reads a JSON key list.
+// ParseKeys reads a JSON key list, as ParseKeyList does, into a map by kid.
 func ParseKeys(data []byte) (map[string]ed25519.PublicKey, error) {
+	list, err := ParseKeyList(data)
+	if err != nil {
+		return nil, err
+	}
+	keys := make(map[string]ed25519.PublicKey, len(list))
+	for _, k := range list {
+		keys[k.Kid], _ = b64.DecodeString(k.PublicKey)
+	}
+	return keys, nil
+}
+
+// ParseKeyList reads a JSON key list: an array of {kid, publicKey}, or
+// GET /api/v1/deploy-keys' {"items": [...]}. It refuses an empty list, a kid
+// listed twice, and a kid that is not KeyID of its key, so a key pasted
+// under the wrong kid is caught when the list is read.
+func ParseKeyList(data []byte) ([]PublicKey, error) {
 	var list []PublicKey
 	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("the key list is not a JSON array of {kid, publicKey}: %w", err)
+		var wrapped struct {
+			Items []PublicKey `json:"items"`
+		}
+		if json.Unmarshal(data, &wrapped) != nil || wrapped.Items == nil {
+			return nil, errors.New(`the key list is not a JSON array of {kid, publicKey}, nor {"items": [...]}`)
+		}
+		list = wrapped.Items
 	}
 	if len(list) == 0 {
 		return nil, errors.New("the key list is empty")
 	}
-	keys := map[string]ed25519.PublicKey{}
+	seen := map[string]bool{}
 	for _, k := range list {
-		raw, err := b64.DecodeString(k.PublicKey)
-		if err != nil || len(raw) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("key %q: publicKey must be 32 bytes in base64url", k.Kid)
+		if err := k.check(); err != nil {
+			return nil, err
 		}
-		if k.Kid == "" {
-			return nil, errors.New("a key has no kid")
-		}
-		if _, dup := keys[k.Kid]; dup {
+		if seen[k.Kid] {
 			return nil, fmt.Errorf("key %q is listed twice", k.Kid)
 		}
-		keys[k.Kid] = ed25519.PublicKey(raw)
+		seen[k.Kid] = true
 	}
-	return keys, nil
+	return list, nil
+}
+
+// check refuses a key that is not 32 bytes of base64url, or not under its own kid.
+func (k PublicKey) check() error {
+	raw, err := b64.DecodeString(k.PublicKey)
+	if err != nil || len(raw) != ed25519.PublicKeySize {
+		return fmt.Errorf("key %q: publicKey must be 32 bytes in base64url", k.Kid)
+	}
+	if want := KeyID(raw); k.Kid != want {
+		return fmt.Errorf("key %q: the kid of this publicKey is %q", k.Kid, want)
+	}
+	return nil
 }
 
 // Verifier checks tokens for one audience.

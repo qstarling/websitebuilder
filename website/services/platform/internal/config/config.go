@@ -85,6 +85,9 @@ type Config struct {
 	MetricsToken string
 	// SigningKey signs deploy and upload tokens; nil when none is configured.
 	SigningKey ed25519.PrivateKey
+	// PublishKeys are public keys of the next or retiring signing key, listed
+	// at /deploy-keys after the active one (-publish-keys).
+	PublishKeys []tokens.PublicKey
 }
 
 // Limits are the rate limits and quotas. The ones without a flag keep their
@@ -169,7 +172,7 @@ type flags struct {
 	addr, publicURL, rpID, rpName, sitesURL, signup *string
 	maxDocumentMB, quotaMB, maxProjects             *int
 	editorDir, assetsURL, hostURL, logFormat        *string
-	logLevel                                        *string
+	logLevel, publishKeys                           *string
 	migrate, dev, allowSameSite                     *bool
 	origins, proxies                                listFlag
 }
@@ -190,6 +193,7 @@ func registerFlags(fs *flag.FlagSet) *flags {
 		hostURL:       fs.String("host-url", "", "pb-host's origin, which the served editor deploys to"),
 		logFormat:     fs.String("log-format", "json", "log format: json or text"),
 		logLevel:      fs.String("log-level", "info", "log level: debug, info, warn or error"),
+		publishKeys:   fs.String("publish-keys", "", "a JSON public key list (pb-api keys public) of the next or retiring signing keys, listed at /deploy-keys after the active one"),
 		migrate:       fs.Bool("migrate", false, "apply pending database migrations before serving"),
 		dev:           fs.Bool("dev", false, "development mode: allows an http:// localhost public URL and a non-Secure cookie"),
 		allowSameSite: fs.Bool("allow-same-site-sites", false, "allow -sites-url on the same site as -public-url (unsafe: published sites' scripts become same-site with the editor)"),
@@ -227,6 +231,7 @@ func (f *flags) build(getenv func(string) string) (*Config, error) {
 	check(c.setProxies(f.proxies))
 	check(c.checkChoices())
 	check(c.readSecrets(getenv))
+	check(c.readPublishKeys(*f.publishKeys))
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
@@ -408,6 +413,31 @@ func (c *Config) readSecrets(getenv func(string) string) error {
 		}
 		if err != nil {
 			return fmt.Errorf("$%s: %w", EnvSigningKeyFile, err)
+		}
+	}
+	return nil
+}
+
+// readPublishKeys reads -publish-keys, refusing the active key in it: it is
+// listed already, and would be listed twice.
+func (c *Config) readPublishKeys(file string) error {
+	if file == "" {
+		return nil
+	}
+	data, err := os.ReadFile(file)
+	if err == nil {
+		c.PublishKeys, err = tokens.ParseKeyList(data)
+	}
+	if err != nil {
+		return fmt.Errorf("-publish-keys: %w", err)
+	}
+	if c.SigningKey == nil {
+		return nil
+	}
+	active := tokens.NewSigner(c.SigningKey).Kid()
+	for _, k := range c.PublishKeys {
+		if k.Kid == active {
+			return fmt.Errorf("-publish-keys lists the active signing key %s, which /deploy-keys lists already", active)
 		}
 	}
 	return nil

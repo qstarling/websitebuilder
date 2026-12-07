@@ -6,6 +6,10 @@
     {
       "kid": "03993630f9ece9d1",
       "publicKey": "ryovqd3C7A4kjAry4iqTzS_RFMt2299uTzEub2O8TgA"
+    },
+    {
+      "kid": "a5647e79cca94833",
+      "publicKey": "EuGUyojwz0rH1e2KY05YPKFTKHlL4BaBZDYAcANwr3U"
     }
   ],
   "cases": [
@@ -47,6 +51,15 @@
     {
       "name": "valid token with a revision",
       "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAiLCJyZXYiOiJyZXZfYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEifQ.wmxPzOateefoY38xaZEfCnIxE7rT9rG1y_SpzoBFUvUW9IkvPijPQt7VPOOzQOE4JBrQrvpx6Ry8-s1k5dO3DA",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "ok",
+      "sub": "usr_alicealicealicealicealice"
+    },
+    {
+      "name": "valid deploy token signed by the second key",
+      "token": "pbdt1.eyJraWQiOiJhNTY0N2U3OWNjYTk0ODMzIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.aSYxKArb2drhPeu4hK3zyXBi7oibuF_g8djWyghNqfU5ckbJNDKFH5YDSzFSFe3HGotwqu-Ta897R5J8fNNrCQ",
       "audience": "pb-host",
       "site": "blog",
       "action": "deploy",
@@ -439,6 +452,53 @@
       "site": "blog",
       "action": "deploy",
       "want": "malformed"
+    }
+  ],
+  "keyLists": [
+    {
+      "name": "a bare array",
+      "json": "[{\"kid\":\"03993630f9ece9d1\",\"publicKey\":\"ryovqd3C7A4kjAry4iqTzS_RFMt2299uTzEub2O8TgA\"},{\"kid\":\"a5647e79cca94833\",\"publicKey\":\"EuGUyojwz0rH1e2KY05YPKFTKHlL4BaBZDYAcANwr3U\"}]",
+      "want": "ok"
+    },
+    {
+      "name": "the deploy-keys endpoint's items",
+      "json": "{\"items\":[{\"kid\":\"03993630f9ece9d1\",\"publicKey\":\"ryovqd3C7A4kjAry4iqTzS_RFMt2299uTzEub2O8TgA\"},{\"kid\":\"a5647e79cca94833\",\"publicKey\":\"EuGUyojwz0rH1e2KY05YPKFTKHlL4BaBZDYAcANwr3U\"}]}",
+      "want": "ok"
+    },
+    {
+      "name": "an empty array",
+      "json": "[]",
+      "want": "invalid"
+    },
+    {
+      "name": "empty items",
+      "json": "{\"items\":[]}",
+      "want": "invalid"
+    },
+    {
+      "name": "an object without items",
+      "json": "{}",
+      "want": "invalid"
+    },
+    {
+      "name": "a kid listed twice",
+      "json": "[{\"kid\":\"03993630f9ece9d1\",\"publicKey\":\"ryovqd3C7A4kjAry4iqTzS_RFMt2299uTzEub2O8TgA\"},{\"kid\":\"03993630f9ece9d1\",\"publicKey\":\"ryovqd3C7A4kjAry4iqTzS_RFMt2299uTzEub2O8TgA\"}]",
+      "want": "invalid"
+    },
+    {
+      "name": "a kid that is not its key's",
+      "json": "[{\"kid\":\"03993630f9ece9d1\",\"publicKey\":\"EuGUyojwz0rH1e2KY05YPKFTKHlL4BaBZDYAcANwr3U\"}]",
+      "want": "invalid"
+    },
+    {
+      "name": "a 31-byte key",
+      "json": "[{\"kid\":\"03993630f9ece9d1\",\"publicKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"}]",
+      "want": "invalid"
+    },
+    {
+      "name": "not JSON",
+      "json": "keys",
+      "want": "invalid"
     }
   ]
 }
