@@ -185,10 +185,11 @@ func (l *Ledger) Reserve(sub, hash string, size, quota int64) (func(stored bool)
 func (l *Ledger) release(sub, hash string, r *reservation, stored bool) error {
 	var err error
 	if stored && !r.recorded {
-		if err = l.append(ledgerLine{Sub: sub, SHA256: hash, Bytes: r.size}); err == nil {
+		e := ledgerLine{Sub: sub, SHA256: hash, Bytes: r.size}
+		if err = l.append(e); err == nil {
 			r.recorded = true
 			l.pendingBytes[sub] -= r.size
-			l.record(ledgerLine{Sub: sub, SHA256: hash, Bytes: r.size})
+			l.record(e)
 		}
 	}
 	if r.holders--; r.holders > 0 {

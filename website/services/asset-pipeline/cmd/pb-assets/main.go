@@ -166,15 +166,18 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	if *keysFile == "" {
 		*keysFile = getenv(DeployKeysEnv)
 	}
-	var keys *server.KeyFile
+	var deployKeys func() uploadtoken.Keys
+	var keyFailures func() int64
 	if *keysFile != "" {
-		if keys, err = server.OpenKeyFile(*keysFile, logger); err != nil {
+		keys, err := server.OpenKeyFile(*keysFile, logger)
+		if err != nil {
 			fmt.Fprintf(stderr, "Cannot use the deploy keys %s: %v\n", *keysFile, err)
 			return 2
 		}
 		go keys.Watch(ctx, server.KeyPollInterval)
+		deployKeys, keyFailures = keys.Current, keys.Failures
 	}
-	guarded := token != "" || keys != nil
+	guarded := token != "" || deployKeys != nil
 	if !guarded && !isLoopback(*addr) && !*insecure {
 		fmt.Fprintf(stderr, "Refusing to accept uploads from the network without a token: pass -deploy-keys (pb-api's keys), set $%s, listen on 127.0.0.1, or pass -allow-no-token.\n", TokenEnv)
 		return 2
@@ -215,8 +218,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		AllowedOrigins:    allowedOrigins,
 		AllowedHosts:      splitList(*hosts),
 		Token:             token,
-		DeployKeys:        keysOf(keys),
-		DeployKeyFailures: failuresOf(keys),
+		DeployKeys:        deployKeys,
+		DeployKeyFailures: keyFailures,
 		MetricsToken:      getenv(MetricsTokenEnv),
 		MaxUploadBytes:    int64(*maxMB) << 20,
 		MaxConcurrent:     *concurrent,
@@ -227,7 +230,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "", "deployKeys", keys != nil)
+	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "", "deployKeys", deployKeys != nil)
 	if token != "" {
 		logger.Warn("$" + TokenEnv + " is the legacy upload token: it uploads without any quota. Prefer -deploy-keys with pb-api's upload tokens.")
 	}
@@ -236,21 +239,6 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		return 1
 	}
 	return 0
-}
-
-// keysOf and failuresOf are a key file's methods, or nil without one.
-func keysOf(k *server.KeyFile) func() uploadtoken.Keys {
-	if k == nil {
-		return nil
-	}
-	return k.Current
-}
-
-func failuresOf(k *server.KeyFile) func() int64 {
-	if k == nil {
-		return nil
-	}
-	return k.Failures
 }
 
 // newLogger is a logger writing format ("text" or "json") to w.
