@@ -28,14 +28,18 @@ function animated(animations: NodeAnimation[], timelines: Timeline[] = [fade]) {
 
 const MOTION = '@media screen and (prefers-reduced-motion: no-preference)';
 
-/** The rules inside the motion guard (`hover` false) or its hover-only twin (`hover` true), one per line. */
-function motionRules(css: string, hover = false): string[] {
-  const query = hover ? `${MOTION} and (hover: hover)` : MOTION;
-  const start = css.indexOf(`${query} {\n`);
+/** The rules after `head`, up to `end`, one per line. */
+function rulesAfter(css: string, head: string, end: string): string[] {
+  const start = css.indexOf(head);
   if (start < 0) return [];
-  const body = css.slice(start + query.length + 3);
-  return body.slice(0, body.indexOf('\n}')).split('\n').map((line) => line.trim());
+  const body = css.slice(start + head.length);
+  return body.slice(0, body.indexOf(end)).split('\n').map((line) => line.trim());
 }
+const guard = (hover: boolean) => (hover ? `${MOTION} and (hover: hover)` : MOTION);
+/** The rules inside the motion guard (`hover` false) or its hover-only twin (`hover` true), one per line. */
+const motionRules = (css: string, hover = false) => rulesAfter(css, `${guard(hover)} {\n`, '\n}');
+/** The rules inside `@supports <supports>` in the motion guard (or its hover-only twin), one per line. */
+const supportsRules = (css: string, supports: string, hover = false) => rulesAfter(css, `${guard(hover)} {\n  @supports ${supports} {\n`, '\n  }');
 
 describe('animations: keyframes', () => {
   it('gives a preset with empty keyframes its built-in motion', () => {
@@ -325,19 +329,11 @@ describe('animations: documents and previews', () => {
   });
 });
 
-/** The rules inside `@supports <supports>` in the motion guard (or its hover-only twin), one per line. */
-function supportsRules(css: string, supports: string, hover = false): string[] {
-  const head = `${hover ? `${MOTION} and (hover: hover)` : MOTION} {\n  @supports ${supports} {\n`;
-  const start = css.indexOf(head);
-  if (start < 0) return [];
-  const body = css.slice(start + head.length);
-  return body.slice(0, body.indexOf('\n  }')).split('\n').map((line) => line.trim());
-}
 const HAS = 'selector(:has(a))';
 const SCROLL = '((animation-timeline: view()) and (animation-range: entry 0% entry 100%))';
 const NO_SCROLL = `not ${SCROLL}`;
 const sel = (id: string) => `[data-node-id="${id}"]`;
-/** `fade` (400ms ease-out, 100ms delay) played once, `extra` ms later. */
+/** `fade` (400ms ease-out) played once, starting after `delay` ms. */
 const fadeAt = (delay: number, name = 'pb-anim-fade') => `${name} 400ms ease-out ${delay}ms 1 both`;
 
 /** A list of three texts (`a`, `b`, `c`), a button `menu`, and a heading `title`, with `plays` on the nodes they name. */
@@ -358,13 +354,14 @@ const play = (trigger: NodeAnimation['trigger'], more: Partial<NodeAnimation> = 
 describe('animations: stagger and delay', () => {
   const staggered = (from?: 'first' | 'last' | 'center', step = 80) =>
     motionRules(renderPage(motionDoc({ list: [play('load', { stagger: { step, ...(from ? { from } : {}) } })] }), 'home').css);
+  const delays = (rules: string[]) => rules.map((rule) => /(\d+)ms 1/.exec(rule)![1]);
 
   it('plays a stagger on each child, step by step from the first, the last or the center', () => {
     expect(staggered()).toEqual([`${sel('a')} { animation: ${fadeAt(100)}; }`, `${sel('b')} { animation: ${fadeAt(180)}; }`, `${sel('c')} { animation: ${fadeAt(260)}; }`]);
-    expect(staggered('last').map((rule) => /(\d+)ms 1/.exec(rule)![1])).toEqual(['260', '180', '100']);
-    expect(staggered('center').map((rule) => /(\d+)ms 1/.exec(rule)![1])).toEqual(['180', '100', '180']);
+    expect(delays(staggered('last'))).toEqual(['260', '180', '100']);
+    expect(delays(staggered('center'))).toEqual(['180', '100', '180']);
     // Offsets are rounded to the ms: 0.5 · 15 = 7.5 for the outer two of a stagger over three from the center.
-    expect(staggered('center', 15).map((rule) => /(\d+)ms 1/.exec(rule)![1])).toEqual(['115', '100', '115']);
+    expect(delays(staggered('center', 15))).toEqual(['115', '100', '115']);
   });
 
   it('adds a play delay to the timeline delay, within the limit', () => {
