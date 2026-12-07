@@ -1,3 +1,5 @@
+import { trimTrailingSlashes } from '@portfolio-blog/document';
+
 /**
  * Whether this editor has an account server, and where: pb-api names its API path in
  * `<meta name="pb-api" content="/api/v1">` when it serves the editor, and a build for a reverse proxy can write the
@@ -12,5 +14,5 @@
 export function apiPath(root: Pick<Document, 'querySelector'>): string | null {
   const path = root.querySelector('meta[name="pb-api"]')?.getAttribute('content')?.trim() ?? '';
   if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return null;
-  return path.replace(/\/+$/, '') || null;
+  return trimTrailingSlashes(path) || null;
 }

@@ -3,6 +3,7 @@
  * the short-lived deploy tokens pb-host takes. Every request carries the API token as a bearer, never in a URL.
  */
 
+import { trimTrailingSlashes } from '@portfolio-blog/document';
 import { DeployError } from '@portfolio-blog/publisher';
 
 export type PlatformFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>;
@@ -39,7 +40,7 @@ export interface IssuedDeployToken {
 
 /** pb-api's address as given (`https://builder.example.com`), without a trailing slash; null when it is not one. */
 export function normalizeApiUrl(value: string): string | null {
-  const trimmed = value.trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+  const trimmed = trimTrailingSlashes(value.trim()).replace(/\/api\/v1$/, '');
   return /^https?:\/\/[^\s/?#@]+$/i.test(trimmed) ? trimmed : null;
 }
 

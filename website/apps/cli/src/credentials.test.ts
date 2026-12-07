@@ -50,6 +50,11 @@ describe('credentials', () => {
     expect(normalizeApiUrl('https://b.example.com/')).toBe('https://b.example.com');
     expect(normalizeApiUrl('https://b.example.com/api/v1')).toBe('https://b.example.com');
     expect(normalizeApiUrl('b.example.com')).toBeNull();
+    // A long run of slashes that does not reach the end must stay linear (CodeQL: polynomial regex).
+    const start = process.cpuUsage();
+    expect(normalizeApiUrl(`https://b.example.com${'/'.repeat(100_000)}x`)).toBeNull();
+    const used = process.cpuUsage(start);
+    expect((used.user + used.system) / 1000).toBeLessThan(500);
   });
 });
 
