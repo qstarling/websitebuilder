@@ -1,10 +1,12 @@
 /**
  * The open configuration's history in the account, newest first, a page at a time. Any revision can be restored
  * (a new revision with its document, so a restore is undone by restoring the one before it), opened as a separate
- * copy on this device, or made the start of a new configuration.
+ * copy on this device, or made the start of a new configuration, unless retention has pruned its document: an old
+ * autosave's entry stays, marked Pruned, with nothing to open.
  */
 
 import { For, Show, createSignal, type JSX } from 'solid-js';
+import { isApiError } from './api/client';
 import type { Revision, RevisionKind } from './api/remote-projects';
 import { FormError, createRunner, readForm } from './account-ui';
 import { ModalDialog } from './ModalDialog';
@@ -18,6 +20,8 @@ const KIND_LABELS: Record<RevisionKind, string> = {
   restore: 'Restored',
 };
 
+export const PRUNED_MESSAGE = 'That version’s document was pruned to save space: only its entry in the history is kept.';
+
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLink; onClose(): void }): JSX.Element {
@@ -29,20 +33,32 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
   const [branching, setBranching] = createSignal<string | null>(null);
 
   /** Reads the newest page again, or (`more`) the page after the last one shown. */
-  const load = (more = false) => run(async () => {
+  async function fetchPage(more = false) {
     const page = await platform.remote.listRevisions(props.link.projectId, { configuration: props.link.configuration, cursor: more ? cursor() : undefined });
     setRevisions(more ? [...revisions(), ...page.items] : page.items);
     setCursor(page.nextCursor);
-  });
+  }
+  const load = (more = false) => run(() => fetchPage(more));
   void load();
 
-  const restore = (revision: Revision) => run(async () => {
+  /** Runs an action on a revision; one pruned since the list was read is shown pruned, and the reason said. */
+  const act = (task: () => Promise<void>) => run(async () => {
+    try {
+      await task();
+    } catch (cause) {
+      if (!isApiError(cause, 'revision-pruned')) throw cause;
+      await fetchPage();
+      throw new Error(PRUNED_MESSAGE);
+    }
+  });
+
+  const restore = (revision: Revision) => act(async () => {
     await platform.sync()!.restore(revision.id);
     platform.announce(`Restored the version from ${when(revision.createdAt)}. To undo it, restore the revision before this one.`);
     await load();
   });
 
-  const openCopy = (revision: Revision) => run(async () => {
+  const openCopy = (revision: Revision) => act(async () => {
     const { doc } = await platform.remote.getRevisionDocument(props.link.projectId, revision.id);
     platform.flushSave();
     const meta = platform.store.create(`${platform.project().name} (${when(revision.createdAt)})`, doc);
@@ -53,7 +69,7 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
 
   function branch(revision: Revision, event: SubmitEvent) {
     const name = readForm(event)('name');
-    void run(async () => {
+    void act(async () => {
       await platform.remote.createConfiguration(props.link.projectId, name, revision.id);
       await platform.sync()!.switchConfiguration(name);
       props.onClose();
@@ -76,20 +92,22 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
                   <strong>{KIND_LABELS[revision.kind]}</strong>
                   <small> · {when(revision.createdAt)} · by {author(revision)}{latest() ? ' · open now' : ''}</small>
                 </span>
-                <Show when={branching() === revision.id} fallback={
-                  <span class="account-row-buttons">
-                    <Show when={!latest()}>
-                      <button class="button small" aria-label={`Restore the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => void restore(revision)}>Restore</button>
-                    </Show>
-                    <button class="button small ghost" aria-label={`Open as a copy: the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => void openCopy(revision)}>Open as a copy</button>
-                    <button class="button small ghost" aria-label={`New configuration from here: the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => setBranching(revision.id)}>New configuration from here</button>
-                  </span>
-                }>
-                  <form class="account-inline-form" onSubmit={(event) => branch(revision, event)}>
-                    <input name="name" aria-label="New configuration’s name" required pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="dark-theme" />
-                    <button type="submit" class="button small primary" disabled={busy()}>Create</button>
-                    <button type="button" class="button small ghost" onClick={() => setBranching(null)}>Cancel</button>
-                  </form>
+                <Show when={!revision.pruned} fallback={<small class="history-pruned" title={PRUNED_MESSAGE}>Pruned</small>}>
+                  <Show when={branching() === revision.id} fallback={
+                    <span class="account-row-buttons">
+                      <Show when={!latest()}>
+                        <button class="button small" aria-label={`Restore the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => void restore(revision)}>Restore</button>
+                      </Show>
+                      <button class="button small ghost" aria-label={`Open as a copy: the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => void openCopy(revision)}>Open as a copy</button>
+                      <button class="button small ghost" aria-label={`New configuration from here: the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => setBranching(revision.id)}>New configuration from here</button>
+                    </span>
+                  }>
+                    <form class="account-inline-form" onSubmit={(event) => branch(revision, event)}>
+                      <input name="name" aria-label="New configuration’s name" required pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="dark-theme" />
+                      <button type="submit" class="button small primary" disabled={busy()}>Create</button>
+                      <button type="button" class="button small ghost" onClick={() => setBranching(null)}>Cancel</button>
+                    </form>
+                  </Show>
                 </Show>
               </li>
             );

@@ -4,7 +4,7 @@ import { ApiError } from './api/client';
 import type { RemoteProjects, Revision } from './api/remote-projects';
 import { ProjectStore, memoryStorage, type ProjectMeta, type RemoteLink } from './projects';
 import type { RemoteConflictActions } from './saving';
-import { NOT_LINKED, OFFLINE, PULL_INTERVAL_MS, PUSH_DELAY_MS, PUSH_MAX_WAIT_MS, SYNCED, SYNCING, createProjectSync, type SyncDeps, type SyncLocks } from './sync';
+import { NOT_LINKED, OFFLINE, PULL_INTERVAL_MS, PUSH_DELAY_MS, PUSH_MAX_WAIT_MS, PUSH_MIN_INTERVAL_MS, SYNCED, SYNCING, createProjectSync, type SyncDeps, type SyncLocks } from './sync';
 
 function site(title: string): SiteDocument {
   const doc = createEmptyDocument();
@@ -203,6 +203,28 @@ describe('pushing', () => {
       await t.clock.advance(2_000);
     }
     expect(t.server.calls.filter((c) => c.startsWith('push'))).toHaveLength(1);
+  });
+
+  it('keeps pushes at least 10 seconds apart, so one editor stays under pb-api\'s limit per project', async () => {
+    const t = setup();
+    await t.sync.start(t.target as unknown as Window);
+    const pushes = () => t.server.calls.filter((c) => c.startsWith('push')).length;
+    t.edit('A2');
+    await t.clock.advance(PUSH_DELAY_MS);
+    expect(pushes()).toBe(1);
+    t.edit('A3');
+    await t.clock.advance(PUSH_DELAY_MS);
+    expect(pushes()).toBe(1); // the pause is over, but the last push was only 3 seconds ago
+    await t.clock.advance(PUSH_MIN_INTERVAL_MS - PUSH_DELAY_MS - 1);
+    expect(pushes()).toBe(1);
+    await t.clock.advance(1);
+    expect(pushes()).toBe(2);
+    expect(titleOf(t.server.docs.get(t.link()!.head))).toBe('A3');
+    // Once the gap has passed, a save waits only the usual pause.
+    await t.clock.advance(PUSH_MIN_INTERVAL_MS);
+    t.edit('A4');
+    await t.clock.advance(PUSH_DELAY_MS);
+    expect(pushes()).toBe(3);
   });
 
   it('backs off while offline, and tries again at once when the browser is back online', async () => {
@@ -529,5 +551,15 @@ describe('uploading, configurations and restoring', () => {
     expect(t.server.heads.get('prj_1/main')).toBe('rev_3');
     expect(t.shown).toEqual(['A1']);
     expect(t.link()).toMatchObject({ head: 'rev_3', syncedLocalRevision: 3 });
+  });
+
+  it('passes a pruned revision\'s 410 to the history, without calling it a sync failure', async () => {
+    const t = setup();
+    await t.sync.start(t.target as unknown as Window);
+    const statuses = t.statuses.length;
+    t.server.failures.push(new ApiError(410, 'revision-pruned', 'Pruned.', 'req-410'));
+    await expect(t.sync.restore('rev_1')).rejects.toMatchObject({ code: 'revision-pruned' });
+    expect(t.statuses.slice(statuses).filter((s) => s?.startsWith('Not synced'))).toEqual([]);
+    expect(t.announced).toEqual([]);
   });
 });

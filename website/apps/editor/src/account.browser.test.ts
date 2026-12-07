@@ -290,6 +290,37 @@ describe('the editor with an account server', () => {
     await expect.poll(() => list.count()).toBe(0);
   });
 
+  it('shows a pruned revision without its actions, and says why when one was pruned since the list was read', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    // pb-api prunes only autosaves weeks old, so its answers are edited here: once a restore is refused with 410,
+    // the history lists the second revision as pruned.
+    let pruned = false;
+    await page.route(/\/revisions\?/, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { items: { pruned?: boolean }[] };
+      if (pruned && body.items[1]) body.items[1].pruned = true;
+      await route.fulfill({ response, json: body });
+    });
+    await page.route(/\/restore$/, async (route) => {
+      pruned = true;
+      await route.fulfill({ status: 410, json: { error: { code: 'revision-pruned', message: 'Pruned.' } } });
+    });
+    await page.getByRole('button', { name: 'History' }).click();
+    const history = dialog(page);
+    const rows = history.locator('.history-list li');
+    await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(3);
+    await rows.nth(1).getByRole('button', { name: /^Restore/ }).click();
+    await expect.poll(() => history.getByRole('alert').textContent()).toContain('was pruned to save space');
+    await expect.poll(() => rows.nth(1).textContent()).toContain('Pruned');
+    expect(await rows.nth(1).getByRole('button').count()).toBe(0);
+    expect(await rows.nth(2).getByRole('button', { name: /^Open as a copy/ }).count()).toBe(1);
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await page.unrouteAll();
+    await history.getByRole('button', { name: 'Close' }).click();
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
+  });
+
   it('opens an old revision as a separate copy on this device', async (context) => {
     if (!laptop) return context.skip(unavailable ?? 'no account');
     const { page } = laptop;
