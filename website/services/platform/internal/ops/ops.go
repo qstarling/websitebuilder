@@ -4,7 +4,6 @@
 package ops
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -237,10 +236,4 @@ func digestTable(ctx context.Context, db *sql.DB, table, order string) (string, 
 		fmt.Fprintf(h, "%q\n", values)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), rows.Err()
-}
-
-// equalHash reports whether a blob's bytes have its SHA-256.
-func equalHash(b store.Blob) bool {
-	sum := sha256.Sum256(b.Bytes)
-	return bytes.Equal(sum[:], b.SHA256)
 }

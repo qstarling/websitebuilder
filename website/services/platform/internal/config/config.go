@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -440,10 +441,8 @@ func (c *Config) readPublishKeys(file string) error {
 		return nil
 	}
 	active := tokens.NewSigner(c.SigningKey).Kid()
-	for _, k := range c.PublishKeys {
-		if k.Kid == active {
-			return fmt.Errorf("-publish-keys lists the active signing key %s, which /deploy-keys lists already", active)
-		}
+	if slices.ContainsFunc(c.PublishKeys, func(k tokens.PublicKey) bool { return k.Kid == active }) {
+		return fmt.Errorf("-publish-keys lists the active signing key %s, which /deploy-keys lists already", active)
 	}
 	return nil
 }

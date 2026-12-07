@@ -1,7 +1,9 @@
 package ops
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -82,7 +84,7 @@ func checkBlobs(ctx context.Context, m store.Migrator, r *Report) error {
 			return fmt.Errorf("list documents: %w", err)
 		}
 		for _, b := range page {
-			if !equalHash(b) || int64(len(b.Bytes)) != b.Size {
+			if sum := sha256.Sum256(b.Bytes); !bytes.Equal(sum[:], b.SHA256) || int64(len(b.Bytes)) != b.Size {
 				r.problem("project %s: the document %x does not match its hash or size", b.ProjectID, b.SHA256)
 			}
 		}
