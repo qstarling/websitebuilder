@@ -28,10 +28,7 @@ const (
 )
 
 // TestStore is a migrated store and its connection pool.
-type TestStore interface {
-	store.Migrator
-	DB() *sql.DB
-}
+type TestStore = store.Migrator
 
 // Dialect opens a fresh store of one kind for a test.
 type Dialect struct {
@@ -67,6 +64,13 @@ func OpenSQLite(t testing.TB) TestStore {
 // OpenPostgres opens a migrated PostgreSQL store in a new schema.
 func OpenPostgres(t testing.TB) TestStore {
 	t.Helper()
+	return OpenPostgresIn(t, store.NewID("t_")) // lowercase letters and digits: safe unquoted
+}
+
+// PostgresURL is the test server's URL, or skips (or fails, when PostgreSQL
+// is required) the test without one.
+func PostgresURL(t testing.TB) string {
+	t.Helper()
 	base := os.Getenv(EnvPostgresURL)
 	if base == "" {
 		if os.Getenv(EnvRequirePostgres) == "1" {
@@ -74,18 +78,26 @@ func OpenPostgres(t testing.TB) TestStore {
 		}
 		t.Skipf("PostgreSQL tests need $%s", EnvPostgresURL)
 	}
-	schema := store.NewID("t_") // lowercase letters and digits: safe unquoted
+	return base
+}
+
+// OpenPostgresIn opens a migrated PostgreSQL store in schema, a name safe
+// unquoted, creating it when it does not exist and dropping it when the
+// test ends. Opened again, it reaches what the earlier store wrote.
+func OpenPostgresIn(t testing.TB, schema string) TestStore {
+	t.Helper()
+	base := PostgresURL(t)
 	admin, err := sql.Open("pgx", base)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS "+schema); err != nil {
 		admin.Close()
 		t.Fatalf("create schema: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = admin.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
+		_, _ = admin.ExecContext(context.Background(), "DROP SCHEMA IF EXISTS "+schema+" CASCADE")
 		admin.Close()
 	})
 	s, err := pgstore.Open(ctx, withSearchPath(t, base, schema))

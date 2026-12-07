@@ -1,8 +1,8 @@
 name: Nightly fuzzing
 
 # Every fuzz target, for a few minutes each: the Go targets of the asset pipeline (what it does with
-# untrusted uploads) and the cargo-fuzz targets of the Rust crates (what they do with untrusted JSON and
-# path data). Each target keeps its corpus between runs in the Actions cache, so the nights add up.
+# untrusted uploads and upload tokens), of pb-api (tokens, key lists, list cursors and the documents it
+# checks), and the cargo-fuzz targets of the Rust crates (what they do with untrusted JSON and path data). Each target keeps its corpus between runs in the Actions cache, so the nights add up.
 # A crash fails the job and uploads the input that caused it.
 
 on:
@@ -31,27 +31,33 @@ env:
 
 jobs:
   go-fuzz:
-    name: go ${{ matrix.target }}
+    name: go ${{ matrix.module }} ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { package: model, target: FuzzValidateGLB }
-          - { package: model, target: FuzzSplitGLB }
-          - { package: model, target: FuzzCheckReferences }
-          - { package: imaging, target: FuzzDecode }
-          - { package: imaging, target: FuzzExifOrientation }
+          - { module: asset-pipeline, package: model, target: FuzzValidateGLB }
+          - { module: asset-pipeline, package: model, target: FuzzSplitGLB }
+          - { module: asset-pipeline, package: model, target: FuzzCheckReferences }
+          - { module: asset-pipeline, package: imaging, target: FuzzDecode }
+          - { module: asset-pipeline, package: imaging, target: FuzzExifOrientation }
+          - { module: asset-pipeline, package: uploadtoken, target: FuzzVerify }
+          - { module: platform, package: tokens, target: FuzzVerify }
+          - { module: platform, package: tokens, target: FuzzParseKeys }
+          - { module: platform, package: httpapi, target: FuzzDecodeCursor }
+          - { module: platform, package: docschema, target: FuzzScanJSON }
+          - { module: platform, package: docschema, target: FuzzCheckDocument }
     defaults:
       run:
-        working-directory: website/services/asset-pipeline
+        working-directory: website/services/${{ matrix.module }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: website/services/asset-pipeline/go.mod
+          go-version-file: website/services/${{ matrix.module }}/go.mod
           # Off: its cache of ~/.cache/go-build would take in the fuzz corpus below, which is cached per target.
           cache: false
 
@@ -60,8 +66,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/go-build/fuzz
-          key: go-fuzz-${{ matrix.target }}-${{ github.run_id }}
-          restore-keys: go-fuzz-${{ matrix.target }}-
+          key: go-fuzz-${{ matrix.module }}-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: go-fuzz-${{ matrix.module }}-${{ matrix.target }}-
 
       - name: Fuzz
         run: go test -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime "${FUZZ_MINUTES}m" ./internal/${{ matrix.package }}
@@ -70,8 +76,8 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: go-${{ matrix.target }}-crash
-          path: website/services/asset-pipeline/internal/${{ matrix.package }}/testdata/fuzz
+          name: go-${{ matrix.module }}-${{ matrix.target }}-crash
+          path: website/services/${{ matrix.module }}/internal/${{ matrix.package }}/testdata/fuzz
           if-no-files-found: ignore
 
   cargo-fuzz:

@@ -714,3 +714,47 @@ func (q queries) DeleteCLILogin(ctx context.Context, deviceCodeHash []byte) erro
 func (q queries) DeleteExpiredCLILogins(ctx context.Context, now time.Time) error {
 	return mapErr(q.q.DeleteExpiredCLILogins(ctx, toTime(now)))
 }
+
+// Operations
+
+func (q queries) DeleteAllSessions(ctx context.Context) error {
+	return mapErr(q.q.DeleteAllSessions(ctx))
+}
+func (q queries) DeleteAllCeremonies(ctx context.Context) error {
+	return mapErr(q.q.DeleteAllCeremonies(ctx))
+}
+func (q queries) DeleteAllCLILogins(ctx context.Context) error {
+	return mapErr(q.q.DeleteAllCLILogins(ctx))
+}
+func (q queries) DeleteAllAPITokens(ctx context.Context) error {
+	return mapErr(q.q.DeleteAllAPITokens(ctx))
+}
+
+func (q queries) ListBlobsPage(ctx context.Context, afterProjectID string, afterSHA []byte, limit int) ([]store.Blob, error) {
+	if afterSHA == nil {
+		afterSHA = []byte{}
+	}
+	rows, err := q.q.ListBlobsPage(ctx, db.ListBlobsPageParams{
+		AfterProjectID: afterProjectID, AfterSha256: afterSHA, RowLimit: dbLimit(limit),
+	})
+	return mapRows(rows, err, func(b db.DocumentBlob) store.Blob {
+		return store.Blob{ProjectID: b.ProjectID, SHA256: b.Sha256, Bytes: b.Bytes, Size: b.Size}
+	})
+}
+
+func (q queries) ListConfigurationHeads(ctx context.Context) ([]store.HeadRef, error) {
+	rows, err := q.q.ListConfigurationHeads(ctx)
+	return mapRows(rows, err, func(r db.ListConfigurationHeadsRow) store.HeadRef {
+		return store.HeadRef{
+			ConfigurationID: r.ID, ProjectID: r.ProjectID, Name: r.Name, RevisionID: r.RevisionID,
+			RevisionProjectID: r.RevisionProjectID,
+		}
+	})
+}
+
+func (q queries) SumBlobSizesByProject(ctx context.Context) ([]store.ProjectBytes, error) {
+	rows, err := q.q.SumBlobSizesByProject(ctx)
+	return mapRows(rows, err, func(r db.SumBlobSizesByProjectRow) store.ProjectBytes {
+		return store.ProjectBytes{ProjectID: r.ID, BytesUsed: r.BytesUsed, BlobBytes: r.BlobBytes}
+	})
+}

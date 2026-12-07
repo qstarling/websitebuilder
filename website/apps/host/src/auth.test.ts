@@ -106,8 +106,9 @@ describe('deploy tokens', () => {
     const cases: [string, string][] = [
       [signer.token({ site: 'blog', nbf: Math.floor(now / 1000) + 300 }), 'token-invalid'],
       [signer.token({ site: 'blog', aud: 'pb-assets' }), 'token-invalid'],
-      [testSigner().token({ site: 'blog' }), 'token-invalid'],
-      [testSigner('another-key').token({ site: 'blog' }), 'token-invalid'],
+      // A key the host does not list answers as an expired token does, so clients ask for a new one.
+      [testSigner().token({ site: 'blog' }), 'token-expired'],
+      [signer.token({ site: 'blog', kid: 'another-key' }), 'token-expired'],
       [`${token.slice(0, -4)}AAAA`, 'token-invalid'],
       ['pbdt1.garbage', 'token-invalid'],
       ['', 'unauthorized'],
@@ -160,7 +161,7 @@ describe('pb-host serve with deploy keys', () => {
     const root = await tempDir();
     try {
       const keys = join(root, 'keys.json');
-      await writeFile(keys, JSON.stringify([{ kid: 'k', publicKey: signer.publicKey }]));
+      await writeFile(keys, JSON.stringify([{ kid: signer.kid, publicKey: signer.publicKey }]));
       const out: string[] = [];
       const err: string[] = [];
       const io = { stdout: (text: string) => out.push(text), stderr: (text: string) => err.push(text) };

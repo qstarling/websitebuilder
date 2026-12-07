@@ -166,18 +166,18 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	if *keysFile == "" {
 		*keysFile = getenv(DeployKeysEnv)
 	}
-	var keys uploadtoken.Keys
+	var deployKeys func() uploadtoken.Keys
+	var keyFailures func() int64
 	if *keysFile != "" {
-		data, err := os.ReadFile(*keysFile)
-		if err == nil {
-			keys, err = uploadtoken.ParseKeys(data)
-		}
+		keys, err := server.OpenKeyFile(*keysFile, logger)
 		if err != nil {
 			fmt.Fprintf(stderr, "Cannot use the deploy keys %s: %v\n", *keysFile, err)
 			return 2
 		}
+		go keys.Watch(ctx, server.KeyPollInterval)
+		deployKeys, keyFailures = keys.Current, keys.Failures
 	}
-	guarded := token != "" || keys != nil
+	guarded := token != "" || deployKeys != nil
 	if !guarded && !isLoopback(*addr) && !*insecure {
 		fmt.Fprintf(stderr, "Refusing to accept uploads from the network without a token: pass -deploy-keys (pb-api's keys), set $%s, listen on 127.0.0.1, or pass -allow-no-token.\n", TokenEnv)
 		return 2
@@ -211,25 +211,26 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		return 1
 	}
 	srv, err := server.New(server.Config{
-		Store:          st,
-		Options:        opts,
-		Models:         models,
-		PublicURL:      public,
-		AllowedOrigins: allowedOrigins,
-		AllowedHosts:   splitList(*hosts),
-		Token:          token,
-		DeployKeys:     keys,
-		MetricsToken:   getenv(MetricsTokenEnv),
-		MaxUploadBytes: int64(*maxMB) << 20,
-		MaxConcurrent:  *concurrent,
-		MemoryBudget:   budget,
-		Logger:         logger,
+		Store:             st,
+		Options:           opts,
+		Models:            models,
+		PublicURL:         public,
+		AllowedOrigins:    allowedOrigins,
+		AllowedHosts:      splitList(*hosts),
+		Token:             token,
+		DeployKeys:        deployKeys,
+		DeployKeyFailures: keyFailures,
+		MetricsToken:      getenv(MetricsTokenEnv),
+		MaxUploadBytes:    int64(*maxMB) << 20,
+		MaxConcurrent:     *concurrent,
+		MemoryBudget:      budget,
+		Logger:            logger,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "", "deployKeys", keys != nil)
+	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "", "deployKeys", deployKeys != nil)
 	if token != "" {
 		logger.Warn("$" + TokenEnv + " is the legacy upload token: it uploads without any quota. Prefer -deploy-keys with pb-api's upload tokens.")
 	}

@@ -1,0 +1,224 @@
+package server
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// hashOf is an upload hash for a name.
+func hashOf(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(sum[:])
+}
+
+func openTestLedger(t testing.TB, path string) *Ledger {
+	t.Helper()
+	l, err := OpenLedger(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.file.Close() })
+	return l
+}
+
+func storeFile(t testing.TB, l *Ledger, sub, name string, size int64) {
+	t.Helper()
+	record, err := l.Reserve(sub, hashOf(name), size, 1<<40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := record(true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func TestLedgerAppendsOneLinePerFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	l := openTestLedger(t, path)
+	var before []byte
+	for i, name := range []string{"a", "b", "a", "c"} {
+		storeFile(t, l, "usr_alice", name, 10)
+		data := readFile(t, path)
+		if !bytes.HasPrefix(data, before) {
+			t.Fatalf("upload %d rewrote earlier lines", i)
+		}
+		before = data
+	}
+	if lines := strings.Count(string(before), "\n"); lines != 3 {
+		t.Fatalf("%d lines:\n%s", lines, before)
+	}
+	if want := fmt.Sprintf(`{"sub":"usr_alice","sha256":"%s","bytes":10}`+"\n", hashOf("a")); !strings.HasPrefix(string(before), want) {
+		t.Errorf("first line %q", strings.SplitAfter(string(before), "\n")[0])
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", info.Mode())
+	}
+	again := openTestLedger(t, path)
+	if again.Used("usr_alice") != 30 {
+		t.Errorf("reopened: %d", again.Used("usr_alice"))
+	}
+}
+
+func TestLedgerRecovery(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ledger.jsonl")
+	line := func(name string, size int) string {
+		return fmt.Sprintf(`{"sub":"usr_a","sha256":"%s","bytes":%d}`+"\n", hashOf(name), size)
+	}
+	good := line("a", 5) + line("b", 7) + line("a", 9) // a listed again: the first counts
+	for name, torn := range map[string]string{"no newline": `{"sub":"usr_a","sha2`, "unparseable": "garbage\n"} {
+		if err := os.WriteFile(path, []byte(good+torn), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l := openTestLedger(t, path)
+		if l.Used("usr_a") != 12 || string(readFile(t, path)) != good {
+			t.Errorf("%s: used %d, file %q", name, l.Used("usr_a"), readFile(t, path))
+		}
+	}
+	for _, bad := range []string{"garbage\n", `{"sub":"","sha256":"` + hashOf("c") + `","bytes":1}` + "\n",
+		`{"sub":"usr_a","sha256":"ABC","bytes":1}` + "\n", "\n"} {
+		if err := os.WriteFile(path, []byte(line("a", 5)+bad+line("b", 7)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := OpenLedger(path); err == nil || !strings.Contains(err.Error(), "line 2") {
+			t.Errorf("%q in the middle: %v", bad, err)
+		}
+	}
+}
+
+// A failed append leaves no partial line for the next to be appended to.
+func TestLedgerCutsOffAFailedAppend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	l := openTestLedger(t, path)
+	storeFile(t, l, "usr_a", "a", 5)
+	// What a short write leaves: part of a line, and the append failed.
+	if _, err := l.file.Write([]byte(`{"sub":"usr_a","sha2`)); err != nil {
+		t.Fatal(err)
+	}
+	l.torn = true
+	storeFile(t, l, "usr_a", "b", 7)
+	storeFile(t, l, "usr_a", "c", 9)
+	again := openTestLedger(t, path)
+	if got := again.Used("usr_a"); got != 21 {
+		t.Fatalf("reopened, usr_a has %d bytes used, want 21", got)
+	}
+	if n := bytes.Count(readFile(t, path), []byte("\n")); n != 3 {
+		t.Fatalf("%d lines", n)
+	}
+}
+
+func TestLedgerMigratesM3sFile(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "ledger.json")
+	old := fmt.Sprintf(`{"users":{"usr_b":{"%s":3},"usr_a":{"%s":5,"%s":7}}}`, hashOf("x"), hashOf("y"), hashOf("z"))
+	if err := os.WriteFile(legacy, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "ledger.jsonl")
+	l := openTestLedger(t, path)
+	if l.Used("usr_a") != 12 || l.Used("usr_b") != 3 {
+		t.Fatalf("used %d %d", l.Used("usr_a"), l.Used("usr_b"))
+	}
+	if _, err := os.Stat(legacy); err == nil || string(readFile(t, legacy+".migrated")) != old {
+		t.Error("ledger.json was not set aside")
+	}
+	if lines := strings.Count(string(readFile(t, path)), "\n"); lines != 3 {
+		t.Errorf("%d lines", lines)
+	}
+	// Once converted, a ledger.json that turns up again is left alone.
+	if err := os.WriteFile(legacy, []byte("not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if again := openTestLedger(t, path); again.Used("usr_a") != 12 {
+		t.Error("reopened")
+	}
+}
+
+// TestLedgerDuplicateUploads runs two uploads of one file, A and B, through
+// every order of reserving and ending: whichever stores it records it once,
+// and the bytes stay reserved until both end.
+func TestLedgerDuplicateUploads(t *testing.T) {
+	const size, quota = 10, 15
+	type end struct {
+		who    string
+		stored bool
+	}
+	for _, order := range [][]end{
+		{{"A", false}, {"B", true}}, {{"A", true}, {"B", false}}, {{"A", true}, {"B", true}},
+		{{"B", true}, {"A", false}}, {{"B", false}, {"A", true}}, {{"A", false}, {"B", false}},
+	} {
+		t.Run(fmt.Sprint(order), func(t *testing.T) {
+			l := openTestLedger(t, filepath.Join(t.TempDir(), "ledger.jsonl"))
+			records := map[string]func(bool) error{}
+			for _, who := range []string{"A", "B"} {
+				record, err := l.Reserve("u", hashOf("f"), size, quota)
+				if err != nil {
+					t.Fatal(err)
+				}
+				records[who] = record
+			}
+			// While either holds the reservation, another file cannot take its bytes.
+			if _, err := l.Reserve("u", hashOf("g"), size, quota); err != ErrQuota {
+				t.Fatalf("the reserved bytes were taken: %v", err)
+			}
+			stored := false
+			for _, e := range order {
+				if err := records[e.who](e.stored); err != nil {
+					t.Fatal(err)
+				}
+				// Calling again changes nothing.
+				if err := records[e.who](!e.stored); err != nil {
+					t.Fatal(err)
+				}
+				stored = stored || e.stored
+			}
+			want := int64(0)
+			if stored {
+				want = size
+			}
+			if l.Used("u") != want || len(l.pending) != 0 || l.pendingBytes["u"] != 0 {
+				t.Fatalf("used %d, pending %v %v", l.Used("u"), l.pending, l.pendingBytes)
+			}
+			if lines := strings.Count(string(readFile(t, l.path)), "\n"); int64(lines*size) != want {
+				t.Fatalf("%d lines", lines)
+			}
+		})
+	}
+}
+
+// BenchmarkReserve stores one new file per iteration into ledgers of 1,000
+// and 100,000 entries: the cost per upload does not grow with the ledger.
+func BenchmarkReserve(b *testing.B) {
+	for _, entries := range []int{1_000, 100_000} {
+		b.Run(fmt.Sprintf("entries=%d", entries), func(b *testing.B) {
+			path := filepath.Join(b.TempDir(), "ledger.jsonl")
+			var lines bytes.Buffer
+			for i := range entries {
+				fmt.Fprintf(&lines, `{"sub":"usr_a","sha256":"%s","bytes":1}`+"\n", hashOf(fmt.Sprint(i)))
+			}
+			if err := os.WriteFile(path, lines.Bytes(), 0o600); err != nil {
+				b.Fatal(err)
+			}
+			l := openTestLedger(b, path)
+			b.ResetTimer()
+			for i := range b.N {
+				storeFile(b, l, "usr_a", fmt.Sprint("new", i), 1)
+			}
+		})
+	}
+}

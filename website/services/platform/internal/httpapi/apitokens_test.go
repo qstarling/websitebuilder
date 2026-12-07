@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -513,6 +515,22 @@ func TestDeployTokenLimitsAndConfiguration(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	if !strings.Contains(string(r.body), `"items":[]`) {
 		t.Errorf("keys without a signer: %s", r.body)
+	}
+
+	// The published keys of a rotation follow the active one, and verify their tokens.
+	next := tokens.NewSigner(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize)))
+	rotating := newHarness(t, storetest.OpenSQLite(t), func(c *Config) { c.PublishKeys = []tokens.PublicKey{next.PublicKey()} })
+	r = rotating.anonymous().do("GET", api+"/deploy-keys", nil)
+	var keys list[tokens.PublicKey]
+	r.decode(t, &keys)
+	if len(keys.Items) != 2 || keys.Items[0] != testSigner.PublicKey() || keys.Items[1] != next.PublicKey() {
+		t.Errorf("keys while rotating: %s", r.body)
+	}
+	now := rotating.clock.now().Unix()
+	signed, _ := next.Sign(tokens.Claims{Iss: tokens.Issuer, Aud: tokens.AudienceHost, Sub: "usr_a", Site: "blog",
+		Act: []string{tokens.ActDeploy}, Iat: now, Nbf: now, Exp: now + 60, Jti: tokens.NewJTI()})
+	if _, err := verifier(t, rotating, tokens.AudienceHost).Verify(signed); err != nil {
+		t.Errorf("a token of the published key: %v", err)
 	}
 
 	noHost := newHarness(t, storetest.OpenSQLite(t), func(c *Config) { c.HostURL = "" })

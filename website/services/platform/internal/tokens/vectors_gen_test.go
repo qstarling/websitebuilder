@@ -16,6 +16,15 @@ type Vectors struct {
 	SkewSeconds int64       `json:"skewSeconds"`
 	Keys        []PublicKey `json:"keys"`
 	Cases       []Vector    `json:"cases"`
+	// KeyLists are key list files, and whether a verifier must accept them.
+	KeyLists []KeyListVector `json:"keyLists"`
+}
+
+// KeyListVector is a key list file's text, and "ok" or "invalid".
+type KeyListVector struct {
+	Name string `json:"name"`
+	JSON string `json:"json"`
+	Want string `json:"want"`
 }
 
 // Vector is one token and what verifying it for Audience, then authorizing
@@ -46,6 +55,8 @@ func MakeVectors() Vectors {
 	// other has its own key, but signs under main's kid.
 	other := &Signer{kid: signer.kid, key: vectorKey("other")}
 	stranger := NewSigner(vectorKey("stranger"))
+	// next is the key a rotation adds: verifiers hold both.
+	next := NewSigner(vectorKey("next"))
 
 	deploy := func() Claims {
 		return Claims{Iss: Issuer, Aud: AudienceHost, Sub: "usr_alicealicealicealicealice", Site: "blog",
@@ -123,6 +134,7 @@ func MakeVectors() Vectors {
 		host("valid deploy token, promoting without promote", good, "blog", ActPromote, ReasonNotAllowed),
 		host("valid production token, promoting", with(func(c *Claims) { c.Act = []string{ActRead, ActDeploy, ActPromote} }), "blog", ActPromote, "ok"),
 		host("valid token with a revision", with(func(c *Claims) { c.Rev = "rev_aaaaaaaaaaaaaaaaaaaaaaaaaa" }), "blog", ActDeploy, "ok"),
+		host("valid deploy token signed by the second key", sign(next, deploy()), "blog", ActDeploy, "ok"),
 		{Name: "valid upload token", Token: sign(signer, upload()), Audience: AudienceAssets, Action: ActUpload, Want: "ok",
 			Sub: "usr_alicealicealicealicealice"},
 		host("wrong site", good, "other-site", ActDeploy, ReasonWrongSite),
@@ -185,8 +197,34 @@ func MakeVectors() Vectors {
 			"`now` (allowing skewSeconds for exp and nbf), then authorize `action` on `site`; want is ok or the reason.",
 		Now:         now,
 		SkewSeconds: int64(Skew.Seconds()),
-		Keys:        []PublicKey{signer.PublicKey()},
+		Keys:        []PublicKey{signer.PublicKey(), next.PublicKey()},
 		Cases:       cases,
+		KeyLists:    keyLists(signer, next),
+	}
+}
+
+// keyLists are the key list files every verifier must accept or refuse alike.
+func keyLists(a, b *Signer) []KeyListVector {
+	list := func(keys ...PublicKey) string {
+		data, err := json.Marshal(keys)
+		if err != nil {
+			panic(err)
+		}
+		return string(data)
+	}
+	ka, kb := a.PublicKey(), b.PublicKey()
+	wrongKid := PublicKey{Kid: ka.Kid, PublicKey: kb.PublicKey}
+	short := PublicKey{Kid: ka.Kid, PublicKey: b64.EncodeToString(make([]byte, ed25519.PublicKeySize-1))}
+	return []KeyListVector{
+		{"a bare array", list(ka, kb), "ok"},
+		{"the deploy-keys endpoint's items", `{"items":` + list(ka, kb) + `}`, "ok"},
+		{"an empty array", "[]", "invalid"},
+		{"empty items", `{"items":[]}`, "invalid"},
+		{"an object without items", `{}`, "invalid"},
+		{"a kid listed twice", list(ka, ka), "invalid"},
+		{"a kid that is not its key's", list(wrongKid), "invalid"},
+		{"a 31-byte key", list(short), "invalid"},
+		{"not JSON", "keys", "invalid"},
 	}
 }
 

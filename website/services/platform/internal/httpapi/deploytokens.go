@@ -142,11 +142,13 @@ func (s *Server) createUploadToken(w http.ResponseWriter, r *http.Request, rq *r
 }
 
 // deployKeys lists the public keys deploy and upload tokens are signed
-// with, as pb-host and pb-assets take them.
+// with, as pb-host and pb-assets take them: the active key first, then the
+// published ones.
 func (s *Server) deployKeys(w http.ResponseWriter, _ *http.Request, _ *request) {
 	out := list[tokens.PublicKey]{Items: []tokens.PublicKey{}}
 	if s.cfg.Signer != nil {
 		out.Items = append(out.Items, s.cfg.Signer.PublicKey())
 	}
+	out.Items = append(out.Items, s.cfg.PublishKeys...)
 	writeJSON(w, http.StatusOK, out)
 }

@@ -44,6 +44,9 @@ type Config struct {
 	Editor         EditorConfig
 	// Signer signs deploy and upload tokens; nil issues none.
 	Signer *tokens.Signer
+	// PublishKeys are listed at /deploy-keys after Signer's: the next or
+	// retiring keys of a rotation.
+	PublishKeys []tokens.PublicKey
 	// HostURL and AssetsURL are where pb-host and pb-assets are reached,
 	// returned with the tokens for them.
 	HostURL   string

@@ -246,6 +246,23 @@ type CLILogin struct {
 	Denied     bool
 }
 
+// HeadRef is a configuration's head, with the project of the revision it
+// names ("" when no such revision exists), for checking a database.
+type HeadRef struct {
+	ConfigurationID   string
+	ProjectID         string
+	Name              string
+	RevisionID        string
+	RevisionProjectID string
+}
+
+// ProjectBytes is a project's recorded storage and the sum of its blobs' sizes.
+type ProjectBytes struct {
+	ProjectID string
+	BytesUsed int64
+	BlobBytes int64
+}
+
 // Cursor is a position in a list ordered newest first by (CreatedAt, ID).
 // The zero Cursor is the start of the list.
 type Cursor struct {
@@ -401,4 +418,16 @@ type Queries interface {
 	DenyCLILogin(ctx context.Context, userCode string, now time.Time) error
 	DeleteCLILogin(ctx context.Context, deviceCodeHash []byte) error
 	DeleteExpiredCLILogins(ctx context.Context, now time.Time) error
+
+	// Operations: after a restore, the credentials a backup brought back
+	// are ended; checking a database reads every blob and head.
+	DeleteAllSessions(ctx context.Context) error
+	DeleteAllCeremonies(ctx context.Context) error
+	DeleteAllCLILogins(ctx context.Context) error
+	DeleteAllAPITokens(ctx context.Context) error
+	// ListBlobsPage lists up to limit blobs after (afterProjectID, afterSHA),
+	// in that order; ("", nil) starts at the first.
+	ListBlobsPage(ctx context.Context, afterProjectID string, afterSHA []byte, limit int) ([]Blob, error)
+	ListConfigurationHeads(ctx context.Context) ([]HeadRef, error)
+	SumBlobSizesByProject(ctx context.Context) ([]ProjectBytes, error)
 }

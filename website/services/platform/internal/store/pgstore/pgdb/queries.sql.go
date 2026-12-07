@@ -593,6 +593,44 @@ func (q *Queries) DeleteAPIToken(ctx context.Context, arg DeleteAPITokenParams) 
 	return result.RowsAffected()
 }
 
+const deleteAllAPITokens = `-- name: DeleteAllAPITokens :exec
+DELETE FROM api_tokens
+`
+
+func (q *Queries) DeleteAllAPITokens(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllAPITokens)
+	return err
+}
+
+const deleteAllCLILogins = `-- name: DeleteAllCLILogins :exec
+DELETE FROM cli_logins
+`
+
+func (q *Queries) DeleteAllCLILogins(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllCLILogins)
+	return err
+}
+
+const deleteAllCeremonies = `-- name: DeleteAllCeremonies :exec
+DELETE FROM webauthn_ceremonies
+`
+
+func (q *Queries) DeleteAllCeremonies(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllCeremonies)
+	return err
+}
+
+const deleteAllSessions = `-- name: DeleteAllSessions :exec
+
+DELETE FROM sessions
+`
+
+// Operations: restoring a backup, and checking a database.
+func (q *Queries) DeleteAllSessions(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllSessions)
+	return err
+}
+
 const deleteCLILogin = `-- name: DeleteCLILogin :execrows
 DELETE FROM cli_logins WHERE device_code_hash = $1
 `
@@ -1262,6 +1300,91 @@ func (q *Queries) ListAPITokens(ctx context.Context, userID string) ([]ApiToken,
 	return items, nil
 }
 
+const listBlobsPage = `-- name: ListBlobsPage :many
+SELECT project_id, sha256, bytes, size FROM document_blobs
+WHERE project_id > $1
+   OR (project_id = $1 AND sha256 > $2)
+ORDER BY project_id, sha256
+LIMIT $3
+`
+
+type ListBlobsPageParams struct {
+	AfterProjectID string
+	AfterSha256    []byte
+	RowLimit       int32
+}
+
+func (q *Queries) ListBlobsPage(ctx context.Context, arg ListBlobsPageParams) ([]DocumentBlob, error) {
+	rows, err := q.db.QueryContext(ctx, listBlobsPage, arg.AfterProjectID, arg.AfterSha256, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DocumentBlob
+	for rows.Next() {
+		var i DocumentBlob
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.Sha256,
+			&i.Bytes,
+			&i.Size,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConfigurationHeads = `-- name: ListConfigurationHeads :many
+SELECT c.id, c.project_id, c.name, c.revision_id, CAST(COALESCE(r.project_id, '') AS TEXT) AS revision_project_id
+FROM configurations c LEFT JOIN revisions r ON r.id = c.revision_id
+ORDER BY c.id
+`
+
+type ListConfigurationHeadsRow struct {
+	ID                string
+	ProjectID         string
+	Name              string
+	RevisionID        string
+	RevisionProjectID string
+}
+
+func (q *Queries) ListConfigurationHeads(ctx context.Context) ([]ListConfigurationHeadsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listConfigurationHeads)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListConfigurationHeadsRow
+	for rows.Next() {
+		var i ListConfigurationHeadsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Name,
+			&i.RevisionID,
+			&i.RevisionProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listConfigurations = `-- name: ListConfigurations :many
 SELECT id, project_id, name, revision_id, updated_by, updated_at FROM configurations WHERE project_id = $1 ORDER BY name
 `
@@ -1773,6 +1896,42 @@ func (q *Queries) SetCLILoginPolled(ctx context.Context, arg SetCLILoginPolledPa
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const sumBlobSizesByProject = `-- name: SumBlobSizesByProject :many
+SELECT p.id, p.bytes_used, CAST(COALESCE(SUM(b.size), 0) AS BIGINT) AS blob_bytes
+FROM projects p LEFT JOIN document_blobs b ON b.project_id = p.id
+GROUP BY p.id, p.bytes_used
+ORDER BY p.id
+`
+
+type SumBlobSizesByProjectRow struct {
+	ID        string
+	BytesUsed int64
+	BlobBytes int64
+}
+
+func (q *Queries) SumBlobSizesByProject(ctx context.Context) ([]SumBlobSizesByProjectRow, error) {
+	rows, err := q.db.QueryContext(ctx, sumBlobSizesByProject)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SumBlobSizesByProjectRow
+	for rows.Next() {
+		var i SumBlobSizesByProjectRow
+		if err := rows.Scan(&i.ID, &i.BytesUsed, &i.BlobBytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sumOwnedBytes = `-- name: SumOwnedBytes :one

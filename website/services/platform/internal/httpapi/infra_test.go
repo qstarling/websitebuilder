@@ -69,6 +69,7 @@ func TestMetrics(t *testing.T) {
 		"pb_api_http_request_duration_seconds_bucket", "pb_api_auth_events_total{kind=\"register\",result=\"ok\"} 1",
 		"pb_api_db_open_connections", "# TYPE pb_api_rate_limited_total counter",
 		"# TYPE pb_api_document_validation_seconds histogram", "# TYPE pb_api_revisions_created_total counter",
+		`pb_api_signing_key_info{kid="` + testSigner.Kid() + `"} 1`,
 	} {
 		if !strings.Contains(string(r.body), name) {
 			t.Errorf("metrics lack %s", name)

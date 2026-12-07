@@ -11,7 +11,9 @@ package uploadtoken
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,15 +85,24 @@ var b64 = base64.RawURLEncoding.Strict()
 // Keys are public keys by kid.
 type Keys map[string]ed25519.PublicKey
 
-// ParseKeys reads pb-api's key list: [{"kid", "publicKey"}], each key the
-// base64url of its 32 bytes.
+// ParseKeys reads pb-api's key list: an array of {"kid", "publicKey"}, each
+// key the base64url of its 32 bytes, or GET /api/v1/deploy-keys' {"items":
+// [...]}. Each kid must be its key's (KeyID), so a key pasted under the
+// wrong kid is caught when the list is read.
 func ParseKeys(data []byte) (Keys, error) {
-	var list []struct {
+	type entry struct {
 		Kid       string `json:"kid"`
 		PublicKey string `json:"publicKey"`
 	}
+	var list []entry
 	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("the deploy keys are not a JSON array of {kid, publicKey}: %w", err)
+		var wrapped struct {
+			Items []entry `json:"items"`
+		}
+		if json.Unmarshal(data, &wrapped) != nil || wrapped.Items == nil {
+			return nil, errors.New(`the deploy keys are not a JSON array of {kid, publicKey}, nor {"items": [...]}`)
+		}
+		list = wrapped.Items
 	}
 	if len(list) == 0 {
 		return nil, errors.New("the deploy key list is empty")
@@ -102,8 +113,8 @@ func ParseKeys(data []byte) (Keys, error) {
 		if err != nil || len(raw) != ed25519.PublicKeySize {
 			return nil, fmt.Errorf("deploy key %q: publicKey must be 32 bytes in base64url", k.Kid)
 		}
-		if k.Kid == "" {
-			return nil, errors.New("a deploy key has no kid")
+		if want := KeyID(raw); k.Kid != want {
+			return nil, fmt.Errorf("deploy key %q: the kid of this publicKey is %q", k.Kid, want)
 		}
 		if _, dup := keys[k.Kid]; dup {
 			return nil, fmt.Errorf("deploy key %q is listed twice", k.Kid)
@@ -111,6 +122,13 @@ func ParseKeys(data []byte) (Keys, error) {
 		keys[k.Kid] = ed25519.PublicKey(raw)
 	}
 	return keys, nil
+}
+
+// KeyID is the kid of a public key, as pb-api names it: the first 16 hex
+// digits of its SHA-256.
+func KeyID(pub []byte) string {
+	sum := sha256.Sum256(pub)
+	return hex.EncodeToString(sum[:8])
 }
 
 // maxNumber is the largest iat, nbf, exp or qb: 2^53-1, which pb-host's

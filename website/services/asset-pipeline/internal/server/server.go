@@ -65,11 +65,14 @@ type Config struct {
 	// assets and files never needs a token: they end up on public sites, and
 	// their names are content hashes.
 	Token string
-	// DeployKeys are pb-api's public keys: when set, upload tokens it signed
-	// are accepted, each counted against its user's quota (the qb claim) in
-	// Ledger and limited to UploadsPerHour.
-	DeployKeys uploadtoken.Keys
-	// Ledger counts each user's uploads; nil opens <store>/ledger.json.
+	// DeployKeys reads pb-api's public keys, at each upload (a KeyFile's
+	// Current: they change in a rotation). When set, upload tokens pb-api
+	// signed are accepted, each counted against its user's quota (the qb
+	// claim) in Ledger and limited to UploadsPerHour.
+	DeployKeys func() uploadtoken.Keys
+	// DeployKeyFailures counts the key file's failed reloads, for the metrics; nil is none.
+	DeployKeyFailures func() int64
+	// Ledger counts each user's uploads; nil opens <store>/ledger.jsonl.
 	Ledger *Ledger
 	// UploadsPerHour caps a user's uploads with upload tokens (default 200).
 	UploadsPerHour int
@@ -154,7 +157,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.UploadsPerHour = 200
 	}
 	if cfg.DeployKeys != nil && cfg.Ledger == nil {
-		ledger, err := OpenLedger(filepath.Join(cfg.Store.Root(), "ledger.json"))
+		ledger, err := openLedger(filepath.Join(cfg.Store.Root(), "ledger.jsonl"), logger)
 		if err != nil {
 			return nil, err
 		}
@@ -313,7 +316,7 @@ func (s *Server) authorise(w http.ResponseWriter, r *http.Request) (*uploadtoken
 		return nil, false
 	}
 	if s.cfg.DeployKeys != nil && strings.HasPrefix(got, uploadtoken.Prefix) {
-		c, err := uploadtoken.Verify(s.cfg.DeployKeys, got, uploadtoken.Audience, s.cfg.Now())
+		c, err := uploadtoken.Verify(s.cfg.DeployKeys(), got, uploadtoken.Audience, s.cfg.Now())
 		if err == nil {
 			err = uploadtoken.Authorize(c, "", uploadtoken.ActUpload)
 		}
@@ -323,7 +326,9 @@ func (s *Server) authorise(w http.ResponseWriter, r *http.Request) (*uploadtoken
 		}
 		switch reason {
 		case "":
-		case uploadtoken.ReasonExpired:
+		// A token of a key no longer listed (after a rotation) is answered as an
+		// expired one, so the client asks pb-api for a new token once.
+		case uploadtoken.ReasonExpired, uploadtoken.ReasonUnknownKey:
 			return refuse(http.StatusUnauthorized, "token-expired", "The upload token has expired; get a new one from the account server.")
 		case uploadtoken.ReasonWrongSite, uploadtoken.ReasonNotAllowed:
 			return refuse(http.StatusForbidden, "not-allowed", "This token does not allow uploads.")

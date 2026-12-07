@@ -21,6 +21,9 @@ func TestSharedVectors(t *testing.T) {
 		Cases []struct {
 			Name, Token, Audience, Site, Action, Want, Sub string
 		} `json:"cases"`
+		KeyLists []struct {
+			Name, JSON, Want string
+		} `json:"keyLists"`
 	}
 	if err := json.Unmarshal(data, &v); err != nil {
 		t.Fatal(err)
@@ -31,6 +34,17 @@ func TestSharedVectors(t *testing.T) {
 	}
 	if len(v.Cases) < 30 {
 		t.Fatalf("only %d vectors", len(v.Cases))
+	}
+	if len(v.KeyLists) < 6 {
+		t.Fatalf("only %d key lists", len(v.KeyLists))
+	}
+	for _, c := range v.KeyLists {
+		t.Run("key list: "+c.Name, func(t *testing.T) {
+			_, err := ParseKeys([]byte(c.JSON))
+			if got := map[bool]string{true: "ok", false: "invalid"}[err == nil]; got != c.Want {
+				t.Fatalf("got %s (%v), want %s", got, err, c.Want)
+			}
+		})
 	}
 	for _, c := range v.Cases {
 		t.Run(c.Name, func(t *testing.T) {

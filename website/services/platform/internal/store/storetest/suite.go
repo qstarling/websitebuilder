@@ -39,6 +39,7 @@ func Run(t *testing.T, open func(testing.TB) TestStore) {
 		{"Audit", testAudit},
 		{"APITokens", testAPITokens},
 		{"CLILogins", testCLILogins},
+		{"Operations", testOperations},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -85,10 +86,10 @@ func Project(t *testing.T, s store.Store, owner store.User, siteID string, creat
 	t.Helper()
 	p := store.Project{ID: store.NewID(store.PrefixProject), OwnerID: owner.ID, SiteID: siteID, Name: "p", CreatedAt: created, UpdatedAt: created}
 	doc := []byte(`{"schemaVersion":9}`)
-	sum := sha256.Sum256(doc)
+	sum := Sum(doc)
 	cfg := store.Configuration{ID: store.NewID(store.PrefixConfiguration), ProjectID: p.ID, Name: store.MainConfiguration, UpdatedBy: owner.ID, UpdatedAt: created}
 	rev := store.Revision{
-		ID: store.NewID(store.PrefixRevision), ProjectID: p.ID, ConfigurationID: cfg.ID, BlobSHA256: sum[:], Size: int64(len(doc)),
+		ID: store.NewID(store.PrefixRevision), ProjectID: p.ID, ConfigurationID: cfg.ID, BlobSHA256: sum, Size: int64(len(doc)),
 		SchemaVersion: 9, AuthorID: owner.ID, Kind: store.KindImport, CreatedAt: created,
 	}
 	cfg.RevisionID = rev.ID
@@ -96,7 +97,7 @@ func Project(t *testing.T, s store.Store, owner store.User, siteID string, creat
 		if err := q.CreateProject(ctx, p); err != nil {
 			return err
 		}
-		if _, err := q.PutBlob(ctx, store.Blob{ProjectID: p.ID, SHA256: sum[:], Bytes: doc, Size: int64(len(doc))}); err != nil {
+		if _, err := q.PutBlob(ctx, store.Blob{ProjectID: p.ID, SHA256: sum, Bytes: doc, Size: int64(len(doc))}); err != nil {
 			return err
 		}
 		if err := q.CreateRevision(ctx, rev); err != nil {
@@ -105,6 +106,12 @@ func Project(t *testing.T, s store.Store, owner store.User, siteID string, creat
 		return q.CreateConfiguration(ctx, cfg)
 	}))
 	return p, rev, cfg
+}
+
+// Sum is the SHA-256 of a document, as blobs are keyed.
+func Sum(doc []byte) []byte {
+	sum := sha256.Sum256(doc)
+	return sum[:]
 }
 
 // push adds a revision on top of cfg's head and advances it.

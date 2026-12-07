@@ -81,7 +81,7 @@ node apps/host/dist/bin.js serve \
 | `--custom-domain` | | `<host>=<site>`: also serve a site's production deploy at your own domain; repeatable |
 | `--keep-deploys` | `20` | Finished deploys kept per site, besides production; older ones are deleted |
 | `--max-file-mb` / `--max-deploy-mb` | `100` / `1024` | Largest file, and largest deploy |
-| `--deploy-keys` | `$PB_HOST_DEPLOY_KEYS` | pb-api's public keys, `[{ "kid", "publicKey" }]` as `pb-api keys generate` prints them: accept its deploy tokens |
+| `--deploy-keys` | `$PB_HOST_DEPLOY_KEYS` | pb-api's public keys, `[{ "kid", "publicKey" }]` as `pb-api keys generate` or `keys public` prints them, or `GET /api/v1/deploy-keys`' `{ "items": [...] }`: accept its deploy tokens. Each kid must be its key's. The file is read every 30 seconds and used again when its content changes, so a key rotation needs no restart; a file that cannot be read or parsed keeps the last keys, and is counted once per broken content or error |
 | `--allow-no-token` | | Listen beyond this computer without a token or deploy keys (when a proxy in front checks who deploys) |
 
 What you set up around it, with any provider:
@@ -124,7 +124,9 @@ another website cannot send.
 
 A deploy token (`pbdt1.…`, see pb-api's README) is checked with the deploy keys (Ed25519, by `node:crypto`): its
 signature, `aud` `pb-host`, `exp` and `nbf` with 60 seconds of skew, and then that its `site` is the site in the path
-and its `act` allows the route's action. pb-host's tests run pb-api's shared token vectors.
+and its `act` allows the route's action. pb-host's tests run pb-api's shared token vectors. A token signed with a key
+the file does not list (an old key, after a rotation) is answered as an expired one, `401 token-expired`, so clients ask
+pb-api for a new token once; it is counted as `unknown-key`.
 
 | Route | Action |
 | --- | --- |
@@ -171,7 +173,9 @@ never hold a token, other headers or query strings.
 
 `GET /metrics` on the API address answers in the Prometheus text format, and needs the token like the rest of the API:
 `pb_host_http_requests_total` by route and status, `pb_host_http_request_duration_seconds`, a histogram by route,
-and `pb_host_auth_failures_total` by reason (`expired`, `bad-signature`, `wrong-site`, `not-allowed`, `missing`, …).
+`pb_host_auth_failures_total` by reason (`expired`, `unknown-key`, `bad-signature`, `wrong-site`, `not-allowed`,
+`missing`, …), and with deploy keys, `pb_host_deploy_keys` (the keys in use) and
+`pb_host_deploy_keys_reload_failures_total`.
 A route is a fixed name (`GET /v1/sites/:site/deploys`, `site` for every site file, `unknown-host`, `api` for an
 unknown API path), so no client can add labels. It is written by hand (`src/observe.ts`), as the host has no runtime
 dependencies.

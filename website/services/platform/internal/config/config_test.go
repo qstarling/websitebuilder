@@ -1,11 +1,14 @@
 package config
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
 const testSecret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
@@ -35,6 +38,17 @@ func TestDefaultsWithDev(t *testing.T) {
 	}
 	if len(c.Secret) != SecretSize {
 		t.Errorf("secret is %d bytes", len(c.Secret))
+	}
+}
+
+// With -dev, the services may be on localhost over http.
+func TestLocalServiceURLsWithDev(t *testing.T) {
+	c, err := parse(t, []string{"-dev", "-host-url", "http://localhost:8787", "-assets-url", "http://127.0.0.1:8790"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HostURL != "http://localhost:8787" || c.AssetsURL != "http://127.0.0.1:8790" {
+		t.Errorf("host %s, assets %s", c.HostURL, c.AssetsURL)
 	}
 }
 
@@ -68,6 +82,9 @@ func TestRefusals(t *testing.T) {
 		{"path in public url", []string{"-public-url", "https://example.com/app"}, nil, "must be an origin"},
 		{"rp id elsewhere", []string{"-public-url", "https://a.example.com", "-rp-id", "other.com"}, nil, "parent domain"},
 		{"http origin", []string{"-dev", "-allow-origin", "http://evil.example"}, nil, "only for localhost"},
+		{"http host url", []string{"-public-url", "https://builder.example.com", "-host-url", "http://example.com"}, nil, "-host-url must be https"},
+		{"http assets url with dev", []string{"-dev", "-assets-url", "http://example.com"}, nil, "-assets-url must be https"},
+		{"local http assets url", []string{"-public-url", "https://builder.example.com", "-assets-url", "http://localhost:8787"}, nil, "-assets-url must be https"},
 		{"same site", []string{"-public-url", "https://builder.example.com", "-sites-url", "https://sites.example.com"}, nil, "same site"},
 		{"same site, co.uk", []string{"-public-url", "https://a.example.co.uk", "-sites-url", "https://b.example.co.uk"}, nil, "same site"},
 		{"unicode host", []string{"-public-url", "https://xn--bcher-kva.de", "-sites-url", "https://sites.b\u00fccher.de"}, nil, "punycode"},
@@ -106,6 +123,39 @@ func TestSecretMessagesNeverEchoTheValue(t *testing.T) {
 	_, err := parse(t, []string{"-dev"}, map[string]string{EnvSecret: "hunter2-not-a-real-secret"})
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("error %v", err)
+	}
+}
+
+func TestPublishKeys(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	active, activePEM, _ := tokens.GenerateKey()
+	next, _, _ := tokens.GenerateKey()
+	nextKey := tokens.NewSigner(next).PublicKey()
+	vars := map[string]string{EnvSecret: testSecret, EnvSigningKeyFile: write("active.pem", string(activePEM))}
+	list := func(keys ...tokens.PublicKey) string { data, _ := json.Marshal(keys); return string(data) }
+
+	c, err := parse(t, []string{"-dev", "-publish-keys", write("ok.json", `{"items":`+list(nextKey)+`}`)}, vars)
+	if err != nil || len(c.PublishKeys) != 1 || c.PublishKeys[0] != nextKey {
+		t.Fatalf("%+v %v", c, err)
+	}
+	wrongKid := tokens.PublicKey{Kid: "0123456789abcdef", PublicKey: nextKey.PublicKey}
+	for name, text := range map[string]string{
+		"bad kid": list(wrongKid), "active": list(nextKey, tokens.NewSigner(active).PublicKey()), "not json": "x",
+	} {
+		if _, err := parse(t, []string{"-dev", "-publish-keys", write(name, text)}, vars); err == nil ||
+			!strings.Contains(err.Error(), "-publish-keys") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := parse(t, []string{"-dev", "-publish-keys", filepath.Join(dir, "missing")}, vars); err == nil {
+		t.Error("a missing file")
 	}
 }
 

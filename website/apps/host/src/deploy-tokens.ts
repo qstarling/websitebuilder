@@ -9,7 +9,7 @@
  * `website/services/platform/internal/tokens/testdata/vectors.json`.
  */
 
-import { createPublicKey, verify, type KeyObject } from 'node:crypto';
+import { createHash, createPublicKey, verify, type KeyObject } from 'node:crypto';
 
 export const TOKEN_PREFIX = 'pbdt1.';
 /** The clock difference allowed for `exp` and `nbf`, in seconds. */
@@ -68,31 +68,45 @@ function decodeBase64url(text: string): Buffer | null {
   return bytes.toString('base64url') === text ? bytes : null;
 }
 
-/**
- * Reads the key list pb-api publishes (`pb-api keys generate`, `GET /api/v1/deploy-keys`'s items):
- * `[{ "kid": "…", "publicKey": "<base64url of the 32-byte Ed25519 key>" }]`. Throws a message to show.
- */
-export function parseDeployKeys(text: string): DeployKeys {
-  let list: unknown;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The kid pb-api gives a public key: the first 16 hex digits of its SHA-256. */
+export function keyId(raw: Uint8Array): string {
+  return createHash('sha256').update(raw).digest('hex').slice(0, 16);
+}
+
+/** The entries of a key list: a bare array, or `GET /api/v1/deploy-keys`' `{ "items": [...] }`. */
+function keyEntries(text: string): unknown[] {
+  let parsed: unknown;
   try {
-    list = JSON.parse(text);
+    parsed = JSON.parse(text);
   } catch {
     throw new Error('The deploy keys are not JSON: expected [{ "kid": "...", "publicKey": "..." }], as pb-api keys generate prints.');
   }
-  if (!Array.isArray(list) || list.length === 0) throw new Error('The deploy keys must be a non-empty JSON array of { kid, publicKey }.');
+  const list = Array.isArray(parsed) ? parsed : isRecord(parsed) ? parsed.items : undefined;
+  if (!Array.isArray(list) || list.length === 0) throw new Error('The deploy keys must be a non-empty JSON array of { kid, publicKey }, or { "items": [...] }.');
+  return list;
+}
+
+/**
+ * Reads the key list pb-api publishes (`pb-api keys generate` or `keys public`, or `GET /api/v1/deploy-keys`):
+ * `[{ "kid": "…", "publicKey": "<base64url of the 32-byte Ed25519 key>" }]`, or that list as `{ "items": [...] }`.
+ * Each kid must be its key's, so a key pasted under the wrong kid is caught here. Throws a message to show.
+ */
+export function parseDeployKeys(text: string): DeployKeys {
   const keys = new Map<string, KeyObject>();
-  for (const entry of list) {
+  for (const entry of keyEntries(text)) {
     const { kid, publicKey } = (entry ?? {}) as { kid?: unknown; publicKey?: unknown };
     if (typeof kid !== 'string' || kid === '') throw new Error('A deploy key has no kid.');
     const raw = typeof publicKey === 'string' ? decodeBase64url(publicKey) : null;
     if (raw === null || raw.byteLength !== 32) throw new Error(`Deploy key ${kid}: publicKey must be 32 bytes in base64url.`);
+    if (keyId(raw) !== kid) throw new Error(`Deploy key ${kid}: the kid of this publicKey is ${keyId(raw)}.`);
     if (keys.has(kid)) throw new Error(`Deploy key ${kid} is listed twice.`);
     keys.set(kid, createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: publicKey as string }, format: 'jwk' }));
   }
   return keys;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
 const isTime = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
 /** An optional string: absent, null or a string, as Go's decoder takes it. */

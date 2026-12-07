@@ -20,15 +20,24 @@ import (
 
 var testKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, ed25519.SeedSize))
 
-func testKeys() uploadtoken.Keys {
-	return uploadtoken.Keys{"k": testKey.Public().(ed25519.PublicKey)}
+var testKid = uploadtoken.KeyID(testKey.Public().(ed25519.PublicKey))
+
+func testKeys() func() uploadtoken.Keys {
+	keys := uploadtoken.Keys{testKid: testKey.Public().(ed25519.PublicKey)}
+	return func() uploadtoken.Keys { return keys }
 }
 
 // uploadToken signs claims as pb-api would, over defaults for an upload token.
 func uploadToken(t *testing.T, edit func(map[string]any)) string {
 	t.Helper()
+	return uploadTokenWith(t, testKey, edit)
+}
+
+// uploadTokenWith signs an upload token with key, under its kid.
+func uploadTokenWith(t *testing.T, key ed25519.PrivateKey, edit func(map[string]any)) string {
+	t.Helper()
 	now := time.Now().Unix()
-	claims := map[string]any{"kid": "k", "iss": "pb-api", "aud": "pb-assets", "sub": "usr_alice", "act": []string{"upload"},
+	claims := map[string]any{"kid": uploadtoken.KeyID(key.Public().(ed25519.PublicKey)), "iss": "pb-api", "aud": "pb-assets", "sub": "usr_alice", "act": []string{"upload"},
 		"iat": now, "nbf": now, "exp": now + 900, "jti": "jti-1", "qb": 1 << 30}
 	if edit != nil {
 		edit(claims)
@@ -41,7 +50,7 @@ func uploadToken(t *testing.T, edit func(map[string]any)) string {
 	}
 	payload, _ := json.Marshal(c)
 	signed := uploadtoken.Prefix + base64.RawURLEncoding.EncodeToString(payload)
-	return signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(testKey, []byte(signed)))
+	return signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(signed)))
 }
 
 func withToken(req *http.Request, token string) *http.Request {
@@ -80,7 +89,8 @@ func TestUploadTokens(t *testing.T) {
 	}{
 		{uploadToken(t, func(c map[string]any) { c["exp"] = time.Now().Unix() - 120 }), 401, "token-expired"},
 		{uploadToken(t, func(c map[string]any) { c["aud"] = "pb-host"; c["site"] = "blog" }), 401, "token-invalid"},
-		{uploadToken(t, func(c map[string]any) { c["kid"] = "other" }), 401, "token-invalid"},
+		// A key no longer listed is answered as an expired token, so the client asks for a new one.
+		{uploadToken(t, func(c map[string]any) { c["kid"] = "other" }), 401, "token-expired"},
 		{uploadToken(t, func(c map[string]any) { c["act"] = []string{"deploy"} }), 403, "not-allowed"},
 		{uploadToken(t, func(c map[string]any) { c["site"] = "blog" }), 403, "not-allowed"},
 		{token[:len(token)-3] + "AAA", 401, "token-invalid"},
@@ -130,7 +140,7 @@ func TestUploadTokensBesideTheLegacyToken(t *testing.T) {
 
 func TestUploadQuotaCountsEachFileOnce(t *testing.T) {
 	dir := t.TempDir()
-	ledger, err := OpenLedger(filepath.Join(dir, "ledger.json"))
+	ledger, err := OpenLedger(filepath.Join(dir, "ledger.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +174,7 @@ func TestUploadQuotaCountsEachFileOnce(t *testing.T) {
 		t.Fatalf("used %d %d", ledger.Used("usr_alice"), ledger.Used("usr_bob"))
 	}
 	// The ledger survives a restart.
-	again, err := OpenLedger(filepath.Join(dir, "ledger.json"))
+	again, err := OpenLedger(filepath.Join(dir, "ledger.jsonl"))
 	if err != nil || again.Used("usr_alice") != int64(len(a)) || again.Used("usr_bob") != int64(len(b)) {
 		t.Fatalf("reopened: %v", err)
 	}
@@ -220,27 +230,39 @@ func TestUploadTokenRateLimit(t *testing.T) {
 
 func TestLedgerAndRateLimitEdges(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "ledger.json")
-	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {
+	// M3's ledger, broken, is not converted.
+	if err := os.WriteFile(filepath.Join(dir, "ledger.json"), []byte("not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenLedger(path); err == nil {
+	if _, err := OpenLedger(filepath.Join(dir, "ledger.jsonl")); err == nil {
 		t.Error("a broken ledger was read")
 	}
 	if _, err := OpenLedger(dir); err == nil {
 		t.Error("a folder was read as the ledger")
 	}
-	l, _ := OpenLedger(filepath.Join(dir, "missing", "ledger.json"))
-	record, err := l.Reserve("u", "h", 10, 100)
+	if _, err := OpenLedger(filepath.Join(dir, "missing", "ledger.jsonl")); err == nil {
+		t.Error("a ledger was opened in a missing folder")
+	}
+	l, err := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The same upload in flight costs nothing more.
-	if again, err := l.Reserve("u", "h", 10, 15); err != nil || again(true) != nil {
+	record, err := l.Reserve("u", hashOf("h"), 10, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same upload in flight costs nothing more, and joins the reservation.
+	if again, err := l.Reserve("u", hashOf("h"), 10, 15); err != nil || again(true) != nil {
 		t.Fatalf("in flight: %v", err)
 	}
-	if err := record(true); err == nil {
-		t.Error("saving into a missing folder worked")
+	if err := record(true); err != nil || l.Used("u") != 10 {
+		t.Errorf("used %d: %v", l.Used("u"), err)
+	}
+	// Writing fails once the file is closed: the error is returned, and nothing is recorded.
+	l.file.Close()
+	record, _ = l.Reserve("u", hashOf("i"), 10, 100)
+	if err := record(true); err == nil || l.Used("u") != 10 {
+		t.Errorf("a failed write was recorded: %v", err)
 	}
 
 	r := newRateLimit(1, time.Hour)

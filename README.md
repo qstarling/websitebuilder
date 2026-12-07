@@ -357,7 +357,9 @@ browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
   a matrix. An engine without WebGL2 on the machine skips the live-scene tests and says so; the fallbacks still run.
 - Fuzzing (`.github/workflows/nightly.yml`, every night and on demand) runs each fuzz target for ten minutes: the
   asset pipeline's Go targets (`FuzzValidateGLB`, `FuzzSplitGLB`, `FuzzCheckReferences` in `internal/model`;
-  `FuzzDecode`, `FuzzExifOrientation` in `internal/imaging`) and the cargo-fuzz targets in `crates/*/fuzz`
+  `FuzzDecode`, `FuzzExifOrientation` in `internal/imaging`; `FuzzVerify` in `internal/uploadtoken`), pb-api's
+  (`FuzzVerify`, `FuzzParseKeys` in `internal/tokens`; `FuzzDecodeCursor` in `internal/httpapi`; `FuzzScanJSON`,
+  `FuzzCheckDocument` in `internal/docschema`) and the cargo-fuzz targets in `crates/*/fuzz`
   (`path_parse` and `api` for vector-geometry, `api` for scene-interaction). The Go ones run their seeds with every
   `go test`; to fuzz one, `go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime 1m ./internal/imaging`. The Rust ones need
   nightly and `cargo install cargo-fuzz`, and are workspaces of their own, so the stable build never sees them:

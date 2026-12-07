@@ -62,7 +62,7 @@ describe('pb login, against odd answers', () => {
   const env = () => ({ XDG_CONFIG_HOME: join(dir, 'config') });
 
   it('uses the saved address when --api is left out, and refuses a bad one', async () => {
-    await writeCredentials(env(), { apiUrl: 'http://saved.example', token: TOKEN, username: 'a' });
+    await writeCredentials(env(), { apiUrl: 'https://saved.example', token: TOKEN, username: 'a' });
     const urls: string[] = [];
     const fetcher: PlatformFetch = async (url) => {
       urls.push(url);
@@ -70,7 +70,7 @@ describe('pb login, against odd answers', () => {
     };
     const c = capture();
     expect(await run(['login'], c.io, env(), { fetch: fetcher, sleep: async () => undefined })).toBe(1);
-    expect(urls[0]).toBe('http://saved.example/api/v1/cli/login');
+    expect(urls[0]).toBe('https://saved.example/api/v1/cli/login');
     expect(c.err()).toContain('expired');
     const bad = capture();
     expect(await run(['login', '--api', 'ftp://x'], bad.io, env())).toBe(1);
@@ -85,7 +85,7 @@ describe('pb login, against odd answers', () => {
       return new Response(JSON.stringify(whoami));
     };
     const started = Date.now();
-    expect(await run(['login', '--api', 'http://a.example'], capture().io, env(), { fetch: fetcher })).toBe(0);
+    expect(await run(['login', '--api', 'https://a.example'], capture().io, env(), { fetch: fetcher })).toBe(0);
     expect(Date.now() - started).toBeGreaterThanOrEqual(900);
   });
 
@@ -94,7 +94,7 @@ describe('pb login, against odd answers', () => {
     Object.defineProperty(process, 'stdin', { value: Readable.from([Buffer.from(`${TOKEN}\n`)]), configurable: true });
     try {
       const whoami = { user: { username: 'alice', displayName: 'A' }, token: { id: 'x', name: 'n', scopes: ['deploy'], sites: [], allSites: true, expiresAt: 'soon' } };
-      expect(await run(['login', '--with-token', '--api', 'http://a.example'], capture().io, env(), { fetch: answering(200, whoami) })).toBe(0);
+      expect(await run(['login', '--with-token', '--api', 'https://a.example'], capture().io, env(), { fetch: answering(200, whoami) })).toBe(0);
     } finally {
       Object.defineProperty(process, 'stdin', stdin);
     }
@@ -108,12 +108,12 @@ describe('pb login, against odd answers', () => {
   });
 
   it('still forgets the token when revoking fails, and says so', async () => {
-    await writeCredentials(env(), { apiUrl: 'http://a.example', token: TOKEN, username: 'a' });
+    await writeCredentials(env(), { apiUrl: 'https://a.example', token: TOKEN, username: 'a' });
     const c = capture();
     expect(await run(['logout'], c.io, env(), { fetch: answering(500, 'oops') })).toBe(0);
     expect(c.err()).toContain('could not be revoked');
     expect(await readCredentials(env())).toBeNull();
-    await writeCredentials(env(), { apiUrl: 'http://a.example', token: TOKEN, username: 'a' });
+    await writeCredentials(env(), { apiUrl: 'https://a.example', token: TOKEN, username: 'a' });
     const gone = capture();
     expect(await run(['logout'], gone.io, env(), { fetch: answering(401, { error: { code: 'invalid-token' } }) })).toBe(0);
     expect(gone.err()).toBe('');
@@ -124,13 +124,13 @@ describe('the pb-api client', () => {
   it('turns odd answers into messages', async () => {
     const unreachable = createPlatform('http://127.0.0.1:1');
     await expect(unreachable.whoami(TOKEN)).rejects.toThrow('Could not reach the account server');
-    await expect(createPlatform('http://a', answering(500, 'not json')).whoami(TOKEN)).rejects.toThrow('answered 500');
-    await expect(createPlatform('http://a', answering(503, { error: { code: 'not-configured' } })).deployToken(TOKEN, 'blog', 'deploy'))
+    await expect(createPlatform('https://a', answering(500, 'not json')).whoami(TOKEN)).rejects.toThrow('answered 500');
+    await expect(createPlatform('https://a', answering(503, { error: { code: 'not-configured' } })).deployToken(TOKEN, 'blog', 'deploy'))
       .rejects.toThrow('signing key');
-    await expect(createPlatform('http://a', answering(201, { token: 1 })).deployToken(TOKEN, 'blog', 'deploy')).rejects.toThrow('not a deploy token');
-    await expect(createPlatform('http://a', answering(200, { token: 5 })).poll('d')).rejects.toThrow('not a token');
-    await expect(createPlatform('http://a', answering(500, { error: { code: 'internal', message: 'Broken.' } })).poll('d')).rejects.toThrow('Broken.');
-    expect(await createPlatform('http://a', answering(400, { error: { code: 'authorization-pending' } })).poll('d')).toEqual({ kind: 'pending' });
-    expect(await createPlatform('http://a', answering(200, { token: 'pbt_x' })).poll('d')).toEqual({ kind: 'approved', token: 'pbt_x', username: '' });
+    await expect(createPlatform('https://a', answering(201, { token: 1 })).deployToken(TOKEN, 'blog', 'deploy')).rejects.toThrow('not a deploy token');
+    await expect(createPlatform('https://a', answering(200, { token: 5 })).poll('d')).rejects.toThrow('not a token');
+    await expect(createPlatform('https://a', answering(500, { error: { code: 'internal', message: 'Broken.' } })).poll('d')).rejects.toThrow('Broken.');
+    expect(await createPlatform('https://a', answering(400, { error: { code: 'authorization-pending' } })).poll('d')).toEqual({ kind: 'pending' });
+    expect(await createPlatform('https://a', answering(200, { token: 'pbt_x' })).poll('d')).toEqual({ kind: 'approved', token: 'pbt_x', username: '' });
   });
 });

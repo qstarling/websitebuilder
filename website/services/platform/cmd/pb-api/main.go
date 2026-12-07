@@ -6,6 +6,10 @@
 //	pb-api invite create [-days n]       print a new invite code
 //	pb-api user disable <username>       disable an account and end its sessions
 //	pb-api keys generate -out <file>     write a new token signing key, print its public key
+//	pb-api keys public <pem>...          print the public key list of signing keys
+//	pb-api backup -out <file>            copy the SQLite database
+//	pb-api restore -from <file>          put a SQLite backup in the database's place
+//	pb-api check [-after-restore]        check the database, after ending restored credentials
 //	pb-api site claim -name <site> -owner <username>
 //	                                     give an existing pb-host site an owner
 //
@@ -16,7 +20,6 @@ package main
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -45,8 +48,16 @@ const usage = `Usage:
   pb-api user disable <username>   Disable an account and end its sessions
   pb-api keys generate -out <file> Write a new deploy-token signing key (PKCS #8 PEM, mode 0600)
                                    and print its public key list for pb-host and pb-assets
+  pb-api keys public <pem>...      Print the public key list of signing keys (for verifiers and -publish-keys)
   pb-api site claim -name <site> -owner <username>
                                    Give a site that already exists on pb-host an owner here
+  pb-api backup -out <file>        Copy the SQLite database to a new file, readable only by its owner
+  pb-api restore -from <file> [-force] [-revoke-api-tokens]
+                                   Put a SQLite backup in the database's place (with pb-api stopped),
+                                   end the sessions it brought back, and check it
+  pb-api check [-after-restore [-revoke-api-tokens]]
+                                   Check the database (SQLite or PostgreSQL); exit 1 on any problem.
+                                   -after-restore first ends restored sessions (after pg_restore)
 
 Run "pb-api serve -h" for the server's flags. The database is $PB_API_DATABASE_URL
 (default sqlite:./pb-api.db, or postgres://...).
@@ -79,6 +90,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return keys(args[1:], stdout, stderr)
 	case "site":
 		return site(ctx, args[1:], stdout, stderr, getenv)
+	case "backup":
+		return backup(ctx, args[1:], stdout, stderr, getenv)
+	case "restore":
+		return restore(ctx, args[1:], stdout, stderr, getenv)
+	case "check":
+		return check(ctx, args[1:], stdout, stderr, getenv)
 	}
 	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 	return 2
@@ -141,9 +158,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	if cfg.MetricsToken == "" {
 		log.Info("metrics are off: set " + config.EnvMetricsToken + " to serve /metrics")
 	}
-	if cfg.SigningKey == nil {
-		log.Info("deploy and upload tokens are off: set " + config.EnvSigningKeyFile + " (see pb-api keys generate)")
-	}
+	logSigningKeys(log, cfg)
 	log.Info("pb-api listening", "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
 	go sweep(ctx, st, log)
 	if err := httpapi.Run(ctx, cfg.Addr, srv, log); err != nil && !errors.Is(err, context.Canceled) {
@@ -171,7 +186,7 @@ func newServer(cfg *config.Config, st store.Store, log *slog.Logger) (*httpapi.S
 		PublicURL: cfg.PublicURL.String(), AllowedOrigins: cfg.AllowedOrigins, CookieSecure: cfg.CookieSecure(),
 		Signup: cfg.Signup, Limits: cfg.Limits, TrustedProxies: cfg.TrustedProxies, MetricsToken: cfg.MetricsToken,
 		Editor: httpapi.EditorConfig{Dir: cfg.EditorDir, AssetsURL: cfg.AssetsURL, HostURL: cfg.HostURL, Dev: cfg.Dev},
-		Signer: signer, HostURL: cfg.HostURL, AssetsURL: cfg.AssetsURL,
+		Signer: signer, PublishKeys: cfg.PublishKeys, HostURL: cfg.HostURL, AssetsURL: cfg.AssetsURL,
 		Logger: log,
 	})
 }
@@ -317,44 +332,6 @@ func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 		return 1
 	}
 	fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", args[1])
-	return 0
-}
-
-// keys generate writes a new signing key, readable only by its owner, and
-// prints the public key list pb-host and pb-assets verify tokens with.
-func keys(args []string, stdout, stderr io.Writer) int {
-	const keysUsage = "Usage: pb-api keys generate -out <file>\n"
-	if len(args) == 0 || args[0] != "generate" {
-		fmt.Fprint(stderr, keysUsage)
-		return 2
-	}
-	fs := flag.NewFlagSet("keys generate", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	out := fs.String("out", "", "file to write the private key to (it must not exist)")
-	if err := fs.Parse(args[1:]); err != nil || *out == "" || fs.NArg() > 0 {
-		fmt.Fprint(stderr, keysUsage)
-		return 2
-	}
-	key, pemBytes, err := tokens.GenerateKey()
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err == nil {
-		_, err = f.Write(pemBytes)
-		if closeErr := f.Close(); err == nil {
-			err = closeErr
-		}
-	}
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	list, _ := json.Marshal([]tokens.PublicKey{tokens.NewSigner(key).PublicKey()})
-	fmt.Fprintf(stderr, "wrote the signing key to %s; set %s to it. The public key list for pb-host and pb-assets:\n",
-		*out, config.EnvSigningKeyFile)
-	fmt.Fprintln(stdout, string(list))
 	return 0
 }
 

@@ -311,3 +311,35 @@ DELETE FROM cli_logins WHERE device_code_hash = ?;
 
 -- name: DeleteExpiredCLILogins :exec
 DELETE FROM cli_logins WHERE expires_at <= ?;
+
+-- Operations: restoring a backup, and checking a database.
+
+-- name: DeleteAllSessions :exec
+DELETE FROM sessions;
+
+-- name: DeleteAllCeremonies :exec
+DELETE FROM webauthn_ceremonies;
+
+-- name: DeleteAllCLILogins :exec
+DELETE FROM cli_logins;
+
+-- name: DeleteAllAPITokens :exec
+DELETE FROM api_tokens;
+
+-- name: ListBlobsPage :many
+SELECT * FROM document_blobs
+WHERE project_id > sqlc.arg(after_project_id)
+   OR (project_id = sqlc.arg(after_project_id) AND sha256 > sqlc.arg(after_sha256))
+ORDER BY project_id, sha256
+LIMIT sqlc.arg(row_limit);
+
+-- name: ListConfigurationHeads :many
+SELECT c.id, c.project_id, c.name, c.revision_id, CAST(COALESCE(r.project_id, '') AS TEXT) AS revision_project_id
+FROM configurations c LEFT JOIN revisions r ON r.id = c.revision_id
+ORDER BY c.id;
+
+-- name: SumBlobSizesByProject :many
+SELECT p.id, p.bytes_used, CAST(COALESCE(SUM(b.size), 0) AS INTEGER) AS blob_bytes
+FROM projects p LEFT JOIN document_blobs b ON b.project_id = p.id
+GROUP BY p.id, p.bytes_used
+ORDER BY p.id;
