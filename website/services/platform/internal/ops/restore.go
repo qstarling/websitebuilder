@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -147,6 +148,10 @@ func day(t *time.Time) string {
 	return t.Format(time.DateOnly)
 }
 
+// ErrUserDisabled refuses recovery codes for a disabled account, which
+// could not sign in with them.
+var ErrUserDisabled = errors.New("the account is disabled")
+
 // IssueRecoveryCodes replaces a user's recovery codes with a new set,
 // returned once, and records it: the way back in for a user with no
 // passkey, such as one a restore left without codes.
@@ -156,6 +161,9 @@ func IssueRecoveryCodes(ctx context.Context, st store.Store, username string) ([
 		u, err := q.GetUserByUsername(ctx, username)
 		if err != nil {
 			return err
+		}
+		if u.DisabledAt != nil {
+			return ErrUserDisabled
 		}
 		if codes, err = auth.ReplaceRecoveryCodes(ctx, q, u.ID); err != nil {
 			return err

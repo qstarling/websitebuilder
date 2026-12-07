@@ -73,6 +73,11 @@ func TestIssueRecoveryCodes(t *testing.T) {
 		if _, err := IssueRecoveryCodes(ctx, st, "nobody"); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("nobody: %v", err)
 		}
+		gone := storetest.User(t, st, "gone")
+		must(t, st.DisableUser(ctx, gone.ID, store.Now()))
+		if _, err := IssueRecoveryCodes(ctx, st, "gone"); !errors.Is(err, ErrUserDisabled) {
+			t.Errorf("disabled: %v", err)
+		}
 		var n int64
 		must(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM audit_events WHERE kind = 'recovery-codes-issued'").Scan(&n))
 		if n != 1 {

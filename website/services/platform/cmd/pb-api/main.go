@@ -344,7 +344,7 @@ func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 		fmt.Fprint(stderr, "Usage: pb-api user disable|recovery-codes <username>\n")
 		return 2
 	}
-	st, err := openStore(ctx, databaseURL(getenv))
+	st, err := openExisting(ctx, databaseURL(getenv))
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -363,8 +363,12 @@ func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 // recoveryCodes prints a new set of a user's recovery codes.
 func recoveryCodes(ctx context.Context, st store.Store, username string, stdout, stderr io.Writer) int {
 	codes, err := ops.IssueRecoveryCodes(ctx, st, username)
-	if errors.Is(err, store.ErrNotFound) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		fmt.Fprintf(stderr, "No user %q.\n", username)
+		return 1
+	case errors.Is(err, ops.ErrUserDisabled):
+		fmt.Fprintf(stderr, "User %s is disabled, so recovery codes would not let them in; no codes were issued.\n", username)
 		return 1
 	}
 	if err != nil {
