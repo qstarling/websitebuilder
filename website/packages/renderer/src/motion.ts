@@ -19,7 +19,8 @@
  * - A play with a `stagger` is played by each child of its node in turn, each `step` ms after the one before.
  *
  * Plays started by another node that is not an ancestor use `:has()`, inside `@supports selector(:has(a))`, so a
- * browser without it shows them still. Every rule is inside `screen and (prefers-reduced-motion: no-preference)`,
+ * browser without it shows them still. When both nodes are in one component, `:has()` looks only inside the
+ * component's root, so each instance's source starts its own copy. Every rule is inside `screen and (prefers-reduced-motion: no-preference)`,
  * so visitors who ask for reduced motion see no motion at all and a printed page shows everything.
  */
 
@@ -72,6 +73,11 @@ interface Entry {
   /** The source's selector, and where it is. */
   source: string;
   relation: Relation;
+  /**
+   * For an `other` source in the same component as the target, the selector of the component's root: each instance
+   * renders its own copy of both, and `:has()` looks in that copy only, so one instance's button plays its own copy.
+   */
+  scope?: string;
   scroll?: { timeline: string; range: string; entry: boolean };
 }
 
@@ -152,12 +158,12 @@ export class MotionSheet {
     const source = trigger === 'load' ? node : this.source(node, play.triggerNodeId, trigger, fail);
     if (!source) return;
     const entry = { ...base, iterations: iterationCount(play.iterations, node.id, warn), extraDelay: this.playDelay(play.delay, node.id, warn), source: nodeSelector(source.id) };
-    if (play.stagger === undefined) this.push(node.id, 'own', { ...entry, relation: this.relation(source.id, node.id) });
+    if (play.stagger === undefined) this.push(node.id, 'own', { ...entry, ...this.where(source.id, node.id) });
     else {
       const offsets = this.staggerOffsets(node, play.stagger, fail);
       if (!offsets) return;
       for (const [child, offset] of offsets) {
-        this.push(child.id, 'inherited', { ...entry, extraDelay: entry.extraDelay + offset, relation: this.relation(source.id, child.id) });
+        this.push(child.id, 'inherited', { ...entry, extraDelay: entry.extraDelay + offset, ...this.where(source.id, child.id) });
       }
     }
     if (trigger === 'in-view') this.inView.add(source.id);
@@ -208,31 +214,33 @@ export class MotionSheet {
     return found;
   }
 
-  private relation(sourceId: string, targetId: string): Relation {
-    if (sourceId === targetId) return 'self';
-    return this.ancestors(targetId).some((node) => node.id === sourceId) ? 'ancestor' : 'other';
+  /** Where the source is relative to the target, and for another node of the target's component, that component's root. */
+  private where(sourceId: string, targetId: string): Pick<Entry, 'relation' | 'scope'> {
+    if (sourceId === targetId) return { relation: 'self' };
+    const above = this.ancestors(targetId);
+    if (above.some((node) => node.id === sourceId)) return { relation: 'ancestor' };
+    const root = this.componentRoot(targetId, above);
+    return root !== undefined && root === this.componentRoot(sourceId, this.ancestors(sourceId)) ? { relation: 'other', scope: nodeSelector(root) } : { relation: 'other' };
+  }
+
+  /** The root of the component node `id` belongs to (`above` are its ancestors), or undefined when it is on a page. */
+  private componentRoot(id: string, above: readonly Node[]): string | undefined {
+    const top = above.length > 0 ? above[above.length - 1] : this.nodes[id];
+    return top?.parentId === null ? top.id : undefined;
   }
 
   /** A play's own `delay` in ms, or 0 with a warning when it is not a number within the limit. */
   private playDelay(delay: unknown, nodeId: string, warn: Warn): number {
-    if (delay === undefined) return 0;
-    if (typeof delay === 'number' && Number.isFinite(delay) && Math.abs(delay) <= MAX_ANIMATION_TIME) return delay;
-    warn({ code: 'invalid-animation', message: `An animation's delay must be a number of ms from -${MAX_ANIMATION_TIME} to ${MAX_ANIMATION_TIME}; 0 was used.`, nodeId });
-    return 0;
+    return playDelay(delay, () => warn({ code: 'invalid-animation', message: `An animation's delay must be a number of ms from -${MAX_ANIMATION_TIME} to ${MAX_ANIMATION_TIME}; 0 was used.`, nodeId }));
   }
 
   /** Each child of `node` in render order, with the ms it starts after the first; undefined (with a warning) when there are none. */
   private staggerOffsets(node: Node, stagger: unknown, fail: Fail): [Node, number][] | undefined {
-    const step = isRecord(stagger) ? stagger.step : undefined;
-    const from = isRecord(stagger) ? stagger.from ?? 'first' : undefined;
-    if (typeof step !== 'number' || !(step >= 0 && step <= MAX_STAGGER_STEP) || !STAGGER_FROM.has(String(from))) {
-      return fail(`A stagger needs a step from 0 to ${MAX_STAGGER_STEP} ms, from the first, last or center child`);
-    }
     const children = LEAF_TYPES.has(node.type) ? [] : this.children.get(node.id) ?? [];
+    const offsets = staggerOffsets(stagger, children.length);
+    if (!offsets) return fail(`A stagger needs a step from 0 to ${MAX_STAGGER_STEP} ms, from the first, last or center child`);
     if (children.length === 0) return fail('A stagger plays over the children of a container, and this node has none (an instance shows its component\'s)');
-    const last = children.length - 1;
-    const position = (i: number) => (from === 'last' ? last - i : from === 'center' ? Math.abs(i - last / 2) : i);
-    return children.map((child, i) => [child, Math.round(position(i) * step)]);
+    return children.map((child, i) => [child, offsets[i]!]);
   }
 
   /** A scroll play: its timeline and range, and whether it falls back to playing once in view. */
@@ -294,6 +302,27 @@ export class MotionSheet {
   }
 }
 
+/** A play's own `delay` in ms, or 0 (after calling `bad`) when it is not a number within the limit. */
+export function playDelay(delay: unknown, bad: () => void): number {
+  if (delay === undefined) return 0;
+  if (typeof delay === 'number' && Number.isFinite(delay) && Math.abs(delay) <= MAX_ANIMATION_TIME) return delay;
+  bad();
+  return 0;
+}
+
+/**
+ * The ms each of `count` children starts after the first under `stagger`, in render order and rounded to the ms; null
+ * when `stagger` is not a step from 0 to {@link MAX_STAGGER_STEP} from the first, last or center child.
+ */
+export function staggerOffsets(stagger: unknown, count: number): number[] | null {
+  const step = isRecord(stagger) ? stagger.step : undefined;
+  const from = isRecord(stagger) ? stagger.from ?? 'first' : undefined;
+  if (typeof step !== 'number' || !(step >= 0 && step <= MAX_STAGGER_STEP) || !STAGGER_FROM.has(String(from))) return null;
+  const last = count - 1;
+  const position = (i: number) => (from === 'last' ? last - i : from === 'center' ? Math.abs(i - last / 2) : i);
+  return Array.from({ length: count }, (_, i) => Math.round(position(i) * step));
+}
+
 /** `rules` inside their block's media query, and its `@supports` condition if it has one. */
 function blockCss(block: (typeof BLOCKS)[number], rules: readonly string[]): string {
   const indent = block.supports ? '    ' : '  ';
@@ -303,11 +332,14 @@ function blockCss(block: (typeof BLOCKS)[number], rules: readonly string[]): str
 
 /**
  * `state` on a play's source, as a selector for its target `x`: on the target itself, on an ancestor (a descendant
- * selector), or on any other node (`:has()`, under `root`, or `:root`). `ready` puts the whole selector under the
- * in-view script's mark.
+ * selector), or on any other node (`:has()`, on `:root`, or on the root of the component both are in, so that each
+ * instance plays its own copy). `ready` puts the whole selector under the in-view script's mark.
  */
 function when(x: string, entry: Entry, state: string, ready = false): string {
-  if (entry.relation === 'other') return `${ready ? '.pb-in-view-ready' : ':root'}:has(${entry.source}${state}) ${x}`;
+  if (entry.relation === 'other') {
+    const anchor = entry.scope === undefined ? (ready ? '.pb-in-view-ready' : ':root') : `${ready ? '.pb-in-view-ready ' : ''}${entry.scope}`;
+    return `${anchor}:has(${entry.source}${state})${entry.scope === x ? '' : ` ${x}`}`;
+  }
   return `${ready ? '.pb-in-view-ready ' : ''}${entry.relation === 'self' ? `${x}${state}` : `${entry.source}${state} ${x}`}`;
 }
 
