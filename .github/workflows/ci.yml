@@ -71,13 +71,17 @@ jobs:
           browser: chromium
           package: '@portfolio-blog/layout'
 
-      # For the editor's account browser test (apps/editor/src/account.browser.test.ts), which builds pb-api and
-      # runs it on SQLite. PB_REQUIRE_GO below makes a missing Go a failure there rather than a skip: the
-      # coverage floors count what that test runs. The platform job checks pb-api itself.
+      # For the editor's account and hosting browser tests (apps/editor/src/account.browser.test.ts and
+      # hosting.browser.test.ts), which build pb-api, and pb-assets for the hosting one, and run them with pb-host
+      # end to end. PB_REQUIRE_GO below makes a missing Go a failure there rather than a skip: the coverage floors
+      # count what those tests run. The platform and asset-pipeline jobs check the services themselves. Both
+      # modules pin the same Go.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: website/services/platform/go.mod
-          cache-dependency-path: website/services/platform/go.sum
+          cache-dependency-path: |
+            website/services/platform/go.sum
+            website/services/asset-pipeline/go.sum
 
       # Fails if src/generated/* differs from what website/schema/*.json produces.
       - name: Generated files are up to date
@@ -182,6 +186,8 @@ jobs:
       - name: Go vet
         run: go vet ./...
 
+      # Includes internal/uploadtoken's run of the token vectors pb-api writes
+      # (website/services/platform/internal/tokens/testdata/vectors.json), which pb-host's tests run too.
       - name: Go tests
         run: go test -race ./...
 
