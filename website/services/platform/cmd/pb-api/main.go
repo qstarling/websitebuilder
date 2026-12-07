@@ -341,16 +341,13 @@ func keys(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, err = f.Write(pemBytes)
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+	}
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if _, err := f.Write(pemBytes); err != nil {
-		f.Close()
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	if err := f.Close(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

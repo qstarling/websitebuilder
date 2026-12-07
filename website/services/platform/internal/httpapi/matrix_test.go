@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -111,33 +112,21 @@ func newMatrixFixture(t *testing.T, open func(testing.TB) storetest.TestStore) *
 		{tokenRead, []string{"shared"}, []string{"projects:read"}},
 		{tokenOther, []string{"alice-other"}, []string{"deploy", "promote", "projects:read"}},
 	} {
-		secret, id := f.createToken(alice, map[string]any{"name": tc.actor, "sites": tc.sites, "scopes": tc.scopes})
+		secret, view := alice.token(map[string]any{"name": tc.actor, "sites": tc.sites, "scopes": tc.scopes})
 		f.clients[tc.actor] = h.bearer(secret)
-		f.tokens[tc.actor] = id
+		f.tokens[tc.actor] = view.ID
 	}
 	broken := "pbt_aaaaaaaa_" + strings.Repeat("A", 43)
 	h.noteSecret(broken)
 	f.clients[tokenBroken] = h.bearer(broken)
 	for _, actor := range []string{owner, editor, nonMember, other} {
-		_, f.tokens[actor] = f.createToken(f.clients[actor], map[string]any{"name": "spare", "allSites": true, "scopes": []string{"deploy"}})
+		_, view := f.clients[actor].token(map[string]any{"name": "spare", "allSites": true, "scopes": []string{"deploy"}})
+		f.tokens[actor] = view.ID
 	}
 
-	r = h.anonymous().do("POST", api+"/cli/login", map[string]any{"name": "laptop"})
-	expect(t, r, http.StatusOK, "")
-	var login cliLoginView
-	r.decode(t, &login)
+	_, login := h.cliLogin("laptop")
 	f.userCode = login.UserCode
 	return f
-}
-
-// createToken makes an API token as c and returns its secret and ID.
-func (f *matrixFixture) createToken(c *client, body map[string]any) (string, string) {
-	f.h.t.Helper()
-	r := c.do("POST", api+"/account/tokens", body)
-	expect(f.h.t, r, http.StatusCreated, "")
-	var out createdTokenView
-	r.decode(f.h.t, &out)
-	return out.Token, out.APIToken.ID
 }
 
 // call is one request of the matrix, made for an actor.
@@ -171,10 +160,7 @@ func all(outcome string) map[string]string {
 // and other are the tokens' (scoped to the shared site, read-only, and for
 // another site); the unknown token is always refused.
 func withTokens(m map[string]string, all, read, other string) map[string]string {
-	out := map[string]string{}
-	for k, v := range m {
-		out[k] = v
-	}
+	out := maps.Clone(m)
 	out[tokenAll], out[tokenRead], out[tokenOther], out[tokenBroken] = all, read, other, invalidToken
 	return out
 }

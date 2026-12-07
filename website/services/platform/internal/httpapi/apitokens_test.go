@@ -11,7 +11,6 @@ import (
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
-	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/storetest"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
@@ -212,11 +211,22 @@ func TestAPITokenSiteScope(t *testing.T) {
 	})
 }
 
+// cliClient is a CLI at an address of its own, with no credentials.
+func (h *harness) cliClient() *client {
+	c := h.anonymous()
+	c.cli = true
+	return c
+}
+
+// poll polls a CLI login once.
+func (c *client) poll(deviceCode string) response {
+	return c.do("POST", api+"/cli/login/poll", map[string]any{"deviceCode": deviceCode})
+}
+
 // cliLogin starts a `pb login` as a CLI client.
 func (h *harness) cliLogin(name string) (*client, cliLoginView) {
 	h.t.Helper()
-	c := h.anonymous()
-	c.cli = true
+	c := h.cliClient()
 	r := c.do("POST", api+"/cli/login", map[string]any{"name": name})
 	expect(h.t, r, http.StatusOK, "")
 	var out cliLoginView
@@ -233,9 +243,7 @@ func TestCLILoginFlow(t *testing.T) {
 			login.VerificationURL != testOrigin+"/?cli-login="+login.UserCode {
 			t.Fatalf("login %+v", login)
 		}
-		poll := func() response {
-			return cli.do("POST", api+"/cli/login/poll", map[string]any{"deviceCode": login.DeviceCode})
-		}
+		poll := func() response { return cli.poll(login.DeviceCode) }
 		expect(t, poll(), http.StatusPreconditionRequired, "authorization-pending")
 		// Faster than the interval: slow down.
 		expect(t, poll(), http.StatusTooManyRequests, "slow-down")
@@ -278,17 +286,15 @@ func TestCLILoginFlow(t *testing.T) {
 		cli2, login2 := h.cliLogin("phished")
 		expect(t, alice.do("POST", api+"/cli/login/approve", map[string]any{"userCode": login2.UserCode, "deny": true}),
 			http.StatusNoContent, "")
-		expect(t, cli2.do("POST", api+"/cli/login/poll", map[string]any{"deviceCode": login2.DeviceCode}), http.StatusForbidden,
-			"access-denied")
+		expect(t, cli2.poll(login2.DeviceCode), http.StatusForbidden, "access-denied")
 
 		// Expired.
 		cli3, login3 := h.cliLogin("slow")
 		h.clock.advance(11 * time.Minute)
-		expect(t, cli3.do("POST", api+"/cli/login/poll", map[string]any{"deviceCode": login3.DeviceCode}), http.StatusGone,
-			"expired-token")
+		expect(t, cli3.poll(login3.DeviceCode), http.StatusGone, "expired-token")
 		expect(t, alice.do("GET", api+"/cli/login/"+login3.UserCode, nil), http.StatusNotFound, "not-found")
 		// An unknown device code.
-		expect(t, cli3.do("POST", api+"/cli/login/poll", map[string]any{"deviceCode": "x"}), http.StatusGone, "expired-token")
+		expect(t, cli3.poll("x"), http.StatusGone, "expired-token")
 		scanLogs(t, h)
 	})
 }
@@ -303,9 +309,7 @@ func TestCLILoginLosesItsSites(t *testing.T) {
 		"scopes": []string{"deploy"}}), http.StatusNoContent, "")
 	// Bob leaves the site before the CLI polls: the login fails, and ends.
 	expect(t, alice.do("DELETE", api+"/sites/blog/members/bob", nil), http.StatusNoContent, "")
-	poll := func() response {
-		return cli.do("POST", api+"/cli/login/poll", map[string]any{"deviceCode": login.DeviceCode})
-	}
+	poll := func() response { return cli.poll(login.DeviceCode) }
 	expect(t, poll(), http.StatusForbidden, "access-denied")
 	h.clock.advance(5 * time.Second)
 	expect(t, poll(), http.StatusGone, "expired-token")
@@ -315,8 +319,7 @@ func TestCLILoginRateLimits(t *testing.T) {
 	h := newHarness(t, storetest.OpenSQLite(t), func(c *Config) {
 		c.Limits.CLILoginPerIP = config.Rate{N: 2, Per: time.Hour}
 	})
-	c := h.anonymous()
-	c.cli = true
+	c := h.cliClient()
 	for i := range 3 {
 		r := c.do("POST", api+"/cli/login", map[string]any{"name": "x"})
 		if i < 2 {
@@ -355,19 +358,18 @@ func TestCLILoginPollRace(t *testing.T) {
 	codes := make([]string, 8)
 	clients := make([]*client, len(codes))
 	for i := range clients {
-		clients[i] = h.anonymous()
-		clients[i].cli = true
+		clients[i] = h.cliClient()
 	}
 	var wg sync.WaitGroup
 	for i, c := range clients {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			codes[i] = c.do("POST", api+"/cli/login/poll", map[string]any{"deviceCode": login.DeviceCode}).code()
+			codes[i] = c.poll(login.DeviceCode).code()
 		}()
 	}
 	wg.Wait()
-	if n := slices.Index(codes, "authorization-pending"); n < 0 || strings.Count(strings.Join(codes, " "), "authorization-pending") != 1 {
+	if strings.Count(strings.Join(codes, " "), "authorization-pending") != 1 {
 		t.Fatalf("codes %v", codes)
 	}
 }
@@ -545,5 +547,4 @@ func TestAPITokenParsing(t *testing.T) {
 	if auth.FormatUserCode("ABC") != "ABC" {
 		t.Error("format")
 	}
-	_ = store.ErrNotFound
 }

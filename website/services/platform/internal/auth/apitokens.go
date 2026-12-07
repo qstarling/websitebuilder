@@ -110,17 +110,14 @@ const (
 func NewUserCode() string {
 	var b [userCodeLen]byte
 	_, _ = rand.Read(b[:])
-	out := make([]byte, userCodeLen)
-	for i, v := range b {
+	for i := range b {
 		// 256 is not a multiple of 20: drop the biased top values by redrawing.
-		for v >= 240 {
-			var one [1]byte
-			_, _ = rand.Read(one[:])
-			v = one[0]
+		for b[i] >= 240 {
+			_, _ = rand.Read(b[i : i+1])
 		}
-		out[i] = userCodeAlphabet[int(v)%len(userCodeAlphabet)]
+		b[i] = userCodeAlphabet[int(b[i])%len(userCodeAlphabet)]
 	}
-	return string(out)
+	return string(b[:])
 }
 
 // NormalizeUserCode accepts a user code in any case, with or without its

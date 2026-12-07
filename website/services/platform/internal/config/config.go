@@ -403,14 +403,12 @@ func (c *Config) readSecrets(getenv func(string) string) error {
 	c.Secret = secret
 	if file := getenv(EnvSigningKeyFile); file != "" {
 		data, err := os.ReadFile(file)
+		if err == nil {
+			c.SigningKey, err = tokens.ParsePrivateKey(data)
+		}
 		if err != nil {
 			return fmt.Errorf("$%s: %w", EnvSigningKeyFile, err)
 		}
-		key, err := tokens.ParsePrivateKey(data)
-		if err != nil {
-			return fmt.Errorf("$%s: %w", EnvSigningKeyFile, err)
-		}
-		c.SigningKey = key
 	}
 	return nil
 }
