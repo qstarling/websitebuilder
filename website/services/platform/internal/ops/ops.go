@@ -103,8 +103,7 @@ func BackupSQLite(ctx context.Context, db *sql.DB, out string) error {
 	if err := syncPrivate(tmp); err != nil {
 		return err
 	}
-	// A link fails when out exists, so a file made since the check above is kept.
-	if err := os.Link(tmp, out); err != nil {
+	if err := placeNew(tmp, out); err != nil {
 		return err
 	}
 	return SyncDir(filepath.Dir(out))
@@ -130,22 +129,6 @@ func IntegrityCheck(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("integrity check: %s", result)
 	}
 	return nil
-}
-
-// syncPrivate makes a file readable by its owner only, and syncs it to disk.
-func syncPrivate(path string) error {
-	if err := os.Chmod(path, 0o600); err != nil {
-		return err
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return err
 }
 
 // SyncDir syncs a folder, so a file just linked or renamed into it stays there.

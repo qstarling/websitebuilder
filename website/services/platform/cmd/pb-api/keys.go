@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/ops"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
@@ -48,7 +49,7 @@ func keysGenerate(args []string, stdout, stderr io.Writer) int {
 	}
 	key, pemBytes, err := tokens.GenerateKey()
 	if err == nil {
-		err = writePrivate(*out, bytes.NewReader(pemBytes))
+		err = ops.WritePrivate(*out, bytes.NewReader(pemBytes))
 	}
 	if err != nil {
 		return fail(stderr, err)

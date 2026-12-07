@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
@@ -214,4 +216,41 @@ func TestAfterRestore(t *testing.T) {
 		}
 		checkClean(t, st)
 	})
+}
+
+// TestBackupWithoutHardLinks backs up where links fail as on vfat: the
+// backup is copied into place, and a file at out is still never replaced.
+func TestBackupWithoutHardLinks(t *testing.T) {
+	link = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	t.Cleanup(func() { link = os.Link })
+	st := storetest.OpenSQLite(t)
+	seed(t, st)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "backup.db")
+	must(t, BackupSQLite(ctx, st.DB(), out))
+	if info, err := os.Stat(out); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("backup %v, %v", info, err)
+	}
+	restored, err := sqlitestore.Open(out)
+	must(t, err)
+	defer restored.Close()
+	if want, got := digest(t, st), digest(t, restored); !maps.Equal(want, got) {
+		t.Fatalf("restored rows differ")
+	}
+
+	// A file that appears after BackupSQLite's first check is kept.
+	other := filepath.Join(dir, "other.db")
+	link = func(string, string) error {
+		must(t, os.WriteFile(other, []byte("mine"), 0o600))
+		return &os.LinkError{Op: "link", Err: syscall.EPERM}
+	}
+	if err := BackupSQLite(ctx, st.DB(), other); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("backup over a new file: %v", err)
+	}
+	if data, _ := os.ReadFile(other); string(data) != "mine" {
+		t.Fatalf("the new file was replaced: %q", data)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".pb-api-backup-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
 }

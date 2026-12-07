@@ -114,7 +114,7 @@ func replaceDatabase(ctx context.Context, from, path string, force, revoke bool)
 		return err
 	}
 	defer os.Remove(tmp) // fails harmlessly once renamed
-	if err := copyPrivate(from, tmp); err != nil {
+	if err := ops.CopyPrivate(from, tmp); err != nil {
 		return err
 	}
 	if err := prepareBackup(ctx, tmp, revoke); err != nil {
@@ -167,32 +167,6 @@ func prepareBackup(ctx context.Context, path string, revoke bool) error {
 	}
 	// Out of WAL mode, the copy is wholly in its one file, which is what is moved.
 	_, err = st.DB().ExecContext(ctx, "PRAGMA journal_mode=DELETE")
-	return err
-}
-
-// copyPrivate copies a file to a new one only its owner can read, synced to disk.
-func copyPrivate(from, to string) error {
-	src, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	return writePrivate(to, src)
-}
-
-// writePrivate writes r to a new file only its owner can read, synced to disk.
-func writePrivate(path string, r io.Reader) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, r)
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
 	return err
 }
 
