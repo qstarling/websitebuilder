@@ -177,6 +177,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	logSigningKeys(log, cfg)
 	log.Info("pb-api listening", "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
 	go sweep(ctx, st, &retention.Sweeper{Store: st, Policy: cfg.Retention}, srv, log)
+	if sq, ok := st.(*sqlitestore.Store); ok {
+		go checkpoint(ctx, sq, 5*time.Second, log)
+	}
 	if err := httpapi.Run(ctx, cfg.Addr, srv, log); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -228,6 +231,24 @@ func sweep(ctx context.Context, st store.Store, r *retention.Sweeper, srv *httpa
 		}
 		if len(res.Pruned) > 0 || len(res.Purged) > 0 {
 			log.Info("retention", "revisionsPruned", res.Revisions(), "projectsPurged", res.Purged)
+		}
+	}
+}
+
+// checkpoint truncates SQLite's WAL every period: under steady load its own
+// checkpoints never finish and the WAL grows by gigabytes. A checkpoint that
+// readers keep from finishing is tried again next time.
+func checkpoint(ctx context.Context, st *sqlitestore.Store, period time.Duration, log *slog.Logger) {
+	tick := time.NewTicker(period)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if _, err := st.Checkpoint(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("WAL checkpoint failed", "error", err.Error())
 		}
 	}
 }
