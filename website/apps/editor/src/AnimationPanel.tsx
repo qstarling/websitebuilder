@@ -152,7 +152,7 @@ function PlayRow(props: { api: ContentEditorApi; node: Node; play: NodeAnimation
     if (!parsed.ok) return props.api.editField(field(name), null, undefined, `Not saved: ${parsed.reason}.`);
     return props.api.editField(field(name), parsed.value, { node: props.node.id });
   }
-  const parsedEdit = <T,>(name: string, parsed: Parsed<T>, apply: (value: T) => SiteDocument) => edit(name, parsed.ok ? apply(parsed.value) : parsed);
+  const parsedEdit = <T,>(name: string, parsed: Parsed<T>, apply: (value: T) => SiteDocument) => edit(name, mapParsed(parsed, apply));
   function setTrigger(trigger: AnimationTrigger) {
     const plays = (props.node.animations ?? []).map((each, i) => (i === props.index ? withTrigger(each, trigger) : each));
     edit('trigger', setNodeAnimations(doc(), props.node.id, plays));
@@ -225,6 +225,12 @@ function PlayRow(props: { api: ContentEditorApi; node: Node; play: NodeAnimation
   );
 }
 
+/** A value parsed, then changed by `apply`; or why it could not be parsed. */
+const mapParsed = <T, U>(parsed: Parsed<T>, apply: (value: T) => U): Parsed<U> => (parsed.ok ? { ok: true, value: apply(parsed.value) } : parsed);
+
+/** Whether the play names a source node the document no longer has. */
+const missingSource = (doc: SiteDocument, play: NodeAnimation) => play.triggerNodeId !== undefined && !Object.hasOwn(doc.nodes, play.triggerNodeId);
+
 /** "Started by": this element or another, or for a click the button that toggles it. */
 function SourceField(props: { api: ContentEditorApi; node: Node; play: NodeAnimation; index: number; onChange(id: string | undefined): void }): JSX.Element {
   const doc = () => props.api.document();
@@ -234,7 +240,7 @@ function SourceField(props: { api: ContentEditorApi; node: Node; play: NodeAnima
     <label>{click() ? 'Button' : 'Started by'}
       <select name={`animation-source-${props.index}`} value={props.play.triggerNodeId ?? ''} onChange={(event) => props.onChange(event.currentTarget.value || undefined)}>
         <option value="">{selfLabel()}</option>
-        <Show when={props.play.triggerNodeId !== undefined && !Object.hasOwn(doc().nodes, props.play.triggerNodeId)}>
+        <Show when={missingSource(doc(), props.play)}>
           <option value={props.play.triggerNodeId}>Missing: {props.play.triggerNodeId}</option>
         </Show>
         <For each={triggerSources(doc(), props.node.id, props.play.trigger)}>{(node) => <option value={node.id}>{layerName(doc(), node)}</option>}</For>
@@ -266,10 +272,7 @@ function StaggerFields(props: { api: ContentEditorApi; play: NodeAnimation; inde
                 type="number" min="0"
                 value={current().step}
                 aria-invalid={props.api.isInvalid(props.field('step'))}
-                onChange={(event) => {
-                  const parsed = parseStep(event.currentTarget.value);
-                  props.edit('step', parsed.ok ? { ok: true, value: { ...current(), step: parsed.value } } : parsed);
-                }}
+                onChange={(event) => props.edit('step', mapParsed(parseStep(event.currentTarget.value), (step) => ({ ...current(), step })))}
               />
             </label>
             <label>From
@@ -327,11 +330,11 @@ function ScrollFields(props: { api: ContentEditorApi; link: ScrollLink; index: n
 function PlayNotes(props: { api: ContentEditorApi; node: Node; play: NodeAnimation; index: number }): JSX.Element {
   const doc = () => props.api.document();
   const issue = (suffix: string) => getAnimationReferenceIssues(doc()).find((each) => each.nodeId === props.node.id && each.path.endsWith(`/animations/${props.index}/${suffix}`));
-  const missingSource = () => props.play.triggerNodeId !== undefined && !Object.hasOwn(doc().nodes, props.play.triggerNodeId);
+  const missing = () => missingSource(doc(), props.play);
   const source = () => (props.play.triggerNodeId === undefined ? props.node : doc().nodes[props.play.triggerNodeId]);
   const notes = () => [
-    missingSource() ? 'Started by an element that no longer exists.' : '',
-    !missingSource() && (issue('trigger') ?? issue('triggerNodeId')) ? 'A click needs a button without a link.' : '',
+    missing() ? 'Started by an element that no longer exists.' : '',
+    !missing() && (issue('trigger') ?? issue('triggerNodeId')) ? 'A click needs a button without a link.' : '',
     issue('stagger') ? 'Playing on each child needs an element with children.' : '',
     props.play.trigger === 'focus' && source() && !isFocusable(source()!) ? 'Plays only when something inside it can take focus.' : '',
     props.play.trigger === 'scroll'

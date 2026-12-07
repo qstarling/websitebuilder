@@ -58,9 +58,9 @@ describe('tree editing', () => {
   it('points a copied play started inside the subtree at the copy, and one started outside at the original', () => {
     const fade: Timeline = { id: 'fade', type: 'fade', keyframes: [{ time: 0, properties: {} }] };
     const animated: SiteDocument = { ...base, animations: { fade }, nodes: { ...base.nodes, inner: { ...base.nodes.inner!, animations: [
-      { timelineId: 'fade', trigger: 'hover' as const, triggerNodeId: 'box' },
-      { timelineId: 'fade', trigger: 'focus' as const, triggerNodeId: 'a' },
-      { timelineId: 'fade', trigger: 'load' as const },
+      { timelineId: 'fade', trigger: 'hover', triggerNodeId: 'box' },
+      { timelineId: 'fade', trigger: 'focus', triggerNodeId: 'a' },
+      { timelineId: 'fade', trigger: 'load' },
     ] } } };
     const copy = duplicateNode(animated, 'box')!;
     const inner = childrenOf(copy.document, copy.id)[0]!;
