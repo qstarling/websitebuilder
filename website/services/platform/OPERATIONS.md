@@ -86,9 +86,7 @@ Why the defaults are what they are:
 - The sign-in limits stay low on purpose: they slow down guessing and sign-up spam.
 - A document is at most 2 MiB, as in the editor; pb-assets takes 600 uploads an hour (`-uploads-per-hour`).
 
-A load test signs up many users from one address: raise `register` on that server
-(`-limit register=1000/m`). Users that push more often than every 10 s also need `project-push` and `user` raised:
-with no pause, one user pushes about 20 times a second.
+A load test needs some of these raised: see [Capacity](#capacity).
 
 ## Back up
 
