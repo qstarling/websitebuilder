@@ -20,10 +20,10 @@ export const DEFAULT_HOST_URL = 'http://localhost:8790';
 
 /**
  * Where a deploy token comes from when it is not fixed: pb-api issues short-lived ones (`POST /sites/{site}/deploy-tokens`).
- * Called before the first request and again, once per request, when the host says the token has expired, so a long
- * deploy outlives its first token.
+ * Called before the first request, and again with the token the host said has expired, so a long deploy outlives its
+ * first token. A source may hand out the same token again until it is told that one expired.
  */
-export type TokenSource = () => Promise<string>;
+export type TokenSource = (expired?: string) => Promise<string>;
 
 /** The host's deploy API, and its token when it was started with one. */
 export interface HostTarget {
@@ -142,8 +142,8 @@ function client(target: HostTarget, fetcher: DeployFetcher | undefined) {
   let current: Promise<string> | undefined;
   /** The token last found expired. */
   let stale: string | undefined;
-  const fresh = (): Promise<string> => {
-    const next = (source as TokenSource)().catch((error: unknown) => {
+  const fresh = (expired?: string): Promise<string> => {
+    const next = (source as TokenSource)(expired).catch((error: unknown) => {
       // A failed fetch is not kept: the next request asks again.
       if (current === next) current = undefined;
       throw error instanceof DeployError ? error : new DeployError(`Could not get a deploy token: ${error instanceof Error ? error.message : String(error)}`);
@@ -166,7 +166,7 @@ function client(target: HostTarget, fetcher: DeployFetcher | undefined) {
       let replacement = current;
       if (stale !== used || replacement === undefined) {
         stale = used;
-        replacement = fresh();
+        replacement = fresh(used);
       }
       return send(await replacement, method, path, body, raw);
     }
