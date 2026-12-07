@@ -36,6 +36,10 @@ type Ledger struct {
 
 	mu   sync.Mutex
 	file *os.File
+	// size is where the last whole line ends. torn is set when an append
+	// failed and what it may have written is not yet cut off at size.
+	size int64
+	torn bool
 	used map[string]map[string]int64 // sub -> upload hash -> bytes
 	// usedBytes and pendingBytes are the sums, per sub, of used and of the
 	// reservations not recorded yet.
@@ -79,7 +83,12 @@ func openLedger(path string, log *slog.Logger) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	l.file = file
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	l.file, l.size = file, info.Size()
 	return l, nil
 }
 
@@ -202,10 +211,34 @@ func (l *Ledger) append(e ledgerLine) error {
 	if err != nil {
 		return err
 	}
-	if _, err := l.file.Write(append(line, '\n')); err != nil {
+	if err := l.cutTorn(); err != nil {
 		return err
 	}
-	return l.file.Sync()
+	line = append(line, '\n')
+	_, err = l.file.Write(line)
+	if err == nil {
+		err = l.file.Sync()
+	}
+	if err != nil {
+		// Part of the line may be in the file (a short write, a full disk):
+		// cut it off, or the next line would be appended to it.
+		l.torn = true
+		return errors.Join(err, l.cutTorn())
+	}
+	l.size += int64(len(line))
+	return nil
+}
+
+// cutTorn truncates the file back to its last whole line after a failed append.
+func (l *Ledger) cutTorn() error {
+	if !l.torn {
+		return nil
+	}
+	if err := l.file.Truncate(l.size); err != nil {
+		return fmt.Errorf("the upload ledger %s: cut off a failed write: %w", l.path, err)
+	}
+	l.torn = false
+	return nil
 }
 
 // Used is the bytes recorded for sub.

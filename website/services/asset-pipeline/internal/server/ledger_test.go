@@ -101,6 +101,27 @@ func TestLedgerRecovery(t *testing.T) {
 	}
 }
 
+// A failed append leaves no partial line for the next to be appended to.
+func TestLedgerCutsOffAFailedAppend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	l := openTestLedger(t, path)
+	storeFile(t, l, "usr_a", "a", 5)
+	// What a short write leaves: part of a line, and the append failed.
+	if _, err := l.file.Write([]byte(`{"sub":"usr_a","sha2`)); err != nil {
+		t.Fatal(err)
+	}
+	l.torn = true
+	storeFile(t, l, "usr_a", "b", 7)
+	storeFile(t, l, "usr_a", "c", 9)
+	again := openTestLedger(t, path)
+	if got := again.Used("usr_a"); got != 21 {
+		t.Fatalf("reopened, usr_a has %d bytes used, want 21", got)
+	}
+	if n := bytes.Count(readFile(t, path), []byte("\n")); n != 3 {
+		t.Fatalf("%d lines", n)
+	}
+}
+
 func TestLedgerMigratesM3sFile(t *testing.T) {
 	dir := t.TempDir()
 	legacy := filepath.Join(dir, "ledger.json")
