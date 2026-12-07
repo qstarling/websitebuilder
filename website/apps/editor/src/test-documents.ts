@@ -1,6 +1,6 @@
 /** Documents the tests build. Not part of the editor. */
 
-import { addNodeToParent, createEmptyDocument, type Node, type SiteDocument } from '@portfolio-blog/document';
+import { addNodeToParent, createEmptyDocument, type Node, type ScrollLink, type SiteDocument, type Timeline } from '@portfolio-blog/document';
 import { insertInstance } from './components';
 
 /**
@@ -36,16 +36,22 @@ export function nestedComponents(levels: number): SiteDocument {
 export function animatedPage(): SiteDocument {
   const doc = createEmptyDocument();
   doc.pages.home = { id: 'home', route: '/', title: 'Home' };
-  doc.animations.fade = { id: 'fade', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 200 };
-  doc.animations.x = { id: 'x', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 200 };
-  doc.animations.line = { id: 'line', type: 'fade', keyframes: [{ time: 0, properties: {} }], easing: 'linear' };
+  const timeline = (id: string, type: Timeline['type'], more: Partial<Timeline>) => {
+    doc.animations[id] = { id, type, keyframes: [{ time: 0, properties: {} }], ...more };
+  };
+  timeline('fade', 'fade', { duration: 200 });
+  timeline('x', 'fade', { duration: 200 });
+  timeline('line', 'fade', { easing: 'linear' });
   // A slow fade, so a hover or focus is sure to come while it still plays, and a pulse while hovered.
-  doc.animations.slowFade = { id: 'slowFade', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 20000 };
-  doc.animations.pulse = { id: 'pulse', type: 'scale', keyframes: [{ time: 0, properties: {} }], duration: 500 };
+  timeline('slowFade', 'fade', { duration: 20000 });
+  timeline('pulse', 'scale', { duration: 500 });
   const add = (id: string, type: Node['type'], order: number, extra: Partial<Node> = {}, parentId = 'home') => {
     doc.nodes[id] = { id, type, parentId, order, ...extra };
   };
   const heading = (text: string) => ({ properties: { text } });
+  const spacer = (id: string, order: number) => add(id, 'container', order, { style: { height: 3000 } });
+  const scrollLinked = (id: string, order: number, scroll: ScrollLink) =>
+    add(id, 'container', order, { style: { height: 200 }, animations: [{ timelineId: 'line', trigger: 'scroll', scroll }] });
   add('top', 'heading', 0, { ...heading('Top'), animations: [{ timelineId: 'fade', trigger: 'load' }] });
   add('card', 'heading', 0.5, { ...heading('Card'), animations: [{ timelineId: 'slowFade', trigger: 'load' }, { timelineId: 'pulse', trigger: 'hover', iterations: 'infinite' }] });
   add('toggle', 'button', 0.6, { properties: { label: 'Toggle' } });
@@ -54,15 +60,15 @@ export function animatedPage(): SiteDocument {
   add('send', 'button', 0, { properties: { label: 'Send' } }, 'form');
   add('source', 'heading', 0.9, heading('Hover me'));
   add('target', 'heading', 0.95, { ...heading('Target'), animations: [{ timelineId: 'slowFade', trigger: 'hover', triggerNodeId: 'source' }] });
-  add('spacer', 'container', 1, { style: { height: 3000 } });
+  spacer('spacer', 1);
   add('below', 'heading', 2, { ...heading('Below'), animations: [{ timelineId: 'fade', trigger: 'in-view' }] });
-  add('spacer2', 'container', 3, { style: { height: 3000 } });
+  spacer('spacer2', 3);
   add('list', 'container', 4, { animations: [{ timelineId: 'fade', trigger: 'in-view', stagger: { step: 80 } }] });
   for (const i of [0, 1, 2]) add(`item${i}`, 'text', i, { properties: { text: `Item ${i}` } }, 'list');
-  add('spacer3', 'container', 5, { style: { height: 3000 } });
-  add('entry', 'container', 6, { style: { height: 200 }, animations: [{ timelineId: 'line', trigger: 'scroll', scroll: { source: 'view', range: 'entry' } }] });
-  add('cover', 'container', 7, { style: { height: 200 }, animations: [{ timelineId: 'line', trigger: 'scroll', scroll: { source: 'view' } }] });
-  add('pageLinked', 'container', 8, { style: { height: 200 }, animations: [{ timelineId: 'line', trigger: 'scroll', scroll: { source: 'page' } }] });
-  add('spacer4', 'container', 9, { style: { height: 3000 } });
+  spacer('spacer3', 5);
+  scrollLinked('entry', 6, { source: 'view', range: 'entry' });
+  scrollLinked('cover', 7, { source: 'view' });
+  scrollLinked('pageLinked', 8, { source: 'page' });
+  spacer('spacer4', 9);
   return doc;
 }
