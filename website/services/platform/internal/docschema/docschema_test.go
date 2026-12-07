@@ -203,10 +203,10 @@ func TestBusyAndTimeout(t *testing.T) {
 
 func TestIssues(t *testing.T) {
 	v := newValidator(t)
-	if v.SchemaVersion() != 9 {
+	if v.SchemaVersion() != 10 {
 		t.Errorf("schema version %d", v.SchemaVersion())
 	}
-	r, err := v.Check(context.Background(), []byte(`{"schemaVersion":9,"pages":{},"nodes":{},"animations":{}}`))
+	r, err := v.Check(context.Background(), []byte(`{"schemaVersion":10,"pages":{},"nodes":{},"animations":{}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

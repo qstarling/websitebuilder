@@ -228,3 +228,33 @@ describe('version 7 to 8: vector shapes are checked', () => {
     expect(migrateDocument({ ...v7({ shapes: [{ ...shape, fillRule: 'odd' }] }), schemaVersion: SCHEMA_VERSION })).toBeNull();
   });
 });
+
+describe('version 9 to 10: sequences, cross-node triggers, focus, click and scroll', () => {
+  const title = { id: 'title', type: 'heading', parentId: 'home', order: 0, properties: { text: 'Hi' } };
+  const timeline = { id: 'fade-in', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 400 };
+  const plays = [
+    { timelineId: 'fade-in', trigger: 'load' },
+    { timelineId: 'fade-in', trigger: 'hover', iterations: 2 },
+    { timelineId: 'fade-in', trigger: 'in-view' },
+  ];
+  const v9 = (version = 9) => ({
+    ...createEmptyDocument(),
+    schemaVersion: version,
+    pages: { home: { id: 'home', route: '/', title: 'Home' } },
+    nodes: { title: { ...title, animations: plays } },
+    animations: { 'fade-in': timeline },
+  });
+
+  it('keeps a version 9 document with load, hover and in-view plays as it is, but for the version', () => {
+    const { schemaVersion: _version, ...rest } = v9();
+    expect(migrateDocument(v9())).toEqual({ ...rest, schemaVersion: 10 });
+  });
+
+  it('runs a version 3 document through the whole chain to 10', () => {
+    expect(migrateDocument(v9(3))?.schemaVersion).toBe(10);
+  });
+
+  it('refuses version 11', () => {
+    expect(migrateDocument(v9(11))).toBeNull();
+  });
+});

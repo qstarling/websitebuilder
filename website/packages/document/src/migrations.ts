@@ -105,6 +105,16 @@ function v7ToV8(doc: RawDocument): RawDocument {
   return { ...doc, nodes: migrated };
 }
 
+/**
+ * Version 10 lets a play start from another node (`triggerNodeId`), wait longer (`delay`), run over a node's children
+ * in turn (`stagger`) or follow scrolling (`scroll`), and adds the `focus`, `click` and `scroll` triggers. No version 9
+ * document uses the new fields or trigger values, so it is already valid; the bump makes an older editor refuse a
+ * version 10 document instead of failing to validate an unknown trigger.
+ */
+function v9ToV10(doc: RawDocument): RawDocument {
+  return { ...doc };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
@@ -113,6 +123,7 @@ export const MIGRATIONS: MigrationRegistry = {
   6: v6ToV7,
   7: v7ToV8,
   8: v8ToV9,
+  9: v9ToV10,
 };
 
 function isRecord(value: unknown): value is RawDocument {
