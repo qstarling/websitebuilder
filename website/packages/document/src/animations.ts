@@ -6,9 +6,10 @@
  * animation with a warning, and `getAnimationReferenceIssues` lists such references for an editor to show.
  */
 
-import type { AnimationType, Node, NodeAnimation, SiteDocument, Timeline } from '@portfolio-blog/schema-ts';
+import type { AnimationTrigger, AnimationType, Node, NodeAnimation, ScrollLink, SiteDocument, Stagger, Timeline } from '@portfolio-blog/schema-ts';
 import { createUniqueId } from './ids.js';
 import { pointer } from './pointer.js';
+import { getChildren } from './tree.js';
 
 /** One reason a document's animations are not what they claim, with a JSON pointer to the value. */
 export interface AnimationReferenceIssue {
@@ -94,21 +95,150 @@ export function removeTimeline(doc: SiteDocument, id: string): SiteDocument {
   return { ...doc, animations, nodes };
 }
 
+// =============================================================================
+// One play's settings
+// =============================================================================
+
+/** The fields one play can have besides its timeline and trigger. */
+type PlayField = 'delay' | 'triggerNodeId' | 'stagger' | 'scroll';
+
+/** Sets, or with `undefined` removes, one field of the node's `index`th play. Unchanged when there is no such play. */
+function setPlayField<K extends PlayField>(doc: SiteDocument, nodeId: string, index: number, key: K, value: NodeAnimation[K] | undefined): SiteDocument {
+  const animations = Object.hasOwn(doc.nodes, nodeId) ? doc.nodes[nodeId]!.animations ?? [] : [];
+  if (!animations[index]) return doc;
+  return setNodeAnimations(doc, nodeId, animations.map((play, i) => {
+    if (i !== index) return play;
+    const next: NodeAnimation = { ...play, [key]: value };
+    if (value === undefined) delete next[key];
+    return next;
+  }));
+}
+
+/** Sets the ms this play waits beyond its timeline's delay, for sequences; `undefined` removes it. */
+export function setPlayDelay(doc: SiteDocument, nodeId: string, index: number, ms: number | undefined): SiteDocument {
+  return setPlayField(doc, nodeId, index, 'delay', ms);
+}
+
+/** Plays the animation on each child of the node in turn; `undefined` plays it on the node again. */
+export function setStagger(doc: SiteDocument, nodeId: string, index: number, stagger: Stagger | undefined): SiteDocument {
+  return setPlayField(doc, nodeId, index, 'stagger', stagger);
+}
+
+/** Lets another node's hover, focus, click or scrolling into view start this play; `undefined` means the node itself. */
+export function setTriggerSource(doc: SiteDocument, nodeId: string, index: number, sourceId: string | undefined): SiteDocument {
+  return setPlayField(doc, nodeId, index, 'triggerNodeId', sourceId);
+}
+
+/** Sets how a `scroll` play follows scrolling. */
+export function setScrollLink(doc: SiteDocument, nodeId: string, index: number, link: ScrollLink | undefined): SiteDocument {
+  return setPlayField(doc, nodeId, index, 'scroll', link);
+}
+
 /**
- * Every node animation that names a timeline the document does not have, in node id order. These do not make the
- * document invalid (the renderer skips them with a `missing-timeline` warning); they are for an editor to point out.
+ * `play` started by `trigger` instead, without the fields the schema forbids with it: a scroll play has no iterations,
+ * delay, source or stagger, and gets a link to the node crossing the viewport; any other play has no scroll link, and a
+ * load play has no source.
+ */
+export function withTrigger(play: NodeAnimation, trigger: AnimationTrigger): NodeAnimation {
+  const { iterations, delay, triggerNodeId, stagger, scroll, ...rest } = play;
+  if (trigger === 'scroll') return { ...rest, trigger, scroll: scroll ?? { source: 'view' } };
+  return {
+    ...rest,
+    trigger,
+    ...(iterations === undefined ? {} : { iterations }),
+    ...(delay === undefined ? {} : { delay }),
+    ...(triggerNodeId === undefined || trigger === 'load' ? {} : { triggerNodeId }),
+    ...(stagger === undefined ? {} : { stagger }),
+  };
+}
+
+// =============================================================================
+// Sources and references
+// =============================================================================
+
+const ownNode = (doc: SiteDocument, id: string): Node | undefined => (Object.hasOwn(doc.nodes, id) ? doc.nodes[id] : undefined);
+
+const isLinkBlock = (node: Node): boolean => node.type === 'interactive' && node.properties?.kind === 'link';
+
+/** Whether a node or page above `node` is a link block, so a button there is not a `<button>`. */
+function insideLinkBlock(doc: SiteDocument, node: Node): boolean {
+  const seen = new Set<string>();
+  for (let id = node.parentId; typeof id === 'string' && !seen.has(id); ) {
+    seen.add(id);
+    const parent = ownNode(doc, id);
+    if (!parent) return false;
+    if (isLinkBlock(parent)) return true;
+    id = parent.parentId;
+  }
+  return false;
+}
+
+/** Whether `node` renders as a `<button>`: a button without a link, not inside a link block. Only those can start a click play. */
+export function isClickSource(doc: SiteDocument, node: Node): boolean {
+  const href = node.properties?.href;
+  return node.type === 'button' && (href === undefined || href === '') && !insideLinkBlock(doc, node);
+}
+
+/** The buttons on a page that can start a click play, in tree order. */
+export function clickSources(doc: SiteDocument, pageId: string): Node[] {
+  const found: Node[] = [];
+  const seen = new Set<string>();
+  const walk = (parentId: string): void => {
+    for (const child of getChildren(doc, parentId)) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      if (isClickSource(doc, child)) found.push(child);
+      walk(child.id);
+    }
+  };
+  walk(pageId);
+  return found;
+}
+
+/** Types whose children a stagger can play over: not a leaf, and not a component instance, which shows another node's. */
+const STAGGER_TYPES = new Set(['root', 'frame', 'section', 'container', 'interactive']);
+
+/** Why one play cannot do what it says, as `[field, message]`, or null. Only the first problem is reported. */
+function playProblem(doc: SiteDocument, node: Node, play: NodeAnimation): [string, string] | null {
+  if (!hasTimeline(doc, play.timelineId)) return ['timelineId', `timeline "${play.timelineId}" does not exist`];
+  const source = play.triggerNodeId === undefined ? node : ownNode(doc, play.triggerNodeId);
+  if (!source) return ['triggerNodeId', `node "${play.triggerNodeId}" does not exist`];
+  if (play.trigger === 'click' && !isClickSource(doc, source)) return [play.triggerNodeId === undefined ? 'trigger' : 'triggerNodeId', 'a click needs a button without a link'];
+  if (play.stagger && (!STAGGER_TYPES.has(node.type) || getChildren(doc, node.id).length === 0)) return ['stagger', 'a stagger needs an element with children'];
+  return null;
+}
+
+/**
+ * Every node animation that cannot play as written, in node id order: it names a timeline or a source node the
+ * document does not have, a click is not started by a button without a link, or a stagger is on an element without
+ * children. These do not make the document invalid (the renderer skips them with a warning); they are for an editor
+ * to point out.
  */
 export function getAnimationReferenceIssues(doc: SiteDocument): AnimationReferenceIssue[] {
   const issues: AnimationReferenceIssue[] = [];
   for (const key of Object.keys(doc.nodes).sort()) {
-    (doc.nodes[key]!.animations ?? []).forEach((animation, index) => {
-      if (hasTimeline(doc, animation.timelineId)) return;
-      issues.push({
-        path: pointer('nodes', key, 'animations', String(index), 'timelineId'),
-        message: `timeline "${animation.timelineId}" does not exist`,
-        nodeId: key,
-      });
+    const node = doc.nodes[key]!;
+    (node.animations ?? []).forEach((play, index) => {
+      const problem = playProblem(doc, node, play);
+      if (problem) issues.push({ path: pointer('nodes', key, 'animations', String(index), problem[0]), message: problem[1], nodeId: key });
     });
   }
   return issues;
+}
+
+/**
+ * The nodes with `removed` ids taken out, and every remaining play started by one of them started by its own node
+ * again, so none is left naming a node that is gone (as `removeTimeline` does for timelines).
+ */
+export function withoutNodes(nodes: SiteDocument['nodes'], removed: ReadonlySet<string>): SiteDocument['nodes'] {
+  const kept: SiteDocument['nodes'] = {};
+  for (const [key, node] of Object.entries(nodes)) {
+    if (removed.has(key)) continue;
+    const plays = node.animations;
+    const orphaned = plays?.some((play) => play.triggerNodeId !== undefined && removed.has(play.triggerNodeId));
+    kept[key] = orphaned
+      ? withNodeAnimations(node, plays!.map(({ triggerNodeId, ...play }) => (triggerNodeId !== undefined && removed.has(triggerNodeId) ? play : { ...play, triggerNodeId })))
+      : node;
+  }
+  return kept;
 }
