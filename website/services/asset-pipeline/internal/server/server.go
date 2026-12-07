@@ -72,7 +72,7 @@ type Config struct {
 	DeployKeys func() uploadtoken.Keys
 	// DeployKeyFailures counts the key file's failed reloads, for the metrics; nil is none.
 	DeployKeyFailures func() int64
-	// Ledger counts each user's uploads; nil opens <store>/ledger.json.
+	// Ledger counts each user's uploads; nil opens <store>/ledger.jsonl.
 	Ledger *Ledger
 	// UploadsPerHour caps a user's uploads with upload tokens (default 200).
 	UploadsPerHour int
@@ -157,7 +157,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.UploadsPerHour = 200
 	}
 	if cfg.DeployKeys != nil && cfg.Ledger == nil {
-		ledger, err := OpenLedger(filepath.Join(cfg.Store.Root(), "ledger.json"))
+		ledger, err := openLedger(filepath.Join(cfg.Store.Root(), "ledger.jsonl"), logger)
 		if err != nil {
 			return nil, err
 		}

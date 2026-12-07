@@ -140,7 +140,7 @@ func TestUploadTokensBesideTheLegacyToken(t *testing.T) {
 
 func TestUploadQuotaCountsEachFileOnce(t *testing.T) {
 	dir := t.TempDir()
-	ledger, err := OpenLedger(filepath.Join(dir, "ledger.json"))
+	ledger, err := OpenLedger(filepath.Join(dir, "ledger.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestUploadQuotaCountsEachFileOnce(t *testing.T) {
 		t.Fatalf("used %d %d", ledger.Used("usr_alice"), ledger.Used("usr_bob"))
 	}
 	// The ledger survives a restart.
-	again, err := OpenLedger(filepath.Join(dir, "ledger.json"))
+	again, err := OpenLedger(filepath.Join(dir, "ledger.jsonl"))
 	if err != nil || again.Used("usr_alice") != int64(len(a)) || again.Used("usr_bob") != int64(len(b)) {
 		t.Fatalf("reopened: %v", err)
 	}
@@ -230,27 +230,39 @@ func TestUploadTokenRateLimit(t *testing.T) {
 
 func TestLedgerAndRateLimitEdges(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "ledger.json")
-	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {
+	// M3's ledger, broken, is not converted.
+	if err := os.WriteFile(filepath.Join(dir, "ledger.json"), []byte("not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenLedger(path); err == nil {
+	if _, err := OpenLedger(filepath.Join(dir, "ledger.jsonl")); err == nil {
 		t.Error("a broken ledger was read")
 	}
 	if _, err := OpenLedger(dir); err == nil {
 		t.Error("a folder was read as the ledger")
 	}
-	l, _ := OpenLedger(filepath.Join(dir, "missing", "ledger.json"))
-	record, err := l.Reserve("u", "h", 10, 100)
+	if _, err := OpenLedger(filepath.Join(dir, "missing", "ledger.jsonl")); err == nil {
+		t.Error("a ledger was opened in a missing folder")
+	}
+	l, err := OpenLedger(filepath.Join(t.TempDir(), "ledger.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The same upload in flight costs nothing more.
-	if again, err := l.Reserve("u", "h", 10, 15); err != nil || again(true) != nil {
+	record, err := l.Reserve("u", hashOf("h"), 10, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same upload in flight costs nothing more, and joins the reservation.
+	if again, err := l.Reserve("u", hashOf("h"), 10, 15); err != nil || again(true) != nil {
 		t.Fatalf("in flight: %v", err)
 	}
-	if err := record(true); err == nil {
-		t.Error("saving into a missing folder worked")
+	if err := record(true); err != nil || l.Used("u") != 10 {
+		t.Errorf("used %d: %v", l.Used("u"), err)
+	}
+	// Writing fails once the file is closed: the error is returned, and nothing is recorded.
+	l.file.Close()
+	record, _ = l.Reserve("u", hashOf("i"), 10, 100)
+	if err := record(true); err == nil || l.Used("u") != 10 {
+		t.Errorf("a failed write was recorded: %v", err)
 	}
 
 	r := newRateLimit(1, time.Hour)

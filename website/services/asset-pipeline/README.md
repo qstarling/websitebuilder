@@ -211,11 +211,18 @@ pb-api's upload tokens (`pbdt1.…`, see pb-api's README), which the editor gets
 be signed by one of the keys, for `aud` `pb-assets`, unexpired (60 seconds of skew), with `act` `upload`. The upload
 then counts against its user (`sub`) and their quota (`qb`):
 
-- **A ledger** in the store folder, `ledger.json`, records the size of every distinct file each user uploaded, by the
+- **A ledger** in the store folder, `ledger.jsonl`, records the size of every distinct file each user uploaded, by the
   upload's SHA-256, so the same file counts once however often it is sent. An upload that would pass the quota is
   refused with `403 quota-exceeded` before it is processed. Reserving, recording and releasing happen under one lock,
   and a reservation counts until it is recorded (stored) or released (refused), so two uploads racing for the last
-  bytes cannot both get them. The file is written to a temporary file and renamed.
+  bytes cannot both get them. A second upload of a file that is still being processed joins the first one's
+  reservation: whichever stores the file records it, and the bytes stay reserved until both have ended.
+- The ledger is one JSON line per file, `{"sub":"usr_…","sha256":"<64 hex>","bytes":N}`, appended in one write and
+  synced as each upload is stored, so an upload costs the same however long the ledger is. Lines are never removed
+  (pb-assets deletes no assets), so it never needs compacting; at about 100 bytes a line, a million uploads take about
+  100 MB, read once at start. A last line cut short by a crash is cut off at start, with a warning; a bad line anywhere
+  else stops the server from starting, naming the line. M3's `ledger.json` is converted the first time, and kept as
+  `ledger.json.migrated`. Only one pb-assets process may use a store folder: the ledger takes no lock.
 - **At most 200 uploads an hour** per user (`429 rate-limited`, with `Retry-After`).
 - The key file is checked every 30 seconds and read again when it changes, so a key rotation needs no restart; a
   file that cannot be read or parsed keeps the last keys, and is logged and counted.

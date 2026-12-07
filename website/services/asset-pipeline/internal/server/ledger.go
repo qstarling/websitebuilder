@@ -1,11 +1,15 @@
 package server
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"maps"
+	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -15,115 +19,200 @@ var ErrQuota = errors.New("over the storage quota")
 
 // Ledger counts, per user (an upload token's sub), the bytes of the distinct
 // files they uploaded, keyed by the SHA-256 of the upload, so the same file
-// counts once however often it is sent. It is kept in <store>/ledger.json,
-// written to a temporary file and renamed. One mutex covers checking,
-// reserving and recording, so parallel uploads cannot together pass a quota
-// each would pass alone: a reservation counts until it is recorded or released.
+// counts once however often it is sent.
+//
+// It is kept in <store>/ledger.jsonl, one JSON line per file, appended and
+// synced as each upload is stored: an upload costs one short write however
+// many came before it. Entries are never removed (pb-assets deletes no
+// assets), so the file never needs compacting. Only one process may use a
+// store folder.
+//
+// One mutex covers checking, reserving and recording, so parallel uploads
+// cannot together pass a quota each would pass alone: a reservation counts
+// until it is recorded or its last holder ends.
 type Ledger struct {
 	path string
+	log  *slog.Logger
 
 	mu   sync.Mutex
+	file *os.File
 	used map[string]map[string]int64 // sub -> upload hash -> bytes
-	// pending are reservations of uploads still being processed.
-	pending map[string]map[string]int64
+	// usedBytes and pendingBytes are the sums, per sub, of used and of the
+	// reservations not recorded yet.
+	usedBytes    map[string]int64
+	pending      map[string]map[string]*reservation
+	pendingBytes map[string]int64
 }
 
-type ledgerFile struct {
-	Users map[string]map[string]int64 `json:"users"`
+// reservation is an upload being processed, joined by uploads of the same
+// file that arrive meanwhile.
+type reservation struct {
+	size    int64
+	holders int
+	// recorded is set once one holder has stored the file and recorded it.
+	recorded bool
 }
 
-// OpenLedger reads the ledger at path, or starts an empty one.
-func OpenLedger(path string) (*Ledger, error) {
-	l := &Ledger{path: path, used: map[string]map[string]int64{}, pending: map[string]map[string]int64{}}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return l, nil
+// ledgerLine is one line of ledger.jsonl.
+type ledgerLine struct {
+	Sub    string `json:"sub"`
+	SHA256 string `json:"sha256"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// OpenLedger opens the ledger at path (<store>/ledger.jsonl), creating it,
+// or converting M3's ledger.json beside it, when it does not exist.
+func OpenLedger(path string) (*Ledger, error) { return openLedger(path, slog.Default()) }
+
+func openLedger(path string, log *slog.Logger) (*Ledger, error) {
+	if err := migrateLedger(path); err != nil {
+		return nil, err
 	}
+	l := &Ledger{
+		path: path, log: log, used: map[string]map[string]int64{}, usedBytes: map[string]int64{},
+		pending: map[string]map[string]*reservation{}, pendingBytes: map[string]int64{},
+	}
+	if err := l.replay(); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	var f ledgerFile
-	if err := json.Unmarshal(data, &f); err != nil {
-		return nil, errors.New("the upload ledger " + path + " is not valid JSON")
-	}
-	maps.Copy(l.used, f.Users)
+	l.file = file
 	return l, nil
 }
 
-func total(files map[string]int64) int64 {
-	var n int64
-	for _, size := range files {
-		n += size
+// replay reads the ledger's lines. A torn last line, from a write the
+// process did not finish, is cut off; a bad line anywhere else is refused.
+func (l *Ledger) replay() error {
+	data, err := os.ReadFile(l.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return n
+	if err != nil {
+		return err
+	}
+	for start, n := 0, 1; start < len(data); n++ {
+		end := bytes.IndexByte(data[start:], '\n')
+		last := end < 0 || start+end+1 == len(data)
+		if end < 0 || !l.add(data[start:start+end]) {
+			if !last {
+				return fmt.Errorf("the upload ledger %s: line %d is not a ledger entry", l.path, n)
+			}
+			l.log.Warn("the upload ledger's last line is incomplete; cutting it off", "file", l.path, "line", n)
+			return os.Truncate(l.path, int64(start))
+		}
+		start += end + 1
+	}
+	return nil
+}
+
+// add records one ledger line, reporting whether it is one. A file listed
+// again is ignored.
+func (l *Ledger) add(line []byte) bool {
+	var e ledgerLine
+	if json.Unmarshal(line, &e) != nil || e.Sub == "" || e.Bytes < 0 || !isSHA256(e.SHA256) {
+		return false
+	}
+	if _, have := l.used[e.Sub][e.SHA256]; !have {
+		l.record(e)
+	}
+	return true
+}
+
+func isSHA256(s string) bool {
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == sha256.Size && hex.EncodeToString(b) == s
+}
+
+// record adds an entry to the counts. The caller holds mu, or is replaying.
+func (l *Ledger) record(e ledgerLine) {
+	if l.used[e.Sub] == nil {
+		l.used[e.Sub] = map[string]int64{}
+	}
+	l.used[e.Sub][e.SHA256] = e.Bytes
+	l.usedBytes[e.Sub] += e.Bytes
 }
 
 // Reserve holds size bytes of sub's quota for the upload with hash. An upload
-// sub already has, or is already uploading, costs nothing. It returns
-// ErrQuota when the reservation would pass quota, and otherwise a function
-// to call with whether the upload was stored: true records it, false
-// releases the reservation.
+// sub already has costs nothing; one sub is already uploading joins that
+// reservation, whose bytes are held already. It returns ErrQuota when the
+// reservation would pass quota, and otherwise a function to call, once,
+// with whether this upload was stored: the first holder to store the file
+// records it, and the reservation ends with its last holder.
 func (l *Ledger) Reserve(sub, hash string, size, quota int64) (func(stored bool) error, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, have := l.used[sub][hash]
-	if _, uploading := l.pending[sub][hash]; have || uploading {
+	if _, have := l.used[sub][hash]; have {
 		return func(bool) error { return nil }, nil
 	}
-	if total(l.used[sub])+total(l.pending[sub])+size > quota {
-		return nil, ErrQuota
+	r := l.pending[sub][hash]
+	if r == nil {
+		if l.usedBytes[sub]+l.pendingBytes[sub]+size > quota {
+			return nil, ErrQuota
+		}
+		r = &reservation{size: size}
+		if l.pending[sub] == nil {
+			l.pending[sub] = map[string]*reservation{}
+		}
+		l.pending[sub][hash] = r
+		l.pendingBytes[sub] += size
 	}
-	if l.pending[sub] == nil {
-		l.pending[sub] = map[string]int64{}
-	}
-	l.pending[sub][hash] = size
+	r.holders++
+	done := false
 	return func(stored bool) error {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		delete(l.pending[sub], hash)
-		if len(l.pending[sub]) == 0 {
-			delete(l.pending, sub)
-		}
-		if !stored {
+		if done {
 			return nil
 		}
-		if l.used[sub] == nil {
-			l.used[sub] = map[string]int64{}
-		}
-		l.used[sub][hash] = size
-		return l.save()
+		done = true
+		return l.release(sub, hash, r, stored)
 	}, nil
+}
+
+// release ends one holder's part in a reservation. The caller holds mu.
+func (l *Ledger) release(sub, hash string, r *reservation, stored bool) error {
+	var err error
+	if stored && !r.recorded {
+		if err = l.append(ledgerLine{Sub: sub, SHA256: hash, Bytes: r.size}); err == nil {
+			r.recorded = true
+			l.pendingBytes[sub] -= r.size
+			l.record(ledgerLine{Sub: sub, SHA256: hash, Bytes: r.size})
+		}
+	}
+	if r.holders--; r.holders > 0 {
+		return err
+	}
+	delete(l.pending[sub], hash)
+	if !r.recorded {
+		l.pendingBytes[sub] -= r.size
+	}
+	if len(l.pending[sub]) == 0 {
+		delete(l.pending, sub)
+		delete(l.pendingBytes, sub)
+	}
+	return err
+}
+
+// append writes one line in one write, and syncs it. The caller holds mu.
+func (l *Ledger) append(e ledgerLine) error {
+	line, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	if _, err := l.file.Write(append(line, '\n')); err != nil {
+		return err
+	}
+	return l.file.Sync()
 }
 
 // Used is the bytes recorded for sub.
 func (l *Ledger) Used(sub string) int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return total(l.used[sub])
-}
-
-// save writes the ledger atomically. The caller holds mu.
-func (l *Ledger) save() error {
-	data, err := json.Marshal(ledgerFile{Users: l.used})
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(l.path), ".ledger-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // fails harmlessly once renamed
-	_, err = tmp.Write(append(data, '\n'))
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), l.path)
+	return l.usedBytes[sub]
 }
 
 // rateLimit allows each key n events per window: a fixed window per key,
