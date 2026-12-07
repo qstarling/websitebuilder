@@ -98,13 +98,14 @@ export function ApiTokensSection(props: { platform: PlatformContext }): JSX.Elem
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const grant = readGrant(form);
-    const name = String(new FormData(form).get('token-name') ?? '').trim();
+    const data = new FormData(form);
+    const name = String(data.get('token-name') ?? '').trim();
     const problem = grantProblem(grant);
     if (problem) {
       runner.setError(problem);
       return;
     }
-    const days = Number(new FormData(form).get('token-days'));
+    const days = Number(data.get('token-days'));
     void runner.run(async () => {
       const created = await withSudo(api, () => createToken(api, name, grant, days), platform.account.apply);
       setMade({ name: created.apiToken.name, token: created.token });
@@ -196,26 +197,20 @@ export function CliLoginDialog(props: { platform: PlatformContext; code: string;
     setSites(list);
   }, () => setMissing(true));
 
+  const answer = (grant: Grant | 'deny', done: string) =>
+    runner.run(() => withSudo(api, () => answerLogin(api, login()!.userCode, grant), platform.account.apply)).then((ok) => {
+      if (!ok) return;
+      platform.announce(done);
+      props.onDone();
+    });
+
   function approve(event: SubmitEvent) {
     event.preventDefault();
     const grant = readGrant(event.currentTarget as HTMLFormElement);
     const problem = grantProblem(grant);
-    if (problem) {
-      runner.setError(problem);
-      return;
-    }
-    void runner.run(() => withSudo(api, () => answerLogin(api, login()!.userCode, grant), platform.account.apply)).then((ok) => {
-      if (!ok) return;
-      platform.announce('The command line is signed in. You can go back to it.');
-      props.onDone();
-    });
+    if (problem) runner.setError(problem);
+    else void answer(grant, 'The command line is signed in. You can go back to it.');
   }
-
-  const deny = () => runner.run(() => withSudo(api, () => answerLogin(api, login()!.userCode, 'deny'), platform.account.apply)).then((ok) => {
-    if (!ok) return;
-    platform.announce('The command line login was denied.');
-    props.onDone();
-  });
 
   return (
     <ModalDialog title="Sign in the command line?" onClose={() => props.onDone()} class="cli-login-dialog">
@@ -236,7 +231,7 @@ export function CliLoginDialog(props: { platform: PlatformContext; code: string;
               <GrantFields sites={sites()} scopes={['deploy']} />
               <FormError error={runner.error()} />
               <div class="modal-actions">
-                <button type="button" class="button ghost" disabled={runner.busy()} onClick={() => void deny()}>Deny</button>
+                <button type="button" class="button ghost" disabled={runner.busy()} onClick={() => void answer('deny', 'The command line login was denied.')}>Deny</button>
                 <button type="submit" class="button primary" disabled={runner.busy()}>Approve</button>
               </div>
             </form>

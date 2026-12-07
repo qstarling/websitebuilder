@@ -44,17 +44,24 @@ export function createAssetState(deps: AssetDeps) {
   const [server, setServer] = createSignal(readAssetServer());
   const [uploading, setUploading] = createSignal(false);
   /** The account's upload token, kept in memory (never stored) until a minute before it expires. */
-  let upload: { from: AccountHosting; url: string; token: string; expires: number } | null = null;
+  let upload: { from: AccountHosting; target: AssetServerSettings; expires: number } | null = null;
 
   /** Where uploads go: the account's asset server with an upload token when signed in, else the settings. */
   async function uploadTarget(): Promise<AssetServerSettings> {
-    const account = deps.account?.() ?? null;
-    if (account === null) return server();
+    const account = deps.account?.();
+    if (!account) return server();
     if (upload?.from !== account || upload.expires - Date.now() < 60_000) {
       const issued = await account.uploadToken();
-      upload = { from: account, url: issued.assetsUrl, token: issued.token, expires: Date.parse(issued.expiresAt) };
+      upload = { from: account, target: { url: issued.assetsUrl, token: issued.token }, expires: Date.parse(issued.expiresAt) };
     }
-    return { url: upload.url, token: upload.token };
+    return upload.target;
+  }
+  /** Sends an upload to uploadTarget(); not getting an upload token is a failed upload too. */
+  function uploadVia<T>(send: (target: AssetServerSettings) => Promise<T>): Promise<T | { ok: false; message: string }> {
+    return uploadTarget().then(send, (error: unknown) => ({
+      ok: false as const,
+      message: `No upload token from your account: ${error instanceof Error ? error.message : String(error)}`,
+    }));
   }
   const [uploadError, setUploadError] = createSignal<string | null>(null);
 
@@ -76,10 +83,7 @@ export function createAssetState(deps: AssetDeps) {
     setUploading(true);
     deps.setStatus(`Optimizing ${file.name}…`);
     try {
-      const result = await uploadTarget().then(
-        (target) => uploadImage(target, file, file.name),
-        (error: unknown) => ({ ok: false as const, message: `No upload token from your account: ${error instanceof Error ? error.message : String(error)}` }),
-      );
+      const result = await uploadVia((target) => uploadImage(target, file, file.name));
       if (!result.ok) {
         setUploadError(result.message);
         deps.setStatus('Image not uploaded');
@@ -113,8 +117,8 @@ export function createAssetState(deps: AssetDeps) {
   }
 
   return {
-    server, changeServer, uploadTarget, uploading, uploadError, uploadToSelected, useAsset, removeImage,
+    server, changeServer, uploadTarget, uploadVia, uploading, uploadError, uploadToSelected, useAsset, removeImage,
     /** Whether uploads go to the signed-in account's asset server. */
-    viaAccount: () => (deps.account?.() ?? null) !== null,
+    viaAccount: () => !!deps.account?.(),
   };
 }
