@@ -133,6 +133,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		"comma-separated extra Host names the server answers to, besides loopback names and -public-url's host, or *")
 	maxMB := fs.Int("max-upload-mb", 25, "largest upload accepted, in MB")
 	concurrent := fs.Int("concurrency", 2, "uploads read and processed at once")
+	uploadsPerHour := fs.Int("uploads-per-hour", server.DefaultUploadsPerHour, "uploads a user may make an hour with upload tokens")
 	budgetMB := fs.Int("memory-budget-mb", server.DefaultMemoryBudget>>20,
 		"memory the images being processed may take together, in MB, by estimate; larger images wait their turn")
 	insecure := fs.Bool("allow-no-token", false, "allow uploads without a token or deploy keys on a non-loopback address")
@@ -187,8 +188,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintf(stderr, "Refusing -allow-origin * without a token: it lets every website you visit upload. Pass -deploy-keys, set $%s, list the editor's origin, or pass -allow-no-token.\n", TokenEnv)
 		return 2
 	}
-	if *budgetMB <= 0 {
-		fmt.Fprintln(stderr, "-memory-budget-mb must be positive")
+	if *budgetMB <= 0 || *uploadsPerHour <= 0 {
+		fmt.Fprintln(stderr, "-memory-budget-mb and -uploads-per-hour must be positive")
 		return 2
 	}
 	budget := int64(*budgetMB) << 20
@@ -223,6 +224,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		MetricsToken:      getenv(MetricsTokenEnv),
 		MaxUploadBytes:    int64(*maxMB) << 20,
 		MaxConcurrent:     *concurrent,
+		UploadsPerHour:    *uploadsPerHour,
 		MemoryBudget:      budget,
 		Logger:            logger,
 	})

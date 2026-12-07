@@ -41,6 +41,10 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/uploadtoken"
 )
 
+// DefaultUploadsPerHour is how many uploads a user may make an hour: enough
+// to import a site with a few hundred images at once.
+const DefaultUploadsPerHour = 600
+
 // Config sets up a Server.
 type Config struct {
 	Store   *store.Store
@@ -74,7 +78,7 @@ type Config struct {
 	DeployKeyFailures func() int64
 	// Ledger counts each user's uploads; nil opens <store>/ledger.jsonl.
 	Ledger *Ledger
-	// UploadsPerHour caps a user's uploads with upload tokens (default 200).
+	// UploadsPerHour caps a user's uploads with upload tokens (default DefaultUploadsPerHour).
 	UploadsPerHour int
 	// MetricsToken, when set, also reads /metrics; with DeployKeys and no
 	// Token, it is the only way to.
@@ -154,7 +158,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.Now = time.Now
 	}
 	if cfg.UploadsPerHour <= 0 {
-		cfg.UploadsPerHour = 200
+		cfg.UploadsPerHour = DefaultUploadsPerHour
 	}
 	if cfg.DeployKeys != nil && cfg.Ledger == nil {
 		ledger, err := openLedger(filepath.Join(cfg.Store.Root(), "ledger.jsonl"), logger)
