@@ -1,6 +1,7 @@
 # Operating pb-api
 
-How to run pb-api in production: deploy it, configure it, back it up, restore it, and rotate its keys and secrets.
+How to run pb-api in production: deploy it, configure it, back it up, restore it, rotate its keys and secrets, keep its
+history in check, monitor it, upgrade it, and size it.
 The flags and variables themselves are in the [README](README.md#configuration).
 
 ## Deploy
@@ -56,6 +57,37 @@ The secret, the signing key and `metrics.env` (`PB_API_METRICS_TOKEN=…`) are r
 
 Every flag and variable is in the README's [Configuration](README.md#configuration) tables (`pb-api serve -h` lists
 the flags too). Secrets are read only from the environment, never from flags.
+
+**Rate limits.** Each `-limit <bucket>=<N>/<s|m|h>` replaces one bucket's rate; repeat the flag for several. An unknown
+or repeated bucket stops pb-api at startup. The limits are per node (see Deploy), and a refusal answers `429` with
+`Retry-After` and counts in `pb_api_rate_limited_total{bucket}`.
+
+| Bucket | Default | Counted per | What it limits |
+| --- | --- | --- | --- |
+| `register` | 5/h | client address | starting a sign-up |
+| `login` | 30/m | client address | starting a sign-in |
+| `recover-ip` | 20/h | client address | recovery-code sign-ins |
+| `recover-username` | 5 per 15 min | username | recovery-code sign-ins |
+| `user` | 600/m | user | every signed-in request |
+| `project-push` | 360/h | project | pushes and restores |
+| `deploy-token` | 60/h | user | deploy tokens for pb-host |
+| `upload-token` | 60/h | user | upload tokens for pb-assets |
+| `cli-login` | 10/h | client address | starting `pb login` |
+| `cli-poll` | 60/m | client address | `pb login` waiting for approval |
+| `cli-code` | 30/h | client address, and user | looking up and approving a `pb login` code |
+
+Why the defaults are what they are:
+
+- `project-push` 360/h is one push every 10 s, the editor's own minimum spacing, so an editor never hits it; two
+  editors on one project share it.
+- `user` 600/m is ten requests a second, well above what an editor sends.
+- `deploy-token` and `upload-token` 60/h: a token lasts 15 minutes and the clients reuse it, so a deploy or an
+  import needs a few an hour.
+- The sign-in limits stay low on purpose: they slow down guessing and sign-up spam.
+- A document is at most 2 MiB, as in the editor; pb-assets takes 600 uploads an hour (`-uploads-per-hour`).
+
+A load test signs up many users from one address: raise `register` on that server
+(`-limit register=1000/m`), and `project-push` when its users push more often than every 10 s.
 
 ## Back up
 
@@ -189,3 +221,98 @@ change again. Other clients of the session API must do the same.
 
 **`PB_API_METRICS_TOKEN`.** Set the new token in pb-api and in the scraper's configuration, then restart pb-api.
 Scrapes fail with 401 between the two changes.
+
+## Retention
+
+Revisions are never deleted or changed: the history keeps every one. What retention removes is the *document* of an
+old autosave, which is most of the storage. With the defaults (`-retention on -retain-all 14d -retain-daily 180d`):
+
+- every revision of the last 14 days keeps its document;
+- from 14 to 180 days, each configuration keeps the newest autosave of each UTC day;
+- after 180 days, only checkpoints, imports, restores and each configuration's head keep theirs.
+
+A document that a kept revision also uses is never pruned. A pruned revision stays in the history marked `pruned`;
+opening or restoring it answers `410 revision-pruned`, and the editor shows it as Pruned. Pushing the same document
+again brings it back, and its owner's quota is charged again. The quota counts unpruned documents only.
+
+Deleted projects are purged, with all their configurations, revisions and documents, 30 days after their deletion
+(`-purge-deleted-after 30d`); each purge is an audit event `project-purge`.
+
+`serve` does this in the background, 50 projects every 5 minutes, one transaction per project. To see what it would
+do, or to do it at once:
+
+```sh
+pb-api retention run -dry-run   # prints each project's revisions and bytes to prune, and the projects to purge
+pb-api retention run            # does it
+```
+
+`retention run` takes the same retention flags as `serve`. `-retention off` stops both pruning and purging; `0` for a
+duration keeps forever. `-retain-daily` cannot be shorter than `-retain-all`. A pruned document is gone from the
+database: only a backup taken before the prune still has it.
+
+## Monitor
+
+Each service answers `GET /healthz` (the process is up) and `GET /metrics` (Prometheus text, with its token).
+pb-api also answers `GET /readyz`, which is 200 only while the database answers: use it for the load balancer.
+
+| Service | Metrics |
+| --- | --- |
+| pb-api | `pb_api_http_requests_total{route,status}`, `pb_api_http_request_duration_seconds{route}`, `pb_api_rate_limited_total{bucket}`, `pb_api_auth_events_total{kind,result}`, `pb_api_revisions_created_total`, `pb_api_document_validation_seconds`, `pb_api_signed_tokens_issued_total{audience}`, `pb_api_signing_key_info{kid}`, `pb_api_db_open_connections`, `pb_api_revisions_pruned_total`, `pb_api_projects_purged_total` |
+| pb-host | `pb_host_http_requests_total{route,status}`, `pb_host_http_request_duration_seconds{route}`, `pb_host_auth_failures_total{reason}`, `pb_host_deploy_keys`, `pb_host_deploy_keys_reload_failures_total` |
+| pb-assets | `pb_assets_http_requests_total{route,status}`, `pb_assets_http_request_duration_seconds{route}`, `pb_assets_uploads_waiting`, `pb_assets_uploads_active`, `pb_assets_memory_budget_bytes`, `pb_assets_memory_budget_used_bytes`, `pb_assets_memory_budget_waiting`, `pb_assets_memory_budget_wait_seconds`, `pb_assets_deploy_keys`, `pb_assets_deploy_keys_reload_failures_total` |
+
+Alerts worth having:
+
+- **5xx.** `sum(rate(pb_api_http_requests_total{status=~"5.."}[5m])) / sum(rate(pb_api_http_requests_total[5m])) >
+  0.01`, and the same for pb-host and pb-assets. A 5xx is always a bug or an outage; the logs carry the request ID.
+- **Readiness.** `/readyz` failing for more than a minute: the database is down or full.
+- **Rate limits.** A spike in `rate(pb_api_rate_limited_total[15m])`: an attack on `register`, `login` or `recover-*`,
+  or, on `project-push` or `user`, a client in a loop or a limit too low for real use.
+- **Key reloads.** `increase(pb_host_deploy_keys_reload_failures_total[10m]) > 0` or the pb-assets one: a verifier
+  is still on its old key list, and will refuse tokens from a new key.
+- **Unknown keys.** `pb_host_auth_failures_total{reason="unknown-key"}` rising more than 15 minutes after a key
+  rotation: a verifier missed the new key, or a client keeps an old token.
+- **Retention.** `pb_api_projects_purged_total` jumping far above the usual deletions, or
+  `pb_api_revisions_pruned_total` not moving for days on a busy server (retention off, or failing: see the logs).
+- **Connections.** `pb_api_db_open_connections` at `-db-max-conns` for minutes: PostgreSQL is the bottleneck.
+
+## Upgrade
+
+1. Back up (see Back up). pb-api has no command to undo a migration, and none of its down migrations is meant for
+   a production database: the way back is the backup.
+2. Read the release notes. When a release changes the tokens, the key list or the deploy protocol, update the
+   verifiers (pb-host and pb-assets) first: they accept the old and the new form, so pb-api can follow.
+3. `pb-api migrate status` with the new binary lists the migrations it would apply.
+4. One node: restart with the new binary and `serve -migrate`. Several nodes: run `pb-api migrate up` once with the
+   new binary, then replace the nodes one at a time. Nodes already running keep serving during the rollout, since
+   migrations so far only add tables, columns and indexes; a release that needs more says so. A node does not start
+   while a migration is pending.
+5. `pb-api check` afterwards, and watch the 5xx rate.
+
+## Capacity
+
+A baseline from `pb-load` against `pb-api serve` on SQLite, with pb-api held to one CPU (`taskset -c 0`,
+`GOMAXPROCS=1`, Xeon 2.3 GHz) and pb-load on others, 32 KiB documents, rate limits raised:
+
+| Load | Pushes | Push p50 / p95 / p99 | Other reads p95 | Errors |
+| --- | --- | --- | --- | --- |
+| 50 users, one push every 10 s (the editor's most), 60 s | 300 (5/s) | 3 ms / 23 ms / 37 ms | ≤ 13 ms | none |
+| 20 users, no pause, 60 s | 27,162 (450/s) | 11 ms / 19 ms / 960 ms | 18 ms | none |
+
+So one CPU serves about 450 pushes a second, about 4,500 editors pushing as often as the editor allows; in practice
+editors push far less often. The p99 of the saturated run comes from SQLite's write lock and WAL checkpoints. Under
+that sustained load the write-ahead log grew to 2.4 GB next to a 0.9 GB database, since a checkpoint cannot finish
+while reads never stop. Leave disk space for it, and move to PostgreSQL when writes are steady at hundreds a
+second.
+
+To measure your own server, run pb-load against a staging copy (its users and projects stay behind):
+
+```sh
+pb-api serve … -signup open -limit register=1000/m     # on the server being measured
+pb-load -url https://staging.example.com -users 50 -duration 2m            # the editor's cadence
+pb-load -url https://staging.example.com -users 20 -duration 1m -push-every 0   # as fast as it goes
+```
+
+`-doc-bytes` sets the document size (32 KiB by default), `-deploy-tokens` adds a site and a deploy token every 20
+pushes, and `-invite CODE -users 1` works with `-signup invite`. It prints each route's count, latency percentiles
+and statuses, and exits 1 if a user stopped on an error.

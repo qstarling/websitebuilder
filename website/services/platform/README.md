@@ -28,9 +28,10 @@ go run ./cmd/pb-api restore -from backups/2026-12-01.db -force # with pb-api sto
 go run ./cmd/pb-api check                                      # check the database (SQLite or PostgreSQL)
 go run ./cmd/pb-api check -after-restore                       # after pg_restore: end restored credentials, review, check
 go run ./cmd/pb-api retention run -dry-run                     # what retention would prune and purge now
+go run ./cmd/pb-load -url https://staging.example.com -users 20 # an editor-like load test, see OPERATIONS.md#capacity
 ```
 
-Backups, restores and the other operations are in [OPERATIONS.md](OPERATIONS.md).
+Backups, restores, retention, monitoring, upgrades and capacity are in [OPERATIONS.md](OPERATIONS.md).
 
 ## Configuration
 
@@ -209,3 +210,6 @@ go generate ./...                   # after changing queries, migrations or webs
 - `go generate` runs sqlc v1.31.1 to turn the queries into Go, copies the SQLite adapter to PostgreSQL's, and copies
   `website/schema/*.json` into `internal/docschema/schemas`. CI fails if any generated file differs.
 - `internal/store/storetest` is the conformance suite both stores pass.
+- `internal/loadtest`'s `TestLoadSmoke` runs 8 editor-like users for 15 s against an in-process server on each
+  database, and fails on any 5xx or lost push; it prints its latency table (and adds it to the GitHub job summary).
+  `-short` skips it.
