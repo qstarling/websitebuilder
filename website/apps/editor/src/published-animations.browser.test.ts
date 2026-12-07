@@ -1,7 +1,7 @@
 /**
- * Published animations in a real browser: a page with load, hover and in-view animations, rendered as the
- * publisher writes it and served (through Playwright's routing) under a script policy that allows no inline
- * script. It needs no editor or dev server, so it runs on every engine: Chromium by default, or the one
+ * Published animations in a real browser: a page with load, hover, in-view, staggered, click, focus, cross-node and
+ * scroll-linked animations, rendered as the publisher writes it and served (through Playwright's routing) under a
+ * script policy that allows no inline script. It needs no editor or dev server, so it runs on every engine: Chromium by default, or the one
  * PB_BROWSER names (`firefox`, `webkit`), as CI's browser matrix runs it. Without the browser every test fails,
  * saying how to install it, unless SKIP_BROWSER=1 is set.
  */
@@ -41,9 +41,16 @@ beforeEach((context) => {
   );
 });
 
+/** Each open page's uncaught errors and console errors, a CSP violation among them. */
+const problems = new WeakMap<Page, string[]>();
+
 /** Opens the published `animatedPage()` in a new context with `options`, served under a strict script policy. */
 async function openPublished(options: BrowserContextOptions = {}): Promise<Page> {
   const site = await (await browser!.newContext(options)).newPage();
+  const seen: string[] = [];
+  problems.set(site, seen);
+  site.on('pageerror', (error) => seen.push(error.message));
+  site.on('console', (message) => { if (message.type() === 'error') seen.push(message.text()); });
   const html = renderHtmlDocument(animatedPage(), 'home', { motionScript: '/motion.js' }).html;
   // No inline script may run: the motion script works as a same-origin file.
   const headers = { 'content-security-policy': "script-src 'self'" };
@@ -52,29 +59,47 @@ async function openPublished(options: BrowserContextOptions = {}): Promise<Page>
   await site.goto(`${ORIGIN}/animated/`);
   return site;
 }
-const style = (site: Page, id: string, property: 'opacity' | 'animationName') =>
-  site.locator(`[data-node-id="${id}"]`).evaluate((el, name) => getComputedStyle(el)[name], property);
+
+/** Closes the page, which must have logged no error and broken no policy. */
+async function close(site: Page): Promise<void> {
+  expect(problems.get(site)).toEqual([]);
+  await site.context().close();
+}
+
+const node = (site: Page, id: string) => site.locator(`[data-node-id="${id}"]`);
+const style = (site: Page, id: string, property: 'opacity' | 'animationName' | 'animationDelay') =>
+  node(site, id).evaluate((el, name) => getComputedStyle(el)[name], property);
+const animationCount = (site: Page, id: string) => node(site, id).evaluate((el) => el.getAnimations().length);
+/** Waits for the element's animations to finish, rather than for a fixed time: a busy machine runs them late. */
+const finished = (site: Page, id: string) =>
+  node(site, id).evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)).then(() => undefined));
+/** Waits for `count` frames to be drawn. */
+const frames = (site: Page, count: number) =>
+  site.evaluate((left) => new Promise<void>((resolve) => {
+    const step = () => (--left <= 0 ? resolve() : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  }), count);
+const markedReady = (site: Page) => site.evaluate(() => document.documentElement.classList.contains('pb-in-view-ready'));
+/** Tab, or in WebKit, which only tabs to text fields and lists unless asked, Alt+Tab. */
+const TAB = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
 
 describe(`published animations (${engine})`, () => {
   it('fades in on load, and holds an element below the fold until it scrolls into view', async () => {
     const site = await openPublished();
-    // Waits for the element's animations to finish, rather than for a fixed time: a busy machine runs them late.
-    const finished = (id: string) =>
-      site.locator(`[data-node-id="${id}"]`).evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)).then(() => undefined));
-    await finished('top');
+    await finished(site, 'top');
     expect(await style(site, 'top', 'opacity')).toBe('1');
-    await expect.poll(() => site.evaluate(() => document.documentElement.classList.contains('pb-in-view-ready'))).toBe(true);
+    await expect.poll(() => markedReady(site)).toBe(true);
     expect(await style(site, 'below', 'opacity')).toBe('0');
-    await site.locator('[data-node-id="below"]').scrollIntoViewIfNeeded();
-    await expect.poll(() => site.locator('[data-node-id="below"]').getAttribute('class')).toContain('pb-in-view');
-    await finished('below');
+    await node(site, 'below').scrollIntoViewIfNeeded();
+    await expect.poll(() => node(site, 'below').getAttribute('class')).toContain('pb-in-view');
+    await finished(site, 'below');
     expect(await style(site, 'below', 'opacity')).toBe('1');
-    await site.context().close();
+    await close(site);
   });
 
   it('plays a hover animation while hovered, without restarting the load animation', async () => {
     const site = await openPublished();
-    const card = site.locator('[data-node-id="card"]');
+    const card = node(site, 'card');
     // Which of the card's animations are playing, and how far the load animation (kept from the start) has got.
     const playing = () => card.evaluate((el) => {
       const loadPlay = (window as unknown as { loadPlay: Animation }).loadPlay;
@@ -100,21 +125,126 @@ describe(`published animations (${engine})`, () => {
     const left = await playing();
     expect(left.loadKept).toBe(true);
     expect(left.loadTime).toBeGreaterThanOrEqual(hovered.loadTime);
-    await site.context().close();
+    await close(site);
   });
 
-  it('shows everything, unanimated, without JavaScript', async () => {
+  it('plays a stagger on each child in turn once the list scrolls into view', async () => {
+    const site = await openPublished();
+    const items = ['item0', 'item1', 'item2'];
+    await expect.poll(() => markedReady(site)).toBe(true);
+    for (const id of items) {
+      expect(await style(site, id, 'opacity')).toBe('0');
+      expect(await node(site, id).evaluate((el) => el.getAnimations().map((animation) => animation.playState))).toEqual(['paused']);
+    }
+    await node(site, 'list').scrollIntoViewIfNeeded();
+    await expect.poll(() => node(site, 'list').getAttribute('class')).toContain('pb-in-view');
+    // The offsets are in the CSS, so reading them involves no race with the clock.
+    expect(await Promise.all(items.map((id) => style(site, id, 'animationDelay')))).toEqual(['0s', '0.08s', '0.16s']);
+    for (const id of items) await finished(site, id);
+    expect(await Promise.all(items.map((id) => style(site, id, 'opacity')))).toEqual(['1', '1', '1']);
+    await close(site);
+  });
+
+  it('toggles a click animation from a button, by keyboard and by mouse, and plays it back on release', async () => {
+    const site = await openPublished();
+    const toggle = node(site, 'toggle');
+    await expect.poll(() => toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(await style(site, 'panel', 'animationName')).toBe('none');
+    await site.keyboard.press(TAB);
+    expect(await toggle.evaluate((el) => el === document.activeElement)).toBe(true);
+    await site.keyboard.press('Enter');
+    expect(await toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(await style(site, 'panel', 'animationName')).toBe('pb-anim-x');
+    await site.keyboard.press('Space');
+    expect(await toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(await style(site, 'panel', 'animationName')).toBe('pb-anim-x_r');
+    await toggle.click();
+    expect(await toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(await style(site, 'panel', 'animationName')).toBe('pb-anim-x');
+    await close(site);
+  });
+
+  it('plays a focus animation while something in its element has focus', async () => {
+    const site = await openPublished();
+    expect(await animationCount(site, 'form')).toBe(0);
+    await site.keyboard.press(TAB);
+    await site.keyboard.press(TAB);
+    expect(await node(site, 'send').evaluate((el) => el === document.activeElement)).toBe(true);
+    await expect.poll(() => animationCount(site, 'form')).toBe(1);
+    await site.keyboard.press(`Shift+${TAB}`);
+    await expect.poll(() => animationCount(site, 'form')).toBe(0);
+    await close(site);
+  });
+
+  it('plays an animation on one element while another, not its ancestor, is hovered', async () => {
+    const site = await openPublished();
+    expect(await animationCount(site, 'target')).toBe(0);
+    await node(site, 'source').hover();
+    await expect.poll(() => animationCount(site, 'target')).toBe(1);
+    await site.mouse.move(1, 1);
+    await expect.poll(() => animationCount(site, 'target')).toBe(0);
+    await close(site);
+  });
+
+  it('links scroll animations to scrolling where the browser can, and otherwise plays an entry once in view', async () => {
+    const site = await openPublished();
+    const native = await site.evaluate(() => CSS.supports('animation-timeline: view()'));
+    console.info(`[published-animations] ${engine}: animation-timeline ${native ? 'native' : 'unsupported, fallback'}`);
+    if (engine === 'chromium') expect(native).toBe(true);
+    if (native) {
+      // Half way through the entry: the element's top is half its height above the bottom of the window.
+      const scrollEntry = (fraction: number) => node(site, 'entry').evaluate((el, part) => {
+        window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - window.innerHeight + (el as HTMLElement).offsetHeight * part);
+      }, fraction);
+      await scrollEntry(0.5);
+      await frames(site, 2);
+      const half = Number(await style(site, 'entry', 'opacity'));
+      expect(half).toBeGreaterThan(0);
+      expect(half).toBeLessThan(1);
+      expect(await node(site, 'entry').evaluate((el) => el.getAnimations()[0]!.timeline !== document.timeline)).toBe(true);
+      await scrollEntry(0.25);
+      await frames(site, 2);
+      expect(Number(await style(site, 'entry', 'opacity'))).toBeLessThan(half);
+    } else {
+      await expect.poll(() => markedReady(site)).toBe(true);
+      expect(await style(site, 'entry', 'opacity')).toBe('0');
+      await node(site, 'entry').scrollIntoViewIfNeeded();
+      await expect.poll(() => node(site, 'entry').getAttribute('class')).toContain('pb-in-view');
+      await finished(site, 'entry');
+      expect(await style(site, 'entry', 'opacity')).toBe('1');
+      for (const id of ['cover', 'pageLinked']) {
+        expect(await animationCount(site, id)).toBe(0);
+        expect(await style(site, id, 'opacity')).toBe('1');
+      }
+    }
+    await close(site);
+  });
+
+  it('shows everything, unanimated, without JavaScript, and claims no pressed state', async () => {
     const site = await openPublished({ javaScriptEnabled: false });
     expect(await style(site, 'below', 'animationName')).toBe('none');
     expect(await style(site, 'below', 'opacity')).toBe('1');
-    await site.context().close();
+    expect(await node(site, 'toggle').getAttribute('aria-pressed')).toBeNull();
+    await node(site, 'toggle').click();
+    expect(await style(site, 'panel', 'animationName')).toBe('none');
+    expect(await style(site, 'panel', 'opacity')).toBe('1');
+    await close(site);
   });
 
-  it('does not move at all for visitors who ask for reduced motion', async () => {
+  it('does not move at all for visitors who ask for reduced motion, whatever starts it', async () => {
     const site = await openPublished({ reducedMotion: 'reduce' });
-    expect(await style(site, 'top', 'animationName')).toBe('none');
-    expect(await style(site, 'below', 'animationName')).toBe('none');
-    expect(await style(site, 'below', 'opacity')).toBe('1');
-    await site.context().close();
+    const toggle = node(site, 'toggle');
+    await expect.poll(() => toggle.getAttribute('aria-pressed')).toBe('false');
+    await toggle.click();
+    expect(await toggle.getAttribute('aria-pressed')).toBe('true');
+    await node(site, 'card').hover();
+    await node(site, 'source').hover();
+    await node(site, 'send').focus();
+    for (const id of ['below', 'list', 'entry', 'cover', 'pageLinked', 'spacer4']) await node(site, id).scrollIntoViewIfNeeded();
+    await frames(site, 2);
+    expect(await site.evaluate(() => document.getAnimations().length)).toBe(0);
+    const animated = ['top', 'card', 'panel', 'form', 'target', 'below', 'item0', 'item1', 'item2', 'entry', 'cover', 'pageLinked'];
+    expect(await Promise.all(animated.map((id) => style(site, id, 'opacity')))).toEqual(animated.map(() => '1'));
+    await close(site);
   });
 });
