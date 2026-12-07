@@ -350,10 +350,11 @@ function motionDoc(plays: Record<string, NodeAnimation[]>, extra: Node[] = []) {
   return makeDoc(nodes, { animations: { fade } });
 }
 const play = (trigger: NodeAnimation['trigger'], more: Partial<NodeAnimation> = {}): NodeAnimation => ({ timelineId: 'fade', trigger, ...more });
+const renderMotion = (...args: Parameters<typeof motionDoc>) => renderPage(motionDoc(...args), 'home');
 
 describe('animations: stagger and delay', () => {
   const staggered = (from?: 'first' | 'last' | 'center', step = 80) =>
-    motionRules(renderPage(motionDoc({ list: [play('load', { stagger: { step, ...(from ? { from } : {}) } })] }), 'home').css);
+    motionRules(renderMotion({ list: [play('load', { stagger: { step, ...(from ? { from } : {}) } })] }).css);
   const delays = (rules: string[]) => rules.map((rule) => /(\d+)ms 1/.exec(rule)![1]);
 
   it('plays a stagger on each child, step by step from the first, the last or the center', () => {
@@ -365,13 +366,13 @@ describe('animations: stagger and delay', () => {
   });
 
   it('adds a play delay to the timeline delay, within the limit', () => {
-    const { css } = renderPage(motionDoc({ title: [play('load', { delay: 250 })], a: [play('load', { delay: 600_000 })], b: [play('load', { delay: -600_000 })] }), 'home');
+    const { css } = renderMotion({ title: [play('load', { delay: 250 })], a: [play('load', { delay: 600_000 })], b: [play('load', { delay: -600_000 })] });
     expect(css).toContain(`${sel('title')} { animation: ${fadeAt(350)}; }`);
     expect(css).toContain(`${sel('a')} { animation: ${fadeAt(600000)}; }`);
     expect(css).toContain(`${sel('b')} { animation: ${fadeAt(-599900)}; }`);
-    const clamped = renderPage(motionDoc({ list: [play('load', { delay: 599_950, stagger: { step: 80 } })] }), 'home');
+    const clamped = renderMotion({ list: [play('load', { delay: 599_950, stagger: { step: 80 } })] });
     expect(clamped.css).toContain(`${sel('c')} { animation: ${fadeAt(600000)}; }`);
-    const bad = renderPage(motionDoc({ title: [play('load', { delay: 'soon' as never })] }), 'home');
+    const bad = renderMotion({ title: [play('load', { delay: 'soon' as never })] });
     expect(bad.css).toContain(`${sel('title')} { animation: ${fadeAt(100)}; }`);
     expect(codes(bad.warnings)).toEqual(['invalid-animation']);
   });
@@ -411,25 +412,25 @@ describe('animations: sources', () => {
     ]);
     expect(html).toContain('<h2 data-node-id="title" class="pb-node pb-heading" data-pb-in-view="">');
     expect(html).not.toContain('<p data-node-id="a" class="pb-node pb-text" data-pb-in-view');
-    const hover = renderPage(motionDoc({ a: [play('hover', { triggerNodeId: 'menu' })] }), 'home').css;
+    const hover = renderMotion({ a: [play('hover', { triggerNodeId: 'menu' })] }).css;
     expect(supportsRules(hover, HAS, true)).toEqual([`:root:has(${sel('menu')}:hover) ${sel('a')} { --pb-m0: ${fadeAt(100)}; }`]);
   });
 
   it('plays focus plays while the source or something in it has focus', () => {
-    const { css } = renderPage(motionDoc({ list: [play('focus')], a: [play('focus', { triggerNodeId: 'list' })], title: [play('focus', { triggerNodeId: 'menu' })] }), 'home');
+    const { css } = renderMotion({ list: [play('focus')], a: [play('focus', { triggerNodeId: 'list' })], title: [play('focus', { triggerNodeId: 'menu' })] });
     expect(motionRules(css)).toContain(`${sel('list')}:focus-within { --pb-m0: ${fadeAt(100)}; }`);
     expect(motionRules(css)).toContain(`${sel('list')}:focus-within ${sel('a')} { --pb-m0: ${fadeAt(100)}; }`);
     expect(supportsRules(css, HAS)).toEqual([`:root:has(${sel('menu')}:focus-within) ${sel('title')} { --pb-m0: ${fadeAt(100)}; }`]);
   });
 
   it('skips a play started by a missing node, and escapes a source id inside :has()', () => {
-    const missing = renderPage(motionDoc({ title: [play('hover', { triggerNodeId: 'gone' })] }), 'home');
+    const missing = renderMotion({ title: [play('hover', { triggerNodeId: 'gone' })] });
     expect(missing.css).not.toContain('animation');
     expect(missing.warnings).toEqual([{ code: 'invalid-animation', message: 'An animation is started by node "gone", which does not exist; it was skipped.', nodeId: 'title' }]);
-    const notList = renderPage(motionDoc({ title: 'fade' as never }), 'home');
+    const notList = renderMotion({ title: 'fade' as never });
     expect(notList.warnings).toEqual([{ code: 'invalid-animation', message: 'animations must be a list of { timelineId, trigger } entries.', nodeId: 'title' }]);
     const odd = 'x"]\\{';
-    const { css } = renderPage(motionDoc({ title: [play('hover', { triggerNodeId: odd })] }, [node(odd, 'text', 'home', { order: 5 })]), 'home');
+    const { css } = renderMotion({ title: [play('hover', { triggerNodeId: odd })] }, [node(odd, 'text', 'home', { order: 5 })]);
     expect(supportsRules(css, HAS, true)).toEqual([`:root:has([data-node-id="x\\22 ]\\5c {"]:hover) ${sel('title')} { --pb-m0: ${fadeAt(100)}; }`]);
   });
 
@@ -461,7 +462,7 @@ describe('animations: sources', () => {
 
 describe('animations: click', () => {
   it('plays forward while the button is pressed and a reversed copy once released, and marks the button', () => {
-    const { css, html, motionScript } = renderPage(motionDoc({ title: [play('click', { triggerNodeId: 'menu' })], menu: [play('click', { iterations: 'infinite' })] }), 'home');
+    const { css, html, motionScript } = renderMotion({ title: [play('click', { triggerNodeId: 'menu' })], menu: [play('click', { iterations: 'infinite' })] });
     expect(html).toContain('<button data-node-id="menu" class="pb-node pb-button" data-pb-toggle="" type="button">Menu</button>');
     expect(motionScript).toBe(true);
     expect(motionRules(css)).toEqual([
@@ -510,14 +511,14 @@ describe('animations: scroll', () => {
   });
 
   it('plays a view entry once in view where scroll links are unsupported, and leaves other scroll plays still', () => {
-    const entry = renderPage(motionDoc({ title: [scroll({ source: 'view', range: 'entry' })] }), 'home');
+    const entry = renderMotion({ title: [scroll({ source: 'view', range: 'entry' })] });
     expect(entry.html).toContain('<h2 data-node-id="title" class="pb-node pb-heading" data-pb-in-view="">');
     expect(entry.motionScript).toBe(true);
     expect(supportsRules(entry.css, NO_SCROLL)).toEqual([
       `.pb-in-view-ready ${sel('title')} { --pb-m0: ${fadeAt(100)} paused; }`,
       `.pb-in-view-ready ${sel('title')}.pb-in-view { --pb-m0: ${fadeAt(100)}; }`,
     ]);
-    const cover = renderPage(motionDoc({ title: [scroll({ source: 'view' })] }), 'home');
+    const cover = renderMotion({ title: [scroll({ source: 'view' })] });
     expect(supportsRules(cover.css, SCROLL)).toEqual([`${sel('title')} { --pb-m0: pb-anim-fade 400ms ease-out 0ms 1 both; animation-timeline: view(); animation-range: cover 0% cover 100%; }`]);
     expect(cover.css).not.toContain(NO_SCROLL);
     expect(cover.html).not.toContain('data-pb-in-view');
@@ -525,7 +526,7 @@ describe('animations: scroll', () => {
   });
 
   it('uses 0 and 100 for a start not before the end, ignores timing a scroll play cannot have, and skips one without a link', () => {
-    const { css, warnings } = renderPage(motionDoc({ title: [scroll({ source: 'view', start: 60, end: 40 }, { iterations: 3, delay: 50 })], a: [play('scroll')], b: [scroll({ source: 'view', start: 'x' })] }), 'home');
+    const { css, warnings } = renderMotion({ title: [scroll({ source: 'view', start: 60, end: 40 }, { iterations: 3, delay: 50 })], a: [play('scroll')], b: [scroll({ source: 'view', start: 'x' })] });
     expect(supportsRules(css, SCROLL)).toContain(`${sel('title')} { --pb-m0: pb-anim-fade 400ms ease-out 0ms 1 both; animation-timeline: view(); animation-range: cover 0% cover 100%; }`);
     expect(warnings.map((warning) => [warning.nodeId, warning.message])).toEqual([
       ['a', 'A scroll animation needs a scroll link from the view or the page; it was skipped.'],
