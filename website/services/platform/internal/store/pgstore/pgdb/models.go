@@ -81,6 +81,7 @@ type DocumentBlob struct {
 	Sha256    []byte
 	Bytes     []byte
 	Size      int64
+	PrunedAt  sql.NullTime
 }
 
 type Invite struct {

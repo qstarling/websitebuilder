@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/observe"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 )
 
 // metrics are the server's Prometheus metrics, served at GET /metrics.
@@ -20,6 +21,9 @@ type metrics struct {
 	revisions   *observe.CounterVec
 	// tokensIssued counts deploy and upload tokens, by audience.
 	tokensIssued *observe.CounterVec
+	// revisionsPruned and projectsPurged count what retention removed.
+	revisionsPruned *observe.CounterVec
+	projectsPurged  *observe.CounterVec
 }
 
 func newMetrics(s *Server) *metrics {
@@ -38,6 +42,8 @@ func newMetrics(s *Server) *metrics {
 		revisions: r.NewCounterVec("pb_api_revisions_created_total", "Revisions created."),
 		tokensIssued: r.NewCounterVec("pb_api_signed_tokens_issued_total", "Deploy and upload tokens issued, by audience.",
 			"audience"),
+		revisionsPruned: r.NewCounterVec("pb_api_revisions_pruned_total", "Revisions whose documents retention pruned."),
+		projectsPurged:  r.NewCounterVec("pb_api_projects_purged_total", "Deleted projects retention purged."),
 	}
 	r.NewGaugeFunc("pb_api_db_open_connections", "Open database connections.",
 		func() float64 { return float64(s.store.OpenConnections()) })
@@ -78,4 +84,10 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request, rq *request) {
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = io.WriteString(w, "ready\n")
+}
+
+// CountRetention adds what a retention sweep removed to the metrics.
+func (s *Server) CountRetention(res retention.Result) {
+	s.metrics.revisionsPruned.Add(float64(res.Revisions()))
+	s.metrics.projectsPurged.Add(float64(len(res.Purged)))
 }

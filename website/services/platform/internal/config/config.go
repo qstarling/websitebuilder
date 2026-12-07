@@ -25,6 +25,7 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
@@ -66,6 +67,10 @@ type Config struct {
 	Signup   string
 
 	Limits Limits
+	// Retention is the policy for old autosaves and deleted projects.
+	Retention retention.Policy
+	// DBMaxConns bounds PostgreSQL's connection pool.
+	DBMaxConns int
 
 	TrustedProxies []netip.Prefix
 	EditorDir      string
@@ -91,8 +96,8 @@ type Config struct {
 	PublishKeys []tokens.PublicKey
 }
 
-// Limits are the rate limits and quotas. The ones without a flag keep their
-// defaults; tests change them directly.
+// Limits are the rate limits and quotas. -limit sets the rates (see
+// Buckets); tests change the rest directly.
 type Limits struct {
 	MaxDocumentBytes int64
 	QuotaBytes       int64
@@ -138,7 +143,7 @@ func DefaultLimits() Limits {
 		RecoverPerUsername:  Rate{5, 15 * time.Minute},
 		RecoverPerIP:        Rate{20, time.Hour},
 		PerUser:             Rate{600, time.Minute},
-		PushesPerProject:    Rate{120, time.Hour},
+		PushesPerProject:    Rate{360, time.Hour}, // the editor pushes at most every 10 s
 		MaxAPITokens:        20,
 		DeployTokensPerUser: Rate{60, time.Hour},
 		UploadTokensPerUser: Rate{60, time.Hour},
@@ -171,11 +176,12 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 // flags holds the raw flag values until build checks them.
 type flags struct {
 	addr, publicURL, rpID, rpName, sitesURL, signup *string
-	maxDocumentMB, quotaMB, maxProjects             *int
+	maxDocumentMB, quotaMB, maxProjects, dbMaxConns *int
 	editorDir, assetsURL, hostURL, logFormat        *string
 	logLevel, publishKeys                           *string
 	migrate, dev, allowSameSite                     *bool
-	origins, proxies                                listFlag
+	origins, proxies, limits                        listFlag
+	retention                                       *RetentionFlags
 }
 
 func registerFlags(fs *flag.FlagSet) *flags {
@@ -189,6 +195,7 @@ func registerFlags(fs *flag.FlagSet) *flags {
 		maxDocumentMB: fs.Int("max-document-mb", 2, "largest site document accepted, in MiB"),
 		quotaMB:       fs.Int("quota-mb", 500, "storage quota of a new account, in MiB"),
 		maxProjects:   fs.Int("max-projects", 100, "projects an account may own"),
+		dbMaxConns:    fs.Int("db-max-conns", 20, "most connections to PostgreSQL (per node)"),
 		editorDir:     fs.String("editor-dir", "", "folder with the built editor to serve at /"),
 		assetsURL:     fs.String("assets-url", "", "pb-assets' origin, which the served editor uploads to and loads images from"),
 		hostURL:       fs.String("host-url", "", "pb-host's origin, which the served editor deploys to"),
@@ -201,6 +208,8 @@ func registerFlags(fs *flag.FlagSet) *flags {
 	}
 	fs.Var(&f.origins, "allow-origin", "extra browser origin allowed to use the API and passkeys, e.g. a development server (repeatable)")
 	fs.Var(&f.proxies, "trusted-proxy", "CIDR of a reverse proxy whose X-Forwarded-For is believed (repeatable, or comma-separated)")
+	fs.Var(&f.limits, "limit", "a rate limit, <bucket>=<N>/<s|m|h>, e.g. project-push=360/h (repeatable; see OPERATIONS.md for the buckets)")
+	f.retention = RegisterRetentionFlags(fs)
 	return f
 }
 
@@ -216,6 +225,7 @@ func (f *flags) build(getenv func(string) string) (*Config, error) {
 		LogFormat:          *f.logFormat,
 		LogLevel:           *f.logLevel,
 		Limits:             DefaultLimits(),
+		DBMaxConns:         *f.dbMaxConns,
 	}
 	var errs []error
 	check := func(err error) {
@@ -229,6 +239,10 @@ func (f *flags) build(getenv func(string) string) (*Config, error) {
 	check(c.setSitesURL(*f.sitesURL))
 	check(c.setServiceURLs(*f.assetsURL, *f.hostURL))
 	check(c.setLimits(*f.maxDocumentMB, *f.quotaMB, *f.maxProjects))
+	check(c.Limits.setRates(f.limits))
+	var err error
+	c.Retention, err = f.retention.Policy()
+	check(err)
 	check(c.setProxies(f.proxies))
 	check(c.checkChoices())
 	check(c.readSecrets(getenv))
@@ -358,8 +372,8 @@ func (c *Config) setServiceURLs(assets, host string) error {
 }
 
 func (c *Config) setLimits(maxDocumentMB, quotaMB, maxProjects int) error {
-	if maxDocumentMB < 1 || maxDocumentMB > 64 || quotaMB < 1 || maxProjects < 1 {
-		return errors.New("-max-document-mb must be 1 to 64, and -quota-mb and -max-projects positive")
+	if maxDocumentMB < 1 || maxDocumentMB > 64 || quotaMB < 1 || maxProjects < 1 || c.DBMaxConns < 1 {
+		return errors.New("-max-document-mb must be 1 to 64, and -quota-mb, -max-projects and -db-max-conns positive")
 	}
 	c.Limits.MaxDocumentBytes = int64(maxDocumentMB) << 20
 	c.Limits.QuotaBytes = int64(quotaMB) << 20

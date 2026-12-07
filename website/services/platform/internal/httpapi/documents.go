@@ -113,19 +113,25 @@ type revisionView struct {
 	Message         string    `json:"message,omitempty"`
 	RestoredFrom    string    `json:"restoredFrom,omitempty"`
 	CreatedAt       time.Time `json:"createdAt"`
+	// Pruned is set when retention has removed the revision's document.
+	Pruned bool `json:"pruned,omitempty"`
 }
 
 func viewRevision(r store.Revision) revisionView {
 	return revisionView{
 		ID: r.ID, ProjectID: r.ProjectID, ParentID: r.ParentID, ConfigurationID: r.ConfigurationID,
 		SHA256: hex.EncodeToString(r.BlobSHA256), Size: r.Size, SchemaVersion: r.SchemaVersion, AuthorID: r.AuthorID,
-		Kind: r.Kind, Message: r.Message, RestoredFrom: r.RestoredFrom, CreatedAt: r.CreatedAt,
+		Kind: r.Kind, Message: r.Message, RestoredFrom: r.RestoredFrom, CreatedAt: r.CreatedAt, Pruned: r.Pruned,
 	}
 }
 
 // serveDocument sends a revision's document as stored, with the revision as
 // its ETag, or 304 when the client has it.
 func (s *Server) serveDocument(w http.ResponseWriter, r *http.Request, rev store.Revision) {
+	if rev.Pruned {
+		s.failTx(w, r, errPruned)
+		return
+	}
 	tag := etag(rev.ID)
 	w.Header().Set("ETag", tag)
 	if inm := r.Header.Get("If-None-Match"); inm != "" {
@@ -137,8 +143,11 @@ func (s *Server) serveDocument(w http.ResponseWriter, r *http.Request, rev store
 		}
 	}
 	blob, err := s.store.GetBlob(r.Context(), rev.ProjectID, rev.BlobSHA256)
+	if err == nil && blob.PrunedAt != nil {
+		err = errPruned // pruned since the revision was read
+	}
 	if err != nil {
-		s.fail(w, r, err)
+		s.failTx(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

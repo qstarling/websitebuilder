@@ -27,6 +27,7 @@ go run ./cmd/pb-api backup -out backups/$(date +%F).db         # a consistent co
 go run ./cmd/pb-api restore -from backups/2026-12-01.db -force # with pb-api stopped; ends restored credentials, lists users to review
 go run ./cmd/pb-api check                                      # check the database (SQLite or PostgreSQL)
 go run ./cmd/pb-api check -after-restore                       # after pg_restore: end restored credentials, review, check
+go run ./cmd/pb-api retention run -dry-run                     # what retention would prune and purge now
 ```
 
 Backups, restores and the other operations are in [OPERATIONS.md](OPERATIONS.md).
@@ -44,6 +45,9 @@ Settings that are not secret are flags (`pb-api serve -h` lists them all):
 | `-sites-url` | | Where published sites are served. See [Published sites](#published-sites). |
 | `-signup` | `invite` | `open`, `invite` (needs an invite code) or `closed`. The first account is always allowed, and becomes the admin. |
 | `-max-document-mb`, `-quota-mb`, `-max-projects` | 2, 500, 100 | The largest document, an account's storage, and the projects an account may own. |
+| `-limit` | | A rate limit, `<bucket>=<N>/<s\|m\|h>`, such as `project-push=720/h` (repeatable). The buckets and their defaults are under [Security](#security) and in [OPERATIONS.md](OPERATIONS.md#configure); an unknown or repeated bucket is refused. |
+| `-retention`, `-retain-all`, `-retain-daily`, `-purge-deleted-after` | `on`, `14d`, `180d`, `30d` | Prune old autosaves' documents and purge deleted projects; see [OPERATIONS.md](OPERATIONS.md#retention). Durations take a `d` suffix; `0` keeps forever. |
+| `-db-max-conns` | 20 | The most connections to PostgreSQL, per node. |
 | `-trusted-proxy` | | CIDRs of reverse proxies whose `X-Forwarded-For` is believed. |
 | `-editor-dir`, `-assets-url`, `-host-url` | | Serve the built editor at `/`, its page with `<meta name="pb-api" content="/api/v1">` (replacing any a build wrote), which turns on the editor's accounts and sync. Its Content-Security-Policy lets it reach pb-assets and pb-host at those origins (any localhost port too with `-dev`). `-host-url` and `-assets-url` are also returned with deploy and upload tokens: without them (or a signing key) those endpoints answer `503 not-configured`. They must be https, but for localhost with `-dev`. |
 | `-publish-keys` | | A JSON public key list (`pb-api keys public old.pem`) that `GET /api/v1/deploy-keys` lists after the active signing key's: the retiring or next key of a rotation. It may not hold the active key, and each kid must be its key's. |
@@ -108,6 +112,9 @@ names the revision the change is based on, the `ETag` the client last read.
 - An `Idempotency-Key` header makes a retry safe: the same key returns the first answer, even after the head has moved.
 - Restoring an old revision adds a new revision with the old document. History is never rewritten: no query updates
   a revision, and a database trigger refuses it.
+- Old autosave documents may be pruned ([retention](OPERATIONS.md#retention)): the revision stays in the history with
+  `"pruned": true`, and its document and a restore of it answer `410 revision-pruned`. Pushing the same document
+  again stores it again.
 
 Documents are checked exactly as the editor checks them: the JSON schemas in `website/schema`, then
 `packages/document`'s semantic checks, nothing stricter.
@@ -165,7 +172,7 @@ The server stores the exact bytes it was sent, and serves them back.
   - sign-up 5 an hour per IP;
   - sign-in 30 a minute per IP, with at most 20 unfinished ceremonies;
   - recovery 5 per 15 minutes per username and 20 an hour per IP;
-  - 600 requests a minute per account, and 120 pushes an hour per project;
+  - 600 requests a minute per account, and 360 pushes an hour per project (the editor pushes at most every 10 s);
   - 60 deploy tokens and 60 upload tokens an hour per account;
   - CLI logins 10 an hour per IP; polls 60 a minute per IP, and one per 5 seconds per login (`429 slow-down`);
     looking up or answering a login by its user code 30 an hour per IP and per account, found or not.

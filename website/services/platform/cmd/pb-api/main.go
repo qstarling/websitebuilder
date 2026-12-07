@@ -12,6 +12,7 @@
 //	pb-api backup -out <file>            copy the SQLite database
 //	pb-api restore -from <file>          put a SQLite backup in the database's place
 //	pb-api check [-after-restore]        check the database, after ending restored credentials
+//	pb-api retention run [-dry-run]      prune old autosaves' documents and purge deleted projects now
 //	pb-api site claim -name <site> -owner <username>
 //	                                     give an existing pb-host site an owner
 //
@@ -38,6 +39,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/httpapi"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ops"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/pgstore"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/sqlitestore"
@@ -57,6 +59,9 @@ const usage = `Usage:
   pb-api keys public <pem>...      Print the public key list of signing keys (for verifiers and -publish-keys)
   pb-api site claim -name <site> -owner <username>
                                    Give a site that already exists on pb-host an owner here
+  pb-api retention run [-dry-run] [retention flags]
+                                   Prune old autosaves' documents and purge deleted projects now, printing
+                                   each project's counts (serve does this in the background)
   pb-api backup -out <file>        Copy the SQLite database to a new file, readable only by its owner
   pb-api restore -from <file> [-force] [-revoke-api-tokens] [-review-verbose]
                                    Put a SQLite backup in the database's place (with pb-api stopped),
@@ -102,6 +107,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return restore(ctx, args[1:], stdout, stderr, getenv)
 	case "check":
 		return check(ctx, args[1:], stdout, stderr, getenv)
+	case "retention":
+		return retentionRun(ctx, args[1:], stdout, stderr, getenv)
 	}
 	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 	return 2
@@ -152,6 +159,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		return 1
 	}
 	defer st.Close()
+	if _, ok := st.(*pgstore.Store); ok {
+		st.DB().SetMaxOpenConns(cfg.DBMaxConns)
+	}
 	if err := store.CheckMigrations(ctx, st, cfg.Migrate); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -166,7 +176,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	}
 	logSigningKeys(log, cfg)
 	log.Info("pb-api listening", "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
-	go sweep(ctx, st, log)
+	go sweep(ctx, st, &retention.Sweeper{Store: st, Policy: cfg.Retention}, srv, log)
 	if err := httpapi.Run(ctx, cfg.Addr, srv, log); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -197,9 +207,10 @@ func newServer(cfg *config.Config, st store.Store, log *slog.Logger) (*httpapi.S
 	})
 }
 
-// sweep deletes expired sessions and ceremonies every few minutes, so
-// abandoned ones do not pile up.
-func sweep(ctx context.Context, st store.Store, log *slog.Logger) {
+// sweep, every few minutes, deletes expired sessions, ceremonies, API
+// tokens and CLI logins, so abandoned ones do not pile up, and applies the
+// retention policy to the next batch of projects.
+func sweep(ctx context.Context, st store.Store, r *retention.Sweeper, srv *httpapi.Server, log *slog.Logger) {
 	tick := time.NewTicker(5 * time.Minute)
 	defer tick.Stop()
 	for {
@@ -209,17 +220,25 @@ func sweep(ctx context.Context, st store.Store, log *slog.Logger) {
 		case <-tick.C:
 		}
 		now := store.Now()
-		if err := st.DeleteExpiredSessions(ctx, now); err != nil {
-			log.Warn("sweeping sessions failed", "error", err.Error())
+		sweepExpired(ctx, st, now, log)
+		res, err := r.Step(ctx, now)
+		srv.CountRetention(res)
+		if err != nil {
+			log.Warn("retention failed", "error", err.Error())
 		}
-		if err := st.DeleteExpiredCeremonies(ctx, now); err != nil {
-			log.Warn("sweeping ceremonies failed", "error", err.Error())
+		if len(res.Pruned) > 0 || len(res.Purged) > 0 {
+			log.Info("retention", "revisionsPruned", res.Revisions(), "projectsPurged", res.Purged)
 		}
-		if err := st.DeleteExpiredAPITokens(ctx, now); err != nil {
-			log.Warn("sweeping API tokens failed", "error", err.Error())
-		}
-		if err := st.DeleteExpiredCLILogins(ctx, now); err != nil {
-			log.Warn("sweeping CLI logins failed", "error", err.Error())
+	}
+}
+
+func sweepExpired(ctx context.Context, st store.Store, now time.Time, log *slog.Logger) {
+	for what, del := range map[string]func(context.Context, time.Time) error{
+		"sessions": st.DeleteExpiredSessions, "ceremonies": st.DeleteExpiredCeremonies,
+		"API tokens": st.DeleteExpiredAPITokens, "CLI logins": st.DeleteExpiredCLILogins,
+	} {
+		if err := del(ctx, now); err != nil {
+			log.Warn("sweeping "+what+" failed", "error", err.Error())
 		}
 	}
 }

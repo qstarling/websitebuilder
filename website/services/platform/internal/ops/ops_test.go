@@ -50,30 +50,9 @@ func seed(t *testing.T, st store.Store) seeded {
 // doc is the nth document push stores.
 func doc(n int) []byte { return []byte(fmt.Sprintf(`{"schemaVersion":9,"n":%d}`, n)) }
 
-// push stores a new document and advances the head to it, charging its size
-// as pb-api does.
+// push stores a new document and advances the head to it, as pb-api does.
 func (s *seeded) push(st store.Store, n int) error {
-	doc := doc(n)
-	rev := store.Revision{
-		ID: store.NewID(store.PrefixRevision), ProjectID: s.project.ID, ParentID: s.cfg.RevisionID, ConfigurationID: s.cfg.ID,
-		BlobSHA256: storetest.Sum(doc), Size: int64(len(doc)), SchemaVersion: 9, AuthorID: s.user.ID,
-		Kind: store.KindAutosave, CreatedAt: store.Now(),
-	}
-	err := st.Tx(ctx, func(q store.Queries) error {
-		if _, err := q.PutBlob(ctx, store.Blob{ProjectID: s.project.ID, SHA256: rev.BlobSHA256, Bytes: doc, Size: rev.Size}); err != nil {
-			return err
-		}
-		if err := q.AddProjectBytes(ctx, s.project.ID, rev.Size); err != nil {
-			return err
-		}
-		if err := q.CreateRevision(ctx, rev); err != nil {
-			return err
-		}
-		return q.AdvanceConfiguration(ctx, s.cfg.ID, s.cfg.RevisionID, rev.ID, s.user.ID, rev.CreatedAt)
-	})
-	if err == nil {
-		s.cfg.RevisionID = rev.ID
-	}
+	_, err := storetest.Push(st, &s.cfg, s.user.ID, doc(n), store.KindAutosave, store.Now())
 	return err
 }
 

@@ -134,11 +134,14 @@ func (r *Registry) NewCounterVec(name, help string, labels ...string) *CounterVe
 }
 
 // Inc adds one for the label values, given in the order of the label names.
-func (c *CounterVec) Inc(values ...string) {
+func (c *CounterVec) Inc(values ...string) { c.Add(1, values...) }
+
+// Add adds n, which must not be negative, for the label values.
+func (c *CounterVec) Add(n float64, values ...string) {
 	key := labelKey(values)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.values[key]++
+	c.values[key] += n
 	c.labels[key] = values
 }
 

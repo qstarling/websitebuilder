@@ -44,9 +44,10 @@ func (r *Report) Write(w io.Writer) {
 
 // Check reads the whole database, of either dialect, and reports what is
 // inconsistent: a schema newer than this binary's, a document whose bytes do
-// not have its hash, a revision without its document, a configuration head
-// outside its project, and a project whose recorded storage is not the sum
-// of its documents. It changes nothing.
+// not have its hash (a pruned one has no bytes to check), a revision without
+// its document, a configuration head outside its project, and a project
+// whose recorded storage is not the sum of its unpruned documents. It
+// changes nothing.
 func Check(ctx context.Context, m store.Migrator) (*Report, error) {
 	r := &Report{Counts: map[string]int64{}}
 	if err := CheckSchema(ctx, m); errors.Is(err, ErrNewerSchema) {
@@ -84,6 +85,9 @@ func checkBlobs(ctx context.Context, m store.Migrator, r *Report) error {
 			return fmt.Errorf("list documents: %w", err)
 		}
 		for _, b := range page {
+			if b.PrunedAt != nil {
+				continue // retention emptied it: nothing to hash
+			}
 			if sum := sha256.Sum256(b.Bytes); !bytes.Equal(sum[:], b.SHA256) || int64(len(b.Bytes)) != b.Size {
 				r.problem("project %s: the document %x does not match its hash or size", b.ProjectID, b.SHA256)
 			}
