@@ -16,7 +16,9 @@ import {
   type DeployFetcher,
   type DeployInfo,
   type Fetcher,
+  type HostTarget,
 } from '@portfolio-blog/publisher';
+import type { AccountHosting, DeployAccess } from './account-hosting';
 import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import type { StorageLike } from './projects';
@@ -72,6 +74,21 @@ export function writeSiteName(storage: StorageLike, projectId: string, name: str
   }
 }
 
+/**
+ * The host and deploy tokens for `site` from the signed-in account: the host pb-api names, and a source that keeps
+ * one token in memory and asks for another only when the host says it expired.
+ */
+export async function accountTarget(account: AccountHosting, site: string, access: DeployAccess): Promise<HostTarget> {
+  let current = await account.deployToken(site, access);
+  return {
+    url: current.hostUrl,
+    token: async (expired) => {
+      if (expired !== undefined && expired === current.token) current = await account.deployToken(site, access);
+      return current.token;
+    },
+  };
+}
+
 export type DeployOutcome =
   | { ok: true; deploy: DeployInfo; productionUrl: string }
   | { ok: false; message: string };
@@ -86,6 +103,8 @@ export interface DeployRequest {
   /** Make the deploy live, not only a preview. */
   production: boolean;
   fetcher?: DeployFetcher;
+  /** The signed-in account: its deploy tokens and host replace `settings`. */
+  account?: AccountHosting | null;
   /** How images are fetched from the asset server. */
   assetFetcher?: Fetcher;
   onStatus?(status: string): void;
@@ -102,13 +121,15 @@ const failure = (error: unknown): { ok: false; message: string } => ({
  * throws: every failure comes back as a message to show.
  */
 export async function deployDocument(doc: SiteDocument, request: DeployRequest): Promise<DeployOutcome> {
-  const url = normalizeHostUrl(request.settings.url);
-  if (url === null) return { ok: false, message: `Set the host's address first, e.g. ${DEFAULT_HOST_URL}.` };
   if (!isSiteName(request.site)) {
     return { ok: false, message: 'The site name can have lowercase letters, digits and single hyphens (up to 49), and must start and end with a letter or digit.' };
   }
-  const target = { url, ...(request.settings.token !== '' ? { token: request.settings.token } : {}) };
+  const url = normalizeHostUrl(request.settings.url);
+  if (!request.account && url === null) return { ok: false, message: `Set the host's address first, e.g. ${DEFAULT_HOST_URL}.` };
   try {
+    const target = request.account
+      ? await accountTarget(request.account, request.site, request.production ? 'production' : 'deploy')
+      : { url: url!, ...(request.settings.token !== '' ? { token: request.settings.token } : {}) };
     request.onStatus?.('Asking the host…');
     const info = await getSiteInfo(target, request.site, request.fetcher);
     const siteUrl = request.siteUrl.trim() === '' ? info.productionUrl : request.siteUrl.trim();
@@ -154,11 +175,13 @@ export async function promoteDeploy(
   site: string,
   deployId: string,
   fetcher?: DeployFetcher,
+  account?: AccountHosting | null,
 ): Promise<{ ok: true; productionUrl: string } | { ok: false; message: string }> {
   const url = normalizeHostUrl(settings.url);
-  if (url === null) return { ok: false, message: `Set the host's address first, e.g. ${DEFAULT_HOST_URL}.` };
+  if (!account && url === null) return { ok: false, message: `Set the host's address first, e.g. ${DEFAULT_HOST_URL}.` };
   try {
-    const info = await setProduction({ url, ...(settings.token !== '' ? { token: settings.token } : {}) }, site, deployId, fetcher);
+    const target = account ? await accountTarget(account, site, 'production') : { url: url!, ...(settings.token !== '' ? { token: settings.token } : {}) };
+    const info = await setProduction(target, site, deployId, fetcher);
     return { ok: true, productionUrl: info.productionUrl };
   } catch (error) {
     return failure(error);

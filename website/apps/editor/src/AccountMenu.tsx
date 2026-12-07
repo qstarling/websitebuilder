@@ -8,6 +8,7 @@ import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
 import type { Session } from './account-state';
 import { FormError, closeOnOutside, createRunner, readForm } from './account-ui';
 import { AccountDialog } from './AccountDialog';
+import { CliLoginDialog } from './ApiTokens';
 import { ModalDialog } from './ModalDialog';
 import { register, recover, signIn } from './passkeys';
 import type { PlatformContext } from './platform';
@@ -22,7 +23,12 @@ export function AccountMenu(props: { platform: PlatformContext }): JSX.Element {
   /** The recovery codes dialog, while it is the one open. */
   const codesShown = () => {
     const shown = platform.dialog();
-    return typeof shown === 'object' && shown !== null ? shown : null;
+    return typeof shown === 'object' && shown !== null && 'recoveryCodes' in shown ? shown : null;
+  };
+  /** The code of the `pb login` being approved, while that dialog is open. */
+  const cliLogin = () => {
+    const shown = platform.dialog();
+    return typeof shown === 'object' && shown !== null && 'cliLogin' in shown ? shown.cliLogin : null;
   };
   /** After a new account's codes: signed in, which may offer to upload this device's projects. */
   const closeCodes = (after: Session | undefined) => (after ? platform.signedIn(after) : platform.setDialog(null));
@@ -68,6 +74,9 @@ export function AccountMenu(props: { platform: PlatformContext }): JSX.Element {
       </Show>
       <Show when={platform.dialog() === 'account'}>
         <AccountDialog platform={platform} />
+      </Show>
+      <Show when={cliLogin()} keyed>
+        {(code) => <CliLoginDialog platform={platform} code={code} onDone={platform.cliLoginDone} />}
       </Show>
       <Show when={codesShown()}>
         {(shown) => <RecoveryCodesDialog codes={shown().recoveryCodes} onClose={() => closeCodes(shown().after)} />}
