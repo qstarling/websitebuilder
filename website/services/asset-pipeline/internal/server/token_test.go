@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,11 @@ func withToken(req *http.Request, token string) *http.Request {
 	return req
 }
 
+// uploadWith uploads a file named name with token.
+func uploadWith(t *testing.T, s http.Handler, name string, data []byte, token string) *httptest.ResponseRecorder {
+	return do(s, withToken(multipartUpload(t, "file", name, data), token))
+}
+
 func TestUploadTokens(t *testing.T) {
 	var logs syncBuffer
 	s := newServer(t, func(c *Config) {
@@ -56,7 +62,7 @@ func TestUploadTokens(t *testing.T) {
 	})
 	data := testJPEG(t, 40, 40)
 	token := uploadToken(t, nil)
-	rec := do(s, withToken(multipartUpload(t, "file", "x.jpg", data), token))
+	rec := uploadWith(t, s, "x.jpg", data, token)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("upload: %d %s", rec.Code, rec.Body)
 	}
@@ -81,13 +87,13 @@ func TestUploadTokens(t *testing.T) {
 		{"", 401, "unauthorized"},
 		{"some-static-token", 401, "unauthorized"},
 	} {
-		rec := do(s, withToken(multipartUpload(t, "file", "y.jpg", testJPEG(t, 30, 30)), tc.token))
+		rec := uploadWith(t, s, "y.jpg", testJPEG(t, 30, 30), tc.token)
 		if rec.Code != tc.status || errorCode(t, rec) != tc.code {
 			t.Errorf("%.20s…: %d %s, want %d %s", tc.token, rec.Code, rec.Body, tc.status, tc.code)
 		}
 	}
 	// Reading never needs a token: files are public and named by their hash.
-	ref := decodeRef(t, do(s, withToken(multipartUpload(t, "file", "x.jpg", data), token)))
+	ref := decodeRef(t, uploadWith(t, s, "x.jpg", data, token))
 	if rec := do(s, httpGet(strings.TrimPrefix(ref.Variants[0].URL, "https://assets.example.com"))); rec.Code != http.StatusOK {
 		t.Errorf("reading a file: %d", rec.Code)
 	}
@@ -109,10 +115,10 @@ func TestUploadTokensBesideTheLegacyToken(t *testing.T) {
 		c.Token = "legacy-token"
 		c.MetricsToken = "metrics-token"
 	})
-	if rec := do(s, withToken(multipartUpload(t, "file", "x.jpg", testJPEG(t, 20, 20)), "legacy-token")); rec.Code != http.StatusCreated {
+	if rec := uploadWith(t, s, "x.jpg", testJPEG(t, 20, 20), "legacy-token"); rec.Code != http.StatusCreated {
 		t.Fatalf("legacy: %d %s", rec.Code, rec.Body)
 	}
-	if rec := do(s, withToken(multipartUpload(t, "file", "x.jpg", testJPEG(t, 21, 21)), uploadToken(t, nil))); rec.Code != http.StatusCreated {
+	if rec := uploadWith(t, s, "x.jpg", testJPEG(t, 21, 21), uploadToken(t, nil)); rec.Code != http.StatusCreated {
 		t.Fatalf("token: %d %s", rec.Code, rec.Body)
 	}
 	for token, want := range map[string]int{"metrics-token": 200, "legacy-token": 200, "nope": 401} {
@@ -134,11 +140,11 @@ func TestUploadQuotaCountsEachFileOnce(t *testing.T) {
 	token := uploadToken(t, func(c map[string]any) { c["qb"] = quota })
 	for range 3 {
 		// The same file again and again counts once.
-		if rec := do(s, withToken(multipartUpload(t, "file", "a.jpg", a), token)); rec.Code/100 != 2 {
+		if rec := uploadWith(t, s, "a.jpg", a, token); rec.Code/100 != 2 {
 			t.Fatalf("a: %d %s", rec.Code, rec.Body)
 		}
 	}
-	rec := do(s, withToken(multipartUpload(t, "file", "b.jpg", b), token))
+	rec := uploadWith(t, s, "b.jpg", b, token)
 	if rec.Code != http.StatusForbidden || errorCode(t, rec) != "quota-exceeded" {
 		t.Fatalf("over quota: %d %s", rec.Code, rec.Body)
 	}
@@ -147,11 +153,11 @@ func TestUploadQuotaCountsEachFileOnce(t *testing.T) {
 	}
 	// Another user has a quota of their own.
 	bob := uploadToken(t, func(c map[string]any) { c["sub"] = "usr_bob"; c["qb"] = quota })
-	if rec := do(s, withToken(multipartUpload(t, "file", "b.jpg", b), bob)); rec.Code != http.StatusCreated {
+	if rec := uploadWith(t, s, "b.jpg", b, bob); rec.Code != http.StatusCreated {
 		t.Fatalf("bob: %d %s", rec.Code, rec.Body)
 	}
 	// A refused file is not counted.
-	if rec := do(s, withToken(multipartUpload(t, "file", "c.jpg", []byte("not an image")), bob)); rec.Code != http.StatusUnsupportedMediaType {
+	if rec := uploadWith(t, s, "c.jpg", []byte("not an image"), bob); rec.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("not an image: %d", rec.Code)
 	}
 	if ledger.Used("usr_bob") != int64(len(b)) || ledger.Used("usr_alice") != int64(len(a)) {
@@ -176,7 +182,7 @@ func TestUploadQuotaRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			codes[i] = do(s, withToken(multipartUpload(t, "file", "x.jpg", data), token)).Code
+			codes[i] = uploadWith(t, s, "x.jpg", data, token).Code
 		}()
 	}
 	wg.Wait()
@@ -198,7 +204,7 @@ func TestUploadTokenRateLimit(t *testing.T) {
 	s := newServer(t, func(c *Config) { c.DeployKeys = testKeys(); c.UploadsPerHour = 2 })
 	token := uploadToken(t, nil)
 	for i := range 3 {
-		rec := do(s, withToken(multipartUpload(t, "file", "x.jpg", testJPEG(t, 20+i, 20)), token))
+		rec := uploadWith(t, s, "x.jpg", testJPEG(t, 20+i, 20), token)
 		if i < 2 && rec.Code != http.StatusCreated {
 			t.Fatalf("upload %d: %d", i, rec.Code)
 		}
@@ -207,7 +213,7 @@ func TestUploadTokenRateLimit(t *testing.T) {
 		}
 	}
 	// Another user is not limited by the first.
-	if rec := do(s, withToken(multipartUpload(t, "file", "x.jpg", testJPEG(t, 30, 20)), uploadToken(t, func(c map[string]any) { c["sub"] = "usr_bob" }))); rec.Code != http.StatusCreated {
+	if rec := uploadWith(t, s, "x.jpg", testJPEG(t, 30, 20), uploadToken(t, func(c map[string]any) { c["sub"] = "usr_bob" })); rec.Code != http.StatusCreated {
 		t.Fatalf("bob: %d", rec.Code)
 	}
 }
@@ -215,7 +221,7 @@ func TestUploadTokenRateLimit(t *testing.T) {
 func TestLedgerAndRateLimitEdges(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "ledger.json")
-	if err := writeFile(path, "not json"); err != nil {
+	if err := os.WriteFile(path, []byte("not json"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenLedger(path); err == nil {
@@ -264,5 +270,3 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
-
-func writeFile(path, text string) error { return os.WriteFile(path, []byte(text), 0o644) }

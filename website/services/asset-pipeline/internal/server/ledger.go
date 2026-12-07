@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -45,9 +46,7 @@ func OpenLedger(path string) (*Ledger, error) {
 	if err := json.Unmarshal(data, &f); err != nil {
 		return nil, errors.New("the upload ledger " + path + " is not valid JSON")
 	}
-	for sub, files := range f.Users {
-		l.used[sub] = files
-	}
+	maps.Copy(l.used, f.Users)
 	return l, nil
 }
 
@@ -67,10 +66,8 @@ func total(files map[string]int64) int64 {
 func (l *Ledger) Reserve(sub, hash string, size, quota int64) (func(stored bool) error, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.used[sub][hash]; ok {
-		return func(bool) error { return nil }, nil
-	}
-	if _, ok := l.pending[sub][hash]; ok {
+	_, have := l.used[sub][hash]
+	if _, uploading := l.pending[sub][hash]; have || uploading {
 		return func(bool) error { return nil }, nil
 	}
 	if total(l.used[sub])+total(l.pending[sub])+size > quota {
@@ -115,25 +112,18 @@ func (l *Ledger) save() error {
 	if err != nil {
 		return err
 	}
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
+	defer os.Remove(tmp.Name()) // fails harmlessly once renamed
+	_, err = tmp.Write(append(data, '\n'))
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), l.path); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return os.Rename(tmp.Name(), l.path)
 }
 
 // rateLimit allows each key n events per window: a fixed window per key,
