@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/pagination"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/quota"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
@@ -277,9 +278,9 @@ func (s *Server) listRevisions(w http.ResponseWriter, r *http.Request, rq *reque
 	for i, rev := range revs {
 		out.Items[i] = viewRevision(rev)
 	}
-	out.NextCursor = nextCursor(p, len(revs), func() (time.Time, string) {
+	out.NextCursor = pagination.Next(p, len(revs), func() pagination.Cursor {
 		last := revs[len(revs)-1]
-		return last.CreatedAt, last.ID
+		return pagination.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
 	})
 	writeJSON(w, http.StatusOK, out)
 }

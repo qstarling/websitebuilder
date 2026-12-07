@@ -12,6 +12,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/pagination"
 )
 
 var (
@@ -263,18 +265,11 @@ type ProjectBytes struct {
 	BlobBytes int64
 }
 
-// Cursor is a position in a list ordered newest first by (CreatedAt, ID).
-// The zero Cursor is the start of the list.
-type Cursor struct {
-	CreatedAt time.Time
-	ID        string
-}
-
-// Page asks for at most Limit rows after Cursor.
-type Page struct {
-	After Cursor
-	Limit int
-}
+// Cursor and Page are a list's keyset pagination.
+type (
+	Cursor = pagination.Cursor
+	Page   = pagination.Page
+)
 
 // Store is the database. Its Queries run outside any transaction; Tx runs
 // several in one.
