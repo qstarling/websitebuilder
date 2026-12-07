@@ -54,6 +54,9 @@ const BLOCKS: readonly { query: string; supports?: string }[] = [
 /** Indexes into {@link BLOCKS}. A hover rule's block is its block without hover plus `Hover`. */
 const Block = { Main: 0, Hover: 1, Has: 2, Scroll: 4, NoScroll: 5 } as const;
 
+/** Warns that a play was skipped, and why; returns nothing, so a check can `return fail(...)`. */
+type Fail = (message: string) => undefined;
+
 /** Where a play's source is relative to the element it animates, which decides how its selector is written. */
 type Relation = 'self' | 'ancestor' | 'other';
 
@@ -137,7 +140,7 @@ export class MotionSheet {
   }
 
   private addPlay(node: Node, play: unknown, warn: Warn): void {
-    const fail = (message: string) => warn({ code: 'invalid-animation', message: `${message}; it was skipped.`, nodeId: node.id });
+    const fail: Fail = (message) => void warn({ code: 'invalid-animation', message: `${message}; it was skipped.`, nodeId: node.id });
     if (!isRecord(play) || typeof play.timelineId !== 'string' || !TRIGGERS.has(String(play.trigger))) {
       return fail('An animation needs a timelineId and a trigger (load, hover, in-view, focus, click or scroll)');
     }
@@ -173,22 +176,13 @@ export class MotionSheet {
   }
 
   /** The node whose state starts a play: `triggerNodeId`, or the node itself. A click's must render as a `<button>`. */
-  private source(node: Node, id: unknown, trigger: Trigger, fail: (message: string) => void): Node | null {
+  private source(node: Node, id: unknown, trigger: Trigger, fail: Fail): Node | undefined {
     const nodes = this.nodes;
     const found = id === undefined ? node : typeof id === 'string' && Object.hasOwn(nodes, id) && isRecord(nodes[id]) ? nodes[id] : undefined;
-    if (!found) {
-      fail(`An animation is started by node "${String(id)}", which does not exist`);
-      return null;
-    }
-    if (!this.onPage.has(found.id)) {
-      fail(`An animation is started by node "${found.id}", which is not on this page`);
-      return null;
-    }
+    if (!found) return fail(`An animation is started by node "${String(id)}", which does not exist`);
+    if (!this.onPage.has(found.id)) return fail(`An animation is started by node "${found.id}", which is not on this page`);
     const problem = trigger === 'click' ? this.clickProblem(found) : null;
-    if (problem) {
-      fail(`A click animation must be started by a button without a link, and "${found.id}" ${problem}`);
-      return null;
-    }
+    if (problem) return fail(`A click animation must be started by a button without a link, and "${found.id}" ${problem}`);
     return found;
   }
 
@@ -227,26 +221,22 @@ export class MotionSheet {
     return 0;
   }
 
-  /** Each child of `node` in render order, with the ms it starts after the first; null (with a warning) when there are none. */
-  private staggerOffsets(node: Node, stagger: unknown, fail: (message: string) => void): [Node, number][] | null {
+  /** Each child of `node` in render order, with the ms it starts after the first; undefined (with a warning) when there are none. */
+  private staggerOffsets(node: Node, stagger: unknown, fail: Fail): [Node, number][] | undefined {
     const step = isRecord(stagger) ? stagger.step : undefined;
     const from = isRecord(stagger) ? stagger.from ?? 'first' : undefined;
     if (typeof step !== 'number' || !(step >= 0 && step <= MAX_STAGGER_STEP) || !STAGGER_FROM.has(String(from))) {
-      fail(`A stagger needs a step from 0 to ${MAX_STAGGER_STEP} ms, from the first, last or center child`);
-      return null;
+      return fail(`A stagger needs a step from 0 to ${MAX_STAGGER_STEP} ms, from the first, last or center child`);
     }
     const children = LEAF_TYPES.has(node.type) ? [] : this.children.get(node.id) ?? [];
-    if (children.length === 0) {
-      fail('A stagger plays over the children of a container, and this node has none (an instance shows its component\'s)');
-      return null;
-    }
+    if (children.length === 0) return fail('A stagger plays over the children of a container, and this node has none (an instance shows its component\'s)');
     const last = children.length - 1;
     const position = (i: number) => (from === 'last' ? last - i : from === 'center' ? Math.abs(i - last / 2) : i);
     return children.map((child, i) => [child, Math.round(position(i) * step)]);
   }
 
   /** A scroll play: its timeline and range, and whether it falls back to playing once in view. */
-  private addScroll(node: Node, play: Record<string, unknown>, base: Pick<Entry, 'trigger' | 'base' | 'css'>, warn: Warn, fail: (message: string) => void): void {
+  private addScroll(node: Node, play: Record<string, unknown>, base: Pick<Entry, 'trigger' | 'base' | 'css'>, warn: Warn, fail: Fail): void {
     const link = play.scroll;
     if (!isRecord(link) || (link.source !== 'view' && link.source !== 'page')) return fail('A scroll animation needs a scroll link from the view or the page');
     if (['iterations', 'delay', 'triggerNodeId', 'stagger'].some((key) => play[key] !== undefined)) {
