@@ -205,8 +205,12 @@ INSERT INTO revisions (id, project_id, parent_id, configuration_id, blob_sha256,
                        message, restored_from, idempotency_key, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
+-- A revision is read with its blob's pruned_at: pruned, its document is gone.
+
 -- name: GetRevision :one
-SELECT * FROM revisions WHERE project_id = ? AND id = ?;
+SELECT sqlc.embed(r), b.pruned_at
+FROM revisions r JOIN document_blobs b ON b.project_id = r.project_id AND b.sha256 = r.blob_sha256
+WHERE r.project_id = ? AND r.id = ?;
 
 -- name: GetRevisionByIdempotencyKey :one
 SELECT * FROM revisions WHERE project_id = ? AND idempotency_key = ?;
@@ -216,12 +220,13 @@ SELECT r.* FROM revisions r JOIN projects p ON p.id = r.project_id
 WHERE p.owner_id = ? AND r.idempotency_key = ? AND r.parent_id IS NULL;
 
 -- name: ListRevisions :many
-SELECT * FROM revisions
-WHERE project_id = sqlc.arg(project_id)
-  AND (sqlc.arg(configuration_id) = '' OR configuration_id = sqlc.arg(configuration_id))
-  AND (created_at < sqlc.arg(before_created_at)
-       OR (created_at = sqlc.arg(before_created_at) AND id < sqlc.arg(before_id)))
-ORDER BY created_at DESC, id DESC
+SELECT sqlc.embed(r), b.pruned_at
+FROM revisions r JOIN document_blobs b ON b.project_id = r.project_id AND b.sha256 = r.blob_sha256
+WHERE r.project_id = sqlc.arg(project_id)
+  AND (sqlc.arg(configuration_id) = '' OR r.configuration_id = sqlc.arg(configuration_id))
+  AND (r.created_at < sqlc.arg(before_created_at)
+       OR (r.created_at = sqlc.arg(before_created_at) AND r.id < sqlc.arg(before_id)))
+ORDER BY r.created_at DESC, r.id DESC
 LIMIT sqlc.arg(row_limit);
 
 -- name: CreateConfiguration :exec
@@ -326,6 +331,15 @@ DELETE FROM cli_logins;
 -- name: DeleteAllAPITokens :exec
 DELETE FROM api_tokens;
 
+-- name: DeleteAllRecoveryCodes :exec
+DELETE FROM recovery_codes;
+
+-- name: DeleteUnusedInvites :exec
+DELETE FROM invites WHERE used_at IS NULL;
+
+-- name: ListUsers :many
+SELECT * FROM users ORDER BY username;
+
 -- name: ListBlobsPage :many
 SELECT * FROM document_blobs
 WHERE project_id > sqlc.arg(after_project_id)
@@ -340,6 +354,45 @@ ORDER BY c.id;
 
 -- name: SumBlobSizesByProject :many
 SELECT p.id, p.bytes_used, CAST(COALESCE(SUM(b.size), 0) AS INTEGER) AS blob_bytes
-FROM projects p LEFT JOIN document_blobs b ON b.project_id = p.id
+FROM projects p LEFT JOIN document_blobs b ON b.project_id = p.id AND b.pruned_at IS NULL
 GROUP BY p.id, p.bytes_used
 ORDER BY p.id;
+
+-- Retention: pruning old autosaves' documents, and purging deleted projects.
+
+-- name: ListRevisionMetaForRetention :many
+SELECT r.id, r.configuration_id, r.blob_sha256, r.kind, r.created_at, b.size, b.pruned_at
+FROM revisions r JOIN document_blobs b ON b.project_id = r.project_id AND b.sha256 = r.blob_sha256
+WHERE r.project_id = ?;
+
+-- name: PruneBlob :execrows
+UPDATE document_blobs SET bytes = x'', pruned_at = sqlc.arg(pruned_at)
+WHERE project_id = sqlc.arg(project_id) AND sha256 = sqlc.arg(sha256) AND pruned_at IS NULL;
+
+-- name: UnpruneBlob :execrows
+UPDATE document_blobs SET bytes = sqlc.arg(bytes), pruned_at = NULL
+WHERE project_id = sqlc.arg(project_id) AND sha256 = sqlc.arg(sha256) AND pruned_at IS NOT NULL;
+
+-- name: ListProjectsPage :many
+SELECT id FROM projects WHERE id > sqlc.arg(after_id) ORDER BY id LIMIT sqlc.arg(row_limit);
+
+-- name: ListPurgeableProjects :many
+SELECT id FROM projects WHERE deleted_at < sqlc.arg(deleted_before) ORDER BY id LIMIT sqlc.arg(row_limit);
+
+-- Each purge statement removes rows only of a project deleted before
+-- deleted_before, so a purge of any other project changes nothing.
+
+-- name: PurgeProjectConfigurations :exec
+DELETE FROM configurations
+WHERE project_id IN (SELECT p.id FROM projects p WHERE p.id = sqlc.arg(project_id) AND p.deleted_at < sqlc.arg(deleted_before));
+
+-- name: PurgeProjectRevisions :exec
+DELETE FROM revisions
+WHERE project_id IN (SELECT p.id FROM projects p WHERE p.id = sqlc.arg(project_id) AND p.deleted_at < sqlc.arg(deleted_before));
+
+-- name: PurgeProjectBlobs :exec
+DELETE FROM document_blobs
+WHERE project_id IN (SELECT p.id FROM projects p WHERE p.id = sqlc.arg(project_id) AND p.deleted_at < sqlc.arg(deleted_before));
+
+-- name: PurgeProject :execrows
+DELETE FROM projects WHERE id = sqlc.arg(project_id) AND deleted_at < sqlc.arg(deleted_before);

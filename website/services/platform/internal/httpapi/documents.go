@@ -2,16 +2,15 @@ package httpapi
 
 import (
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/observe"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/pagination"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
 
@@ -114,19 +113,25 @@ type revisionView struct {
 	Message         string    `json:"message,omitempty"`
 	RestoredFrom    string    `json:"restoredFrom,omitempty"`
 	CreatedAt       time.Time `json:"createdAt"`
+	// Pruned is set when retention has removed the revision's document.
+	Pruned bool `json:"pruned,omitempty"`
 }
 
 func viewRevision(r store.Revision) revisionView {
 	return revisionView{
 		ID: r.ID, ProjectID: r.ProjectID, ParentID: r.ParentID, ConfigurationID: r.ConfigurationID,
 		SHA256: hex.EncodeToString(r.BlobSHA256), Size: r.Size, SchemaVersion: r.SchemaVersion, AuthorID: r.AuthorID,
-		Kind: r.Kind, Message: r.Message, RestoredFrom: r.RestoredFrom, CreatedAt: r.CreatedAt,
+		Kind: r.Kind, Message: r.Message, RestoredFrom: r.RestoredFrom, CreatedAt: r.CreatedAt, Pruned: r.Pruned,
 	}
 }
 
 // serveDocument sends a revision's document as stored, with the revision as
 // its ETag, or 304 when the client has it.
 func (s *Server) serveDocument(w http.ResponseWriter, r *http.Request, rev store.Revision) {
+	if rev.Pruned {
+		s.failTx(w, r, errPruned)
+		return
+	}
 	tag := etag(rev.ID)
 	w.Header().Set("ETag", tag)
 	if inm := r.Header.Get("If-None-Match"); inm != "" {
@@ -138,8 +143,11 @@ func (s *Server) serveDocument(w http.ResponseWriter, r *http.Request, rev store
 		}
 	}
 	blob, err := s.store.GetBlob(r.Context(), rev.ProjectID, rev.BlobSHA256)
+	if err == nil && blob.PrunedAt != nil {
+		err = errPruned // pruned since the revision was read
+	}
 	if err != nil {
-		s.fail(w, r, err)
+		s.failTx(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -147,67 +155,13 @@ func (s *Server) serveDocument(w http.ResponseWriter, r *http.Request, rev store
 	_, _ = w.Write(blob.Bytes)
 }
 
-// Pagination.
-
-const (
-	defaultLimit = 50
-	maxLimit     = 200
-)
-
-type cursorJSON struct {
-	T  int64  `json:"t"`
-	ID string `json:"id"`
-}
-
-// page reads ?limit= and ?cursor=. A cursor is opaque to clients: the
-// keyset position (created_at, id) of the last item they saw.
+// page reads ?limit= and ?cursor=, or answers 400.
 func page(w http.ResponseWriter, r *http.Request) (store.Page, bool) {
 	q := r.URL.Query()
-	p := store.Page{Limit: defaultLimit}
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > maxLimit {
-			writeError(w, http.StatusBadRequest, "bad-request", "limit is 1 to 200.")
-			return p, false
-		}
-		p.Limit = n
-	}
-	if v := q.Get("cursor"); v != "" {
-		c, err := decodeCursor(v)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "bad-request", "The cursor is not one this server gave out.")
-			return p, false
-		}
-		p.After = c
+	p, err := pagination.Parse(q.Get("limit"), q.Get("cursor"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad-request", err.Error())
+		return p, false
 	}
 	return p, true
-}
-
-func encodeCursor(t time.Time, id string) string {
-	data, _ := json.Marshal(cursorJSON{T: t.UnixMicro(), ID: id})
-	return base64.RawURLEncoding.EncodeToString(data)
-}
-
-func decodeCursor(s string) (store.Cursor, error) {
-	data, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return store.Cursor{}, err
-	}
-	var c cursorJSON
-	if err := json.Unmarshal(data, &c); err != nil {
-		return store.Cursor{}, err
-	}
-	if c.ID == "" || len(c.ID) > 64 {
-		return store.Cursor{}, errors.New("bad cursor")
-	}
-	return store.Cursor{CreatedAt: time.UnixMicro(c.T).UTC(), ID: c.ID}, nil
-}
-
-// nextCursor is the cursor after a full page, or "" after the last one.
-func nextCursor(p store.Page, n int, last func() (time.Time, string)) string {
-	if n < p.Limit {
-		return ""
-	}
-	t, id := last()
-	return encodeCursor(t, id)
 }

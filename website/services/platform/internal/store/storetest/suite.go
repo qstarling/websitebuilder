@@ -40,6 +40,8 @@ func Run(t *testing.T, open func(testing.TB) TestStore) {
 		{"APITokens", testAPITokens},
 		{"CLILogins", testCLILogins},
 		{"Operations", testOperations},
+		{"RestoredCredentials", testRestoredCredentials},
+		{"RetentionQueries", testRetentionQueries},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

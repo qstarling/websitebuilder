@@ -22,6 +22,8 @@ import type { RemoteConflictActions } from './saving';
 
 export const PUSH_DELAY_MS = 3_000;
 export const PUSH_MAX_WAIT_MS = 30_000;
+/** The shortest gap between two pushes: one editor sends at most 360 an hour, pb-api's limit per project. */
+export const PUSH_MIN_INTERVAL_MS = 10_000;
 export const PULL_INTERVAL_MS = 60_000;
 const RETRY_BASE_MS = 2_000;
 const RETRY_MAX_MS = 60_000;
@@ -79,7 +81,10 @@ export interface SyncDeps {
   /** A project's link changed (a push moved its head, an upload linked it): the menus showing it read it again. */
   linkChanged?(): void;
   clock?: SyncClock;
-  /** How long saves must pause before a push (PUSH_DELAY_MS); the longest wait is ten times it. */
+  /**
+   * How long saves must pause before a push (PUSH_DELAY_MS); the longest wait and the shortest gap between pushes
+   * scale with it.
+   */
   pushDelayMs?: number;
   locks?: SyncLocks | null;
   online?(): boolean;
@@ -117,6 +122,8 @@ export function createProjectSync(deps: SyncDeps) {
   let pushTimer: unknown = null;
   /** When the first push still waiting was asked for, so a steady stream of saves still syncs every 30 s. */
   let waitingSince: number | null = null;
+  /** When the last push was sent, so scheduled pushes keep PUSH_MIN_INTERVAL_MS apart. */
+  let lastPushAt: number | null = null;
   let retryTimer: unknown = null;
   let failures = 0;
   let pullTimer: unknown = null;
@@ -271,6 +278,7 @@ export function createProjectSync(deps: SyncDeps) {
       const doc = store.load(id);
       if (!doc) return;
       if (isOpen(id)) deps.setStatus(online() ? SYNCING : OFFLINE);
+      lastPushAt = clock.now();
       const revision = revisionOf(meta);
       const pushed = await remote.push(link.projectId, link.configuration, doc, link.head, key('push', id, String(revision), link.head));
       failures = 0;
@@ -302,8 +310,11 @@ export function createProjectSync(deps: SyncDeps) {
   function schedulePush() {
     if (stopped) return;
     if (pushTimer !== null) clock.clearTimeout(pushTimer);
-    waitingSince ??= clock.now();
-    const delay = Math.max(0, Math.min(pushDelay, waitingSince + pushDelay * (PUSH_MAX_WAIT_MS / PUSH_DELAY_MS) - clock.now()));
+    const now = clock.now();
+    waitingSince ??= now;
+    const debounced = Math.min(pushDelay, waitingSince + pushDelay * (PUSH_MAX_WAIT_MS / PUSH_DELAY_MS) - now);
+    const spaced = lastPushAt === null ? 0 : lastPushAt + pushDelay * (PUSH_MIN_INTERVAL_MS / PUSH_DELAY_MS) - now;
+    const delay = Math.max(0, debounced, spaced);
     pushTimer = clock.setTimeout(() => {
       pushTimer = null;
       waitingSince = null;
@@ -469,6 +480,8 @@ export function createProjectSync(deps: SyncDeps) {
       if (fetched && meta) show(fetched.doc, meta);
       showSettled();
     } catch (error) {
+      // Not a sync failure: the history says the old version's document is gone.
+      if (isApiError(error, 'revision-pruned')) throw error;
       throw new SyncError(failed(id, error));
     }
   }

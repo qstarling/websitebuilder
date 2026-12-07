@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/authz"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/pagination"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/quota"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
@@ -76,9 +77,9 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request, rq *reques
 		}
 		out.Items = append(out.Items, projectSummaryView{ID: it.ID, Name: it.Name, SiteID: optional(it.SiteID), UpdatedAt: it.UpdatedAt, Configurations: heads})
 	}
-	out.NextCursor = nextCursor(p, len(items), func() (time.Time, string) {
+	out.NextCursor = pagination.Next(p, len(items), func() pagination.Cursor {
 		last := items[len(items)-1]
-		return last.CreatedAt, last.ID
+		return pagination.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
 	})
 	writeJSON(w, http.StatusOK, out)
 }

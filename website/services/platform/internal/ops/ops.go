@@ -103,8 +103,7 @@ func BackupSQLite(ctx context.Context, db *sql.DB, out string) error {
 	if err := syncPrivate(tmp); err != nil {
 		return err
 	}
-	// A link fails when out exists, so a file made since the check above is kept.
-	if err := os.Link(tmp, out); err != nil {
+	if err := placeNew(tmp, out); err != nil {
 		return err
 	}
 	return SyncDir(filepath.Dir(out))
@@ -132,22 +131,6 @@ func IntegrityCheck(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// syncPrivate makes a file readable by its owner only, and syncs it to disk.
-func syncPrivate(path string) error {
-	if err := os.Chmod(path, 0o600); err != nil {
-		return err
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return err
-}
-
 // SyncDir syncs a folder, so a file just linked or renamed into it stays there.
 func SyncDir(dir string) error {
 	d, err := os.Open(dir)
@@ -173,29 +156,6 @@ func CheckSchema(ctx context.Context, m store.Migrator) error {
 		return fmt.Errorf("%w: its schema is version %d, and this pb-api knows up to %d", ErrNewerSchema, current, newest)
 	}
 	return nil
-}
-
-// AfterRestore ends what a restored backup brought back that may have been
-// revoked since it was taken: every session, WebAuthn ceremony and CLI
-// login, and every API token when revokeAPITokens is set. It records the
-// restore in the audit log.
-func AfterRestore(ctx context.Context, st store.Store, revokeAPITokens bool) error {
-	return st.Tx(ctx, func(q store.Queries) error {
-		deletes := []func(context.Context) error{q.DeleteAllSessions, q.DeleteAllCeremonies, q.DeleteAllCLILogins}
-		target := "database"
-		if revokeAPITokens {
-			deletes = append(deletes, q.DeleteAllAPITokens)
-			target = "database, api-tokens"
-		}
-		for _, del := range deletes {
-			if err := del(ctx); err != nil {
-				return err
-			}
-		}
-		return q.CreateAuditEvent(ctx, store.AuditEvent{
-			ID: store.NewID(store.PrefixAudit), Kind: "restore", Target: target, CreatedAt: store.Now(),
-		})
-	})
 }
 
 // Digest is, per table, the SHA-256 of its rows in key order: two databases

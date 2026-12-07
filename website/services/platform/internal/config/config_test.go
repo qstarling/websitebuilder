@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
@@ -170,5 +172,50 @@ func TestSecretFile(t *testing.T) {
 	}
 	if _, err := DecodeSecret("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="); err != nil {
 		t.Errorf("base64: %v", err)
+	}
+}
+
+func TestLimitFlag(t *testing.T) {
+	c, err := parse(t, []string{"-dev", "-limit", "project-push=720/h", "-limit", "login=5/s"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Limits.PushesPerProject != (Rate{720, time.Hour}) || c.Limits.LoginPerIP != (Rate{5, time.Second}) ||
+		c.Limits.PerUser != DefaultLimits().PerUser {
+		t.Errorf("limits %+v", c.Limits)
+	}
+	for _, bad := range [][]string{
+		{"-limit", "nonsense=1/h"}, {"-limit", "login=1/h", "-limit", "login=2/h"}, {"-limit", "login"},
+		{"-limit", "login=0/h"}, {"-limit", "login=5/d"}, {"-limit", "login=x/h"}, {"-limit", "login=5"},
+	} {
+		if _, err := parse(t, append([]string{"-dev"}, bad...), nil); err == nil || !strings.Contains(err.Error(), "-limit") {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+}
+
+func TestRetentionFlags(t *testing.T) {
+	c, err := parse(t, []string{"-dev"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Retention != retention.DefaultPolicy() {
+		t.Errorf("default %+v", c.Retention)
+	}
+	c, err = parse(t, []string{"-dev", "-retain-all", "7d", "-retain-daily", "0", "-purge-deleted-after", "36h", "-retention", "off"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := retention.Policy{Off: true, KeepAll: 7 * retention.Day, PurgeDeletedAfter: 36 * time.Hour}
+	if c.Retention != want {
+		t.Errorf("got %+v, want %+v", c.Retention, want)
+	}
+	for _, bad := range [][]string{
+		{"-retention", "maybe"}, {"-retain-all", "-1d"}, {"-retain-all", "xd"}, {"-retain-daily", "soon"},
+		{"-retain-all", "30d", "-retain-daily", "14d"},
+	} {
+		if _, err := parse(t, append([]string{"-dev"}, bad...), nil); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
 	}
 }

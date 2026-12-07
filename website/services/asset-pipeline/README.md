@@ -223,7 +223,8 @@ then counts against its user (`sub`) and their quota (`qb`):
   100 MB, read once at start. A last line cut short by a crash is cut off at start, with a warning; a bad line anywhere
   else stops the server from starting, naming the line. M3's `ledger.json` is converted the first time, and kept as
   `ledger.json.migrated`. Only one pb-assets process may use a store folder: the ledger takes no lock.
-- **At most 200 uploads an hour** per user (`429 rate-limited`, with `Retry-After`).
+- **At most 600 uploads an hour** per user (`-uploads-per-hour`; `429 rate-limited`, with `Retry-After`), enough to
+  import a site with a few hundred images.
 - The key file is read every 30 seconds and used again when its content changes, so a key rotation needs no
   restart; a file that cannot be read or parsed keeps the last keys, and is logged and counted once per broken
   content or error.

@@ -71,8 +71,9 @@ func Open(path string) (*Store, error) {
 	q := url.Values{}
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "journal_mode(WAL)")
-	q.Add("_pragma", "busy_timeout(10000)")
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyMillis))
 	q.Add("_pragma", "synchronous(NORMAL)")
+	q.Add("_pragma", fmt.Sprintf("journal_size_limit(%d)", journalSizeLimit))
 	q.Set("_txlock", "immediate")
 	conn, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
 	if err != nil {
@@ -83,6 +84,65 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	return &Store{queries: queries{db.New(conn)}, db: conn}, nil
+}
+
+const (
+	// journalSizeLimit is how large a WAL file may stay once a checkpoint
+	// has reset it; Checkpoint truncates it to nothing.
+	journalSizeLimit = 64 << 20
+	// busyMillis is how long a connection waits for a lock before SQLITE_BUSY.
+	busyMillis = 10000
+	// checkpointBusyMillis is how long Checkpoint waits for the locks it
+	// needs: short, so a checkpoint waiting on readers never holds up
+	// writers for long.
+	checkpointBusyMillis = 250
+	// checkpointTries is how long Checkpoint keeps trying, checkpointRetry
+	// apart, while another checkpoint holds the lock.
+	checkpointTries = 2 * time.Second
+	checkpointRetry = 5 * time.Millisecond
+)
+
+// Checkpoint copies the WAL into the database and truncates the WAL file to
+// zero bytes. Under a steady load SQLite's automatic checkpoints never get a
+// moment without readers, and the WAL grows by gigabytes; serve calls this
+// every 5 seconds. Committing writers run those automatic checkpoints
+// often, holding the checkpoint lock, so it tries again until checkpointTries
+// is up. It reports whether the checkpoint completed: false means readers or
+// writers were in the way, which the next call retries.
+func (s *Store) Checkpoint(ctx context.Context) (bool, error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout(%d)", checkpointBusyMillis)); err != nil {
+		return false, err
+	}
+	// The connection goes back to the pool with the pool's timeout.
+	defer func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout(%d)", busyMillis))
+	}()
+	for end := time.Now().Add(checkpointTries); ; time.Sleep(checkpointRetry) {
+		done, err := truncateWAL(ctx, conn)
+		if done || err != nil || time.Now().After(end) {
+			return done, err
+		}
+	}
+}
+
+// truncateWAL runs one TRUNCATE checkpoint, reporting whether it completed.
+func truncateWAL(ctx context.Context, conn *sql.Conn) (bool, error) {
+	var busy, logFrames, checkpointed int
+	err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed)
+	if isBusy(err) {
+		return false, nil
+	}
+	return err == nil && busy == 0, err
+}
+
+func isBusy(err error) bool {
+	var e *sqlite.Error
+	return errors.As(err, &e) && e.Code()&0xff == sqlite3.SQLITE_BUSY
 }
 
 // Migrations returns the goose provider for this database's migrations.

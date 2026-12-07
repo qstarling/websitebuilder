@@ -464,9 +464,13 @@ func (q queries) PutBlob(ctx context.Context, b store.Blob) (bool, error) {
 	return n == 1, mapErr(err)
 }
 
+func blobFrom(b db.DocumentBlob) store.Blob {
+	return store.Blob{ProjectID: b.ProjectID, SHA256: b.Sha256, Bytes: b.Bytes, Size: b.Size, PrunedAt: fromNullTime(b.PrunedAt)}
+}
+
 func (q queries) GetBlob(ctx context.Context, projectID string, sha []byte) (store.Blob, error) {
 	b, err := one(q.q.GetBlob(ctx, db.GetBlobParams{ProjectID: projectID, Sha256: sha}))
-	return store.Blob{ProjectID: b.ProjectID, SHA256: b.Sha256, Bytes: b.Bytes, Size: b.Size}, err
+	return blobFrom(b), err
 }
 
 // Revisions
@@ -489,9 +493,16 @@ func revisionFrom(r db.Revision) store.Revision {
 	}
 }
 
+// prunedRevision is a revision read with its blob's pruned_at.
+func prunedRevision(r db.Revision, prunedAt dbNullTime) store.Revision {
+	rev := revisionFrom(r)
+	rev.Pruned = prunedAt.Valid
+	return rev
+}
+
 func (q queries) GetRevision(ctx context.Context, projectID, id string) (store.Revision, error) {
 	r, err := one(q.q.GetRevision(ctx, db.GetRevisionParams{ProjectID: projectID, ID: id}))
-	return revisionFrom(r), err
+	return prunedRevision(r.Revision, r.PrunedAt), err
 }
 
 func (q queries) GetRevisionByIdempotencyKey(ctx context.Context, projectID, key string) (store.Revision, error) {
@@ -514,7 +525,7 @@ func (q queries) ListRevisions(ctx context.Context, projectID, configurationID s
 		ProjectID: projectID, ConfigurationID: configurationID, BeforeCreatedAt: at, BeforeID: id,
 		RowLimit: dbLimit(page.Limit),
 	})
-	return mapRows(rows, err, revisionFrom)
+	return mapRows(rows, err, func(r db.ListRevisionsRow) store.Revision { return prunedRevision(r.Revision, r.PrunedAt) })
 }
 
 // Configurations
@@ -730,6 +741,17 @@ func (q queries) DeleteAllCLILogins(ctx context.Context) error {
 func (q queries) DeleteAllAPITokens(ctx context.Context) error {
 	return mapErr(q.q.DeleteAllAPITokens(ctx))
 }
+func (q queries) DeleteAllRecoveryCodes(ctx context.Context) error {
+	return mapErr(q.q.DeleteAllRecoveryCodes(ctx))
+}
+func (q queries) DeleteUnusedInvites(ctx context.Context) error {
+	return mapErr(q.q.DeleteUnusedInvites(ctx))
+}
+
+func (q queries) ListUsers(ctx context.Context) ([]store.User, error) {
+	rows, err := q.q.ListUsers(ctx)
+	return mapRows(rows, err, userFrom)
+}
 
 func (q queries) ListBlobsPage(ctx context.Context, afterProjectID string, afterSHA []byte, limit int) ([]store.Blob, error) {
 	if afterSHA == nil {
@@ -738,9 +760,7 @@ func (q queries) ListBlobsPage(ctx context.Context, afterProjectID string, after
 	rows, err := q.q.ListBlobsPage(ctx, db.ListBlobsPageParams{
 		AfterProjectID: afterProjectID, AfterSha256: afterSHA, RowLimit: dbLimit(limit),
 	})
-	return mapRows(rows, err, func(b db.DocumentBlob) store.Blob {
-		return store.Blob{ProjectID: b.ProjectID, SHA256: b.Sha256, Bytes: b.Bytes, Size: b.Size}
-	})
+	return mapRows(rows, err, blobFrom)
 }
 
 func (q queries) ListConfigurationHeads(ctx context.Context) ([]store.HeadRef, error) {
@@ -758,4 +778,53 @@ func (q queries) SumBlobSizesByProject(ctx context.Context) ([]store.ProjectByte
 	return mapRows(rows, err, func(r db.SumBlobSizesByProjectRow) store.ProjectBytes {
 		return store.ProjectBytes{ProjectID: r.ID, BytesUsed: r.BytesUsed, BlobBytes: r.BlobBytes}
 	})
+}
+
+// Retention
+
+func (q queries) ListRevisionMetaForRetention(ctx context.Context, projectID string) ([]store.RevisionMeta, error) {
+	rows, err := q.q.ListRevisionMetaForRetention(ctx, projectID)
+	return mapRows(rows, err, func(r db.ListRevisionMetaForRetentionRow) store.RevisionMeta {
+		return store.RevisionMeta{
+			ID: r.ID, ConfigurationID: r.ConfigurationID, BlobSHA256: r.BlobSha256, Kind: r.Kind,
+			CreatedAt: fromTime(r.CreatedAt), Size: r.Size, Pruned: r.PrunedAt.Valid,
+		}
+	})
+}
+
+func (q queries) PruneBlob(ctx context.Context, projectID string, sha []byte, at time.Time) (bool, error) {
+	n, err := q.q.PruneBlob(ctx, db.PruneBlobParams{PrunedAt: toNullTime(at), ProjectID: projectID, Sha256: sha})
+	return n == 1, mapErr(err)
+}
+
+func (q queries) UnpruneBlob(ctx context.Context, b store.Blob) (bool, error) {
+	n, err := q.q.UnpruneBlob(ctx, db.UnpruneBlobParams{Bytes: b.Bytes, ProjectID: b.ProjectID, Sha256: b.SHA256})
+	return n == 1, mapErr(err)
+}
+
+func (q queries) ListProjectsPage(ctx context.Context, afterID string, limit int) ([]string, error) {
+	ids, err := q.q.ListProjectsPage(ctx, db.ListProjectsPageParams{AfterID: afterID, RowLimit: dbLimit(limit)})
+	return ids, mapErr(err)
+}
+
+func (q queries) ListPurgeableProjects(ctx context.Context, deletedBefore time.Time, limit int) ([]string, error) {
+	ids, err := q.q.ListPurgeableProjects(ctx, db.ListPurgeableProjectsParams{
+		DeletedBefore: toNullTime(deletedBefore), RowLimit: dbLimit(limit),
+	})
+	return ids, mapErr(err)
+}
+
+func (q queries) PurgeProject(ctx context.Context, id string, deletedBefore time.Time) error {
+	before := toNullTime(deletedBefore)
+	// Children first: configurations name revisions, which name blobs.
+	if err := q.q.PurgeProjectConfigurations(ctx, db.PurgeProjectConfigurationsParams{ProjectID: id, DeletedBefore: before}); err != nil {
+		return mapErr(err)
+	}
+	if err := q.q.PurgeProjectRevisions(ctx, db.PurgeProjectRevisionsParams{ProjectID: id, DeletedBefore: before}); err != nil {
+		return mapErr(err)
+	}
+	if err := q.q.PurgeProjectBlobs(ctx, db.PurgeProjectBlobsParams{ProjectID: id, DeletedBefore: before}); err != nil {
+		return mapErr(err)
+	}
+	return affected(q.q.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: id, DeletedBefore: before}))
 }

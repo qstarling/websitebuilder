@@ -620,6 +620,15 @@ func (q *Queries) DeleteAllCeremonies(ctx context.Context) error {
 	return err
 }
 
+const deleteAllRecoveryCodes = `-- name: DeleteAllRecoveryCodes :exec
+DELETE FROM recovery_codes
+`
+
+func (q *Queries) DeleteAllRecoveryCodes(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllRecoveryCodes)
+	return err
+}
+
 const deleteAllSessions = `-- name: DeleteAllSessions :exec
 
 DELETE FROM sessions
@@ -786,6 +795,15 @@ func (q *Queries) DeleteSiteMember(ctx context.Context, arg DeleteSiteMemberPara
 	return result.RowsAffected()
 }
 
+const deleteUnusedInvites = `-- name: DeleteUnusedInvites :exec
+DELETE FROM invites WHERE used_at IS NULL
+`
+
+func (q *Queries) DeleteUnusedInvites(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteUnusedInvites)
+	return err
+}
+
 const deleteUserSessions = `-- name: DeleteUserSessions :exec
 DELETE FROM sessions WHERE user_id = ?
 `
@@ -852,7 +870,7 @@ func (q *Queries) GetAPIToken(ctx context.Context, id string) (ApiToken, error) 
 }
 
 const getBlob = `-- name: GetBlob :one
-SELECT project_id, sha256, bytes, size FROM document_blobs WHERE project_id = ? AND sha256 = ?
+SELECT project_id, sha256, bytes, size, pruned_at FROM document_blobs WHERE project_id = ? AND sha256 = ?
 `
 
 type GetBlobParams struct {
@@ -868,6 +886,7 @@ func (q *Queries) GetBlob(ctx context.Context, arg GetBlobParams) (DocumentBlob,
 		&i.Sha256,
 		&i.Bytes,
 		&i.Size,
+		&i.PrunedAt,
 	)
 	return i, err
 }
@@ -1038,7 +1057,10 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 }
 
 const getRevision = `-- name: GetRevision :one
-SELECT id, project_id, parent_id, configuration_id, blob_sha256, size, schema_version, author_id, kind, message, restored_from, idempotency_key, created_at FROM revisions WHERE project_id = ? AND id = ?
+
+SELECT r.id, r.project_id, r.parent_id, r.configuration_id, r.blob_sha256, r.size, r.schema_version, r.author_id, r.kind, r.message, r.restored_from, r.idempotency_key, r.created_at, b.pruned_at
+FROM revisions r JOIN document_blobs b ON b.project_id = r.project_id AND b.sha256 = r.blob_sha256
+WHERE r.project_id = ? AND r.id = ?
 `
 
 type GetRevisionParams struct {
@@ -1046,23 +1068,30 @@ type GetRevisionParams struct {
 	ID        string
 }
 
-func (q *Queries) GetRevision(ctx context.Context, arg GetRevisionParams) (Revision, error) {
+type GetRevisionRow struct {
+	Revision Revision
+	PrunedAt sql.NullInt64
+}
+
+// A revision is read with its blob's pruned_at: pruned, its document is gone.
+func (q *Queries) GetRevision(ctx context.Context, arg GetRevisionParams) (GetRevisionRow, error) {
 	row := q.db.QueryRowContext(ctx, getRevision, arg.ProjectID, arg.ID)
-	var i Revision
+	var i GetRevisionRow
 	err := row.Scan(
-		&i.ID,
-		&i.ProjectID,
-		&i.ParentID,
-		&i.ConfigurationID,
-		&i.BlobSha256,
-		&i.Size,
-		&i.SchemaVersion,
-		&i.AuthorID,
-		&i.Kind,
-		&i.Message,
-		&i.RestoredFrom,
-		&i.IdempotencyKey,
-		&i.CreatedAt,
+		&i.Revision.ID,
+		&i.Revision.ProjectID,
+		&i.Revision.ParentID,
+		&i.Revision.ConfigurationID,
+		&i.Revision.BlobSha256,
+		&i.Revision.Size,
+		&i.Revision.SchemaVersion,
+		&i.Revision.AuthorID,
+		&i.Revision.Kind,
+		&i.Revision.Message,
+		&i.Revision.RestoredFrom,
+		&i.Revision.IdempotencyKey,
+		&i.Revision.CreatedAt,
+		&i.PrunedAt,
 	)
 	return i, err
 }
@@ -1301,7 +1330,7 @@ func (q *Queries) ListAPITokens(ctx context.Context, userID string) ([]ApiToken,
 }
 
 const listBlobsPage = `-- name: ListBlobsPage :many
-SELECT project_id, sha256, bytes, size FROM document_blobs
+SELECT project_id, sha256, bytes, size, pruned_at FROM document_blobs
 WHERE project_id > ?1
    OR (project_id = ?1 AND sha256 > ?2)
 ORDER BY project_id, sha256
@@ -1328,6 +1357,7 @@ func (q *Queries) ListBlobsPage(ctx context.Context, arg ListBlobsPageParams) ([
 			&i.Sha256,
 			&i.Bytes,
 			&i.Size,
+			&i.PrunedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1530,13 +1560,127 @@ func (q *Queries) ListProjectsForUser(ctx context.Context, arg ListProjectsForUs
 	return items, nil
 }
 
+const listProjectsPage = `-- name: ListProjectsPage :many
+SELECT id FROM projects WHERE id > ?1 ORDER BY id LIMIT ?2
+`
+
+type ListProjectsPageParams struct {
+	AfterID  string
+	RowLimit int64
+}
+
+func (q *Queries) ListProjectsPage(ctx context.Context, arg ListProjectsPageParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectsPage, arg.AfterID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPurgeableProjects = `-- name: ListPurgeableProjects :many
+SELECT id FROM projects WHERE deleted_at < ?1 ORDER BY id LIMIT ?2
+`
+
+type ListPurgeableProjectsParams struct {
+	DeletedBefore sql.NullInt64
+	RowLimit      int64
+}
+
+func (q *Queries) ListPurgeableProjects(ctx context.Context, arg ListPurgeableProjectsParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listPurgeableProjects, arg.DeletedBefore, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRevisionMetaForRetention = `-- name: ListRevisionMetaForRetention :many
+
+SELECT r.id, r.configuration_id, r.blob_sha256, r.kind, r.created_at, b.size, b.pruned_at
+FROM revisions r JOIN document_blobs b ON b.project_id = r.project_id AND b.sha256 = r.blob_sha256
+WHERE r.project_id = ?
+`
+
+type ListRevisionMetaForRetentionRow struct {
+	ID              string
+	ConfigurationID string
+	BlobSha256      []byte
+	Kind            string
+	CreatedAt       int64
+	Size            int64
+	PrunedAt        sql.NullInt64
+}
+
+// Retention: pruning old autosaves' documents, and purging deleted projects.
+func (q *Queries) ListRevisionMetaForRetention(ctx context.Context, projectID string) ([]ListRevisionMetaForRetentionRow, error) {
+	rows, err := q.db.QueryContext(ctx, listRevisionMetaForRetention, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRevisionMetaForRetentionRow
+	for rows.Next() {
+		var i ListRevisionMetaForRetentionRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ConfigurationID,
+			&i.BlobSha256,
+			&i.Kind,
+			&i.CreatedAt,
+			&i.Size,
+			&i.PrunedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRevisions = `-- name: ListRevisions :many
-SELECT id, project_id, parent_id, configuration_id, blob_sha256, size, schema_version, author_id, kind, message, restored_from, idempotency_key, created_at FROM revisions
-WHERE project_id = ?1
-  AND (?2 = '' OR configuration_id = ?2)
-  AND (created_at < ?3
-       OR (created_at = ?3 AND id < ?4))
-ORDER BY created_at DESC, id DESC
+SELECT r.id, r.project_id, r.parent_id, r.configuration_id, r.blob_sha256, r.size, r.schema_version, r.author_id, r.kind, r.message, r.restored_from, r.idempotency_key, r.created_at, b.pruned_at
+FROM revisions r JOIN document_blobs b ON b.project_id = r.project_id AND b.sha256 = r.blob_sha256
+WHERE r.project_id = ?1
+  AND (?2 = '' OR r.configuration_id = ?2)
+  AND (r.created_at < ?3
+       OR (r.created_at = ?3 AND r.id < ?4))
+ORDER BY r.created_at DESC, r.id DESC
 LIMIT ?5
 `
 
@@ -1548,7 +1692,12 @@ type ListRevisionsParams struct {
 	RowLimit        int64
 }
 
-func (q *Queries) ListRevisions(ctx context.Context, arg ListRevisionsParams) ([]Revision, error) {
+type ListRevisionsRow struct {
+	Revision Revision
+	PrunedAt sql.NullInt64
+}
+
+func (q *Queries) ListRevisions(ctx context.Context, arg ListRevisionsParams) ([]ListRevisionsRow, error) {
 	rows, err := q.db.QueryContext(ctx, listRevisions,
 		arg.ProjectID,
 		arg.ConfigurationID,
@@ -1560,23 +1709,24 @@ func (q *Queries) ListRevisions(ctx context.Context, arg ListRevisionsParams) ([
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Revision
+	var items []ListRevisionsRow
 	for rows.Next() {
-		var i Revision
+		var i ListRevisionsRow
 		if err := rows.Scan(
-			&i.ID,
-			&i.ProjectID,
-			&i.ParentID,
-			&i.ConfigurationID,
-			&i.BlobSha256,
-			&i.Size,
-			&i.SchemaVersion,
-			&i.AuthorID,
-			&i.Kind,
-			&i.Message,
-			&i.RestoredFrom,
-			&i.IdempotencyKey,
-			&i.CreatedAt,
+			&i.Revision.ID,
+			&i.Revision.ProjectID,
+			&i.Revision.ParentID,
+			&i.Revision.ConfigurationID,
+			&i.Revision.BlobSha256,
+			&i.Revision.Size,
+			&i.Revision.SchemaVersion,
+			&i.Revision.AuthorID,
+			&i.Revision.Kind,
+			&i.Revision.Message,
+			&i.Revision.RestoredFrom,
+			&i.Revision.IdempotencyKey,
+			&i.Revision.CreatedAt,
+			&i.PrunedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1754,6 +1904,42 @@ func (q *Queries) ListUnusedRecoveryCodes(ctx context.Context, userID string) ([
 	return items, nil
 }
 
+const listUsers = `-- name: ListUsers :many
+SELECT id, username, display_name, webauthn_handle, is_admin, quota_bytes, created_at, disabled_at FROM users ORDER BY username
+`
+
+func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, listUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.WebauthnHandle,
+			&i.IsAdmin,
+			&i.QuotaBytes,
+			&i.CreatedAt,
+			&i.DisabledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const moveProject = `-- name: MoveProject :execrows
 UPDATE projects SET site_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL
 `
@@ -1770,6 +1956,90 @@ func (q *Queries) MoveProject(ctx context.Context, arg MoveProjectParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const pruneBlob = `-- name: PruneBlob :execrows
+UPDATE document_blobs SET bytes = x'', pruned_at = ?1
+WHERE project_id = ?2 AND sha256 = ?3 AND pruned_at IS NULL
+`
+
+type PruneBlobParams struct {
+	PrunedAt  sql.NullInt64
+	ProjectID string
+	Sha256    []byte
+}
+
+func (q *Queries) PruneBlob(ctx context.Context, arg PruneBlobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, pruneBlob, arg.PrunedAt, arg.ProjectID, arg.Sha256)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const purgeProject = `-- name: PurgeProject :execrows
+DELETE FROM projects WHERE id = ?1 AND deleted_at < ?2
+`
+
+type PurgeProjectParams struct {
+	ProjectID     string
+	DeletedBefore sql.NullInt64
+}
+
+func (q *Queries) PurgeProject(ctx context.Context, arg PurgeProjectParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, purgeProject, arg.ProjectID, arg.DeletedBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const purgeProjectBlobs = `-- name: PurgeProjectBlobs :exec
+DELETE FROM document_blobs
+WHERE project_id IN (SELECT p.id FROM projects p WHERE p.id = ?1 AND p.deleted_at < ?2)
+`
+
+type PurgeProjectBlobsParams struct {
+	ProjectID     string
+	DeletedBefore sql.NullInt64
+}
+
+func (q *Queries) PurgeProjectBlobs(ctx context.Context, arg PurgeProjectBlobsParams) error {
+	_, err := q.db.ExecContext(ctx, purgeProjectBlobs, arg.ProjectID, arg.DeletedBefore)
+	return err
+}
+
+const purgeProjectConfigurations = `-- name: PurgeProjectConfigurations :exec
+
+DELETE FROM configurations
+WHERE project_id IN (SELECT p.id FROM projects p WHERE p.id = ?1 AND p.deleted_at < ?2)
+`
+
+type PurgeProjectConfigurationsParams struct {
+	ProjectID     string
+	DeletedBefore sql.NullInt64
+}
+
+// Each purge statement removes rows only of a project deleted before
+// deleted_before, so a purge of any other project changes nothing.
+func (q *Queries) PurgeProjectConfigurations(ctx context.Context, arg PurgeProjectConfigurationsParams) error {
+	_, err := q.db.ExecContext(ctx, purgeProjectConfigurations, arg.ProjectID, arg.DeletedBefore)
+	return err
+}
+
+const purgeProjectRevisions = `-- name: PurgeProjectRevisions :exec
+DELETE FROM revisions
+WHERE project_id IN (SELECT p.id FROM projects p WHERE p.id = ?1 AND p.deleted_at < ?2)
+`
+
+type PurgeProjectRevisionsParams struct {
+	ProjectID     string
+	DeletedBefore sql.NullInt64
+}
+
+func (q *Queries) PurgeProjectRevisions(ctx context.Context, arg PurgeProjectRevisionsParams) error {
+	_, err := q.db.ExecContext(ctx, purgeProjectRevisions, arg.ProjectID, arg.DeletedBefore)
+	return err
 }
 
 const putBlob = `-- name: PutBlob :execrows
@@ -1889,7 +2159,7 @@ func (q *Queries) SetCLILoginPolled(ctx context.Context, arg SetCLILoginPolledPa
 
 const sumBlobSizesByProject = `-- name: SumBlobSizesByProject :many
 SELECT p.id, p.bytes_used, CAST(COALESCE(SUM(b.size), 0) AS INTEGER) AS blob_bytes
-FROM projects p LEFT JOIN document_blobs b ON b.project_id = p.id
+FROM projects p LEFT JOIN document_blobs b ON b.project_id = p.id AND b.pruned_at IS NULL
 GROUP BY p.id, p.bytes_used
 ORDER BY p.id
 `
@@ -2002,6 +2272,25 @@ type TouchSessionParams struct {
 
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, touchSession, arg.LastSeenAt, arg.IdleExpiresAt, arg.IDHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const unpruneBlob = `-- name: UnpruneBlob :execrows
+UPDATE document_blobs SET bytes = ?1, pruned_at = NULL
+WHERE project_id = ?2 AND sha256 = ?3 AND pruned_at IS NOT NULL
+`
+
+type UnpruneBlobParams struct {
+	Bytes     []byte
+	ProjectID string
+	Sha256    []byte
+}
+
+func (q *Queries) UnpruneBlob(ctx context.Context, arg UnpruneBlobParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, unpruneBlob, arg.Bytes, arg.ProjectID, arg.Sha256)
 	if err != nil {
 		return 0, err
 	}

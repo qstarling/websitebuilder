@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/pagination"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/quota"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
@@ -21,6 +22,9 @@ var (
 	errHeadMoved = errors.New("the configuration's head moved")
 	errReplayed  = errors.New("the idempotency key was used concurrently")
 )
+
+// errPruned answers a revision whose document retention has removed.
+var errPruned = answer(http.StatusGone, "revision-pruned", "This old autosave's document has been pruned; its history entry is kept.")
 
 // pendingRevision is a revision about to be appended to a configuration.
 type pendingRevision struct {
@@ -105,8 +109,11 @@ func (s *Server) restoreRevision(w http.ResponseWriter, r *http.Request, rq *req
 		return
 	}
 	from, err := s.store.GetRevision(r.Context(), rq.res.Project.ID, body.RevisionID)
+	if err == nil && from.Pruned {
+		err = errPruned
+	}
 	if err != nil {
-		s.fail(w, r, err)
+		s.failTx(w, r, err)
 		return
 	}
 	if key != "" && s.replayRevision(w, r, rq, key, from.BlobSHA256) {
@@ -179,14 +186,18 @@ func writeRevisionCreated(w http.ResponseWriter, rev store.Revision) {
 }
 
 // storeBlob stores a new document, charging its owner's quota; a document
-// the project has already costs nothing.
+// the project has already costs nothing. A pruned one pushed again is put
+// back and charged again; a restore of one is refused (errPruned).
 func (s *Server) storeBlob(ctx context.Context, q store.Queries, p store.Project, pr pendingRevision) error {
-	if _, err := q.GetBlob(ctx, p.ID, pr.sha); err == nil {
+	b, err := q.GetBlob(ctx, p.ID, pr.sha)
+	switch {
+	case err == nil && b.PrunedAt == nil:
 		return nil
-	} else if !errors.Is(err, store.ErrNotFound) {
+	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return err
-	}
-	if pr.raw == nil {
+	case pr.raw == nil && err == nil:
+		return errPruned
+	case pr.raw == nil:
 		return store.ErrNotFound
 	}
 	owner, err := q.GetUser(ctx, p.OwnerID)
@@ -196,7 +207,13 @@ func (s *Server) storeBlob(ctx context.Context, q store.Queries, p store.Project
 	if err := quota.Storage(ctx, q, owner, pr.size); err != nil {
 		return err
 	}
-	if _, err := q.PutBlob(ctx, store.Blob{ProjectID: p.ID, SHA256: pr.sha, Bytes: pr.raw, Size: pr.size}); err != nil {
+	blob := store.Blob{ProjectID: p.ID, SHA256: pr.sha, Bytes: pr.raw, Size: pr.size}
+	if b.PrunedAt != nil {
+		_, err = q.UnpruneBlob(ctx, blob)
+	} else {
+		_, err = q.PutBlob(ctx, blob)
+	}
+	if err != nil {
 		return err
 	}
 	return q.AddProjectBytes(ctx, p.ID, pr.size)
@@ -277,9 +294,9 @@ func (s *Server) listRevisions(w http.ResponseWriter, r *http.Request, rq *reque
 	for i, rev := range revs {
 		out.Items[i] = viewRevision(rev)
 	}
-	out.NextCursor = nextCursor(p, len(revs), func() (time.Time, string) {
+	out.NextCursor = pagination.Next(p, len(revs), func() pagination.Cursor {
 		last := revs[len(revs)-1]
-		return last.CreatedAt, last.ID
+		return pagination.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
 	})
 	writeJSON(w, http.StatusOK, out)
 }

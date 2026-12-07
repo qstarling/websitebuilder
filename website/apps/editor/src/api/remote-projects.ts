@@ -47,6 +47,8 @@ export interface Revision {
   message?: string;
   restoredFrom?: string;
   createdAt: string;
+  /** Retention removed this old autosave's document; the entry stays in the history (410 revision-pruned). */
+  pruned?: boolean;
 }
 
 interface CreatedProject {

@@ -17,7 +17,8 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
 )
 
-// Bucket names, also the rate_limited_total metric's label.
+// Bucket names, also the rate_limited_total metric's label and -limit's
+// names: config.Limits.Buckets maps each to its rate.
 const (
 	Register    = "register"
 	Login       = "login"
@@ -63,23 +64,9 @@ func New(cfg Config) *Limits {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	l := cfg.Limits
-	rates := map[string]config.Rate{
-		Register:    l.RegisterPerIP,
-		Login:       l.LoginPerIP,
-		RecoverIP:   l.RecoverPerIP,
-		RecoverUser: l.RecoverPerUsername,
-		User:        l.PerUser,
-		ProjectPush: l.PushesPerProject,
-		DeployToken: l.DeployTokensPerUser,
-		UploadToken: l.UploadTokensPerUser,
-		CLILogin:    l.CLILoginPerIP,
-		CLIPoll:     l.CLIPollPerIP,
-		CLICode:     l.CLICodeLookups,
-	}
 	out := &Limits{buckets: map[string]*bucket{}, now: cfg.Now}
-	for name, r := range rates {
-		out.buckets[name] = newBucket(r, cfg.MaxKeys)
+	for name, r := range cfg.Limits.Buckets() {
+		out.buckets[name] = newBucket(*r, cfg.MaxKeys)
 	}
 	return out
 }

@@ -46,7 +46,7 @@ jobs:
           - { module: asset-pipeline, package: uploadtoken, target: FuzzVerify }
           - { module: platform, package: tokens, target: FuzzVerify }
           - { module: platform, package: tokens, target: FuzzParseKeys }
-          - { module: platform, package: httpapi, target: FuzzDecodeCursor }
+          - { module: platform, package: pagination, target: FuzzDecodeCursor }
           - { module: platform, package: docschema, target: FuzzScanJSON }
           - { module: platform, package: docschema, target: FuzzCheckDocument }
     defaults:

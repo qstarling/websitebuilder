@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
@@ -48,30 +50,9 @@ func seed(t *testing.T, st store.Store) seeded {
 // doc is the nth document push stores.
 func doc(n int) []byte { return []byte(fmt.Sprintf(`{"schemaVersion":9,"n":%d}`, n)) }
 
-// push stores a new document and advances the head to it, charging its size
-// as pb-api does.
+// push stores a new document and advances the head to it, as pb-api does.
 func (s *seeded) push(st store.Store, n int) error {
-	doc := doc(n)
-	rev := store.Revision{
-		ID: store.NewID(store.PrefixRevision), ProjectID: s.project.ID, ParentID: s.cfg.RevisionID, ConfigurationID: s.cfg.ID,
-		BlobSHA256: storetest.Sum(doc), Size: int64(len(doc)), SchemaVersion: 9, AuthorID: s.user.ID,
-		Kind: store.KindAutosave, CreatedAt: store.Now(),
-	}
-	err := st.Tx(ctx, func(q store.Queries) error {
-		if _, err := q.PutBlob(ctx, store.Blob{ProjectID: s.project.ID, SHA256: rev.BlobSHA256, Bytes: doc, Size: rev.Size}); err != nil {
-			return err
-		}
-		if err := q.AddProjectBytes(ctx, s.project.ID, rev.Size); err != nil {
-			return err
-		}
-		if err := q.CreateRevision(ctx, rev); err != nil {
-			return err
-		}
-		return q.AdvanceConfiguration(ctx, s.cfg.ID, s.cfg.RevisionID, rev.ID, s.user.ID, rev.CreatedAt)
-	})
-	if err == nil {
-		s.cfg.RevisionID = rev.ID
-	}
+	_, err := storetest.Push(st, &s.cfg, s.user.ID, doc(n), store.KindAutosave, store.Now())
 	return err
 }
 
@@ -199,8 +180,9 @@ func TestAfterRestore(t *testing.T) {
 			must(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n))
 			return n
 		}
-		must(t, AfterRestore(ctx, st, false))
-		for _, table := range []string{"sessions", "webauthn_ceremonies", "cli_logins"} {
+		_, err := AfterRestore(ctx, st, false)
+		must(t, err)
+		for _, table := range []string{"sessions", "webauthn_ceremonies", "cli_logins", "recovery_codes", "invites"} {
 			if n := count(table); n != 0 {
 				t.Errorf("%s: %d rows", table, n)
 			}
@@ -208,10 +190,48 @@ func TestAfterRestore(t *testing.T) {
 		if count("api_tokens") != 1 || count("audit_events") != 1 {
 			t.Errorf("tokens %d, audit %d", count("api_tokens"), count("audit_events"))
 		}
-		must(t, AfterRestore(ctx, st, true))
+		_, err = AfterRestore(ctx, st, true)
+		must(t, err)
 		if count("api_tokens") != 0 || count("audit_events") != 2 {
 			t.Errorf("tokens %d, audit %d", count("api_tokens"), count("audit_events"))
 		}
 		checkClean(t, st)
 	})
+}
+
+// TestBackupWithoutHardLinks backs up where links fail as on vfat: the
+// backup is copied into place, and a file at out is still never replaced.
+func TestBackupWithoutHardLinks(t *testing.T) {
+	link = func(string, string) error { return &os.LinkError{Op: "link", Err: syscall.EPERM} }
+	t.Cleanup(func() { link = os.Link })
+	st := storetest.OpenSQLite(t)
+	seed(t, st)
+	dir := t.TempDir()
+	out := filepath.Join(dir, "backup.db")
+	must(t, BackupSQLite(ctx, st.DB(), out))
+	if info, err := os.Stat(out); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("backup %v, %v", info, err)
+	}
+	restored, err := sqlitestore.Open(out)
+	must(t, err)
+	defer restored.Close()
+	if want, got := digest(t, st), digest(t, restored); !maps.Equal(want, got) {
+		t.Fatalf("restored rows differ")
+	}
+
+	// A file that appears after BackupSQLite's first check is kept.
+	other := filepath.Join(dir, "other.db")
+	link = func(string, string) error {
+		must(t, os.WriteFile(other, []byte("mine"), 0o600))
+		return &os.LinkError{Op: "link", Err: syscall.EPERM}
+	}
+	if err := BackupSQLite(ctx, st.DB(), other); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("backup over a new file: %v", err)
+	}
+	if data, _ := os.ReadFile(other); string(data) != "mine" {
+		t.Fatalf("the new file was replaced: %q", data)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".pb-api-backup-*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
 }

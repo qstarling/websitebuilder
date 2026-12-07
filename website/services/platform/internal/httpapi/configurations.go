@@ -53,10 +53,12 @@ func (s *Server) createConfiguration(w http.ResponseWriter, r *http.Request, rq 
 	c := store.Configuration{ID: store.NewID(store.PrefixConfiguration), ProjectID: p.ID, Name: body.Name,
 		RevisionID: body.FromRevision, UpdatedBy: rq.actor.User.ID, UpdatedAt: rq.now}
 	err := s.writeTx(r, rq, func(q store.Queries) error {
-		if _, err := q.GetRevision(ctx, p.ID, body.FromRevision); errors.Is(err, store.ErrNotFound) {
+		if rev, err := q.GetRevision(ctx, p.ID, body.FromRevision); errors.Is(err, store.ErrNotFound) {
 			return answer(http.StatusNotFound, "not-found", "The project has no revision "+body.FromRevision+".")
 		} else if err != nil {
 			return err
+		} else if rev.Pruned {
+			return errPruned
 		}
 		if err := quota.NewConfiguration(ctx, q, s.cfg.Limits, p.ID); err != nil {
 			return err

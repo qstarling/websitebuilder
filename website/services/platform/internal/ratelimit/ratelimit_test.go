@@ -58,7 +58,12 @@ func TestKeysAreBounded(t *testing.T) {
 
 func TestEveryBucketExists(t *testing.T) {
 	l := New(Config{Limits: config.DefaultLimits()})
-	for _, name := range []string{Register, Login, RecoverIP, RecoverUser, User, ProjectPush} {
+	names := []string{Register, Login, RecoverIP, RecoverUser, User, ProjectPush, DeployToken, UploadToken, CLILogin, CLIPoll, CLICode}
+	limits := config.DefaultLimits()
+	if len(limits.Buckets()) != len(names) {
+		t.Errorf("config has %d buckets, ratelimit %d names", len(limits.Buckets()), len(names))
+	}
+	for _, name := range names {
 		if ok, _ := l.Allow(name, "k"); !ok {
 			t.Errorf("%s refused its first request", name)
 		}

@@ -12,6 +12,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/pagination"
 )
 
 var (
@@ -168,6 +170,8 @@ type Blob struct {
 	SHA256    []byte
 	Bytes     []byte
 	Size      int64
+	// PrunedAt is when retention emptied Bytes; nil while the document is kept.
+	PrunedAt *time.Time
 }
 
 type Revision struct {
@@ -184,6 +188,21 @@ type Revision struct {
 	RestoredFrom    string
 	IdempotencyKey  string
 	CreatedAt       time.Time
+	// Pruned is set, by GetRevision and ListRevisions, when retention has
+	// emptied the revision's document. The revision itself is never changed.
+	Pruned bool
+}
+
+// RevisionMeta is what retention reads of a revision: no document.
+type RevisionMeta struct {
+	ID              string
+	ConfigurationID string
+	BlobSHA256      []byte
+	Kind            string
+	CreatedAt       time.Time
+	// Size and Pruned are the revision's blob's.
+	Size   int64
+	Pruned bool
 }
 
 type Configuration struct {
@@ -263,18 +282,11 @@ type ProjectBytes struct {
 	BlobBytes int64
 }
 
-// Cursor is a position in a list ordered newest first by (CreatedAt, ID).
-// The zero Cursor is the start of the list.
-type Cursor struct {
-	CreatedAt time.Time
-	ID        string
-}
-
-// Page asks for at most Limit rows after Cursor.
-type Page struct {
-	After Cursor
-	Limit int
-}
+// Cursor and Page are a list's keyset pagination.
+type (
+	Cursor = pagination.Cursor
+	Page   = pagination.Page
+)
 
 // Store is the database. Its Queries run outside any transaction; Tx runs
 // several in one.
@@ -420,14 +432,37 @@ type Queries interface {
 	DeleteExpiredCLILogins(ctx context.Context, now time.Time) error
 
 	// Operations: after a restore, the credentials a backup brought back
-	// are ended; checking a database reads every blob and head.
+	// are ended and listed; checking a database reads every blob and head.
 	DeleteAllSessions(ctx context.Context) error
 	DeleteAllCeremonies(ctx context.Context) error
 	DeleteAllCLILogins(ctx context.Context) error
 	DeleteAllAPITokens(ctx context.Context) error
+	// DeleteAllRecoveryCodes and DeleteUnusedInvites end the codes and
+	// invites a backup brings back as unused, used since or not.
+	DeleteAllRecoveryCodes(ctx context.Context) error
+	DeleteUnusedInvites(ctx context.Context) error
+	// ListUsers lists every user by username, for an operator's review.
+	ListUsers(ctx context.Context) ([]User, error)
 	// ListBlobsPage lists up to limit blobs after (afterProjectID, afterSHA),
 	// in that order; ("", nil) starts at the first.
 	ListBlobsPage(ctx context.Context, afterProjectID string, afterSHA []byte, limit int) ([]Blob, error)
 	ListConfigurationHeads(ctx context.Context) ([]HeadRef, error)
 	SumBlobSizesByProject(ctx context.Context) ([]ProjectBytes, error)
+
+	// Retention. The caller holds the project's lock (LockProject).
+	ListRevisionMetaForRetention(ctx context.Context, projectID string) ([]RevisionMeta, error)
+	// PruneBlob empties a document and records when; it reports false for
+	// one pruned already.
+	PruneBlob(ctx context.Context, projectID string, sha []byte, at time.Time) (bool, error)
+	// UnpruneBlob puts back a pruned document's bytes, when it is pushed
+	// again; it reports false for one that was not pruned.
+	UnpruneBlob(ctx context.Context, b Blob) (bool, error)
+	// ListProjectsPage lists up to limit project IDs after afterID, deleted ones included.
+	ListProjectsPage(ctx context.Context, afterID string, limit int) ([]string, error)
+	// ListPurgeableProjects lists up to limit projects deleted before deletedBefore.
+	ListPurgeableProjects(ctx context.Context, deletedBefore time.Time, limit int) ([]string, error)
+	// PurgeProject deletes every row of a project deleted before
+	// deletedBefore: its configurations, revisions, blobs and itself.
+	// ErrNotFound for any other project. Run it in a transaction.
+	PurgeProject(ctx context.Context, id string, deletedBefore time.Time) error
 }

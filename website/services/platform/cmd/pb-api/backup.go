@@ -78,11 +78,11 @@ func backup(ctx context.Context, args []string, stdout, stderr io.Writer, getenv
 // restore puts a backup in the SQLite database's place, then checks it. pb-api
 // must be stopped: restore refuses a database something has open.
 func restore(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	const usage = "Usage: pb-api restore -from <file> [-force] [-revoke-api-tokens]   (with pb-api stopped)\n"
+	const usage = "Usage: pb-api restore -from <file> [-force] [-revoke-api-tokens] [-review-verbose]   (with pb-api stopped)\n"
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
 	from := fs.String("from", "", "the backup to restore")
 	force := fs.Bool("force", false, "replace the database that is there")
-	revoke := fs.Bool("revoke-api-tokens", false, "also delete every API token (after a suspected compromise)")
+	after := afterRestoreFlags(fs, "also delete every API token (after a suspected compromise)")
 	if !parseFlags(fs, args, usage, stderr, func() bool { return *from != "" }) {
 		return 2
 	}
@@ -92,34 +92,43 @@ func restore(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 		fmt.Fprintf(stderr, "pb-api restore restores SQLite databases; restore PostgreSQL with its own tools.\n%s\n", pgRestoreHint)
 		return 2
 	}
-	if err := replaceDatabase(ctx, *from, path, *force, *revoke); err != nil {
+	review, err := replaceDatabase(ctx, *from, path, *force, *after.revoke)
+	if err != nil {
 		return fail(stderr, err)
 	}
-	fmt.Fprintf(stdout, "restored %s to %s\n%s\n", *from, path, endedMessage(*revoke))
+	fmt.Fprintf(stdout, "restored %s to %s\n", *from, path)
+	after.report(stdout, review)
 	st, err := openStore(ctx, url)
 	if err != nil {
 		return fail(stderr, err)
 	}
 	defer st.Close()
-	return checkDatabase(ctx, st, false, false, stdout, stderr)
+	return checkDatabase(ctx, st, nil, stdout, stderr)
 }
 
 // replaceDatabase copies the backup next to the database and readies the
 // copy (prepareBackup), then moves it into the database's place while
 // holding the database's lock, so the database in place never holds the
 // backup's credentials live, and never changes under a running pb-api.
-func replaceDatabase(ctx context.Context, from, path string, force, revoke bool) error {
+func replaceDatabase(ctx context.Context, from, path string, force, revoke bool) (ops.Review, error) {
 	tmp := path + ".restore-tmp"
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil, err
 	}
 	defer os.Remove(tmp) // fails harmlessly once renamed
-	if err := copyPrivate(from, tmp); err != nil {
-		return err
+	if err := ops.CopyPrivate(from, tmp); err != nil {
+		return nil, err
 	}
-	if err := prepareBackup(ctx, tmp, revoke); err != nil {
-		return fmt.Errorf("%s: %w", from, err)
+	review, err := prepareBackup(ctx, tmp, revoke)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", from, err)
 	}
+	return review, moveIntoPlace(ctx, tmp, path, force)
+}
+
+// moveIntoPlace renames the readied copy to the database's path, holding the
+// lock of the database there (which -force must allow replacing).
+func moveIntoPlace(ctx context.Context, tmp, path string, force bool) error {
 	if _, err := os.Stat(path); err == nil {
 		if !force {
 			return fmt.Errorf("%s exists: pass -force to replace it", path)
@@ -145,55 +154,30 @@ func replaceDatabase(ctx context.Context, from, path string, force, revoke bool)
 // refuses one from a newer pb-api, applies pending migrations (restoring is
 // a deliberate act on one node, like serve -migrate), ends the credentials
 // it brought back (ops.AfterRestore), and leaves it as one file.
-func prepareBackup(ctx context.Context, path string, revoke bool) error {
+func prepareBackup(ctx context.Context, path string, revoke bool) (ops.Review, error) {
 	st, err := sqlitestore.Open(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer st.Close()
 	// One connection, so the journal mode can be changed at the end.
 	st.DB().SetMaxOpenConns(1)
 	if err := ops.IntegrityCheck(ctx, st.DB()); err != nil {
-		return err
+		return nil, err
 	}
 	if err := ops.CheckSchema(ctx, st); err != nil {
-		return err
+		return nil, err
 	}
 	if err := store.CheckMigrations(ctx, st, true); err != nil {
-		return err
+		return nil, err
 	}
-	if err := ops.AfterRestore(ctx, st, revoke); err != nil {
-		return err
+	review, err := ops.AfterRestore(ctx, st, revoke)
+	if err != nil {
+		return nil, err
 	}
 	// Out of WAL mode, the copy is wholly in its one file, which is what is moved.
 	_, err = st.DB().ExecContext(ctx, "PRAGMA journal_mode=DELETE")
-	return err
-}
-
-// copyPrivate copies a file to a new one only its owner can read, synced to disk.
-func copyPrivate(from, to string) error {
-	src, err := os.Open(from)
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	return writePrivate(to, src)
-}
-
-// writePrivate writes r to a new file only its owner can read, synced to disk.
-func writePrivate(path string, r io.Reader) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, r)
-	if err == nil {
-		err = f.Sync()
-	}
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return err
+	return review, err
 }
 
 // fail prints err and returns 1, a failed command's exit code.
@@ -202,13 +186,34 @@ func fail(stderr io.Writer, err error) int {
 	return 1
 }
 
+// afterRestore holds the flags of ending what a restored backup brought back.
+type afterRestore struct{ revoke, verbose *bool }
+
+func afterRestoreFlags(fs *flag.FlagSet, revokeUsage string) afterRestore {
+	return afterRestore{
+		revoke:  fs.Bool("revoke-api-tokens", false, revokeUsage),
+		verbose: fs.Bool("review-verbose", false, "list each user's passkeys in the review"),
+	}
+}
+
+// report prints what AfterRestore ended, and its review.
+func (a afterRestore) report(w io.Writer, review ops.Review) {
+	if *a.revoke {
+		fmt.Fprintln(w, "ended every session, WebAuthn ceremony, CLI login, recovery code and unused invite, and deleted every API token")
+	} else {
+		fmt.Fprintln(w, "ended every session, WebAuthn ceremony, CLI login, recovery code and unused invite; "+
+			"API tokens are kept (-revoke-api-tokens deletes them)")
+	}
+	review.Write(w, *a.verbose)
+}
+
 // check prints the database's report, after ending restored credentials when asked.
 func check(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	const usage = "Usage: pb-api check [-after-restore [-revoke-api-tokens]]\n"
+	const usage = "Usage: pb-api check [-after-restore [-revoke-api-tokens] [-review-verbose]]\n"
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
-	after := fs.Bool("after-restore", false, "first end every session, WebAuthn ceremony and CLI login a restored backup brought back")
-	revoke := fs.Bool("revoke-api-tokens", false, "with -after-restore, also delete every API token")
-	if !parseFlags(fs, args, usage, stderr, func() bool { return *after || !*revoke }) {
+	run := fs.Bool("after-restore", false, "first end every session, WebAuthn ceremony, CLI login, recovery code and unused invite a restored backup brought back")
+	after := afterRestoreFlags(fs, "with -after-restore, also delete every API token")
+	if !parseFlags(fs, args, usage, stderr, func() bool { return *run || !*after.revoke && !*after.verbose }) {
 		return 2
 	}
 	st, err := openExisting(ctx, databaseURL(getenv))
@@ -216,27 +221,31 @@ func check(ctx context.Context, args []string, stdout, stderr io.Writer, getenv 
 		return fail(stderr, err)
 	}
 	defer st.Close()
-	return checkDatabase(ctx, st, *after, *revoke, stdout, stderr)
+	if !*run {
+		return checkDatabase(ctx, st, nil, stdout, stderr)
+	}
+	return checkDatabase(ctx, st, &after, stdout, stderr)
 }
 
 // checkDatabase refuses a schema that is not this binary's, runs
-// AfterRestore when asked, and prints Check's report: 1 on any problem.
-func checkDatabase(ctx context.Context, st store.Migrator, afterRestore, revoke bool, stdout, stderr io.Writer) int {
+// AfterRestore when after is set, and prints Check's report: 1 on any problem.
+func checkDatabase(ctx context.Context, st store.Migrator, after *afterRestore, stdout, stderr io.Writer) int {
 	if err := ops.CheckSchema(ctx, st); err != nil {
 		return fail(stderr, err)
 	}
 	if err := store.CheckMigrations(ctx, st, false); err != nil {
 		fmt.Fprintln(stderr, err)
-		if afterRestore {
+		if after != nil {
 			fmt.Fprintln(stderr, "Once migrated, run pb-api check -after-restore: the restored sessions are not ended yet.")
 		}
 		return 1
 	}
-	if afterRestore {
-		if err := ops.AfterRestore(ctx, st, revoke); err != nil {
+	if after != nil {
+		review, err := ops.AfterRestore(ctx, st, *after.revoke)
+		if err != nil {
 			return fail(stderr, err)
 		}
-		fmt.Fprintln(stdout, endedMessage(revoke))
+		after.report(stdout, review)
 	}
 	r, err := ops.Check(ctx, st)
 	if err != nil {
@@ -247,11 +256,4 @@ func checkDatabase(ctx context.Context, st store.Migrator, afterRestore, revoke 
 		return 1
 	}
 	return 0
-}
-
-func endedMessage(revoke bool) string {
-	if revoke {
-		return "ended every session, WebAuthn ceremony and CLI login, and deleted every API token"
-	}
-	return "ended every session, WebAuthn ceremony and CLI login; API tokens are kept (-revoke-api-tokens deletes them)"
 }

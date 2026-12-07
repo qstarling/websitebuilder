@@ -3,6 +3,7 @@ package storetest
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
@@ -93,5 +94,119 @@ func testOperations(t *testing.T, s TestStore) {
 	must(t, s.DeleteAllAPITokens(ctx))
 	if n, _ := s.CountAPITokens(ctx, alice.ID, base); n != 0 {
 		t.Error("an API token is left")
+	}
+}
+
+func testRestoredCredentials(t *testing.T, s TestStore) {
+	bob, alice := User(t, s, "bob"), User(t, s, "alice")
+	for _, u := range []store.User{alice, bob} {
+		must(t, s.CreateRecoveryCode(ctx, store.RecoveryCode{ID: store.NewID(store.PrefixRecoveryCode), UserID: u.ID, CodeHash: []byte("c")}))
+	}
+	must(t, s.CreateInvite(ctx, store.Invite{CodeHash: []byte("used"), ExpiresAt: at(60)}))
+	must(t, s.CreateInvite(ctx, store.Invite{CodeHash: []byte("unused"), ExpiresAt: at(60)}))
+	must(t, s.UseInvite(ctx, []byte("used"), bob.ID, base))
+
+	users, err := s.ListUsers(ctx)
+	must(t, err)
+	if len(users) != 2 || users[0].ID != alice.ID || users[1].ID != bob.ID {
+		t.Fatalf("users %+v", users)
+	}
+	must(t, s.DeleteAllRecoveryCodes(ctx))
+	must(t, s.DeleteUnusedInvites(ctx))
+	for _, u := range users {
+		if codes, _ := s.ListUnusedRecoveryCodes(ctx, u.ID); len(codes) != 0 {
+			t.Errorf("%s keeps codes", u.Username)
+		}
+	}
+	if _, err := s.GetInvite(ctx, []byte("unused")); err != store.ErrNotFound {
+		t.Errorf("the unused invite is left: %v", err)
+	}
+	if inv, err := s.GetInvite(ctx, []byte("used")); err != nil || inv.UsedBy != bob.ID {
+		t.Errorf("the used invite went: %+v %v", inv, err)
+	}
+}
+
+// Push appends doc to cfg as pb-api does: it stores the document unless the
+// project has it, charging its size, and advances cfg's head (cfg is updated).
+func Push(s store.Store, cfg *store.Configuration, authorID string, doc []byte, kind string, at time.Time) (store.Revision, error) {
+	rev := store.Revision{
+		ID: store.NewID(store.PrefixRevision), ProjectID: cfg.ProjectID, ParentID: cfg.RevisionID, ConfigurationID: cfg.ID,
+		BlobSHA256: Sum(doc), Size: int64(len(doc)), SchemaVersion: 9, AuthorID: authorID, Kind: kind, CreatedAt: at,
+	}
+	err := s.Tx(ctx, func(q store.Queries) error {
+		stored, err := q.PutBlob(ctx, store.Blob{ProjectID: cfg.ProjectID, SHA256: rev.BlobSHA256, Bytes: doc, Size: rev.Size})
+		if err != nil {
+			return err
+		}
+		if stored {
+			if err := q.AddProjectBytes(ctx, cfg.ProjectID, rev.Size); err != nil {
+				return err
+			}
+		}
+		if err := q.CreateRevision(ctx, rev); err != nil {
+			return err
+		}
+		return q.AdvanceConfiguration(ctx, cfg.ID, cfg.RevisionID, rev.ID, authorID, at)
+	})
+	if err == nil {
+		cfg.RevisionID = rev.ID
+	}
+	return rev, err
+}
+
+func testRetentionQueries(t *testing.T, s TestStore) {
+	alice := User(t, s, "alice")
+	p1, rev1, _ := Project(t, s, alice, "", base)
+	p2, _, _ := Project(t, s, alice, "", base)
+	ids, err := s.ListProjectsPage(ctx, "", 1)
+	must(t, err)
+	next, err := s.ListProjectsPage(ctx, ids[0], 5)
+	must(t, err)
+	if want := min(p1.ID, p2.ID); len(ids) != 1 || ids[0] != want || len(next) != 1 || next[0] == want {
+		t.Fatalf("pages %v %v", ids, next)
+	}
+
+	meta, err := s.ListRevisionMetaForRetention(ctx, p1.ID)
+	must(t, err)
+	if len(meta) != 1 || meta[0].ID != rev1.ID || meta[0].Size != rev1.Size || meta[0].Pruned || !meta[0].CreatedAt.Equal(base) {
+		t.Fatalf("meta %+v", meta)
+	}
+	pruned, err := s.PruneBlob(ctx, p1.ID, rev1.BlobSHA256, at(1))
+	must(t, err)
+	again, err := s.PruneBlob(ctx, p1.ID, rev1.BlobSHA256, at(2))
+	must(t, err)
+	b, _ := s.GetBlob(ctx, p1.ID, rev1.BlobSHA256)
+	if !pruned || again || len(b.Bytes) != 0 || b.PrunedAt == nil || !b.PrunedAt.Equal(at(1)) {
+		t.Fatalf("pruned %v, again %v, blob %+v", pruned, again, b)
+	}
+	if r, _ := s.GetRevision(ctx, p1.ID, rev1.ID); !r.Pruned {
+		t.Error("GetRevision does not say pruned")
+	}
+	if list, _ := s.ListRevisions(ctx, p1.ID, "", store.Page{Limit: 5}); len(list) != 1 || !list[0].Pruned {
+		t.Errorf("ListRevisions %+v", list)
+	}
+	doc := []byte(`{"schemaVersion":9}`)
+	back, err := s.UnpruneBlob(ctx, store.Blob{ProjectID: p1.ID, SHA256: rev1.BlobSHA256, Bytes: doc})
+	must(t, err)
+	b, _ = s.GetBlob(ctx, p1.ID, rev1.BlobSHA256)
+	if !back || string(b.Bytes) != string(doc) || b.PrunedAt != nil {
+		t.Fatalf("unpruned %v, blob %+v", back, b)
+	}
+	if back, _ := s.UnpruneBlob(ctx, store.Blob{ProjectID: p1.ID, SHA256: rev1.BlobSHA256, Bytes: []byte("x")}); back {
+		t.Error("unpruned a kept blob")
+	}
+
+	must(t, s.DeleteProject(ctx, p2.ID, at(5)))
+	purgeable, err := s.ListPurgeableProjects(ctx, at(6), 10)
+	must(t, err)
+	none, err := s.ListPurgeableProjects(ctx, at(5), 10)
+	must(t, err)
+	if len(purgeable) != 1 || purgeable[0] != p2.ID || len(none) != 0 {
+		t.Fatalf("purgeable %v %v", purgeable, none)
+	}
+	wantErr(t, s.Tx(ctx, func(q store.Queries) error { return q.PurgeProject(ctx, p1.ID, at(6)) }), store.ErrNotFound)
+	must(t, s.Tx(ctx, func(q store.Queries) error { return q.PurgeProject(ctx, p2.ID, at(6)) }))
+	if ids, _ := s.ListProjectsPage(ctx, "", 5); len(ids) != 1 || ids[0] != p1.ID {
+		t.Errorf("after purging: %v", ids)
 	}
 }

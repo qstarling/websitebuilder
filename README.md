@@ -358,7 +358,7 @@ browser tests in `apps/editor/src/reliability.browser.test.ts` use it.
 - Fuzzing (`.github/workflows/nightly.yml`, every night and on demand) runs each fuzz target for ten minutes: the
   asset pipeline's Go targets (`FuzzValidateGLB`, `FuzzSplitGLB`, `FuzzCheckReferences` in `internal/model`;
   `FuzzDecode`, `FuzzExifOrientation` in `internal/imaging`; `FuzzVerify` in `internal/uploadtoken`), pb-api's
-  (`FuzzVerify`, `FuzzParseKeys` in `internal/tokens`; `FuzzDecodeCursor` in `internal/httpapi`; `FuzzScanJSON`,
+  (`FuzzVerify`, `FuzzParseKeys` in `internal/tokens`; `FuzzDecodeCursor` in `internal/pagination`; `FuzzScanJSON`,
   `FuzzCheckDocument` in `internal/docschema`) and the cargo-fuzz targets in `crates/*/fuzz`
   (`path_parse` and `api` for vector-geometry, `api` for scene-interaction). The Go ones run their seeds with every
   `go test`; to fuzz one, `go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime 1m ./internal/imaging`. The Rust ones need

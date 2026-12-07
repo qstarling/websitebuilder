@@ -5,11 +5,14 @@
 //	pb-api migrate up|status             apply or list database migrations
 //	pb-api invite create [-days n]       print a new invite code
 //	pb-api user disable <username>       disable an account and end its sessions
+//	pb-api user recovery-codes <username>
+//	                                     print a new set of an account's recovery codes
 //	pb-api keys generate -out <file>     write a new token signing key, print its public key
 //	pb-api keys public <pem>...          print the public key list of signing keys
 //	pb-api backup -out <file>            copy the SQLite database
 //	pb-api restore -from <file>          put a SQLite backup in the database's place
 //	pb-api check [-after-restore]        check the database, after ending restored credentials
+//	pb-api retention run [-dry-run]      prune old autosaves' documents and purge deleted projects now
 //	pb-api site claim -name <site> -owner <username>
 //	                                     give an existing pb-host site an owner
 //
@@ -35,6 +38,8 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/httpapi"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/ops"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/pgstore"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/sqlitestore"
@@ -46,18 +51,24 @@ const usage = `Usage:
   pb-api migrate up|status         Apply pending database migrations, or list them
   pb-api invite create [-days n]   Print a new invite code (for -signup invite)
   pb-api user disable <username>   Disable an account and end its sessions
+  pb-api user recovery-codes <username>
+                                   Replace an account's recovery codes and print the new ones once
+                                   (the way back in for an account with no passkey)
   pb-api keys generate -out <file> Write a new deploy-token signing key (PKCS #8 PEM, mode 0600)
                                    and print its public key list for pb-host and pb-assets
   pb-api keys public <pem>...      Print the public key list of signing keys (for verifiers and -publish-keys)
   pb-api site claim -name <site> -owner <username>
                                    Give a site that already exists on pb-host an owner here
+  pb-api retention run [-dry-run] [retention flags]
+                                   Prune old autosaves' documents and purge deleted projects now, printing
+                                   each project's counts (serve does this in the background)
   pb-api backup -out <file>        Copy the SQLite database to a new file, readable only by its owner
-  pb-api restore -from <file> [-force] [-revoke-api-tokens]
+  pb-api restore -from <file> [-force] [-revoke-api-tokens] [-review-verbose]
                                    Put a SQLite backup in the database's place (with pb-api stopped),
-                                   end the sessions it brought back, and check it
-  pb-api check [-after-restore [-revoke-api-tokens]]
+                                   end the credentials it brought back, list users to review, and check it
+  pb-api check [-after-restore [-revoke-api-tokens] [-review-verbose]]
                                    Check the database (SQLite or PostgreSQL); exit 1 on any problem.
-                                   -after-restore first ends restored sessions (after pg_restore)
+                                   -after-restore first ends restored credentials (after pg_restore)
 
 Run "pb-api serve -h" for the server's flags. The database is $PB_API_DATABASE_URL
 (default sqlite:./pb-api.db, or postgres://...).
@@ -96,6 +107,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return restore(ctx, args[1:], stdout, stderr, getenv)
 	case "check":
 		return check(ctx, args[1:], stdout, stderr, getenv)
+	case "retention":
+		return retentionRun(ctx, args[1:], stdout, stderr, getenv)
 	}
 	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 	return 2
@@ -146,6 +159,9 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		return 1
 	}
 	defer st.Close()
+	if _, ok := st.(*pgstore.Store); ok {
+		st.DB().SetMaxOpenConns(cfg.DBMaxConns)
+	}
 	if err := store.CheckMigrations(ctx, st, cfg.Migrate); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -160,7 +176,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	}
 	logSigningKeys(log, cfg)
 	log.Info("pb-api listening", "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
-	go sweep(ctx, st, log)
+	go sweep(ctx, st, &retention.Sweeper{Store: st, Policy: cfg.Retention}, srv, log)
+	if sq, ok := st.(*sqlitestore.Store); ok {
+		go checkpoint(ctx, sq, 5*time.Second, log)
+	}
 	if err := httpapi.Run(ctx, cfg.Addr, srv, log); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -191,29 +210,56 @@ func newServer(cfg *config.Config, st store.Store, log *slog.Logger) (*httpapi.S
 	})
 }
 
-// sweep deletes expired sessions and ceremonies every few minutes, so
-// abandoned ones do not pile up.
-func sweep(ctx context.Context, st store.Store, log *slog.Logger) {
-	tick := time.NewTicker(5 * time.Minute)
+// sweep, every few minutes, deletes expired sessions, ceremonies, API
+// tokens and CLI logins, so abandoned ones do not pile up, and applies the
+// retention policy to the next batch of projects.
+func sweep(ctx context.Context, st store.Store, r *retention.Sweeper, srv *httpapi.Server, log *slog.Logger) {
+	every(ctx, 5*time.Minute, func() {
+		now := store.Now()
+		sweepExpired(ctx, st, now, log)
+		res, err := r.Step(ctx, now)
+		srv.CountRetention(res)
+		if err != nil {
+			log.Warn("retention failed", "error", err.Error())
+		}
+		if len(res.Pruned) > 0 || len(res.Purged) > 0 {
+			log.Info("retention", "revisionsPruned", res.Revisions(), "projectsPurged", res.Purged)
+		}
+	})
+}
+
+// checkpoint truncates SQLite's WAL every period: under steady load its own
+// checkpoints never finish and the WAL grows by gigabytes. A checkpoint that
+// readers keep from finishing is tried again next time.
+func checkpoint(ctx context.Context, st *sqlitestore.Store, period time.Duration, log *slog.Logger) {
+	every(ctx, period, func() {
+		if _, err := st.Checkpoint(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("WAL checkpoint failed", "error", err.Error())
+		}
+	})
+}
+
+// every runs f each period until ctx ends.
+func every(ctx context.Context, period time.Duration, f func()) {
+	tick := time.NewTicker(period)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			f()
 		}
-		now := store.Now()
-		if err := st.DeleteExpiredSessions(ctx, now); err != nil {
-			log.Warn("sweeping sessions failed", "error", err.Error())
-		}
-		if err := st.DeleteExpiredCeremonies(ctx, now); err != nil {
-			log.Warn("sweeping ceremonies failed", "error", err.Error())
-		}
-		if err := st.DeleteExpiredAPITokens(ctx, now); err != nil {
-			log.Warn("sweeping API tokens failed", "error", err.Error())
-		}
-		if err := st.DeleteExpiredCLILogins(ctx, now); err != nil {
-			log.Warn("sweeping CLI logins failed", "error", err.Error())
+	}
+}
+
+func sweepExpired(ctx context.Context, st store.Store, now time.Time, log *slog.Logger) {
+	for what, del := range map[string]func(context.Context, time.Time) error{
+		"sessions": st.DeleteExpiredSessions, "ceremonies": st.DeleteExpiredCeremonies,
+		"API tokens": st.DeleteExpiredAPITokens, "CLI logins": st.DeleteExpiredCLILogins,
+	} {
+		if err := del(ctx, now); err != nil {
+			log.Warn("sweeping "+what+" failed", "error", err.Error())
 		}
 	}
 }
@@ -294,22 +340,50 @@ func invite(ctx context.Context, args []string, stdout, stderr io.Writer, getenv
 }
 
 func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	if len(args) != 2 || args[0] != "disable" {
-		fmt.Fprint(stderr, "Usage: pb-api user disable <username>\n")
+	if len(args) != 2 || (args[0] != "disable" && args[0] != "recovery-codes") {
+		fmt.Fprint(stderr, "Usage: pb-api user disable|recovery-codes <username>\n")
 		return 2
 	}
-	st, err := openStore(ctx, databaseURL(getenv))
+	st, err := openExisting(ctx, databaseURL(getenv))
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	defer st.Close()
 	if err := store.CheckMigrations(ctx, st, false); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
-	err = st.Tx(ctx, func(q store.Queries) error {
-		u, err := q.GetUserByUsername(ctx, args[1])
+	if args[0] == "recovery-codes" {
+		err = recoveryCodes(ctx, st, args[1], stdout, stderr)
+	} else {
+		err = disableUser(ctx, st, args[1], stdout)
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		fmt.Fprintf(stderr, "No user %q.\n", args[1])
+	case errors.Is(err, ops.ErrUserDisabled):
+		fmt.Fprintf(stderr, "User %s is disabled, so recovery codes would not let them in; no codes were issued.\n", args[1])
+	case err != nil:
+		fmt.Fprintln(stderr, err)
+	default:
+		return 0
+	}
+	return 1
+}
+
+// recoveryCodes prints a new set of a user's recovery codes.
+func recoveryCodes(ctx context.Context, st store.Store, username string, stdout, stderr io.Writer) error {
+	codes, err := ops.IssueRecoveryCodes(ctx, st, username)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stderr, "New recovery codes for %s; their earlier ones no longer work. Give them over a trusted channel:\n", username)
+	fmt.Fprintln(stdout, strings.Join(codes, "\n"))
+	return nil
+}
+
+func disableUser(ctx context.Context, st store.Store, username string, stdout io.Writer) error {
+	err := st.Tx(ctx, func(q store.Queries) error {
+		u, err := q.GetUserByUsername(ctx, username)
 		if err != nil {
 			return err
 		}
@@ -323,16 +397,10 @@ func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 			ID: store.NewID(store.PrefixAudit), UserID: u.ID, Kind: "user-disable", Target: u.ID, CreatedAt: store.Now(),
 		})
 	})
-	if errors.Is(err, store.ErrNotFound) {
-		fmt.Fprintf(stderr, "No user %q.\n", args[1])
-		return 1
+	if err == nil {
+		fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", username)
 	}
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", args[1])
-	return 0
+	return err
 }
 
 // site claim records a site that already exists on pb-host, with its owner,
