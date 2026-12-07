@@ -86,20 +86,18 @@ func Open(path string) (*Store, error) {
 	return &Store{queries: queries{db.New(conn)}, db: conn}, nil
 }
 
-// journalSizeLimit is how large a WAL file may stay once a checkpoint has
-// reset it; Checkpoint truncates it to nothing.
-const journalSizeLimit = 64 << 20
-
-// busyMillis is how long a connection waits for a lock before SQLITE_BUSY.
-const busyMillis = 10000
-
-// checkpointBusyMillis is how long Checkpoint waits for the locks it needs:
-// short, so a checkpoint waiting on readers never holds up writers for long.
-const checkpointBusyMillis = 250
-
-// checkpointTries is how long Checkpoint keeps trying, checkpointRetry
-// apart, while another checkpoint holds the lock.
 const (
+	// journalSizeLimit is how large a WAL file may stay once a checkpoint
+	// has reset it; Checkpoint truncates it to nothing.
+	journalSizeLimit = 64 << 20
+	// busyMillis is how long a connection waits for a lock before SQLITE_BUSY.
+	busyMillis = 10000
+	// checkpointBusyMillis is how long Checkpoint waits for the locks it
+	// needs: short, so a checkpoint waiting on readers never holds up
+	// writers for long.
+	checkpointBusyMillis = 250
+	// checkpointTries is how long Checkpoint keeps trying, checkpointRetry
+	// apart, while another checkpoint holds the lock.
 	checkpointTries = 2 * time.Second
 	checkpointRetry = 5 * time.Millisecond
 )

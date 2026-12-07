@@ -115,7 +115,6 @@ func (s *Sweeper) pruneNext(ctx context.Context, now time.Time) ([]ProjectResult
 func (s *Sweeper) prune(ctx context.Context, id string, now time.Time) (ProjectResult, error) {
 	res := ProjectResult{ProjectID: id}
 	err := s.Store.Tx(ctx, func(q store.Queries) error {
-		res = ProjectResult{ProjectID: id}
 		if err := q.LockKey(ctx, store.LockProject(id)); err != nil {
 			return err
 		}

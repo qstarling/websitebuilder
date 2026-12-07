@@ -76,18 +76,12 @@ func reviewUsers(ctx context.Context, q store.Queries) (Review, error) {
 		}
 		review[i] = UserReview{User: u, CodesInvalidated: len(codes), Passkeys: passkeys}
 	}
-	// Stable, so users keep ListUsers' username order within each group.
+	// Users without a passkey first. Stable, so users keep ListUsers'
+	// username order within each group.
 	slices.SortStableFunc(review, func(a, b UserReview) int {
-		return boolOrder(len(a.Passkeys) > 0) - boolOrder(len(b.Passkeys) > 0)
+		return min(len(a.Passkeys), 1) - min(len(b.Passkeys), 1)
 	})
 	return review, nil
-}
-
-func boolOrder(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // reviewHeader says what to do with the review.
