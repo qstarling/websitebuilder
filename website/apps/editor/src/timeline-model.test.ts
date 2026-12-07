@@ -55,7 +55,8 @@ function makeDoc(plays: Record<string, NodeAnimation[]> = {}): SiteDocument {
   doc.animations = { fade, custom };
   return doc;
 }
-const cueByKey = (doc: SiteDocument, root: string, key: string): Cue => cuesOf(doc, root).find((cue) => cue.key === key)!;
+const cueByKey = (doc: SiteDocument, key: string): Cue => cuesOf(doc, 'home').find((cue) => cue.key === key)!;
+const loadTracks = (doc: SiteDocument) => tracksOf(doc, cueByKey(doc, 'load'));
 
 describe('timeline model: cues and tracks', () => {
   it('groups plays by trigger and source, in layer order, with labels', () => {
@@ -85,20 +86,20 @@ describe('timeline model: cues and tracks', () => {
 
   it('places each row by its timeline and play delay, counting repeats, an infinite play once', () => {
     const doc = makeDoc({ hero: [{ timelineId: 'fade', trigger: 'load', delay: 50, iterations: 3 }, { timelineId: 'custom', trigger: 'load', iterations: 'infinite', delay: -200 }, { timelineId: 'gone', trigger: 'load' }], menu: [{ timelineId: 'fade', trigger: 'load' }] });
-    const tracks = tracksOf(doc, cueByKey(doc, 'home', 'load'));
+    const tracks = loadTracks(doc);
     expect(tracks.map((track) => [track.nodeId, track.start, track.duration, track.repeats, track.end, track.sharedBy])).toEqual([
       ['menu', 100, 400, 1, 500, 2],
       ['hero', 150, 400, 3, 1350, 2],
       ['hero', -200, 1000, 1, 800, 1],
     ]);
     expect(cueLength(tracks)).toBe(1350);
-    expect(axisOf(cueByKey(doc, 'home', 'load'), tracks)).toEqual({ min: -200, max: 1350, unit: 'ms' });
+    expect(axisOf(cueByKey(doc, 'load'), tracks)).toEqual({ min: -200, max: 1350, unit: 'ms' });
   });
 
   it('fans a stagger out over the children, with the child nearest the first as the step handle', () => {
     const fan = (from: 'first' | 'last' | 'center') => {
       const doc = makeDoc({ list: [{ timelineId: 'fade', trigger: 'load', stagger: { step: 80, from } }] });
-      return tracksOf(doc, cueByKey(doc, 'home', 'load'))[0]!;
+      return loadTracks(doc)[0]!;
     };
     expect(fan('first').children).toEqual([{ nodeId: 'a', offset: 0 }, { nodeId: 'b', offset: 80 }, { nodeId: 'c', offset: 160 }]);
     expect(fan('first').step).toEqual({ nodeId: 'b', factor: 1 });
@@ -106,12 +107,12 @@ describe('timeline model: cues and tracks', () => {
     expect(fan('last').step).toEqual({ nodeId: 'b', factor: 1 });
     expect(fan('center').step).toEqual({ nodeId: 'a', factor: 1 });
     const one = makeDoc({ hero: [{ timelineId: 'fade', trigger: 'load' }] });
-    expect(tracksOf(one, cueByKey(one, 'home', 'load'))[0]!.step).toBeUndefined();
+    expect(loadTracks(one)[0]!.step).toBeUndefined();
   });
 
   it('puts a scroll cue on a 0–100 % axis, from the link\'s start to its end', () => {
     const doc = makeDoc({ hero: [{ timelineId: 'fade', trigger: 'scroll', scroll: { source: 'view', start: 20, end: 70 } }] });
-    const cue = cueByKey(doc, 'home', 'scroll:hero');
+    const cue = cueByKey(doc, 'scroll:hero');
     const [track] = tracksOf(doc, cue);
     expect([track!.start, track!.duration, track!.end]).toEqual([20, 50, 70]);
     expect(axisOf(cue, [track!])).toEqual({ min: 0, max: 100, unit: '%' });
@@ -147,7 +148,7 @@ describe('timeline model: geometry, snapping and keys', () => {
 
   it('says what each slider is at', () => {
     const doc = makeDoc({ hero: [{ timelineId: 'fade', trigger: 'load', delay: 140 }], menu: [{ timelineId: 'fade', trigger: 'load' }, { timelineId: 'fade', trigger: 'hover' }] });
-    const [, hero] = tracksOf(doc, cueByKey(doc, 'home', 'load'));
+    const [, hero] = loadTracks(doc);
     expect(playheadText(320, 1200, 'ms')).toBe('320 ms of 1.2 s');
     expect(playheadText(40, 100, '%')).toBe('40 %');
     expect(barText(hero!, 'ms')).toBe('Hero, fade, starts at 240 ms');
@@ -161,7 +162,7 @@ describe('timeline model: geometry, snapping and keys', () => {
 
   it('groups repeated nudges of one slider under one key', () => {
     const doc = makeDoc({ hero: [{ timelineId: 'fade', trigger: 'load' }] });
-    const [track] = tracksOf(doc, cueByKey(doc, 'home', 'load'));
+    const [track] = loadTracks(doc);
     expect([nudgeKey.delay(track!), nudgeKey.step(track!), nudgeKey.duration(track!)]).toEqual(['animation:hero:delay-0', 'animation:hero:step-0', 'timeline:fade:duration']);
     expect([nudgeKey.frame('fade', 2), nudgeKey.property('fade', 'opacity')]).toEqual(['timeline:fade:keyframe-2-time', 'timeline:fade:opacity-time']);
   });
@@ -221,7 +222,7 @@ describe('timeline model: edits', () => {
 
   it('moves a play by its own delay, sets the shared duration, and a stagger\'s step', () => {
     const doc = makeDoc({ list: [{ timelineId: 'fade', trigger: 'load', stagger: { step: 80 } }], hero: [{ timelineId: 'fade', trigger: 'load', delay: 40 }] });
-    const [list, hero] = tracksOf(doc, cueByKey(doc, 'home', 'load'));
+    const [list, hero] = loadTracks(doc);
     expect(setPlayStart(doc, hero!, 250).nodes.hero!.animations![0]!.delay).toBe(150);
     expect(setPlayStart(doc, hero!, 100).nodes.hero!.animations![0]).toEqual({ timelineId: 'fade', trigger: 'load' });
     expect(setPlayStart(doc, hero!, 100).animations.fade).toBe(fade);

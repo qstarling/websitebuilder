@@ -77,7 +77,14 @@ const slider = (name: string | RegExp) => dock().getByRole('slider', { name });
 const valueText = (target: Locator) => target.getAttribute('aria-valuetext');
 const focusedLabel = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? null);
 const opacity = (id: string) => canvas().locator(`[data-node-id="${id}"]`).evaluate((el) => getComputedStyle(el).opacity);
-const undo = () => page.getByRole('button', { name: 'Undo', exact: true }).click();
+const undoButton = () => page.getByRole('button', { name: 'Undo', exact: true });
+const undo = () => undoButton().click();
+
+/** Edits the component "Card", which selects nothing. */
+async function editCard(): Promise<void> {
+  await page.locator('.component-name', { hasText: 'Card' }).click();
+  await page.getByRole('status').filter({ hasText: 'Editing component' }).waitFor();
+}
 
 /** Opens the dock from the Animation panel's button with the keyboard. */
 async function openDock(): Promise<void> {
@@ -142,7 +149,7 @@ describe('timeline dock', () => {
     await expect.poll(() => valueText(last)).toBe('Keyframe at 80 %, 800 ms, selected');
     await undo();
     await expect.poll(() => valueText(last)).toBe('Keyframe at 100 %, 1 s, selected');
-    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
+    expect(await undoButton().isDisabled()).toBe(true);
     await drag(last, -48, async () => {
       await expect.poll(() => valueText(last)).toBe('Keyframe at 80 %, 800 ms, selected');
       await page.keyboard.press('Escape');
@@ -150,7 +157,7 @@ describe('timeline dock', () => {
     await expect.poll(() => valueText(last)).toBe('Keyframe at 100 %, 1 s, selected');
     // Escape dropped the drag only: the dock is still open, and nothing was saved, so there is still nothing to undo.
     await dock().waitFor();
-    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
+    expect(await undoButton().isDisabled()).toBe(true);
   });
 
   it('saves a keyframe dragged onto another as one step, merged, and keeps nudging the same keyframe after it passes another', async () => {
@@ -161,7 +168,7 @@ describe('timeline dock', () => {
     await expect.poll(frames).toEqual(['Keyframe at 0 %, 0 ms, selected']);
     await undo();
     await expect.poll(frames).toEqual(['Keyframe at 0 %, 0 ms, selected', 'Keyframe at 100 %, 1 s']);
-    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
+    expect(await undoButton().isDisabled()).toBe(true);
     // N adds a frame at the playhead (55 %); the first frame then passes it with Shift+Right, and keeps going.
     await slider('Playhead').focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('PageUp');
@@ -212,10 +219,6 @@ describe('timeline dock', () => {
         return [at?.hasAttribute('data-timeline-opener') ? 'Open timeline' : at?.className, at?.hasAttribute('data-first-opener')];
       });
     };
-    const editCard = async () => {
-      await page.locator('.component-name', { hasText: 'Card' }).click();
-      await page.getByRole('status').filter({ hasText: 'Editing component' }).waitFor();
-    };
     await openDock();
     await page.getByRole('button', { name: 'Open timeline' }).evaluate((el) => el.setAttribute('data-first-opener', ''));
     // Editing a component selects nothing, so the Animation panel and its button go while the dock stays.
@@ -230,8 +233,7 @@ describe('timeline dock', () => {
   });
 
   it('shows a component\'s own animation warnings while it is edited', async () => {
-    await page.locator('.component-name', { hasText: 'Card' }).click();
-    await page.getByRole('status').filter({ hasText: 'Editing component' }).waitFor();
+    await editCard();
     await page.locator('.layer-item', { hasText: 'Card text' }).click();
     await expect.poll(() => page.locator('.animation-warnings').textContent()).toContain('a keyframe value was skipped');
   });
