@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
+)
+
+func TestKeysAndSiteClaim(t *testing.T) {
+	dir := t.TempDir()
+	env := map[string]string{
+		"PB_API_DATABASE_URL": "sqlite:" + filepath.Join(dir, "pb.db"),
+		"PB_API_SECRET":       testSecret,
+	}
+	key := filepath.Join(dir, "signing.pem")
+	code, stdout, stderr := runCmd(t, env, "keys", "generate", "-out", key)
+	if code != 0 || !strings.Contains(stderr, "PB_API_SIGNING_KEY_FILE") {
+		t.Fatalf("keys generate: %d %s", code, stderr)
+	}
+	var list []tokens.PublicKey
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil || len(list) != 1 {
+		t.Fatalf("public keys %q: %v", stdout, err)
+	}
+	info, err := os.Stat(key)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("key file: %v %v", info, err)
+	}
+	data, _ := os.ReadFile(key)
+	parsed, err := tokens.ParsePrivateKey(data)
+	if err != nil || tokens.NewSigner(parsed).PublicKey() != list[0] {
+		t.Fatalf("the key does not match its public key: %v", err)
+	}
+	// It never overwrites a key.
+	if code, _, _ := runCmd(t, env, "keys", "generate", "-out", key); code != 1 {
+		t.Errorf("overwrote a key: %d", code)
+	}
+	for _, args := range [][]string{{"keys"}, {"keys", "generate"}, {"site"}, {"site", "claim", "-name", "blog"},
+		{"site", "claim", "-name", "Bad Name", "-owner", "a"}} {
+		if code, _, _ := runCmd(t, env, args...); code != 2 {
+			t.Errorf("%v: %d", args, code)
+		}
+	}
+
+	// serve reads the key from the environment, and refuses a broken one.
+	broken := filepath.Join(dir, "broken.pem")
+	_ = os.WriteFile(broken, []byte("nope"), 0o600)
+	withKey := map[string]string{"PB_API_SECRET": testSecret, "PB_API_SIGNING_KEY_FILE": broken}
+	if code, _, stderr := runCmd(t, withKey, "serve", "-dev"); code != 2 || !strings.Contains(stderr, "PB_API_SIGNING_KEY_FILE") {
+		t.Errorf("a broken key: %d %s", code, stderr)
+	}
+
+	if code, _, _ := runCmd(t, env, "migrate", "up"); code != 0 {
+		t.Fatal("migrate")
+	}
+	if code, _, stderr := runCmd(t, env, "site", "claim", "-name", "blog", "-owner", "alice"); code != 1 || !strings.Contains(stderr, "No user") {
+		t.Errorf("claim for nobody: %d %s", code, stderr)
+	}
+	ctx := context.Background()
+	st, err := openStore(ctx, env["PB_API_DATABASE_URL"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	alice := store.User{ID: store.NewID(store.PrefixUser), Username: "alice", DisplayName: "A", WebAuthnHandle: []byte("a"),
+		QuotaBytes: 1, CreatedAt: store.Now()}
+	if err := st.CreateUser(ctx, alice); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, stderr := runCmd(t, env, "site", "claim", "-name", "blog", "-owner", "alice"); code != 0 || !strings.Contains(stdout, "claimed blog") {
+		t.Errorf("claim: %d %s %s", code, stdout, stderr)
+	}
+	if code, _, stderr := runCmd(t, env, "site", "claim", "-name", "blog", "-owner", "alice"); code != 1 || !strings.Contains(stderr, "already") {
+		t.Errorf("claim twice: %d %s", code, stderr)
+	}
+	site, err := st.GetSiteByName(ctx, "blog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if role, err := st.GetSiteRole(ctx, site.ID, alice.ID); err != nil || role != store.RoleOwner {
+		t.Errorf("role %q %v", role, err)
+	}
+}

@@ -48,7 +48,7 @@ export default function ScenePanel(props: { api: InspectorApi; node: Node }) {
     commit: api.commit,
     tryCommit: api.scene.tryCommit,
     setStatus: api.scene.setStatus,
-    server: api.assets.server,
+    uploadVia: api.assets.uploadVia,
     dialogChanged: api.scene.dialogChanged,
   });
   onCleanup(scene.closeDialog);

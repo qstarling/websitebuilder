@@ -52,3 +52,11 @@
 .remote-projects h3 { margin: 0 0 8px; font-size: 12px; }
 .history-list .account-row { align-items: flex-start; }
 .history-list .account-row-buttons { justify-content: flex-end; max-width: 55%; }
+
+/* API tokens and the CLI approval screen (ApiTokens.tsx). */
+.token-fieldset { display: grid; gap: 4px; margin: 0; padding: 8px 10px; border: 1px solid #e0e0d9; border-radius: 7px; }
+.token-fieldset legend { padding: 0 4px; font-weight: 600; }
+.token-fieldset .checkbox { font-weight: 400; }
+.token-made { display: grid; gap: 8px; padding: 10px; border: 1px solid #171717; border-radius: 7px; background: #fafaf7; }
+.token-secret { display: block; overflow-wrap: anywhere; user-select: all; }
+.cli-code { font-family: ui-monospace, monospace; letter-spacing: 0.08em; }

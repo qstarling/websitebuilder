@@ -9,6 +9,23 @@ import (
 	"time"
 )
 
+type ApiToken struct {
+	ID         string
+	UserID     string
+	Name       string
+	SecretHash []byte
+	Scopes     string
+	AllSites   bool
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastUsedAt sql.NullTime
+}
+
+type ApiTokenSite struct {
+	TokenID string
+	SiteID  string
+}
+
 type AuditEvent struct {
 	ID        string
 	UserID    sql.NullString
@@ -17,6 +34,22 @@ type AuditEvent struct {
 	IpPrefix  string
 	RequestID string
 	CreatedAt time.Time
+}
+
+type CliLogin struct {
+	DeviceCodeHash []byte
+	UserCode       string
+	Name           string
+	IpPrefix       string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	LastPolledAt   sql.NullTime
+	ApprovedBy     sql.NullString
+	Scopes         string
+	SiteIds        string
+	AllSites       bool
+	Denied         bool
+	TokenID        sql.NullString
 }
 
 type Configuration struct {

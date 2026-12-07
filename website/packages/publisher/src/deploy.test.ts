@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { DeployError, deploySite, getSiteInfo, isSiteName, listDeploys, normalizeHostUrl, setProduction, toSiteName, type DeployFetcher } from './deploy.js';
+import { DeployError, deploySite, getSiteInfo, isSiteName, listDeploys, normalizeHostUrl, renewingToken, setProduction, toSiteName, type DeployFetcher } from './deploy.js';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const deployInfo = { id: 'abcdefghijkl', site: 'blog', status: 'pending', createdAt: '2026-01-01T00:00:00Z', fileCount: 2, bytes: 5, previewUrl: 'http://abcdefghijkl--blog.localhost:8790', production: false };
@@ -110,5 +110,68 @@ describe('site names', () => {
     expect(normalizeHostUrl(' http://localhost:8790/ ')).toBe('http://localhost:8790');
     expect(normalizeHostUrl('localhost:8790')).toBeNull();
     expect(normalizeHostUrl('http://user@host')).toBeNull();
+  });
+});
+
+describe('deploy tokens from a source', () => {
+  const files = [{ path: 'index.html', content: 'one' }, { path: 'b.txt', content: 'two' }, { path: 'c.txt', content: 'three' }];
+  const expired = { status: 401, body: { error: { code: 'token-expired', message: 'The deploy token has expired.' } } };
+
+  it('asks once, shares the token, and replaces an expired one once mid-deploy', async () => {
+    let issued = 0;
+    const source = async () => `token-${++issued}`;
+    const { fetcher, calls } = fake((call) => {
+      // The first token expires while the files upload.
+      if (call.method === 'PUT' && call.headers.Authorization === 'Bearer token-1') return expired;
+      if (call.url.endsWith('/deploys')) return { status: 201, body: { deploy: deployInfo, missing: [sha('one'), sha('two'), sha('three')] } };
+      if (call.method === 'PUT') return { status: 204 };
+      return { body: { deploy: { ...deployInfo, status: 'ready' } } };
+    });
+    const result = await deploySite({ url: 'http://h', token: source }, files, { site: 'blog', fetcher, concurrency: 3 });
+    expect(result.status).toBe('ready');
+    // Three uploads failed together with token-1: one new token for all of them.
+    expect(issued).toBe(2);
+    const puts = calls.filter((call) => call.method === 'PUT');
+    expect(puts.filter((call) => call.headers.Authorization === 'Bearer token-2')).toHaveLength(3);
+    expect(calls.at(-1)!.headers.Authorization).toBe('Bearer token-2');
+  });
+
+  it('gives up when the new token is refused too, and on other refusals at once', async () => {
+    let issued = 0;
+    const source = async () => `token-${++issued}`;
+    const always = fake(() => expired);
+    await expect(getSiteInfo({ url: 'http://h', token: source }, 'blog', always.fetcher)).rejects.toMatchObject({ code: 'token-expired', status: 401 });
+    expect(always.calls).toHaveLength(2);
+    for (const [status, code, text] of [[401, 'token-invalid', '--deploy-keys'], [403, 'wrong-site', 'not for this site'], [401, undefined, 'PB_HOST_TOKEN']] as const) {
+      const refused = fake(() => ({ status, body: { error: { code, message: 'not for this site' } } }));
+      const before = issued;
+      await expect(listDeploys({ url: 'http://h', token: source }, 'blog', refused.fetcher)).rejects.toThrow(text);
+      expect(issued - before).toBe(1);
+    }
+  });
+
+  it('reports a source that fails, and asks again next time', async () => {
+    let attempts = 0;
+    const source = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('the account server is down');
+      if (attempts === 2) throw new DeployError('Sign in again.');
+      return 'ok-token';
+    };
+    const { fetcher } = fake(() => ({ body: { site: 'blog', productionUrl: 'http://blog', production: null } }));
+    const target = { url: 'http://h', token: source };
+    await expect(getSiteInfo(target, 'blog', fetcher)).rejects.toThrow('Could not get a deploy token: the account server is down');
+    await expect(getSiteInfo(target, 'blog', fetcher)).rejects.toThrow('Sign in again.');
+    expect((await getSiteInfo(target, 'blog', fetcher)).site).toBe('blog');
+  });
+
+  it('renewingToken keeps one token until that one is said to have expired', async () => {
+    let issued = 0;
+    const source = renewingToken('t0', async () => `t${++issued}`);
+    expect(await source()).toBe('t0');
+    expect(await source('older')).toBe('t0');
+    expect(await source('t0')).toBe('t1');
+    expect(await source()).toBe('t1');
+    expect(issued).toBe(1);
   });
 });

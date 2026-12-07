@@ -13,7 +13,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,6 +38,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/uploadtoken"
 )
 
 // Config sets up a Server.
@@ -56,9 +60,24 @@ type Config struct {
 	// stops DNS rebinding: a page on another site whose name has been pointed at
 	// this machine.
 	AllowedHosts []string
-	// Token, when set, must be sent as `Authorization: Bearer <token>` to upload.
-	// Reading assets and files never needs it: they end up on a public site.
+	// Token, when set, is the legacy single upload token: sent as
+	// `Authorization: Bearer <token>`, it may upload without a quota. Reading
+	// assets and files never needs a token: they end up on public sites, and
+	// their names are content hashes.
 	Token string
+	// DeployKeys are pb-api's public keys: when set, upload tokens it signed
+	// are accepted, each counted against its user's quota (the qb claim) in
+	// Ledger and limited to UploadsPerHour.
+	DeployKeys uploadtoken.Keys
+	// Ledger counts each user's uploads; nil opens <store>/ledger.json.
+	Ledger *Ledger
+	// UploadsPerHour caps a user's uploads with upload tokens (default 200).
+	UploadsPerHour int
+	// MetricsToken, when set, also reads /metrics; with DeployKeys and no
+	// Token, it is the only way to.
+	MetricsToken string
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
 	// MaxUploadBytes caps an image upload's size.
 	MaxUploadBytes int64
 	// MaxConcurrent caps how many uploads are read and processed at once; more
@@ -89,10 +108,12 @@ type Server struct {
 	waiting atomic.Int64
 	memory  *budget
 	metrics *metrics
-	hosts   []string
-	mux     *http.ServeMux
-	log     *slog.Logger
-	base    string
+	// uploadRate limits each upload token user's uploads.
+	uploadRate *rateLimit
+	hosts      []string
+	mux        *http.ServeMux
+	log        *slog.Logger
+	base       string
 }
 
 // New checks cfg and builds the handler.
@@ -126,6 +147,19 @@ func New(cfg Config) (*Server, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.UploadsPerHour <= 0 {
+		cfg.UploadsPerHour = 200
+	}
+	if cfg.DeployKeys != nil && cfg.Ledger == nil {
+		ledger, err := OpenLedger(filepath.Join(cfg.Store.Root(), "ledger.json"))
+		if err != nil {
+			return nil, err
+		}
+		cfg.Ledger = ledger
+	}
 	s := &Server{
 		cfg:     cfg,
 		uploads: make(chan struct{}, cfg.MaxConcurrent),
@@ -134,6 +168,8 @@ func New(cfg Config) (*Server, error) {
 		mux:     http.NewServeMux(),
 		log:     logger,
 		base:    strings.TrimRight(cfg.PublicURL, "/") + "/files",
+		// The window is an hour: UploadsPerHour.
+		uploadRate: newRateLimit(cfg.UploadsPerHour, time.Hour),
 	}
 	s.mux.HandleFunc("POST /v1/assets", s.upload)
 	s.mux.HandleFunc("GET /v1/assets/{id}", s.getAsset)
@@ -244,12 +280,67 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, map[string]apiError{"error": {Code: code, Message: message}})
 }
 
-func (s *Server) authorised(r *http.Request) bool {
-	if s.cfg.Token == "" {
+func bearer(r *http.Request) string {
+	got, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return got
+}
+
+func sameToken(got, want string) bool {
+	return want != "" && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+// metricsAllowed reports whether a request may read /metrics: with the
+// metrics token or the legacy token, or on a server that has neither and no
+// deploy keys.
+func (s *Server) metricsAllowed(r *http.Request) bool {
+	got := bearer(r)
+	if sameToken(got, s.cfg.MetricsToken) || sameToken(got, s.cfg.Token) {
 		return true
 	}
-	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	return ok && subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.Token)) == 1
+	return s.cfg.Token == "" && s.cfg.MetricsToken == "" && s.cfg.DeployKeys == nil
+}
+
+// authorise decides whether a request may upload: with an upload token from
+// pb-api (its claims are returned), the legacy token, or on a server that
+// has neither. It answers the request itself when it may not.
+func (s *Server) authorise(w http.ResponseWriter, r *http.Request) (*uploadtoken.Claims, bool) {
+	got := bearer(r)
+	refuse := func(status int, code, message string) (*uploadtoken.Claims, bool) {
+		if status == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="assets"`)
+		}
+		writeError(w, status, code, message)
+		return nil, false
+	}
+	if s.cfg.DeployKeys != nil && strings.HasPrefix(got, uploadtoken.Prefix) {
+		c, err := uploadtoken.Verify(s.cfg.DeployKeys, got, uploadtoken.Audience, s.cfg.Now())
+		if err == nil {
+			err = uploadtoken.Authorize(c, "", uploadtoken.ActUpload)
+		}
+		reason := uploadtoken.ReasonOf(err)
+		if err != nil {
+			s.logger(r).Info("upload token refused", "reason", reason)
+		}
+		switch reason {
+		case "":
+		case uploadtoken.ReasonExpired:
+			return refuse(http.StatusUnauthorized, "token-expired", "The upload token has expired; get a new one from the account server.")
+		case uploadtoken.ReasonWrongSite, uploadtoken.ReasonNotAllowed:
+			return refuse(http.StatusForbidden, "not-allowed", "This token does not allow uploads.")
+		default:
+			return refuse(http.StatusUnauthorized, "token-invalid", "The upload token is not valid here.")
+		}
+		if ok, wait := s.uploadRate.allow(c.Sub, s.cfg.Now()); !ok {
+			seconds := int(math.Ceil(wait.Seconds()))
+			w.Header().Set("Retry-After", strconv.Itoa(max(seconds, 1)))
+			return refuse(http.StatusTooManyRequests, "rate-limited", "Too many uploads in the last hour; try again later.")
+		}
+		return &c, true
+	}
+	if sameToken(got, s.cfg.Token) || (s.cfg.Token == "" && s.cfg.DeployKeys == nil) {
+		return nil, true
+	}
+	return refuse(http.StatusUnauthorized, "unauthorized", "Uploading needs an upload token, or the asset server's token.")
 }
 
 // maxUploadBytes is the largest upload of any kind.
@@ -321,9 +412,8 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 			"Send the header "+UploadHeader+": 1 with an upload.")
 		return
 	}
-	if !s.authorised(r) {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="assets"`)
-		writeError(w, http.StatusUnauthorized, "unauthorized", "Uploading needs the asset server's token.")
+	claims, ok := s.authorise(w, r)
+	if !ok {
 		return
 	}
 
@@ -361,15 +451,36 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	log := s.logger(r)
+	if claims != nil {
+		log = log.With("sub", claims.Sub, "jti", claims.Jti)
+		// The quota counts each distinct file once per user, by the upload's hash, before any work is done.
+		sum := sha256.Sum256(data)
+		record, err := s.cfg.Ledger.Reserve(claims.Sub, hex.EncodeToString(sum[:]), int64(len(data)), claims.QB)
+		if errors.Is(err, ErrQuota) {
+			log.Info("upload refused: over quota", "bytes", len(data), "quota", claims.QB)
+			writeError(w, http.StatusForbidden, "quota-exceeded",
+				"This upload would take your account past its "+formatMB(claims.QB)+" storage quota.")
+			return
+		}
+		stored := false
+		defer func() {
+			if err := record(stored); err != nil {
+				log.Error("recording an upload in the ledger", "error", err)
+			}
+		}()
+		w = &storedWriter{ResponseWriter: w, stored: &stored}
+	}
+
 	if _, ok := model.Sniff(data); ok {
-		s.uploadModel(w, r, data, name)
+		s.uploadModel(w, r, log, data, name)
 		return
 	}
 	// The header says how large the image is; refuse it or wait for enough of
 	// the memory budget before decoding any pixels.
 	_, cfg, err := imaging.Probe(data, s.cfg.Options.Limits)
 	if err != nil {
-		s.reject(w, r, name, data, err)
+		s.reject(w, log, name, data, err)
 		return
 	}
 	weight, err := s.acquire(r, "image", s.cfg.Options.MemoryEstimate(cfg.Width, cfg.Height))
@@ -381,17 +492,17 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	asset, created, err := Ingest(s.cfg.Store, data, name, s.cfg.Options)
 	if err != nil {
-		s.reject(w, r, name, data, err)
+		s.reject(w, log, name, data, err)
 		return
 	}
-	s.logger(r).Info("upload", "id", asset.ID, "name", name, "bytes", len(data),
+	log.Info("upload", "id", asset.ID, "name", name, "bytes", len(data),
 		"variants", len(asset.Variants), "created", created, "took", time.Since(start).Round(time.Millisecond))
 	writeCreated(w, created, asset.Ref(s.base))
 }
 
 // uploadModel validates a model, waits for enough of the memory budget, and
 // optimises it.
-func (s *Server) uploadModel(w http.ResponseWriter, r *http.Request, data []byte, name string) {
+func (s *Server) uploadModel(w http.ResponseWriter, r *http.Request, log *slog.Logger, data []byte, name string) {
 	if s.cfg.Models == nil {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported-format", "This server does not accept 3D models.")
 		return
@@ -402,7 +513,7 @@ func (s *Server) uploadModel(w http.ResponseWriter, r *http.Request, data []byte
 	// decoded, to at most about 100 MB), and at most MaxConcurrent run at once.
 	parsed, err := model.Check(data, opts.Limits)
 	if err != nil {
-		s.reject(w, r, name, data, err)
+		s.reject(w, log, name, data, err)
 		return
 	}
 	weight, err := s.acquire(r, "model", opts.MemoryEstimate(parsed, len(data)))
@@ -414,10 +525,10 @@ func (s *Server) uploadModel(w http.ResponseWriter, r *http.Request, data []byte
 	start := time.Now()
 	asset, created, err := IngestModel(r.Context(), s.cfg.Store, s.cfg.Models, parsed, data, name)
 	if err != nil {
-		s.reject(w, r, name, data, err)
+		s.reject(w, log, name, data, err)
 		return
 	}
-	s.logger(r).Info("model upload", "id", asset.ID, "name", name, "bytes", len(data), "glb", asset.Model.Bytes,
+	log.Info("model upload", "id", asset.ID, "name", name, "bytes", len(data), "glb", asset.Model.Bytes,
 		"triangles", asset.Model.Triangles, "created", created, "took", time.Since(start).Round(time.Millisecond))
 	writeCreated(w, created, asset.Ref(s.base))
 }
@@ -428,8 +539,19 @@ func writeCreated(w http.ResponseWriter, created bool, ref pipeline.Ref) {
 	if created {
 		status = http.StatusCreated
 	}
+	if sw, ok := w.(*storedWriter); ok {
+		*sw.stored = true
+	}
 	writeJSON(w, status, ref)
 }
+
+// storedWriter notes, for the quota ledger, that an upload was stored.
+type storedWriter struct {
+	http.ResponseWriter
+	stored *bool
+}
+
+func (w *storedWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // acquire waits for n bytes of the memory budget for an upload of kind
 // (image or model), and records how long it waited.
@@ -440,9 +562,9 @@ func (s *Server) acquire(r *http.Request, kind string, n int64) (int64, error) {
 	return weight, err
 }
 
-func (s *Server) reject(w http.ResponseWriter, r *http.Request, name string, data []byte, err error) {
+func (s *Server) reject(w http.ResponseWriter, log *slog.Logger, name string, data []byte, err error) {
 	status, code := classify(err)
-	s.logger(r).Info("upload rejected", "name", name, "bytes", len(data), "error", err)
+	log.Info("upload rejected", "name", name, "bytes", len(data), "error", err)
 	writeError(w, status, code, message(err))
 }
 

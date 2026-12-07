@@ -179,6 +179,22 @@ func (s *Server) chain(rt *route) http.Handler {
 // live session. A stale cookie is cleared; whether a route needs a user is
 // authorize's decision.
 func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, rq *request) bool {
+	// An API token, when one is sent, is the only credential looked at: the
+	// session cookie is ignored, so a CLI request never acts as a browser's session.
+	if bearer, ok := auth.BearerAPIToken(r.Header.Get("Authorization")); ok {
+		tok, user, err := auth.LookupAPIToken(r.Context(), s.store, bearer, rq.now)
+		if errors.Is(err, auth.ErrNoAPIToken) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="pb-api"`)
+			writeError(w, http.StatusUnauthorized, "invalid-token", "The API token is wrong, expired or revoked; run pb login again.")
+			return false
+		}
+		if err != nil {
+			s.fail(w, r, err)
+			return false
+		}
+		rq.actor = authz.Actor{User: user, Token: &tok}
+		return true
+	}
 	token := s.sessions.Token(r)
 	if token == "" {
 		return true

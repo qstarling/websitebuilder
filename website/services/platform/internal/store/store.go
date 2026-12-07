@@ -205,6 +205,47 @@ type AuditEvent struct {
 	CreatedAt time.Time
 }
 
+// APIToken is a long-lived credential for the CLI and automation. Only the
+// SHA-256 of its secret is kept.
+type APIToken struct {
+	ID         string
+	UserID     string
+	Name       string
+	SecretHash []byte
+	Scopes     []string
+	// AllSites gives the token every site its user is a member of, now or
+	// later, and the user's projects in no site. Otherwise it reaches only Sites.
+	AllSites   bool
+	Sites      []SiteRef
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastUsedAt *time.Time
+}
+
+// SiteRef names a site.
+type SiteRef struct {
+	ID   string
+	Name string
+}
+
+// CLILogin is a `pb login` waiting for its approval in the editor, keyed by
+// the SHA-256 of its device code.
+type CLILogin struct {
+	DeviceCodeHash []byte
+	UserCode       string
+	Name           string
+	IPPrefix       string
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	LastPolledAt   *time.Time
+	// ApprovedBy, Scopes, SiteIDs and AllSites are set by the approval.
+	ApprovedBy string
+	Scopes     []string
+	SiteIDs    []string
+	AllSites   bool
+	Denied     bool
+}
+
 // Cursor is a position in a list ordered newest first by (CreatedAt, ID).
 // The zero Cursor is the start of the list.
 type Cursor struct {
@@ -335,4 +376,29 @@ type Queries interface {
 	DeleteConfiguration(ctx context.Context, id string) error
 
 	CreateAuditEvent(ctx context.Context, e AuditEvent) error
+
+	// CreateAPIToken stores a token and its sites (t.Sites' IDs).
+	CreateAPIToken(ctx context.Context, t APIToken) error
+	// GetAPIToken returns a token with its sites.
+	GetAPIToken(ctx context.Context, id string) (APIToken, error)
+	ListAPITokens(ctx context.Context, userID string) ([]APIToken, error)
+	// CountAPITokens counts a user's tokens that have not expired.
+	CountAPITokens(ctx context.Context, userID string, now time.Time) (int64, error)
+	DeleteAPIToken(ctx context.Context, userID, id string) error
+	TouchAPIToken(ctx context.Context, id string, at time.Time) error
+	DeleteExpiredAPITokens(ctx context.Context, now time.Time) error
+
+	CreateCLILogin(ctx context.Context, l CLILogin) error
+	GetCLILogin(ctx context.Context, deviceCodeHash []byte) (CLILogin, error)
+	GetCLILoginByUserCode(ctx context.Context, userCode string) (CLILogin, error)
+	// SetCLILoginPolled records a poll at `at`, unless the last one was after
+	// notAfter (ErrNotFound then, as for no login): one check-and-set, so
+	// polls racing each other cannot all pass the interval.
+	SetCLILoginPolled(ctx context.Context, deviceCodeHash []byte, at, notAfter time.Time) error
+	// ApproveCLILogin approves a pending, unexpired login; ErrNotFound otherwise.
+	ApproveCLILogin(ctx context.Context, l CLILogin, now time.Time) error
+	// DenyCLILogin denies a pending, unexpired login; ErrNotFound otherwise.
+	DenyCLILogin(ctx context.Context, userCode string, now time.Time) error
+	DeleteCLILogin(ctx context.Context, deviceCodeHash []byte) error
+	DeleteExpiredCLILogins(ctx context.Context, now time.Time) error
 }

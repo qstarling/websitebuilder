@@ -5,7 +5,9 @@
 - accounts that sign in with passkeys (WebAuthn), recovery codes and sessions;
 - sites with their owners and editors;
 - projects whose site documents are kept as an append-only history of revisions, with named configurations
-  (`main`, `draft`, …) pointing at their latest revision.
+  (`main`, `draft`, …) pointing at their latest revision;
+- API tokens for the CLI and automation, with a device login for `pb login`;
+- short-lived, signed deploy and upload tokens, which pb-host and pb-assets check with pb-api's public key alone.
 
 It is written in Go, as `website/website_overview` plans, and stores its data in SQLite (one node) or PostgreSQL.
 
@@ -17,6 +19,8 @@ go run ./cmd/pb-api serve -dev                                 # http://localhos
 go run ./cmd/pb-api serve -public-url https://builder.example.com -migrate
 go run ./cmd/pb-api invite create -days 7                      # an invite code, for -signup invite
 go run ./cmd/pb-api user disable alice                         # disable an account and end its sessions
+go run ./cmd/pb-api keys generate -out signing.pem > keys.json # the token signing key, and its public key list
+go run ./cmd/pb-api site claim -name blog -owner alice         # a site already on pb-host, owned by alice here
 ```
 
 ## Configuration
@@ -33,7 +37,7 @@ Settings that are not secret are flags (`pb-api serve -h` lists them all):
 | `-signup` | `invite` | `open`, `invite` (needs an invite code) or `closed`. The first account is always allowed, and becomes the admin. |
 | `-max-document-mb`, `-quota-mb`, `-max-projects` | 2, 500, 100 | The largest document, an account's storage, and the projects an account may own. |
 | `-trusted-proxy` | | CIDRs of reverse proxies whose `X-Forwarded-For` is believed. |
-| `-editor-dir`, `-assets-url`, `-host-url` | | Serve the built editor at `/`, its page with `<meta name="pb-api" content="/api/v1">` (replacing any a build wrote), which turns on the editor's accounts and sync. Its Content-Security-Policy lets it reach pb-assets and pb-host at those origins (any localhost port too with `-dev`). |
+| `-editor-dir`, `-assets-url`, `-host-url` | | Serve the built editor at `/`, its page with `<meta name="pb-api" content="/api/v1">` (replacing any a build wrote), which turns on the editor's accounts and sync. Its Content-Security-Policy lets it reach pb-assets and pb-host at those origins (any localhost port too with `-dev`). `-host-url` and `-assets-url` are also returned with deploy and upload tokens: without them (or a signing key) those endpoints answer `503 not-configured`. |
 | `-migrate` | off | Apply pending migrations at start. Without it, `serve` refuses to start while any are pending. |
 | `-dev` | off | Allow an `http://localhost` public URL, and the non-`Secure` `pb_session` cookie that needs. |
 | `-allow-same-site-sites` | off | Let `-sites-url` share a registrable domain with `-public-url` (unsafe). |
@@ -46,6 +50,7 @@ Secrets come only from the environment, so they never show in a process listing:
 | `PB_API_DATABASE_URL` | `sqlite:./pb-api.db` (default), or `postgres://user:password@host/db`. |
 | `PB_API_SECRET` or `PB_API_SECRET_FILE` | 32 random bytes as hex or base64: the key of the CSRF tokens. |
 | `PB_API_METRICS_TOKEN` | The bearer token `GET /metrics` needs. Unset, `/metrics` answers 404. |
+| `PB_API_SIGNING_KEY_FILE` | The Ed25519 key (PKCS #8 PEM) that signs deploy and upload tokens, from `pb-api keys generate`, which writes it with mode 0600 and prints the public key list for pb-host and pb-assets. Unset, no such tokens are issued. |
 
 ## The API
 
@@ -67,6 +72,19 @@ Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case",
   - `GET …/configurations/{name}/document`, with `ETag: "rev_…"`;
   - `POST …/configurations/{name}/revisions` and `…/restore`;
   - `GET /projects/{id}/revisions[/{rid}[/document]]`.
+- **API tokens**: `GET /account/tokens`; `POST /account/tokens` `{name, scopes, sites | allSites, expiresInDays}`
+  (sudo), which answers `201 {token, apiToken}`, the token shown this once; `DELETE /account/tokens/{id}`; and
+  `DELETE /account/tokens/current`, with the token itself (`pb logout`).
+- **CLI login** (a device flow, RFC 8628 in JSON): `POST /cli/login {name}` → `{deviceCode, userCode,
+  verificationUrl, interval: 5, expiresIn: 600}`; `POST /cli/login/poll {deviceCode}` → `428
+  authorization-pending`, `429 slow-down`, `403 access-denied`, `410 expired-token`, or `200 {token, user,
+  apiToken}`; `GET /cli/login/{code}` (what the approval screen shows: the login's name, time and address); `POST
+  /cli/login/approve {userCode, scopes, sites | allSites}` or `{userCode, deny: true}` (sudo). The token is made by
+  the poll that follows the approval, so the database never holds its secret.
+- **Deploy and upload tokens**: `POST /sites/{site}/deploy-tokens {access: "read"|"deploy"|"production",
+  projectId?, revisionId?}` (`production: true` is the same as `access: "production"`) → `201 {token, expiresAt,
+  hostUrl, access}`; `POST /upload-tokens {}` → `201 {token, expiresAt, assetsUrl}`; `GET /deploy-keys`, the public
+  keys as `{items: [{kid, publicKey}]}`.
 - **Operations**: `GET /healthz`, `GET /readyz` (the database answers) and `GET /metrics` (Prometheus text, with
   `Authorization: Bearer $PB_API_METRICS_TOKEN`).
 
@@ -111,6 +129,25 @@ The server stores the exact bytes it was sent, and serves them back.
 - **CSRF**: every unsafe request must come from an allowed `Origin`, with `Sec-Fetch-Site: same-origin` when the
   browser sends it, and must send its body as `application/json`. With a session cookie it also needs `X-PB-CSRF`,
   the `csrfToken` from `GET /session`.
+- **API tokens** are `pbt_<8-character id>_<43-character secret>`; the database keeps the id and the secret's
+  SHA-256. A token has scopes (`deploy`, `promote`, `projects:read`), its sites or `allSites` (every site its user is
+  a member of, now or later, and their projects in no site; an empty list is refused, `422 sites-required`), and an
+  expiry (90 days by default, at most 365). An account has at most 20. Sent as `Authorization: Bearer pbt_…`, it
+  replaces the session: the cookie is ignored and there is no CSRF check, since browsers never send it unasked. A
+  token reaches only the routes whose policy names one of its scopes (`403 token-not-allowed` or
+  `insufficient-scope` otherwise; never sudo routes), and only its sites: anything else is `404`. A wrong, expired
+  or revoked token is `401 invalid-token`. Its last use is recorded.
+- **Deploy and upload tokens** are `pbdt1.<base64url payload>.<base64url Ed25519 signature>`, the signature over
+  `pbdt1.` and the encoded payload; the algorithm is fixed by the prefix. The payload is `{kid, iss: "pb-api", aud:
+  "pb-host"|"pb-assets", sub, site?, act, iat, nbf, exp, jti, rev?, qb?}`, valid 15 minutes. `act` is `read`,
+  `read, deploy` or `read, deploy, promote` for a site (production needs the site's owner role and, from an API
+  token, the `promote` scope), or `upload` with `qb`, the user's quota. `internal/tokens` signs and verifies them;
+  `testdata/vectors.json` (`go test ./internal/tokens -update` writes it) is run by this verifier, pb-host's and
+  pb-assets', so they agree. A token may hold only base64url characters and its two dots, and its payload must be
+  exactly what the signer writes (Go's `json.Marshal` of the claims, in their order, printable ASCII without `\`,
+  `<`, `>` or `&`, numbers at most 2^53-1): any other spelling of keys, number form, whitespace, `null` or unknown
+  field is malformed, so no verifier reads a payload its own way. The `kid` is the first 16 hex digits of the public key's SHA-256, so a new key can be
+  added beside the old one.
 - **Authorization** is in one place (`internal/authz`): every route declares who may use it, and a test fails if a
   route is missing from the authorization matrix.
   - A project is reached by its owner and its site's members; a site by its members.
@@ -119,13 +156,17 @@ The server stores the exact bytes it was sent, and serves them back.
   - sign-up 5 an hour per IP;
   - sign-in 30 a minute per IP, with at most 20 unfinished ceremonies;
   - recovery 5 per 15 minutes per username and 20 an hour per IP;
-  - 600 requests a minute per account, and 120 pushes an hour per project.
+  - 600 requests a minute per account, and 120 pushes an hour per project;
+  - 60 deploy tokens and 60 upload tokens an hour per account;
+  - CLI logins 10 an hour per IP; polls 60 a minute per IP, and one per 5 seconds per login (`429 slow-down`);
+    looking up or answering a login by its user code 30 an hour per IP and per account, found or not.
 
   Each limit holds per node, in memory. Quotas: 100 projects, 10 sites, 20 configurations per project, 20 passkeys,
   500 MiB per owner.
 - **Logs**: one JSON line per request (request ID, method, route pattern, status, duration, size and user ID), plus
-  audit events. Headers, query strings and bodies are never logged; a test searches the logs of every endpoint for
-  cookies, CSRF tokens and recovery codes.
+  audit events (token creation and revocation, CLI logins approved or denied, every deploy and upload token issued).
+  Headers, query strings and bodies are never logged; a test searches the logs of every endpoint for cookies, CSRF
+  tokens, recovery codes, device codes and every API, deploy and upload token (and fails on any `pbt_` or `pbdt1.`).
 
 ### Published sites
 

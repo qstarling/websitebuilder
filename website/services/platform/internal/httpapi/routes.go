@@ -18,6 +18,16 @@ var (
 	projectOwn = authz.Policy{Auth: authz.Session, Resource: authz.Project, Need: authz.Own}
 	siteMember = authz.Policy{Auth: authz.Session, Resource: authz.Site, Need: authz.Use}
 	siteOwner  = authz.Policy{Auth: authz.Session, Resource: authz.Site, Need: authz.Own}
+
+	// API tokens reach only the routes whose policy names a scope they have.
+	signedInOrToken = authz.Policy{Auth: authz.Session, Token: authz.AnyToken}
+	tokenOnly       = authz.Policy{Auth: authz.Session, Token: authz.AnyToken, TokenOnly: true}
+	readProjects    = authz.Policy{Auth: authz.Session, Token: authz.ScopeProjectsRead}
+	projectRead     = authz.Policy{Auth: authz.Session, Resource: authz.Project, Need: authz.Use, Token: authz.ScopeProjectsRead}
+	siteDeploy      = authz.Policy{Auth: authz.Session, Resource: authz.Site, Need: authz.Use, Token: authz.ScopeDeploy}
+	uploads         = authz.Policy{Auth: authz.Session, Token: authz.ScopeDeploy}
+	// cliPreSession is for the CLI's device flow: no session, no Origin.
+	cliPreSession = authz.Policy{Auth: authz.Public, IgnoreSession: true, AnyOrigin: true}
 )
 
 const api = "/api/v1"
@@ -52,27 +62,41 @@ func (s *Server) routeTable() []route {
 		{pattern: "DELETE " + api + "/account/sessions", policy: signedIn, handler: s.deleteOtherSessions},
 		{pattern: "DELETE " + api + "/account/sessions/{session}", policy: signedIn, handler: s.deleteSession},
 
-		{pattern: "GET " + api + "/sites", policy: signedIn, handler: s.listSites},
+		{pattern: "GET " + api + "/account/tokens", policy: signedIn, handler: s.listAPITokens},
+		{pattern: "POST " + api + "/account/tokens", policy: sudo, handler: s.createAPIToken},
+		{pattern: "DELETE " + api + "/account/tokens/current", policy: tokenOnly, handler: s.deleteCurrentAPIToken},
+		{pattern: "DELETE " + api + "/account/tokens/{token}", policy: signedIn, handler: s.deleteAPIToken},
+
+		{pattern: "POST " + api + "/cli/login", policy: cliPreSession, bucket: ratelimit.CLILogin, handler: s.startCLILogin},
+		{pattern: "POST " + api + "/cli/login/poll", policy: cliPreSession, bucket: ratelimit.CLIPoll, handler: s.pollCLILogin},
+		{pattern: "GET " + api + "/cli/login/{code}", policy: signedIn, bucket: ratelimit.CLICode, handler: s.getCLILogin},
+		{pattern: "POST " + api + "/cli/login/approve", policy: sudo, bucket: ratelimit.CLICode, handler: s.approveCLILogin},
+
+		{pattern: "GET " + api + "/deploy-keys", policy: public, handler: s.deployKeys},
+		{pattern: "POST " + api + "/sites/{site}/deploy-tokens", policy: siteDeploy, handler: s.createDeployToken},
+		{pattern: "POST " + api + "/upload-tokens", policy: uploads, handler: s.createUploadToken},
+
+		{pattern: "GET " + api + "/sites", policy: signedInOrToken, handler: s.listSites},
 		{pattern: "POST " + api + "/sites", policy: signedIn, handler: s.createSite},
 		{pattern: "GET " + api + "/sites/{site}", policy: siteMember, handler: s.getSite},
 		{pattern: "DELETE " + api + "/sites/{site}", policy: siteOwner, handler: s.deleteSite},
 		{pattern: "PUT " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.putMember},
 		{pattern: "DELETE " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.deleteMember},
 
-		{pattern: "GET " + api + "/projects", policy: signedIn, handler: s.listProjects},
+		{pattern: "GET " + api + "/projects", policy: readProjects, handler: s.listProjects},
 		{pattern: "POST " + api + "/projects", policy: signedIn, handler: s.createProject},
-		{pattern: "GET " + api + "/projects/{id}", policy: projectUse, handler: s.getProject},
+		{pattern: "GET " + api + "/projects/{id}", policy: projectRead, handler: s.getProject},
 		{pattern: "PATCH " + api + "/projects/{id}", policy: projectUse, handler: s.patchProject},
 		{pattern: "DELETE " + api + "/projects/{id}", policy: projectOwn, handler: s.deleteProject},
-		{pattern: "GET " + api + "/projects/{id}/configurations", policy: projectUse, handler: s.listConfigurations},
+		{pattern: "GET " + api + "/projects/{id}/configurations", policy: projectRead, handler: s.listConfigurations},
 		{pattern: "POST " + api + "/projects/{id}/configurations", policy: projectUse, handler: s.createConfiguration},
 		{pattern: "PATCH " + api + "/projects/{id}/configurations/{name}", policy: projectUse, handler: s.renameConfiguration},
 		{pattern: "DELETE " + api + "/projects/{id}/configurations/{name}", policy: projectUse, handler: s.deleteConfiguration},
-		{pattern: "GET " + api + "/projects/{id}/configurations/{name}/document", policy: projectUse, handler: s.getConfigurationDocument},
+		{pattern: "GET " + api + "/projects/{id}/configurations/{name}/document", policy: projectRead, handler: s.getConfigurationDocument},
 		{pattern: "POST " + api + "/projects/{id}/configurations/{name}/revisions", policy: projectUse, handler: s.pushRevision},
 		{pattern: "POST " + api + "/projects/{id}/configurations/{name}/restore", policy: projectUse, handler: s.restoreRevision},
-		{pattern: "GET " + api + "/projects/{id}/revisions", policy: projectUse, handler: s.listRevisions},
-		{pattern: "GET " + api + "/projects/{id}/revisions/{rid}", policy: projectUse, handler: s.getRevision},
-		{pattern: "GET " + api + "/projects/{id}/revisions/{rid}/document", policy: projectUse, handler: s.getRevisionDocument},
+		{pattern: "GET " + api + "/projects/{id}/revisions", policy: projectRead, handler: s.listRevisions},
+		{pattern: "GET " + api + "/projects/{id}/revisions/{rid}", policy: projectRead, handler: s.getRevision},
+		{pattern: "GET " + api + "/projects/{id}/revisions/{rid}/document", policy: projectRead, handler: s.getRevisionDocument},
 	}
 }

@@ -33,9 +33,11 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request, rq *request) 
 		s.fail(w, r, err)
 		return
 	}
-	out := list[siteView]{Items: make([]siteView, len(sites))}
-	for i, m := range sites {
-		out.Items[i] = siteView{ID: m.ID, Name: m.Name, Role: m.Role, CreatedAt: m.CreatedAt}
+	out := list[siteView]{Items: make([]siteView, 0, len(sites))}
+	for _, m := range sites {
+		if rq.actor.Reaches(m.ID) {
+			out.Items = append(out.Items, siteView{ID: m.ID, Name: m.Name, Role: m.Role, CreatedAt: m.CreatedAt})
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

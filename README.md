@@ -22,14 +22,13 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/packages/scene-runtime/` | `@portfolio-blog/scene-runtime` | What a published page with a 3D scene loads: a 1 KB boot script, the viewer (three.js and its glTF loader) and the scene-interaction Wasm, each named by its hash. Also three.js, the module and the viewer's lights for the editor. |
 | `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small in-view animation script, and the 3D scene runtime, only to sites that use them. |
 | `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), 3D scenes (models, hotspots, the camera, lights and keys, in a live 3D view), write blog posts and portfolio projects, preview, and download the published site. Served by pb-api, it also signs in with passkeys and syncs projects to your account, with their history and configurations (see [Accounts and sync](#accounts-and-sync)). |
-| `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host. |
+| `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host; `pb login`, `pb logout` and `pb whoami` sign it in to an account. |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, validates uploaded glTF/GLB models and optimises them into one meshopt-compressed GLB, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
-| `website/services/platform/` | (Go module) | `pb-api`: accounts that sign in with passkeys (with recovery codes and sessions), sites and their members, and projects whose documents are kept as an append-only history of revisions with named configurations. Checks documents exactly as the editor does. SQLite or PostgreSQL. See its [README](website/services/platform/README.md). |
+| `website/services/platform/` | (Go module) | `pb-api`: accounts that sign in with passkeys (with recovery codes and sessions), sites and their members, and projects whose documents are kept as an append-only history of revisions with named configurations. Checks documents exactly as the editor does. Issues API tokens for the CLI, and the short-lived signed deploy and upload tokens pb-host and pb-assets check. SQLite or PostgreSQL. See its [README](website/services/platform/README.md). |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.
-Parts of it are not built yet: the Go security and infrastructure layer (the host has a single deploy token, not
-accounts).
+Parts of it are not built yet, such as backups and key rotation tooling.
 
 ## Getting started
 
@@ -79,7 +78,9 @@ node apps/cli/dist/bin.js deploy my-site.json --site blog --prod  # deploy strai
 
 In the editor, the publish dialog's **Host** section takes the site name, the host's address and its deploy token;
 **Deploy preview** and **Deploy live** send the site there, and **Make it live** promotes the preview it shows. Images
-are copied into the deploy. To run the host on a server, set `$PB_HOST_TOKEN` and point a wildcard DNS name at it;
+are copied into the deploy. Signed in to an account, it picks one of the account's sites instead and asks for nothing
+else (see [Deploying with an account](#deploying-with-an-account)). To run the host on a server, give it pb-api's
+keys with `--deploy-keys` (or, the legacy way, set `$PB_HOST_TOKEN`) and point a wildcard DNS name at it;
 its README lists the options.
 
 ## Posts and projects
@@ -279,6 +280,32 @@ PB_API_SECRET=$(openssl rand -hex 32) go run ./cmd/pb-api serve -dev -migrate -a
 # in website, in another terminal
 PB_API_URL=http://127.0.0.1:8791 pnpm --filter @portfolio-blog/editor dev
 ```
+
+### Deploying with an account
+
+With pb-api, nobody handles a long-lived deploy token. pb-api signs a deploy token for one user, one site and the
+actions they may do (read, deploy, and promote for the site's owners), valid for 15 minutes; pb-host checks it with
+pb-api's public key alone. Uploads work the same way with pb-assets, whose upload tokens carry the user's storage
+quota. Set it up once:
+
+```sh
+pb-api keys generate -out /etc/pb/signing.pem > deploy-keys.json     # the key, and its public half
+PB_API_SIGNING_KEY_FILE=/etc/pb/signing.pem pb-api serve -host-url https://deploy.example-sites.net -assets-url https://assets.example.com …
+pb-host serve --deploy-keys deploy-keys.json …
+pb-assets serve -deploy-keys deploy-keys.json …
+pb-api site claim -name blog -owner alice      # a site that already exists on pb-host, now owned in pb-api
+```
+
+- **The editor**, signed in, deploys to the account's sites and uploads to the account's asset server; the tokens
+  stay in memory. **Passkeys and sessions** also lists **API tokens**: make one (its secret is shown once), choose
+  what it may do (deploy, promote, read projects) and on which sites, or revoke it.
+- **The CLI**: `pb login --api https://builder.example.com` prints an address of the editor and a code; check the
+  code there and approve, choosing the token's sites and scopes. `pb login --with-token` reads a token made in the
+  editor from standard input instead. The token is kept in `~/.config/pb/credentials.json`, readable only by you
+  (`$PB_API_TOKEN` and `$PB_API_URL` replace it, for CI). Then `pb deploy`, `pb deploys` and `pb promote` get a deploy
+  token per command, read-only for `pb deploys`; `pb whoami` and `pb logout` (which revokes the token) do the rest.
+  Tokens are never taken as arguments.
+- Without pb-api, `$PB_HOST_TOKEN` and the editor's token fields work as before.
 
 ## When something goes wrong in the editor
 

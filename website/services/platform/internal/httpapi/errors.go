@@ -55,6 +55,12 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusForbidden, "forbidden", "Your role does not allow this.")
 	case errors.Is(err, authz.ErrRecoverySession):
 		writeError(w, http.StatusForbidden, "forbidden", "A recovery session can only add a passkey, manage passkeys and recovery codes, or sign out.")
+	case errors.Is(err, authz.ErrTokenNotAllowed):
+		writeError(w, http.StatusForbidden, "token-not-allowed", "API tokens cannot do this; sign in to the editor instead.")
+	case errors.Is(err, authz.ErrInsufficientScope):
+		writeError(w, http.StatusForbidden, "insufficient-scope", "The API token does not have the scope this needs.")
+	case errors.Is(err, authz.ErrTokenRequired):
+		writeError(w, http.StatusForbidden, "token-required", "Only an API token can do this.")
 	case errors.Is(err, authz.ErrReauthRequired):
 		writeError(w, http.StatusForbidden, "reauth-required", "Confirm it is you with a passkey first.")
 	case errors.Is(err, docschema.ErrBusy), errors.Is(err, docschema.ErrTimeout):

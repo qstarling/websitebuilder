@@ -8,6 +8,23 @@ import (
 	"database/sql"
 )
 
+type ApiToken struct {
+	ID         string
+	UserID     string
+	Name       string
+	SecretHash []byte
+	Scopes     string
+	AllSites   bool
+	CreatedAt  int64
+	ExpiresAt  int64
+	LastUsedAt sql.NullInt64
+}
+
+type ApiTokenSite struct {
+	TokenID string
+	SiteID  string
+}
+
 type AuditEvent struct {
 	ID        string
 	UserID    sql.NullString
@@ -16,6 +33,22 @@ type AuditEvent struct {
 	IpPrefix  string
 	RequestID string
 	CreatedAt int64
+}
+
+type CliLogin struct {
+	DeviceCodeHash []byte
+	UserCode       string
+	Name           string
+	IpPrefix       string
+	CreatedAt      int64
+	ExpiresAt      int64
+	LastPolledAt   sql.NullInt64
+	ApprovedBy     sql.NullString
+	Scopes         string
+	SiteIds        string
+	AllSites       bool
+	Denied         bool
+	TokenID        sql.NullString
 }
 
 type Configuration struct {

@@ -10,7 +10,8 @@
 import { createMemo, createResource, createSignal, type Accessor } from 'solid-js';
 import type { Hotspot, Node, Scene3D, SiteDocument, ValidationIssue, Vec3 } from '@portfolio-blog/document';
 import { moveHotspot } from '@portfolio-blog/document';
-import { uploadImage, uploadModel, type AssetServerSettings } from './assets.js';
+import { uploadImage, uploadModel } from './assets.js';
+import type { AssetState } from './asset-state';
 import { describeIssues } from './editor-state';
 import type { CommitOptions } from './history';
 import {
@@ -43,7 +44,8 @@ interface SceneDeps {
   /** Applies an edit; returns why it was refused, or an empty list. */
   tryCommit(next: SiteDocument, options?: CommitOptions): ValidationIssue[];
   setStatus(status: string): void;
-  server: Accessor<AssetServerSettings>;
+  /** Sends an upload where uploads go, with their token: the account's when signed in (asset-state.ts). */
+  uploadVia: AssetState['uploadVia'];
   /** Tells the editor the dialog opened or closed, so its own shortcuts wait while it is open. */
   dialogChanged(open: boolean): void;
 }
@@ -130,7 +132,7 @@ export function createSceneEditor(deps: SceneDeps) {
     setModelUploading(true);
     deps.setStatus(`Optimizing ${file.name}…`);
     try {
-      const result = await uploadModel(deps.server(), file, file.name);
+      const result = await deps.uploadVia((target) => uploadModel(target, file, file.name));
       if (!result.ok) {
         setModelError(result.message);
         deps.setStatus('Model not uploaded');
@@ -155,7 +157,7 @@ export function createSceneEditor(deps: SceneDeps) {
     setPosterUploading(true);
     deps.setStatus('Optimizing the poster…');
     try {
-      const result = await uploadImage(deps.server(), file, name);
+      const result = await deps.uploadVia((target) => uploadImage(target, file, name));
       if (!result.ok) {
         setPosterError(result.message);
         deps.setStatus('Poster not uploaded');

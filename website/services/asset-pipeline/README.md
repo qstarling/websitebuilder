@@ -196,9 +196,30 @@ Every web page open in your browser can reach `127.0.0.1`, and CORS does not sto
 - **Its `Host` is a loopback name, `-public-url`'s host, or in `-allow-host`.** This applies to every request, and
   stops DNS rebinding (another site's name pointed at your machine). Pass `-allow-host 192.168.1.20` to reach the
   server by another name or address, or `-allow-host '*'` behind a proxy that checks it.
-- **It has the token, when `$PB_ASSETS_TOKEN` is set** (`Authorization: Bearer <token>`). Reading never needs it,
-  since the files end up on a public site. The server refuses to listen on anything but a loopback address, or to
-  allow every origin (`-allow-origin '*'`), without a token unless given `-allow-no-token`.
+- **It has an upload token from pb-api, or the token, when either is configured** (`Authorization: Bearer <token>`;
+  see below). Reading never needs one: `GET /files/*` and `GET /v1/assets/{id}` stay public, since the files end up on
+  public sites and their names are content hashes, which nobody can guess before the file is published. The server
+  refuses to listen on anything but a loopback address, or to allow every origin (`-allow-origin '*'`), without a
+  token or deploy keys unless given `-allow-no-token`.
+
+### Upload tokens and quotas
+
+With `-deploy-keys` (or `$PB_ASSETS_DEPLOY_KEYS`), pb-api's public key list from `pb-api keys generate`, uploads take
+pb-api's upload tokens (`pbdt1.…`, see pb-api's README), which the editor gets for whoever is signed in. A token must
+be signed by one of the keys, for `aud` `pb-assets`, unexpired (60 seconds of skew), with `act` `upload`. The upload
+then counts against its user (`sub`) and their quota (`qb`):
+
+- **A ledger** in the store folder, `ledger.json`, records the size of every distinct file each user uploaded, by the
+  upload's SHA-256, so the same file counts once however often it is sent. An upload that would pass the quota is
+  refused with `403 quota-exceeded` before it is processed. Reserving, recording and releasing happen under one lock,
+  and a reservation counts until it is recorded (stored) or released (refused), so two uploads racing for the last
+  bytes cannot both get them. The file is written to a temporary file and renamed.
+- **At most 200 uploads an hour** per user (`429 rate-limited`, with `Retry-After`).
+- Refusals are `401 token-expired`, `401 token-invalid` or `403 not-allowed`. Log lines of an upload carry its `sub`
+  and `jti`, never the token. This verifier is pb-api's, in `internal/uploadtoken`, and runs pb-api's shared vectors.
+
+`$PB_ASSETS_TOKEN`, the legacy single token, still works beside the keys, with no quota; the server warns about it at
+start. With keys and no legacy token, `/metrics` needs `$PB_ASSETS_METRICS_TOKEN`.
 
 ### Memory and CPU
 
@@ -249,7 +270,8 @@ checks a bundled copy against. Asset records stored before the field existed get
 | `internal/model` | glTF/GLB validation, normalising to one GLB, texture re-encoding, model AssetRefs |
 | `internal/model/gltfpack` | gltfpack in its wazero sandbox, and the embedded `.wasm` |
 | `internal/store` | The content-addressed folder: atomic writes, immutable files, per-asset locking |
-| `internal/server` | The HTTP API, CORS, the upload token and limits |
+| `internal/server` | The HTTP API, CORS, the tokens, the quota ledger and limits |
+| `internal/uploadtoken` | Checks pb-api's upload tokens |
 | `cmd/pb-assets` | The command line |
 
 Run the checks with `gofmt -l .`, `go vet ./...` and `go test -race ./...`; CI runs them on every pull request.

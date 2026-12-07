@@ -25,6 +25,13 @@ const (
 	RecoverUser = "recover-username"
 	User        = "user"
 	ProjectPush = "project-push"
+	// DeployToken and UploadToken are per user; CLILogin and CLIPoll per IP.
+	DeployToken = "deploy-token"
+	UploadToken = "upload-token"
+	CLILogin    = "cli-login"
+	CLIPoll     = "cli-poll"
+	// CLICode limits guesses at user codes, per IP and per user.
+	CLICode = "cli-code"
 )
 
 // DefaultKeys is how many keys a bucket remembers by default.
@@ -64,6 +71,11 @@ func New(cfg Config) *Limits {
 		RecoverUser: l.RecoverPerUsername,
 		User:        l.PerUser,
 		ProjectPush: l.PushesPerProject,
+		DeployToken: l.DeployTokensPerUser,
+		UploadToken: l.UploadTokensPerUser,
+		CLILogin:    l.CLILoginPerIP,
+		CLIPoll:     l.CLIPollPerIP,
+		CLICode:     l.CLICodeLookups,
 	}
 	out := &Limits{buckets: map[string]*bucket{}, now: cfg.Now}
 	for name, r := range rates {

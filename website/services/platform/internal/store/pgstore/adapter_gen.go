@@ -576,3 +576,142 @@ func (q queries) CreateAuditEvent(ctx context.Context, e store.AuditEvent) error
 		RequestID: e.RequestID, CreatedAt: toTime(e.CreatedAt),
 	}))
 }
+
+// API tokens
+
+// splitList reads a comma-separated column; "" is no items.
+func splitList(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
+}
+
+func (q queries) CreateAPIToken(ctx context.Context, t store.APIToken) error {
+	err := q.q.CreateAPIToken(ctx, db.CreateAPITokenParams{
+		ID: t.ID, UserID: t.UserID, Name: t.Name, SecretHash: t.SecretHash, Scopes: strings.Join(t.Scopes, ","),
+		AllSites: t.AllSites, CreatedAt: toTime(t.CreatedAt), ExpiresAt: toTime(t.ExpiresAt), LastUsedAt: toNullTimePtr(t.LastUsedAt),
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	for _, s := range t.Sites {
+		if err := q.q.AddAPITokenSite(ctx, db.AddAPITokenSiteParams{TokenID: t.ID, SiteID: s.ID}); err != nil {
+			return mapErr(err)
+		}
+	}
+	return nil
+}
+
+func apiTokenFrom(t db.ApiToken) store.APIToken {
+	return store.APIToken{
+		ID: t.ID, UserID: t.UserID, Name: t.Name, SecretHash: t.SecretHash, Scopes: splitList(t.Scopes), AllSites: t.AllSites,
+		CreatedAt: fromTime(t.CreatedAt), ExpiresAt: fromTime(t.ExpiresAt), LastUsedAt: fromNullTime(t.LastUsedAt),
+	}
+}
+
+// withSites fills in the sites of a user's tokens.
+func (q queries) withSites(ctx context.Context, userID string, list []store.APIToken) ([]store.APIToken, error) {
+	rows, err := q.q.ListAPITokenSites(ctx, userID)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	for i := range list {
+		for _, r := range rows {
+			if r.TokenID == list[i].ID {
+				list[i].Sites = append(list[i].Sites, store.SiteRef{ID: r.ID, Name: r.Name})
+			}
+		}
+	}
+	return list, nil
+}
+
+func (q queries) GetAPIToken(ctx context.Context, id string) (store.APIToken, error) {
+	t, err := one(q.q.GetAPIToken(ctx, id))
+	if err != nil {
+		return store.APIToken{}, err
+	}
+	list, err := q.withSites(ctx, t.UserID, []store.APIToken{apiTokenFrom(t)})
+	if err != nil {
+		return store.APIToken{}, err
+	}
+	return list[0], nil
+}
+
+func (q queries) ListAPITokens(ctx context.Context, userID string) ([]store.APIToken, error) {
+	rows, err := q.q.ListAPITokens(ctx, userID)
+	list, err := mapRows(rows, err, apiTokenFrom)
+	if err != nil {
+		return nil, err
+	}
+	return q.withSites(ctx, userID, list)
+}
+
+func (q queries) CountAPITokens(ctx context.Context, userID string, now time.Time) (int64, error) {
+	return one(q.q.CountAPITokens(ctx, db.CountAPITokensParams{UserID: userID, Now: toTime(now)}))
+}
+
+func (q queries) DeleteAPIToken(ctx context.Context, userID, id string) error {
+	return affected(q.q.DeleteAPIToken(ctx, db.DeleteAPITokenParams{UserID: userID, ID: id}))
+}
+
+func (q queries) TouchAPIToken(ctx context.Context, id string, at time.Time) error {
+	return affected(q.q.TouchAPIToken(ctx, db.TouchAPITokenParams{LastUsedAt: toNullTime(at), ID: id}))
+}
+
+func (q queries) DeleteExpiredAPITokens(ctx context.Context, now time.Time) error {
+	return mapErr(q.q.DeleteExpiredAPITokens(ctx, toTime(now)))
+}
+
+// CLI logins
+
+func (q queries) CreateCLILogin(ctx context.Context, l store.CLILogin) error {
+	return mapErr(q.q.CreateCLILogin(ctx, db.CreateCLILoginParams{
+		DeviceCodeHash: l.DeviceCodeHash, UserCode: l.UserCode, Name: l.Name, IpPrefix: l.IPPrefix,
+		CreatedAt: toTime(l.CreatedAt), ExpiresAt: toTime(l.ExpiresAt),
+	}))
+}
+
+func cliLoginFrom(l db.CliLogin) store.CLILogin {
+	return store.CLILogin{
+		DeviceCodeHash: l.DeviceCodeHash, UserCode: l.UserCode, Name: l.Name, IPPrefix: l.IpPrefix,
+		CreatedAt: fromTime(l.CreatedAt), ExpiresAt: fromTime(l.ExpiresAt), LastPolledAt: fromNullTime(l.LastPolledAt),
+		ApprovedBy: l.ApprovedBy.String, Scopes: splitList(l.Scopes), SiteIDs: splitList(l.SiteIds), AllSites: l.AllSites,
+		Denied: l.Denied,
+	}
+}
+
+func (q queries) GetCLILogin(ctx context.Context, deviceCodeHash []byte) (store.CLILogin, error) {
+	l, err := one(q.q.GetCLILogin(ctx, deviceCodeHash))
+	return cliLoginFrom(l), err
+}
+
+func (q queries) GetCLILoginByUserCode(ctx context.Context, userCode string) (store.CLILogin, error) {
+	l, err := one(q.q.GetCLILoginByUserCode(ctx, userCode))
+	return cliLoginFrom(l), err
+}
+
+func (q queries) SetCLILoginPolled(ctx context.Context, deviceCodeHash []byte, at, notAfter time.Time) error {
+	return affected(q.q.SetCLILoginPolled(ctx, db.SetCLILoginPolledParams{
+		PolledAt: toNullTime(at), DeviceCodeHash: deviceCodeHash, PolledBefore: toNullTime(notAfter),
+	}))
+}
+
+func (q queries) ApproveCLILogin(ctx context.Context, l store.CLILogin, now time.Time) error {
+	return affected(q.q.ApproveCLILogin(ctx, db.ApproveCLILoginParams{
+		ApprovedBy: nullString(l.ApprovedBy), Scopes: strings.Join(l.Scopes, ","), SiteIds: strings.Join(l.SiteIDs, ","),
+		AllSites: l.AllSites, UserCode: l.UserCode, Now: toTime(now),
+	}))
+}
+
+func (q queries) DenyCLILogin(ctx context.Context, userCode string, now time.Time) error {
+	return affected(q.q.DenyCLILogin(ctx, db.DenyCLILoginParams{UserCode: userCode, Now: toTime(now)}))
+}
+
+func (q queries) DeleteCLILogin(ctx context.Context, deviceCodeHash []byte) error {
+	return affected(q.q.DeleteCLILogin(ctx, deviceCodeHash))
+}
+
+func (q queries) DeleteExpiredCLILogins(ctx context.Context, now time.Time) error {
+	return mapErr(q.q.DeleteExpiredCLILogins(ctx, toTime(now)))
+}

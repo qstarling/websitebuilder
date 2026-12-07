@@ -18,6 +18,8 @@ type metrics struct {
 	rateLimited *observe.CounterVec
 	validation  *observe.HistogramVec
 	revisions   *observe.CounterVec
+	// tokensIssued counts deploy and upload tokens, by audience.
+	tokensIssued *observe.CounterVec
 }
 
 func newMetrics(s *Server) *metrics {
@@ -34,6 +36,8 @@ func newMetrics(s *Server) *metrics {
 		validation: r.NewHistogramVec("pb_api_document_validation_seconds", "Time to check a site document.",
 			[]float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5}),
 		revisions: r.NewCounterVec("pb_api_revisions_created_total", "Revisions created."),
+		tokensIssued: r.NewCounterVec("pb_api_signed_tokens_issued_total", "Deploy and upload tokens issued, by audience.",
+			"audience"),
 	}
 	r.NewGaugeFunc("pb_api_db_open_connections", "Open database connections.",
 		func() float64 { return float64(s.store.OpenConnections()) })

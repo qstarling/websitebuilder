@@ -110,6 +110,9 @@ var (
 	configurationNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 )
 
+// IsSiteName is isSiteName, for the command line.
+func IsSiteName(s string) bool { return isSiteName(s) }
+
 // isSiteName is pb-host's rule (apps/host/src/names.ts): lowercase letters,
 // digits and single hyphens, starting and ending with a letter or digit, 1 to 49 long.
 func isSiteName(s string) bool {

@@ -1,0 +1,21 @@
+/**
+ * What publishing and uploads use of the signed-in account: its sites, and the short-lived deploy and upload tokens
+ * pb-api issues for them. platform.tsx provides it once someone is signed in; publish-state.ts and asset-state.ts
+ * only see this interface, so the account code stays out of the editor's first chunk. Tokens live in memory only.
+ */
+
+export type DeployAccess = 'read' | 'deploy' | 'production';
+
+export interface AccountSite {
+  name: string;
+  role: 'owner' | 'editor';
+}
+
+export interface AccountHosting {
+  /** The account's sites, which deploys go to. */
+  sites(): Promise<AccountSite[]>;
+  /** A deploy token for one site, and the host it is for. */
+  deployToken(site: string, access: DeployAccess): Promise<{ token: string; hostUrl: string }>;
+  /** An upload token, the asset server it is for, and when it expires (ISO 8601). */
+  uploadToken(): Promise<{ token: string; assetsUrl: string; expiresAt: string }>;
+}

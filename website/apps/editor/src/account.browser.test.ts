@@ -120,8 +120,8 @@ interface Device {
   authenticator: string;
 }
 
-/** A browser profile of its own (its own storage and cookies) with a virtual passkey authenticator. */
-async function newDevice(): Promise<Device> {
+/** A browser profile of its own (its own storage and cookies) with a virtual passkey authenticator, opened at `query`. */
+async function newDevice(query = ''): Promise<Device> {
   const context = await browser!.newContext();
   const page = await context.newPage();
   await startCoverage(page);
@@ -133,7 +133,7 @@ async function newDevice(): Promise<Device> {
   });
   // Pushes follow saves after 50 ms rather than 3 s (see platform.tsx), so the tests wait on outcomes, not clocks.
   await context.addInitScript(() => { (globalThis as { __pbSyncDelayMs?: number }).__pbSyncDelayMs = 50; });
-  await page.goto(url);
+  await page.goto(url + query);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
   return { context, page, cdp, authenticator: authenticatorId };
 }
@@ -360,6 +360,92 @@ describe('the editor with an account server', () => {
     await settings.getByRole('alert').getByText('only passkey').waitFor();
     await laptopPage.keyboard.press('Escape');
     await expect.poll(() => dialog(laptopPage).count()).toBe(0);
+  });
+
+  it('makes an API token, shown once and never stored, and revokes it', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    // A site, so the token can name one.
+    await page.evaluate(async () => {
+      const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string };
+      await fetch('/api/v1/sites', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PB-CSRF': session.csrfToken }, body: JSON.stringify({ name: 'avery-blog' }) });
+    });
+    await page.getByRole('button', { name: 'Account: Avery' }).click();
+    await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    const settings = dialog(page);
+    await settings.getByRole('button', { name: 'Make a token…' }).click();
+    await settings.getByLabel('Token name').fill('CI deploys');
+    // Every site is chosen to start with; "all sites" warns.
+    expect(await settings.getByRole('checkbox', { name: /avery-blog/ }).isChecked()).toBe(true);
+    await settings.getByRole('checkbox', { name: /All sites/ }).check();
+    await settings.getByText('reaches every site you are a member of').waitFor();
+    await settings.getByRole('checkbox', { name: /All sites/ }).uncheck();
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await settings.getByRole('button', { name: 'Make the token' }).click();
+    const secret = settings.locator('.token-secret');
+    await secret.waitFor();
+    expect(await secret.textContent()).toMatch(/^pbt_[a-z2-7]{8}_[A-Za-z0-9_-]{43}$/);
+    const token = (await secret.textContent())!;
+    await settings.getByRole('button', { name: 'Done' }).click();
+    expect(await secret.count()).toBe(0);
+    const row = settings.locator('.account-row', { hasText: 'CI deploys' });
+    await expect.poll(() => row.textContent()).toContain('deploy on avery-blog');
+    // The token works as a bearer, and is nowhere in the browser's storage.
+    const whoami = await fetch(`${process.env.PB_API_URL}/api/v1/session`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(((await whoami.json()) as { user: { username: string } }).user.username).toBe('avery');
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain('pbt_');
+    await row.getByRole('button', { name: 'Delete CI deploys' }).click();
+    await row.getByRole('button', { name: 'Delete for good: CI deploys' }).click();
+    await expect.poll(() => row.count()).toBe(0);
+    expect((await fetch(`${process.env.PB_API_URL}/api/v1/session`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(401);
+    await page.keyboard.press('Escape');
+  });
+
+  it('approves a pb login from the address it prints, and denies another', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const start = async () => (await (await fetch(`${process.env.PB_API_URL}/api/v1/cli/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'pb on build-box' }),
+    })).json()) as { deviceCode: string; userCode: string; verificationUrl: string };
+    const poll = (deviceCode: string) => fetch(`${process.env.PB_API_URL}/api/v1/cli/login/poll`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceCode }),
+    });
+    const login = await start();
+    expect(login.verificationUrl).toContain(`?cli-login=${login.userCode}`);
+    // A browser that is signed out signs in first; the approval follows. (A device of its own: reloading the
+    // laptop's page would lose the coverage it has gathered.)
+    const desk = await newDevice(`?cli-login=${login.userCode}`);
+    const { credentials } = await laptop.cdp.send('WebAuthn.getCredentials', { authenticatorId: laptop.authenticator });
+    for (const credential of credentials) await desk.cdp.send('WebAuthn.addCredential', { authenticatorId: desk.authenticator, credential });
+    const page = desk.page;
+    await dialog(page).getByRole('button', { name: 'Sign in with a passkey' }).click();
+    const approval = dialog(page);
+    await approval.getByText('pb on build-box').waitFor();
+    await approval.getByText(login.userCode, { exact: true }).waitFor();
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    // Nothing chosen is refused here, before the server.
+    await approval.getByRole('checkbox', { name: 'Deploy previews' }).uncheck();
+    await approval.getByRole('button', { name: 'Approve' }).click();
+    await approval.getByText('Choose at least one thing').waitFor();
+    await approval.getByRole('checkbox', { name: 'Deploy previews' }).check();
+    await approval.getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => dialog(page).count()).toBe(0);
+    expect(new URL(page.url()).searchParams.has('cli-login')).toBe(false);
+    const answer = await poll(login.deviceCode);
+    expect(answer.status).toBe(200);
+    const approved = (await answer.json()) as { token: string; apiToken: { sites: string[]; scopes: string[] } };
+    expect(approved.apiToken).toMatchObject({ sites: ['avery-blog'], scopes: ['deploy'] });
+
+    const phished = await start();
+    await page.goto(`${url}?cli-login=${phished.userCode}`);
+    await dialog(page).getByRole('button', { name: 'Deny' }).click();
+    await expect.poll(() => dialog(page).count()).toBe(0);
+    expect((await poll(phished.deviceCode)).status).toBe(403);
+    // A code that is used up says so.
+    await page.goto(`${url}?cli-login=${phished.userCode}`);
+    await dialog(page).getByText('has expired, was already answered').waitFor();
+    await dialog(page).getByRole('button', { name: 'Close' }).last().click();
+    await expect.poll(() => dialog(page).count()).toBe(0);
+    await closeDevice(desk);
   });
 
   it('signs out, and the editor keeps working on this device', async (context) => {

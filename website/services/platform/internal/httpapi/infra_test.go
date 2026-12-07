@@ -37,7 +37,8 @@ func TestHeadersOnEveryAnswer(t *testing.T) {
 		t.Errorf("the client's request ID was not kept: %q", r.header.Get("X-Request-ID"))
 	}
 	r = c.do("GET", "/healthz", nil, "X-Request-ID", "bad id\"")
-	if strings.Contains(r.header.Get("X-Request-ID"), "bad") {
+	// (A new ID is hex, which can itself contain "bad": compare with the ID sent.)
+	if strings.Contains(r.header.Get("X-Request-ID"), "bad id") {
 		t.Error("an invalid request ID was echoed")
 	}
 }

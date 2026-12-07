@@ -51,6 +51,7 @@ export function AssetPanel(props: { assets: AssetState; node: Node; document: Ac
           </select>
         </label>
       </Show>
+      <Show when={!state.viaAccount()} fallback={<small class="asset-server">Uploads go to your account's asset server.</small>}>
       <details class="asset-server">
         <summary>Asset server</summary>
         <label>Address
@@ -74,6 +75,7 @@ export function AssetPanel(props: { assets: AssetState; node: Node; document: Ac
         </label>
         <small>Run it with <code>pb-assets serve</code> (in <code>website/services/asset-pipeline</code>).</small>
       </details>
+      </Show>
     </div>
   );
 }

@@ -10,6 +10,7 @@ import type { SiteDocument } from '@portfolio-blog/document';
 import { createApiClient } from './api/client';
 import { MAIN_CONFIGURATION, createRemoteProjects } from './api/remote-projects';
 import { createAccountState, type Session } from './account-state';
+import { createAccountHosting } from './api-tokens';
 import { AccountMenu } from './AccountMenu';
 import { ConfigurationsMenu } from './ConfigurationsMenu';
 import { HistoryPanel } from './HistoryPanel';
@@ -44,8 +45,14 @@ const NOTICE_MS = 8_000;
 /** Where "Not now" on the upload offer is remembered, per account. */
 const UPLOAD_DISMISSED_KEY = 'portfolio-builder-upload-dismissed:';
 
-/** The account dialog that is open; recovery codes, after a new account, lead on to signing it in. */
-export type PlatformDialog = 'signIn' | 'account' | 'history' | 'upload' | { recoveryCodes: string[]; after?: Session };
+/**
+ * The account dialog that is open; recovery codes, after a new account, lead on to signing it in; `cliLogin` approves
+ * a `pb login`, by its code.
+ */
+export type PlatformDialog = 'signIn' | 'account' | 'history' | 'upload' | { recoveryCodes: string[]; after?: Session } | { cliLogin: string };
+
+/** The query parameter of the address `pb login` prints: `?cli-login=CODE`. */
+const CLI_LOGIN_PARAM = 'cli-login';
 
 export type Platform = ReturnType<typeof startPlatform>;
 
@@ -68,6 +75,34 @@ export function startPlatform(deps: PlatformDeps) {
   /** Bumped when a project's link changes, so what shows the link reads it again. */
   const [linkVersion, setLinkVersion] = createSignal(0);
   const [online, setOnline] = createSignal(navigator.onLine);
+
+  /** The deploy and upload tokens of the signed-in account, for publishing and uploads (account-hosting.ts). */
+  const hosting = createAccountHosting(api);
+
+  /** A `pb login` waiting for approval, from the page's address, until it is shown. */
+  const cliLogin = new URLSearchParams(location.search).get(CLI_LOGIN_PARAM) ?? '';
+  let cliLoginPending = cliLogin !== '';
+  /** Shows the pending `pb login`'s approval, once; whether there was one. */
+  function showCliLogin(): boolean {
+    const shown = dialog();
+    if (!cliLoginPending && !(typeof shown === 'object' && shown !== null && 'cliLogin' in shown)) return false;
+    cliLoginPending = false;
+    setDialog({ cliLogin });
+    return true;
+  }
+  createEffect(on(() => account.state().kind, (kind) => {
+    if (!cliLoginPending) return;
+    if (kind === 'signedIn') showCliLogin();
+    // Signed out: sign in first, and the approval follows.
+    else if (kind === 'signedOut' && dialog() === null) setDialog('signIn');
+  }));
+  /** Closes the CLI approval and takes its code out of the address, so a reload does not show it again. */
+  function cliLoginDone() {
+    const url = new URL(location.href);
+    url.searchParams.delete(CLI_LOGIN_PARAM);
+    history.replaceState(history.state, '', url);
+    setDialog(null);
+  }
 
   const announce = (message: string, tone: 'info' | 'error' = 'info') =>
     deps.notices.show({ message, tone }, tone === 'info' ? NOTICE_MS : undefined);
@@ -143,12 +178,14 @@ export function startPlatform(deps: PlatformDeps) {
   /** After an interactive sign-in: the account is shown, and local projects are offered for upload once. */
   function signedIn(session: Session) {
     account.apply(session);
-    setDialog(null);
     announce(`Signed in as ${session.user.displayName}.`);
     if (session.recovery) {
       setDialog('account');
       return;
     }
+    // A `pb login` the address asked to approve comes first.
+    if (showCliLogin()) return;
+    setDialog(null);
     let dismissed = false;
     try {
       dismissed = deps.storage.getItem(UPLOAD_DISMISSED_KEY + session.user.id) !== null;
@@ -213,6 +250,7 @@ export function startPlatform(deps: PlatformDeps) {
     openInEditor: deps.openInEditor,
     flushSave: deps.flushSave,
     linkChanged,
+    cliLoginDone,
   };
 
   /** Whether the account UI shows at all: a server that cannot be reached hides it. */
@@ -252,6 +290,8 @@ export function startPlatform(deps: PlatformDeps) {
     /** Another project opened. */
     opened: () => sync()?.opened(),
     dialogOpen: () => dialog() !== null,
+    /** Publishing's and uploads' tokens, while someone is fully signed in. */
+    hosting: () => (account.state().kind === 'signedIn' ? hosting : null),
   };
 }
 
@@ -275,4 +315,5 @@ export type PlatformContext = {
   openInEditor(meta: ProjectMeta, doc: SiteDocument): void;
   flushSave(): void;
   linkChanged(): void;
+  cliLoginDone(): void;
 };

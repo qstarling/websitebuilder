@@ -25,6 +25,12 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, rq *request, 
 	if isSafeMethod(r.Method) {
 		return true
 	}
+	// A bearer token is never sent by a browser on its own, so a request
+	// carrying one cannot be forged by another site; nor can one with no
+	// credentials at all, on the routes that admit any origin.
+	if rq.actor.Token != nil || (rt.policy.AnyOrigin && !rq.actor.SignedIn()) {
+		return checkJSON(w, r)
+	}
 	if site := r.Header.Get("Sec-Fetch-Site"); !s.originAllowed(r.Header.Get("Origin")) || (site != "" && site != "same-origin") {
 		writeError(w, http.StatusForbidden, "csrf-failed", "This request did not come from the editor's origin.")
 		return false
@@ -33,6 +39,11 @@ func (s *Server) checkCSRF(w http.ResponseWriter, r *http.Request, rq *request, 
 		writeError(w, http.StatusForbidden, "csrf-failed", "The request's "+CSRFHeader+" header is missing or wrong; get a new one from GET /api/v1/session.")
 		return false
 	}
+	return checkJSON(w, r)
+}
+
+// checkJSON refuses a body that is not application/json.
+func checkJSON(w http.ResponseWriter, r *http.Request) bool {
 	if hasBody(r) && !isJSON(r.Header.Get("Content-Type")) {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported-media-type", "Send the body as application/json.")
 		return false

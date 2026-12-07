@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -22,9 +23,17 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/storetest"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
-const testOrigin = "https://builder.example.com"
+const (
+	testOrigin    = "https://builder.example.com"
+	testHostURL   = "https://deploy.example-sites.net"
+	testAssetsURL = "https://assets.example.com"
+)
+
+// testSigner signs the harness's deploy and upload tokens with a fixed key.
+var testSigner = tokens.NewSigner(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize)))
 
 // testClock is a clock tests move by hand.
 type testClock struct {
@@ -92,11 +101,15 @@ func (h *harness) noteSecrets(body []byte) {
 	var out struct {
 		CSRFToken     string   `json:"csrfToken"`
 		RecoveryCodes []string `json:"recoveryCodes"`
+		Token         string   `json:"token"`
+		DeviceCode    string   `json:"deviceCode"`
 	}
 	if json.Unmarshal(body, &out) != nil {
 		return
 	}
 	h.noteSecret(out.CSRFToken)
+	h.noteSecret(out.Token)
+	h.noteSecret(out.DeviceCode)
 	for _, c := range out.RecoveryCodes {
 		h.noteSecret(c)
 		h.noteSecret(strings.ReplaceAll(c, "-", ""))
@@ -125,6 +138,7 @@ func newHarness(t testing.TB, st storetest.TestStore, edit func(*Config)) *harne
 		t.Fatal(err)
 	}
 	cfg := Config{
+		Signer: testSigner, HostURL: testHostURL, AssetsURL: testAssetsURL,
 		Store: st, Validator: validator, Passkeys: passkeys, Secret: bytes.Repeat([]byte{7}, 32),
 		PublicURL: testOrigin, AllowedOrigins: []string{testOrigin}, CookieSecure: true, Signup: config.SignupOpen,
 		Limits: config.DefaultLimits(), MetricsToken: "metrics-token-for-tests",
@@ -155,6 +169,16 @@ type client struct {
 	codes  []string
 	// header is added to every request.
 	header http.Header
+	// cli clients are not browsers: they send no Origin or Sec-Fetch-Site.
+	cli bool
+}
+
+// bearer is a CLI client using an API token.
+func (h *harness) bearer(token string) *client {
+	c := h.anonymous()
+	c.cli = true
+	c.header.Set("Authorization", "Bearer "+token)
+	return c
 }
 
 // anonymous is a new browser at an address of its own, so tests do not
@@ -216,8 +240,10 @@ func (c *client) do(method, path string, body any, extra ...string) response {
 	}
 	req := httptest.NewRequest(method, "https://builder.example.com"+path, reader)
 	req.RemoteAddr = c.ip + ":5555"
-	req.Header.Set("Origin", testOrigin)
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if !c.cli {
+		req.Header.Set("Origin", testOrigin)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

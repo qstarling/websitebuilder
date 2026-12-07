@@ -23,6 +23,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
 
 // Config is what the server needs.
@@ -41,7 +42,13 @@ type Config struct {
 	TrustedProxies []netip.Prefix
 	MetricsToken   string
 	Editor         EditorConfig
-	Logger         *slog.Logger
+	// Signer signs deploy and upload tokens; nil issues none.
+	Signer *tokens.Signer
+	// HostURL and AssetsURL are where pb-host and pb-assets are reached,
+	// returned with the tokens for them.
+	HostURL   string
+	AssetsURL string
+	Logger    *slog.Logger
 	// Now is the clock (tests move it); nil is time.Now.
 	Now func() time.Time
 }

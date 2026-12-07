@@ -41,7 +41,8 @@ export {
   isSiteName,
   listDeploys,
   normalizeHostUrl,
+  renewingToken,
   setProduction,
   toSiteName,
 } from './deploy.js';
-export type { DeployFetcher, DeployInfo, DeployOptions, HostTarget, SiteInfo } from './deploy.js';
+export type { DeployFetcher, DeployInfo, DeployOptions, HostTarget, SiteInfo, TokenSource } from './deploy.js';
