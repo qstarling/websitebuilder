@@ -32,3 +32,11 @@ export function playAnimation(doc: SiteDocument, nodeId: string, timelineId: str
   setPreviewCss(next, playLength(scroll ? { ...timeline, duration } : timeline) + 100);
   return true;
 }
+
+/** Whether the editor's user asked for reduced motion: then edits do not replay, though Play still plays. */
+const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** {@link playAnimation} after an edit, unless the editor's user prefers reduced motion. */
+export function replayAnimation(...args: Parameters<typeof playAnimation>): boolean {
+  return !prefersReducedMotion() && playAnimation(...args);
+}

@@ -8,7 +8,7 @@
  * a scroll play what it follows.
  */
 
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from 'solid-js';
+import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import {
   getAnimationReferenceIssues,
   getTimeline,
@@ -32,7 +32,7 @@ import {
   type Stagger,
   type Timeline,
 } from '@portfolio-blog/document';
-import { animationWarnings, keyframeValueProblem, parseEasing, type RenderWarning } from '@portfolio-blog/renderer';
+import { animationWarnings, parseEasing, type RenderWarning } from '@portfolio-blog/renderer';
 import {
   ANIMATION_TYPES,
   DEFAULT_STAGGER_STEP,
@@ -51,29 +51,25 @@ import {
   parseDelay,
   parseDuration,
   parseIterations,
-  parseKeyframeTime,
   parsePercent,
   parsePlayDelay,
   parseStep,
   patchScrollLink,
-  removeKeyframe,
-  setKeyframeTime,
-  setKeyframeValue,
+  releaseNote,
   setTimelineType,
-  startingValue,
   timelineLabel,
   treeRoot,
   triggerSources,
-  unusedProperties,
   updateNodeAnimation,
   usesPresetMotion,
   type Parsed,
 } from './animation-editing';
 import { stopAnimation } from './animation-preview';
-import { playAnimation } from './animation-playback';
+import { playAnimation, replayAnimation } from './animation-playback';
 import type { ContentEditorApi } from './ContentEditor';
 import { layerName } from './inspector-state';
-import { parseStyleInput } from './style-editing';
+import { KeyframeFields, commitField } from './KeyframeFields';
+import { openTimeline } from './timeline-dock-state';
 
 /** What the Add menu's options carry: a timeline to play, or a type to create one of. */
 const NEW_PREFIX = 'new:';
@@ -96,11 +92,11 @@ export function AnimationPanel(props: { api: ContentEditorApi; node: Node }): JS
       const created = attachNewTimeline(doc(), props.node.id, choice.slice(NEW_PREFIX.length) as AnimationType, 'in-view');
       if (props.api.commit(created.document, { node: props.node.id })) {
         setEditing(created.timelineId);
-        playAnimation(doc(), props.node.id, created.timelineId);
+        replayAnimation(doc(), props.node.id, created.timelineId);
       }
     } else if (choice.startsWith(EXISTING_PREFIX)) {
       const timelineId = choice.slice(EXISTING_PREFIX.length);
-      if (props.api.commit(attachTimeline(doc(), props.node.id, timelineId, 'in-view'), { node: props.node.id })) playAnimation(doc(), props.node.id, timelineId);
+      if (props.api.commit(attachTimeline(doc(), props.node.id, timelineId, 'in-view'), { node: props.node.id })) replayAnimation(doc(), props.node.id, timelineId);
     }
   }
 
@@ -132,6 +128,7 @@ export function AnimationPanel(props: { api: ContentEditorApi; node: Node }): JS
           </Show>
         </select>
       </label>
+      <button class="button small ghost" onClick={(event) => openTimeline(event.currentTarget)}>Open timeline</button>
       <Show when={editing() !== null ? getTimeline(doc(), editing()!) : undefined}>
         {(timeline) => <TimelineEditor api={props.api} node={props.node} timeline={timeline()} onDeleted={() => setEditing(null)} />}
       </Show>
@@ -147,11 +144,7 @@ function PlayRow(props: { api: ContentEditorApi; node: Node; play: NodeAnimation
   const play = () => playAnimation(doc(), props.node.id, props.play.timelineId, scroll());
 
   /** Commits `next` for the field `name`, or shows why the value typed there was refused. */
-  function edit(name: string, next: SiteDocument | Parsed<SiteDocument>): boolean {
-    const parsed = 'ok' in next ? next : { ok: true as const, value: next };
-    if (!parsed.ok) return props.api.editField(field(name), null, undefined, `Not saved: ${parsed.reason}.`);
-    return props.api.editField(field(name), parsed.value, { node: props.node.id });
-  }
+  const edit = (name: string, next: SiteDocument | Parsed<SiteDocument>) => commitField(props.api, field(name), next, { node: props.node.id });
   const parsedEdit = <T,>(name: string, parsed: Parsed<T>, apply: (value: T) => SiteDocument) => edit(name, mapParsed(parsed, apply));
   function setTrigger(trigger: AnimationTrigger) {
     const plays = (props.node.animations ?? []).map((each, i) => (i === props.index ? withTrigger(each, trigger) : each));
@@ -167,7 +160,7 @@ function PlayRow(props: { api: ContentEditorApi; node: Node; play: NodeAnimation
             value={props.play.timelineId}
             onChange={(event) => {
               const timelineId = event.currentTarget.value;
-              if (edit('timeline', updateNodeAnimation(doc(), props.node.id, props.index, { timelineId }))) playAnimation(doc(), props.node.id, timelineId, scroll());
+              if (edit('timeline', updateNodeAnimation(doc(), props.node.id, props.index, { timelineId }))) replayAnimation(doc(), props.node.id, timelineId, scroll());
             }}
           >
             <Show when={!hasTimeline(doc(), props.play.timelineId)}><option value={props.play.timelineId}>Missing: {props.play.timelineId}</option></Show>
@@ -337,6 +330,7 @@ function PlayNotes(props: { api: ContentEditorApi; node: Node; play: NodeAnimati
     !missing() && (issue('trigger') ?? issue('triggerNodeId')) ? 'A click needs a button without a link.' : '',
     issue('stagger') ? 'Playing on each child needs an element with children.' : '',
     props.play.trigger === 'focus' && source() && !isFocusable(source()!) ? 'Plays only when something inside it can take focus.' : '',
+    props.play.trigger === 'click' ? releaseNote(doc(), props.play) : '',
     props.play.trigger === 'scroll'
       ? `In browsers without scroll-linked animation this shows still${props.play.scroll?.source === 'view' && props.play.scroll.range === 'entry' ? ', or plays once when scrolled into view' : ''}.`
       : '',
@@ -348,7 +342,7 @@ function PlayNotes(props: { api: ContentEditorApi; node: Node; play: NodeAnimati
 const EXPLAINED = /^(A click animation must be started|A stagger plays over|An animation is started by node .*, which does not exist)/;
 const explainedInRow = (warning: RenderWarning): boolean => warning.code === 'missing-timeline' || EXPLAINED.test(warning.message);
 
-/** One timeline's settings and keyframes. Each saved edit replays it on the selected element. */
+/** One timeline's settings and keyframes. Each saved edit replays it on the selected element, unless the editor's user prefers reduced motion. */
 function TimelineEditor(props: { api: ContentEditorApi; node: Node; timeline: Timeline; onDeleted(): void }): JSX.Element {
   const doc = () => props.api.document();
   const id = () => props.timeline.id;
@@ -357,10 +351,8 @@ function TimelineEditor(props: { api: ContentEditorApi; node: Node; timeline: Ti
 
   /** Saves `next` for the field `name` and replays the timeline, or shows why the value was refused. */
   function save(name: string, next: SiteDocument | Parsed<SiteDocument>): boolean {
-    const parsed = 'ok' in next ? next : { ok: true as const, value: next };
-    if (!parsed.ok) return props.api.editField(field(name), null, undefined, `Not saved: ${parsed.reason}.`);
-    const saved = props.api.editField(field(name), parsed.value);
-    if (saved) playAnimation(doc(), props.node.id, id());
+    const saved = commitField(props.api, field(name), next);
+    if (saved) replayAnimation(doc(), props.node.id, id());
     return saved;
   }
   function setTiming(name: 'duration' | 'delay', parsed: Parsed<number>) {
@@ -369,11 +361,6 @@ function TimelineEditor(props: { api: ContentEditorApi; node: Node; timeline: Ti
   function setEasing(text: string) {
     const parsed = parseEasing(text);
     save('easing', parsed.ok ? updateTimeline(doc(), id(), { easing: parsed.css }) : parsed);
-  }
-  function setValue(index: number, property: string, text: string) {
-    const value = parseStyleInput(text);
-    const problem = value === undefined ? null : keyframeValueProblem(property, value, doc().tokens);
-    save(`keyframe-${index}-${property}`, problem ? { ok: false, reason: problem } : setKeyframeValue(doc(), id(), index, property, value));
   }
   function deleteTimeline() {
     const timeline = id();
@@ -408,62 +395,7 @@ function TimelineEditor(props: { api: ContentEditorApi; node: Node; timeline: Ti
       <Show when={usesPresetMotion(props.timeline)}>
         <p class="layout-note">Plays the built-in {props.timeline.type} motion. Give a keyframe a property to make your own.</p>
       </Show>
-      <For each={props.timeline.keyframes}>
-        {(frame, index) => (
-          <div class="keyframe">
-            <div class="keyframe-heading">
-              <label>Keyframe at (0–1)
-                <input
-                  name={`keyframe-time-${index()}`}
-                  type="number" min="0" max="1" step="0.05"
-                  value={frame.time}
-                  aria-invalid={props.api.isInvalid(field(`keyframe-${index()}-time`))}
-                  onChange={(event) => {
-                    const parsed = parseKeyframeTime(event.currentTarget.value);
-                    save(`keyframe-${index()}-time`, parsed.ok ? setKeyframeTime(doc(), id(), index(), parsed.value) : parsed);
-                  }}
-                />
-              </label>
-              <button
-                class="style-reset"
-                aria-label={`Remove keyframe ${index() + 1}`}
-                disabled={props.timeline.keyframes.length === 1}
-                onClick={() => save(`keyframe-${index()}`, removeKeyframe(doc(), id(), index()))}
-              >×</button>
-            </div>
-            <For each={Object.entries(frame.properties)}>
-              {([property, value]) => (
-                <div class="keyframe-property">
-                  <label>{property}
-                    <input
-                      name={`keyframe-${index()}-${property}`}
-                      value={String(value)}
-                      aria-invalid={props.api.isInvalid(field(`keyframe-${index()}-${property}`))}
-                      onChange={(event) => setValue(index(), property, event.currentTarget.value)}
-                    />
-                  </label>
-                  <button class="style-reset" aria-label={`Remove ${property}`} onClick={() => save(`keyframe-${index()}-${property}`, setKeyframeValue(doc(), id(), index(), property, undefined))}>×</button>
-                </div>
-              )}
-            </For>
-            <Show when={unusedProperties(frame).length > 0}>
-              <select
-                name={`keyframe-add-${index()}`}
-                aria-label={`Animate a property at keyframe ${index() + 1}`}
-                value=""
-                onChange={(event) => {
-                  const property = event.currentTarget.value;
-                  event.currentTarget.value = '';
-                  if (property !== '') save(`keyframe-${index()}-${property}`, setKeyframeValue(doc(), id(), index(), property, startingValue(property)));
-                }}
-              >
-                <option value="">Animate a property…</option>
-                <For each={unusedProperties(frame)}>{(property) => <option value={property}>{property}</option>}</For>
-              </select>
-            </Show>
-          </div>
-        )}
-      </For>
+      <Index each={props.timeline.keyframes}>{(_, index) => <KeyframeFields api={props.api} timeline={props.timeline} index={index} save={save} />}</Index>
       <div class="animation-actions">
         <button class="button small ghost" onClick={() => save('keyframes', addKeyframe(doc(), id()))}>Add keyframe</button>
         <button class="button small danger" title={`Removes it from ${users()} ${users() === 1 ? 'element' : 'elements'}`} onClick={deleteTimeline}>Delete timeline</button>

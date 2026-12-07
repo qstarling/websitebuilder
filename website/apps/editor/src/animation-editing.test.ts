@@ -21,6 +21,8 @@ import {
   parseIterations,
   parseKeyframeTime,
   playLength,
+  releaseNote,
+  startsHidden,
   removeKeyframe,
   setKeyframeTime,
   setKeyframeValue,
@@ -32,7 +34,7 @@ import {
   usesPresetMotion,
 } from './animation-editing';
 import { animationPreviewCss, stopAnimation } from './animation-preview';
-import { SCROLL_PREVIEW_MS, playAnimation } from './animation-playback';
+import { SCROLL_PREVIEW_MS, playAnimation, replayAnimation } from './animation-playback';
 
 function docWithBox(): SiteDocument {
   const doc = createEmptyDocument();
@@ -221,6 +223,22 @@ describe('what can start a play', () => {
   });
 });
 
+describe('click plays released', () => {
+  it('says a click play ends at its first keyframe, hidden when that frame hides it, and an infinite one stops', () => {
+    const doc = createEmptyDocument();
+    doc.animations.fade = { id: 'fade', type: 'fade', keyframes: [{ time: 0, properties: {} }] };
+    doc.animations.shown = { id: 'shown', type: 'custom', keyframes: [{ time: 0, properties: { opacity: 0.5 } }, { time: 1, properties: { opacity: 1 } }] };
+    doc.animations.hidden = { id: 'hidden', type: 'custom', keyframes: [{ time: 1, properties: { opacity: 1 } }, { time: 0, properties: { opacity: '0' } }] };
+    expect(startsHidden(doc.animations.fade!)).toBe(true);
+    expect(startsHidden(doc.animations.shown!)).toBe(false);
+    expect(startsHidden(doc.animations.hidden!)).toBe(true);
+    expect(releaseNote(doc, { timelineId: 'hidden', trigger: 'click' })).toContain('so the element ends hidden');
+    expect(releaseNote(doc, { timelineId: 'shown', trigger: 'click' })).toBe('Released, it plays backwards and stays at its first keyframe.');
+    expect(releaseNote(doc, { timelineId: 'gone', trigger: 'click' })).toBe('Released, it plays backwards and stays at its first keyframe.');
+    expect(releaseNote(doc, { timelineId: 'fade', trigger: 'click', iterations: 'infinite' })).toMatch(/^Released, it stops/);
+  });
+});
+
 describe('the canvas preview', () => {
   afterEach(() => {
     stopAnimation();
@@ -249,6 +267,20 @@ describe('the canvas preview', () => {
     expect(animationPreviewCss()).not.toBe('');
     vi.advanceTimersByTime(1);
     expect(animationPreviewCss()).toBe('');
+  });
+
+  it('replays after an edit unless the editor\'s user prefers reduced motion', () => {
+    const { doc, id } = playing();
+    expect(replayAnimation(doc, 'box', id)).toBe(true);
+    stopAnimation();
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }));
+    try {
+      expect(replayAnimation(doc, 'box', id)).toBe(false);
+      expect(animationPreviewCss()).toBe('');
+      expect(playAnimation(doc, 'box', id)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('plays nothing for a timeline that is gone', () => {

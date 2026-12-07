@@ -94,6 +94,23 @@ export function usesPresetMotion(timeline: Timeline): boolean {
   return timeline.type !== 'custom' && timeline.keyframes.every((frame) => Object.keys(frame.properties).length === 0);
 }
 
+/** Whether a timeline's first frame hides the element: a preset's does, as does a custom frame at 0 with opacity 0. */
+export function startsHidden(timeline: Timeline): boolean {
+  if (usesPresetMotion(timeline)) return true;
+  return timeline.keyframes.some((frame) => frame.time === 0 && Object.hasOwn(frame.properties, 'opacity') && Number(frame.properties.opacity) === 0);
+}
+
+/**
+ * What a click play does once its button is released: an infinite one stops; any other plays backwards and stays at
+ * its first frame, which may hide the element.
+ */
+export function releaseNote(doc: SiteDocument, play: NodeAnimation): string {
+  if (play.iterations === 'infinite') return 'Released, it stops, and the element looks as it does without the animation.';
+  const timeline = getTimeline(doc, play.timelineId);
+  if (timeline && startsHidden(timeline)) return 'Released, it plays backwards and stays at its first keyframe, so the element ends hidden. Start the timeline visible to keep it shown.';
+  return 'Released, it plays backwards and stays at its first keyframe.';
+}
+
 // =============================================================================
 // What a node plays
 // =============================================================================
