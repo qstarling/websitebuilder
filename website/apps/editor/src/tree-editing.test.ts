@@ -1,4 +1,4 @@
-import { createEmptyDocument, getDocumentErrors, type Node, type SiteDocument } from '@portfolio-blog/document';
+import { createEmptyDocument, getDocumentErrors, type Node, type SiteDocument, type Timeline } from '@portfolio-blog/document';
 import { renderPage } from '@portfolio-blog/renderer';
 import { describe, expect, it } from 'vitest';
 import {
@@ -52,6 +52,24 @@ describe('tree editing', () => {
     const copiedChildren = childrenOf(copy.document, copy.id);
     expect(copiedChildren).toHaveLength(1);
     expect(copiedChildren[0]!.id).not.toBe('inner');
+    expect(getDocumentErrors(copy.document)).toEqual([]);
+  });
+
+  it('points a copied play started inside the subtree at the copy, and one started outside at the original', () => {
+    const fade: Timeline = { id: 'fade', type: 'fade', keyframes: [{ time: 0, properties: {} }] };
+    const animated: SiteDocument = { ...base, animations: { fade }, nodes: { ...base.nodes, inner: { ...base.nodes.inner!, animations: [
+      { timelineId: 'fade', trigger: 'hover' as const, triggerNodeId: 'box' },
+      { timelineId: 'fade', trigger: 'focus' as const, triggerNodeId: 'a' },
+      { timelineId: 'fade', trigger: 'load' as const },
+    ] } } };
+    const copy = duplicateNode(animated, 'box')!;
+    const inner = childrenOf(copy.document, copy.id)[0]!;
+    expect(inner.animations).toEqual([
+      { timelineId: 'fade', trigger: 'hover', triggerNodeId: copy.id },
+      { timelineId: 'fade', trigger: 'focus', triggerNodeId: 'a' },
+      { timelineId: 'fade', trigger: 'load' },
+    ]);
+    expect(copy.document.nodes.inner!.animations![0]!.triggerNodeId).toBe('box');
     expect(getDocumentErrors(copy.document)).toEqual([]);
   });
 

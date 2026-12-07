@@ -11,8 +11,10 @@ import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
 /** The page's plays, collected from every node it renders, children first, before any of it is rendered. */
 function collectMotion(doc: SiteDocument, pageId: string, tokens: TokenIndex, children: Map<string, Node[]>): MotionSheet {
-  const motion = new MotionSheet(doc, tokens, children);
-  walkPage(doc, children, pageId, MAX_RENDERED_NODES, (node) => motion.add(node));
+  const nodes: Node[] = [];
+  walkPage(doc, children, pageId, MAX_RENDERED_NODES, (node) => nodes.push(node));
+  const motion = new MotionSheet(doc, tokens, children, new Set(nodes.map((node) => node.id)));
+  for (const node of nodes) motion.add(node);
   return motion;
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Node, NodeAnimation, Timeline } from '@portfolio-blog/schema-ts';
 import {
+  MAX_RENDERED_NODES,
   MOTION_SCRIPT,
   animationWarnings,
   keyframeValueProblem,
@@ -333,8 +334,8 @@ function supportsRules(css: string, supports: string, hover = false): string[] {
   return body.slice(0, body.indexOf('\n  }')).split('\n').map((line) => line.trim());
 }
 const HAS = 'selector(:has(a))';
-const SCROLL = '(animation-timeline: view())';
-const NO_SCROLL = 'not (animation-timeline: view())';
+const SCROLL = '((animation-timeline: view()) and (animation-range: entry 0% entry 100%))';
+const NO_SCROLL = `not ${SCROLL}`;
 const sel = (id: string) => `[data-node-id="${id}"]`;
 /** `fade` (400ms ease-out, 100ms delay) played once, `extra` ms later. */
 const fadeAt = (delay: number, name = 'pb-anim-fade') => `${name} 400ms ease-out ${delay}ms 1 both`;
@@ -434,6 +435,31 @@ describe('animations: sources', () => {
     const { css } = renderPage(motionDoc({ title: [play('hover', { triggerNodeId: odd })] }, [node(odd, 'text', 'home', { order: 5 })]), 'home');
     expect(supportsRules(css, HAS, true)).toEqual([`:root:has([data-node-id="x\\22 ]\\5c {"]:hover) ${sel('title')} { --pb-m0: ${fadeAt(100)}; }`]);
   });
+
+  it('skips a play started by a node the page does not render: one on another page, or without a parent', () => {
+    const doc = motionDoc(
+      { title: [play('in-view', { triggerNodeId: 'elsewhere' })], a: [play('click', { triggerNodeId: 'loose' })], b: [play('hover', { triggerNodeId: 'list' })] },
+      [node('elsewhere', 'text', 'other'), node('loose', 'button', null, { properties: { label: 'Loose' } })],
+    );
+    doc.pages.other = { id: 'other', route: '/other', title: 'Other' };
+    const { css, html, warnings, motionScript } = renderPage(doc, 'home');
+    expect(warnings.map((warning) => [warning.nodeId, warning.message])).toEqual([
+      ['a', 'An animation is started by node "loose", which is not on this page; it was skipped.'],
+      ['title', 'An animation is started by node "elsewhere", which is not on this page; it was skipped.'],
+    ]);
+    expect(html).not.toContain('data-pb-in-view');
+    expect(html).not.toContain('data-pb-toggle');
+    expect(motionScript).toBeUndefined();
+    expect(motionRules(css, true)).toEqual([`${sel('list')}:hover ${sel('b')} { --pb-m0: ${fadeAt(100)}; }`]);
+  });
+
+  it('skips a play started by a node past the render limit', () => {
+    const filler = Array.from({ length: MAX_RENDERED_NODES }, (_, i) => node(`n${i}`, 'text', 'home', { order: 10 + i }));
+    const doc = motionDoc({ title: [play('in-view', { triggerNodeId: `n${MAX_RENDERED_NODES - 1}` })] }, filler);
+    const { warnings, html } = renderPage(doc, 'home');
+    expect(warnings.map((warning) => warning.message)).toContain(`An animation is started by node "n${MAX_RENDERED_NODES - 1}", which is not on this page; it was skipped.`);
+    expect(html).not.toContain('data-pb-in-view');
+  });
 });
 
 describe('animations: click', () => {
@@ -480,8 +506,8 @@ describe('animations: scroll', () => {
     const { css } = renderPage(doc, 'home');
     expect(motionRules(css)).toContain(`${sel('title')} { --pb-m1: none; --pb-m2: none; --pb-m3: none; animation: ${fadeAt(100)}, var(--pb-m1), var(--pb-m2), var(--pb-m3); }`);
     expect(supportsRules(css, SCROLL)).toEqual([
-      `${sel('a')} { --pb-m0: pb-anim-fade auto ease-out 1 both; animation-timeline: scroll(root block); animation-range: 20% 100%; }`,
-      `${sel('title')} { --pb-m1: pb-anim-fade_n2 auto ease-out 1 both; --pb-m3: pb-anim-fade_n4 auto ease-out 1 both; `
+      `${sel('a')} { --pb-m0: pb-anim-fade 400ms ease-out 0ms 1 both; animation-timeline: scroll(root block); animation-range: 20% 100%; }`,
+      `${sel('title')} { --pb-m1: pb-anim-fade_n2 400ms ease-out 0ms 1 both; --pb-m3: pb-anim-fade_n4 400ms ease-out 0ms 1 both; `
         + 'animation-timeline: auto, view(), auto, scroll(root block); animation-range: normal, entry 10% entry 90%, normal, normal; }',
     ]);
   });
@@ -495,7 +521,7 @@ describe('animations: scroll', () => {
       `.pb-in-view-ready ${sel('title')}.pb-in-view { --pb-m0: ${fadeAt(100)}; }`,
     ]);
     const cover = renderPage(motionDoc({ title: [scroll({ source: 'view' })] }), 'home');
-    expect(supportsRules(cover.css, SCROLL)).toEqual([`${sel('title')} { --pb-m0: pb-anim-fade auto ease-out 1 both; animation-timeline: view(); animation-range: cover 0% cover 100%; }`]);
+    expect(supportsRules(cover.css, SCROLL)).toEqual([`${sel('title')} { --pb-m0: pb-anim-fade 400ms ease-out 0ms 1 both; animation-timeline: view(); animation-range: cover 0% cover 100%; }`]);
     expect(cover.css).not.toContain(NO_SCROLL);
     expect(cover.html).not.toContain('data-pb-in-view');
     expect(cover.motionScript).toBeUndefined();
@@ -503,7 +529,7 @@ describe('animations: scroll', () => {
 
   it('uses 0 and 100 for a start not before the end, ignores timing a scroll play cannot have, and skips one without a link', () => {
     const { css, warnings } = renderPage(motionDoc({ title: [scroll({ source: 'view', start: 60, end: 40 }, { iterations: 3, delay: 50 })], a: [play('scroll')], b: [scroll({ source: 'view', start: 'x' })] }), 'home');
-    expect(supportsRules(css, SCROLL)).toContain(`${sel('title')} { --pb-m0: pb-anim-fade auto ease-out 1 both; animation-timeline: view(); animation-range: cover 0% cover 100%; }`);
+    expect(supportsRules(css, SCROLL)).toContain(`${sel('title')} { --pb-m0: pb-anim-fade 400ms ease-out 0ms 1 both; animation-timeline: view(); animation-range: cover 0% cover 100%; }`);
     expect(warnings.map((warning) => [warning.nodeId, warning.message])).toEqual([
       ['a', 'A scroll animation needs a scroll link from the view or the page; it was skipped.'],
       ['b', "A scroll link's start must be less than its end, both from 0 to 100; 0 and 100 were used."],

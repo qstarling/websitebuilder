@@ -40,7 +40,8 @@ const SCROLL_RANGES = new Set(['cover', 'contain', 'entry', 'exit']);
 /** Where animations play: on screens, for visitors who have not asked for reduced motion. */
 const MOTION_QUERY = 'screen and (prefers-reduced-motion: no-preference)';
 const HAS = 'selector(:has(a))';
-const SCROLL = '(animation-timeline: view())';
+/** Both longhands a scroll play needs, so a browser with only a partial `animation-timeline` gets the fallback. */
+const SCROLL = '((animation-timeline: view()) and (animation-range: entry 0% entry 100%))';
 /** The blocks rules go in, in the order they are written: later blocks win ties. */
 const BLOCKS: readonly { query: string; supports?: string }[] = [
   { query: MOTION_QUERY },
@@ -100,6 +101,8 @@ export class MotionSheet {
     private readonly tokens: TokenIndex,
     /** Each parent's children, in the order they render. */
     private readonly children: ReadonlyMap<string, readonly Node[]>,
+    /** The ids of the nodes the page renders: a play started by any other node never could start. */
+    private readonly onPage: ReadonlySet<string>,
   ) {}
 
   /** Whether the page needs `MOTION_SCRIPT`: it has an `in-view` or `click` play, or a scroll play that may fall back to one. */
@@ -171,6 +174,10 @@ export class MotionSheet {
     const found = id === undefined ? node : typeof id === 'string' && Object.hasOwn(nodes, id) && isRecord(nodes[id]) ? nodes[id] : undefined;
     if (!found) {
       fail(`An animation is started by node "${String(id)}", which does not exist`);
+      return null;
+    }
+    if (!this.onPage.has(found.id)) {
+      fail(`An animation is started by node "${found.id}", which is not on this page`);
       return null;
     }
     const problem = trigger === 'click' ? this.clickProblem(found) : null;
@@ -343,14 +350,14 @@ function writeSlots(x: string, slots: readonly Slot[], blocks: string[][], keyfr
 }
 
 /**
- * The scroll slots of one element, where the browser can link animations to scrolling: each slot runs for the
- * timeline's length (`auto`), and the timeline and range lists line up with the element's slots. Elsewhere a view
+ * The scroll slots of one element, where the browser can link animations to scrolling: each slot runs once, with
+ * no delay, over its range (a time duration on a scroll timeline becomes the whole range), and the timeline and range lists line up with the element's slots. Elsewhere a view
  * play over `entry` plays once in view, for the timeline's own duration and delay, and the rest stay still.
  */
 function writeScroll(x: string, slots: readonly Slot[], blocks: string[][]): void {
   const scrolling = slots.filter((slot) => slot.entry.scroll);
   if (scrolling.length === 0) return;
-  const values = scrolling.map((slot) => `${slot.property}: ${slot.name} auto ${slot.entry.css.easing} 1 both`);
+  const values = scrolling.map((slot) => `${slot.property}: ${animationShorthand(slot.name, { ...slot.entry.css, delay: 0 }, '1')}`);
   const timelines = slots.map((slot) => slot.entry.scroll?.timeline ?? 'auto').join(', ');
   const ranges = slots.map((slot) => slot.entry.scroll?.range ?? 'normal').join(', ');
   blocks[Block.Scroll]!.push(`${x} { ${values.join('; ')}; animation-timeline: ${timelines}; animation-range: ${ranges}; }`);
