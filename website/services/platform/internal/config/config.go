@@ -109,6 +109,8 @@ type Limits struct {
 	UploadTokensPerUser Rate
 	CLILoginPerIP       Rate
 	CLIPollPerIP        Rate
+	// CLICodeLookups bounds looking up or answering CLI logins by user code, per IP and per user.
+	CLICodeLookups Rate
 }
 
 // Rate is N events per Per.
@@ -138,6 +140,7 @@ func DefaultLimits() Limits {
 		UploadTokensPerUser: Rate{60, time.Hour},
 		CLILoginPerIP:       Rate{10, time.Hour},
 		CLIPollPerIP:        Rate{60, time.Minute},
+		CLICodeLookups:      Rate{30, time.Hour},
 	}
 }
 

@@ -691,8 +691,10 @@ func (q queries) GetCLILoginByUserCode(ctx context.Context, userCode string) (st
 	return cliLoginFrom(l), err
 }
 
-func (q queries) SetCLILoginPolled(ctx context.Context, deviceCodeHash []byte, at time.Time) error {
-	return affected(q.q.SetCLILoginPolled(ctx, db.SetCLILoginPolledParams{LastPolledAt: toNullTime(at), DeviceCodeHash: deviceCodeHash}))
+func (q queries) SetCLILoginPolled(ctx context.Context, deviceCodeHash []byte, at, notAfter time.Time) error {
+	return affected(q.q.SetCLILoginPolled(ctx, db.SetCLILoginPolledParams{
+		PolledAt: toNullTime(at), DeviceCodeHash: deviceCodeHash, PolledBefore: toNullTime(notAfter),
+	}))
 }
 
 func (q queries) ApproveCLILogin(ctx context.Context, l store.CLILogin, now time.Time) error {

@@ -30,6 +30,8 @@ const (
 	UploadToken = "upload-token"
 	CLILogin    = "cli-login"
 	CLIPoll     = "cli-poll"
+	// CLICode limits guesses at user codes, per IP and per user.
+	CLICode = "cli-code"
 )
 
 // DefaultKeys is how many keys a bucket remembers by default.
@@ -73,6 +75,7 @@ func New(cfg Config) *Limits {
 		UploadToken: l.UploadTokensPerUser,
 		CLILogin:    l.CLILoginPerIP,
 		CLIPoll:     l.CLIPollPerIP,
+		CLICode:     l.CLICodeLookups,
 	}
 	out := &Limits{buckets: map[string]*bucket{}, now: cfg.Now}
 	for name, r := range rates {

@@ -115,27 +115,53 @@ function readClaims(payload: unknown): TokenClaims | null {
   };
 }
 
+/** Base64url and the dots: anything else in a token is refused before it is decoded. */
+const TOKEN_CHARS = /^[A-Za-z0-9_.-]*$/;
+/**
+ * What a payload may hold: printable ASCII but for the backslash and what Go's encoder escapes (<, >, &), so the
+ * canonical payload is the same bytes here and in Go.
+ */
+const PAYLOAD_CHARS = /^[\x20-\x25\x27-\x3b\x3d\x3f-\x5b\x5d-\x7e]*$/;
+
+/**
+ * The payload pb-api's signer writes for `claims` (Go's json.Marshal of its Claims): the fields in its order, the
+ * optional ones only when set. A token whose payload is anything else is refused, so no verifier reads a payload
+ * its own way (Go matches keys in any case, for one).
+ */
+function canonical(claims: TokenClaims): string {
+  const text = JSON.stringify;
+  const fields = [
+    `"kid":${text(claims.kid)}`, `"iss":${text(claims.iss)}`, `"aud":${text(claims.aud)}`, `"sub":${text(claims.sub)}`,
+    ...(claims.site !== undefined ? [`"site":${text(claims.site)}`] : []),
+    `"act":${text(claims.act)}`, `"iat":${claims.iat}`, `"nbf":${claims.nbf}`, `"exp":${claims.exp}`, `"jti":${text(claims.jti)}`,
+    ...(claims.rev !== undefined ? [`"rev":${text(claims.rev)}`] : []),
+    ...(claims.qb !== undefined ? [`"qb":${claims.qb}`] : []),
+  ];
+  return `{${fields.join(',')}}`;
+}
+
 /**
  * Checks a token's format, key, signature, issuer, audience and times, in that order, and returns its claims.
  * `now` is in seconds. Throws a TokenError.
  */
 export function verifyToken(token: string, keys: DeployKeys, audience: string, now: number): TokenClaims {
-  if (!token.startsWith(TOKEN_PREFIX) || token.length > MAX_TOKEN_LENGTH) throw new TokenError('malformed');
+  if (token.length > MAX_TOKEN_LENGTH || !TOKEN_CHARS.test(token) || !token.startsWith(TOKEN_PREFIX)) throw new TokenError('malformed');
   const parts = token.slice(TOKEN_PREFIX.length).split('.');
   if (parts.length !== 2) throw new TokenError('malformed');
   const [encoded, encodedSignature] = parts as [string, string];
   const payload = decodeBase64url(encoded);
   const signature = decodeBase64url(encodedSignature);
   if (payload === null || signature === null || signature.byteLength !== 64) throw new TokenError('malformed');
-  if (!/^[ \t\r\n]*\{/.test(payload.toString('utf8'))) throw new TokenError('malformed');
+  const text = payload.toString('latin1');
+  if (!PAYLOAD_CHARS.test(text) || !text.startsWith('{')) throw new TokenError('malformed');
   let parsed: unknown;
   try {
-    parsed = JSON.parse(payload.toString('utf8'));
+    parsed = JSON.parse(text);
   } catch {
     throw new TokenError('malformed');
   }
   const claims = readClaims(parsed);
-  if (claims === null) throw new TokenError('malformed');
+  if (claims === null || canonical(claims) !== text) throw new TokenError('malformed');
   const key = keys.get(claims.kid);
   if (key === undefined) throw new TokenError('unknown-key');
   if (!verify(null, Buffer.from(TOKEN_PREFIX + encoded, 'ascii'), key, signature)) throw new TokenError('bad-signature');

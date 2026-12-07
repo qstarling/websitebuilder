@@ -113,11 +113,37 @@ func ParseKeys(data []byte) (Keys, error) {
 	return keys, nil
 }
 
+// maxNumber is the largest iat, nbf, exp or qb: 2^53-1, which pb-host's
+// JavaScript verifier also reads exactly.
+const maxNumber = 1<<53 - 1
+
+// tokenChar: base64url and dots, checked before any decoding, since Go's
+// base64 decoder skips \r and \n.
+func tokenChar(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.'
+}
+
+// payloadChar: printable ASCII but for the backslash and what Go's encoder
+// escapes (<, >, &), so a canonical payload is the same in every language.
+func payloadChar(c byte) bool {
+	return c >= 0x20 && c <= 0x7e && c != '\\' && c != '<' && c != '>' && c != '&'
+}
+
 // Verify checks a token's format, key, signature, issuer, audience and
-// times, in that order, as pb-api's verifier does.
+// times, in that order, as pb-api's verifier does. The payload must be
+// exactly what pb-api's signer writes (json.Marshal of Claims), so every
+// verifier reads the same claims from it.
 func Verify(keys Keys, token, audience string, now time.Time) (Claims, error) {
+	if len(token) > maxLength {
+		return Claims{}, fail(ReasonMalformed)
+	}
+	for i := 0; i < len(token); i++ {
+		if !tokenChar(token[i]) {
+			return Claims{}, fail(ReasonMalformed)
+		}
+	}
 	rest, ok := strings.CutPrefix(token, Prefix)
-	if !ok || len(token) > maxLength {
+	if !ok {
 		return Claims{}, fail(ReasonMalformed)
 	}
 	payloadB64, sigB64, ok := strings.Cut(rest, ".")
@@ -129,7 +155,7 @@ func Verify(keys Keys, token, audience string, now time.Time) (Claims, error) {
 		return Claims{}, fail(ReasonMalformed)
 	}
 	sig, err := b64.DecodeString(sigB64)
-	if err != nil || len(sig) != ed25519.SignatureSize || !bytes.HasPrefix(bytes.TrimLeft(payload, " \t\r\n"), []byte("{")) {
+	if err != nil || len(sig) != ed25519.SignatureSize {
 		return Claims{}, fail(ReasonMalformed)
 	}
 	var c Claims
@@ -137,8 +163,18 @@ func Verify(keys Keys, token, audience string, now time.Time) (Claims, error) {
 		return Claims{}, fail(ReasonMalformed)
 	}
 	if c.Kid == "" || c.Iss == "" || c.Aud == "" || c.Sub == "" || c.Jti == "" || len(c.Act) == 0 ||
-		c.Iat <= 0 || c.Nbf <= 0 || c.Exp <= 0 || c.QB < 0 {
+		c.Iat <= 0 || c.Nbf <= 0 || c.Exp <= 0 || c.QB < 0 ||
+		c.Iat > maxNumber || c.Nbf > maxNumber || c.Exp > maxNumber || c.QB > maxNumber {
 		return Claims{}, fail(ReasonMalformed)
+	}
+	canonical, err := json.Marshal(c)
+	if err != nil || !bytes.Equal(canonical, payload) {
+		return Claims{}, fail(ReasonMalformed)
+	}
+	for _, b := range payload {
+		if !payloadChar(b) {
+			return Claims{}, fail(ReasonMalformed)
+		}
 	}
 	key, ok := keys[c.Kid]
 	if !ok {

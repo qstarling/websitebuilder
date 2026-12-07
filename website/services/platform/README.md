@@ -143,7 +143,10 @@ The server stores the exact bytes it was sent, and serves them back.
   `read, deploy` or `read, deploy, promote` for a site (production needs the site's owner role and, from an API
   token, the `promote` scope), or `upload` with `qb`, the user's quota. `internal/tokens` signs and verifies them;
   `testdata/vectors.json` (`go test ./internal/tokens -update` writes it) is run by this verifier, pb-host's and
-  pb-assets', so they agree. The `kid` is the first 16 hex digits of the public key's SHA-256, so a new key can be
+  pb-assets', so they agree. A token may hold only base64url characters and its two dots, and its payload must be
+  exactly what the signer writes (Go's `json.Marshal` of the claims, in their order, printable ASCII without `\`,
+  `<`, `>` or `&`, numbers at most 2^53-1): any other spelling of keys, number form, whitespace, `null` or unknown
+  field is malformed, so no verifier reads a payload its own way. The `kid` is the first 16 hex digits of the public key's SHA-256, so a new key can be
   added beside the old one.
 - **Authorization** is in one place (`internal/authz`): every route declares who may use it, and a test fails if a
   route is missing from the authorization matrix.
@@ -155,7 +158,8 @@ The server stores the exact bytes it was sent, and serves them back.
   - recovery 5 per 15 minutes per username and 20 an hour per IP;
   - 600 requests a minute per account, and 120 pushes an hour per project;
   - 60 deploy tokens and 60 upload tokens an hour per account;
-  - CLI logins 10 an hour per IP; polls 60 a minute per IP, and one per 5 seconds per login (`429 slow-down`).
+  - CLI logins 10 an hour per IP; polls 60 a minute per IP, and one per 5 seconds per login (`429 slow-down`);
+    looking up or answering a login by its user code 30 an hour per IP and per account, found or not.
 
   Each limit holds per node, in memory. Quotas: 100 projects, 10 sites, 20 configurations per project, 20 passkeys,
   500 MiB per owner.

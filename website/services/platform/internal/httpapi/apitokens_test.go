@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -326,6 +327,49 @@ func TestCLILoginRateLimits(t *testing.T) {
 	}
 	// The browser's CSRF rules still hold for the browser's routes.
 	expect(t, c.do("POST", api+"/auth/login/begin", map[string]any{}), http.StatusForbidden, "csrf-failed")
+}
+
+// User codes cannot be guessed: 30 lookups or answers an hour, per address and
+// per user, found or not (RFC 8628, section 5.1).
+func TestCLILoginCodeGuessing(t *testing.T) {
+	h := newHarness(t, storetest.OpenSQLite(t), nil)
+	alice := h.signUp("alice")
+	for i := range 30 {
+		expect(t, alice.do("GET", api+"/cli/login/BBBB-BBB"+string(rune('B'+i%20)), nil), http.StatusNotFound, "not-found")
+	}
+	expect(t, alice.do("GET", api+"/cli/login/BBBB-BBBB", nil), http.StatusTooManyRequests, "rate-limited")
+	expect(t, alice.do("POST", api+"/cli/login/approve", map[string]any{"userCode": "BBBB-BBBB", "deny": true}),
+		http.StatusTooManyRequests, "rate-limited")
+	// The same account from another address is still limited: the user's bucket.
+	other := h.anonymous()
+	other.cookie, other.csrf = alice.cookie, alice.csrf
+	expect(t, other.do("GET", api+"/cli/login/BBBB-BBBB", nil), http.StatusTooManyRequests, "rate-limited")
+	// Another account at a fresh address is not.
+	expect(t, h.signUp("bob").do("GET", api+"/cli/login/BBBB-BBBB", nil), http.StatusNotFound, "not-found")
+}
+
+// Polls racing each other on one device code: at most one passes the interval.
+func TestCLILoginPollRace(t *testing.T) {
+	h := newHarness(t, storetest.OpenSQLite(t), nil)
+	_, login := h.cliLogin("racer")
+	codes := make([]string, 8)
+	clients := make([]*client, len(codes))
+	for i := range clients {
+		clients[i] = h.anonymous()
+		clients[i].cli = true
+	}
+	var wg sync.WaitGroup
+	for i, c := range clients {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = c.do("POST", api+"/cli/login/poll", map[string]any{"deviceCode": login.DeviceCode}).code()
+		}()
+	}
+	wg.Wait()
+	if n := slices.Index(codes, "authorization-pending"); n < 0 || strings.Count(strings.Join(codes, " "), "authorization-pending") != 1 {
+		t.Fatalf("codes %v", codes)
+	}
 }
 
 // verifier checks tokens with the keys pb-api publishes.

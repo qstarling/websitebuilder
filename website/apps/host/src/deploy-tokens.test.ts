@@ -53,8 +53,10 @@ describe('deploy keys', () => {
     const x = (publicKey.export({ format: 'jwk' }) as { x: string }).x;
     const keys: DeployKeys = parseDeployKeys(JSON.stringify([{ kid: 'k', publicKey: x }]));
     const base = { kid: 'k', iss: 'pb-api', aud: 'pb-host', sub: 'usr_a', site: 'blog', act: ['deploy'], iat: 100, nbf: 100, exp: 1000, jti: 'j' };
-    expect(verifyToken(signToken(privateKey, { ...base, rev: null, qb: null }), keys, 'pb-host', 200).site).toBe('blog');
-    for (const bad of [{ rev: 5 }, { qb: -1 }, { qb: 1.5 }, { act: [1] }, { site: false }, { iat: 0 }]) {
+    expect(verifyToken(signToken(privateKey, { ...base, rev: 'rev_1', qb: 7 }), keys, 'pb-host', 200)).toMatchObject({ site: 'blog', rev: 'rev_1', qb: 7 });
+    // Only what pb-api's signer writes: no nulls, empty optional claims, unknown fields or characters it never writes.
+    for (const bad of [{ rev: 5 }, { qb: -1 }, { qb: 1.5 }, { act: [1] }, { site: false }, { iat: 0 }, { rev: null }, { qb: null },
+      { site: '' }, { qb: 0 }, { extra: 1 }, { sub: 'usr_<a>' }, { sub: 'usr_\u00e9' }]) {
       expect(() => verifyToken(signToken(privateKey, { ...base, ...bad }), keys, 'pb-host', 200)).toThrow('malformed');
     }
   });

@@ -32,7 +32,13 @@ func uploadToken(t *testing.T, edit func(map[string]any)) string {
 	if edit != nil {
 		edit(claims)
 	}
-	payload, _ := json.Marshal(claims)
+	// The payload pb-api's signer writes: the fields of Claims, in order.
+	data, _ := json.Marshal(claims)
+	var c uploadtoken.Claims
+	if err := json.Unmarshal(data, &c); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(c)
 	signed := uploadtoken.Prefix + base64.RawURLEncoding.EncodeToString(payload)
 	return signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(testKey, []byte(signed)))
 }

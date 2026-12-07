@@ -293,7 +293,9 @@ SELECT * FROM cli_logins WHERE device_code_hash = ?;
 SELECT * FROM cli_logins WHERE user_code = ?;
 
 -- name: SetCLILoginPolled :execrows
-UPDATE cli_logins SET last_polled_at = ? WHERE device_code_hash = ?;
+UPDATE cli_logins SET last_polled_at = sqlc.arg(polled_at)
+WHERE device_code_hash = sqlc.arg(device_code_hash)
+  AND (last_polled_at IS NULL OR last_polled_at <= sqlc.arg(polled_before));
 
 -- name: ApproveCLILogin :execrows
 UPDATE cli_logins SET approved_by = sqlc.arg(approved_by), scopes = sqlc.arg(scopes), site_ids = sqlc.arg(site_ids),

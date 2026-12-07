@@ -72,7 +72,9 @@ func testCLILogins(t *testing.T, s TestStore) {
 	if !bytes.Equal(got.DeviceCodeHash, l.DeviceCodeHash) || got.ApprovedBy != "" || got.Denied || got.LastPolledAt != nil {
 		t.Fatalf("got %+v", got)
 	}
-	must(t, s.SetCLILoginPolled(ctx, l.DeviceCodeHash, at(1)))
+	must(t, s.SetCLILoginPolled(ctx, l.DeviceCodeHash, at(1), at(0)))
+	// Too soon after the last poll: refused.
+	wantErr(t, s.SetCLILoginPolled(ctx, l.DeviceCodeHash, at(1), at(0)), store.ErrNotFound)
 	// An expired login cannot be approved.
 	wantErr(t, s.ApproveCLILogin(ctx, store.CLILogin{UserCode: "BCDFGHJK", ApprovedBy: alice.ID}, at(10)), store.ErrNotFound)
 	approved := store.CLILogin{UserCode: "BCDFGHJK", ApprovedBy: alice.ID, Scopes: []string{"deploy"}, SiteIDs: []string{"site_a", "site_b"}}

@@ -69,8 +69,8 @@ func (s *Server) routeTable() []route {
 
 		{pattern: "POST " + api + "/cli/login", policy: cliPreSession, bucket: ratelimit.CLILogin, handler: s.startCLILogin},
 		{pattern: "POST " + api + "/cli/login/poll", policy: cliPreSession, bucket: ratelimit.CLIPoll, handler: s.pollCLILogin},
-		{pattern: "GET " + api + "/cli/login/{code}", policy: signedIn, handler: s.getCLILogin},
-		{pattern: "POST " + api + "/cli/login/approve", policy: sudo, handler: s.approveCLILogin},
+		{pattern: "GET " + api + "/cli/login/{code}", policy: signedIn, bucket: ratelimit.CLICode, handler: s.getCLILogin},
+		{pattern: "POST " + api + "/cli/login/approve", policy: sudo, bucket: ratelimit.CLICode, handler: s.approveCLILogin},
 
 		{pattern: "GET " + api + "/deploy-keys", policy: public, handler: s.deployKeys},
 		{pattern: "POST " + api + "/sites/{site}/deploy-tokens", policy: siteDeploy, handler: s.createDeployToken},

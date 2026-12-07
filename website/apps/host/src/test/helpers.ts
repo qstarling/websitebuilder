@@ -103,9 +103,14 @@ export async function startTestHost(config: Partial<Omit<HostConfig, 'store'>> =
   };
 }
 
-/** Signs a payload as pb-api would. */
+/** The order of pb-api's claims, which a payload must keep. */
+const CLAIMS = ['kid', 'iss', 'aud', 'sub', 'site', 'act', 'iat', 'nbf', 'exp', 'jti', 'rev', 'qb'];
+
+/** Signs a payload as pb-api would: its claims in pb-api's order (unknown ones after them). */
 export function signToken(key: KeyObject, payload: Record<string, unknown>): string {
-  const signed = `pbdt1.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
+  const keys = [...CLAIMS.filter((name) => name in payload), ...Object.keys(payload).filter((name) => !CLAIMS.includes(name))];
+  const ordered = Object.fromEntries(keys.map((name) => [name, payload[name]]));
+  const signed = `pbdt1.${Buffer.from(JSON.stringify(ordered)).toString('base64url')}`;
   return `${signed}.${sign(null, Buffer.from(signed), key).toString('base64url')}`;
 }
 

@@ -391,7 +391,10 @@ type Queries interface {
 	CreateCLILogin(ctx context.Context, l CLILogin) error
 	GetCLILogin(ctx context.Context, deviceCodeHash []byte) (CLILogin, error)
 	GetCLILoginByUserCode(ctx context.Context, userCode string) (CLILogin, error)
-	SetCLILoginPolled(ctx context.Context, deviceCodeHash []byte, at time.Time) error
+	// SetCLILoginPolled records a poll at `at`, unless the last one was after
+	// notAfter (ErrNotFound then, as for no login): one check-and-set, so
+	// polls racing each other cannot all pass the interval.
+	SetCLILoginPolled(ctx context.Context, deviceCodeHash []byte, at, notAfter time.Time) error
 	// ApproveCLILogin approves a pending, unexpired login; ErrNotFound otherwise.
 	ApproveCLILogin(ctx context.Context, l CLILogin, now time.Time) error
 	// DenyCLILogin denies a pending, unexpired login; ErrNotFound otherwise.

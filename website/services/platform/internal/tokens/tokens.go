@@ -148,7 +148,7 @@ func (s *Signer) Sign(c Claims) (string, error) {
 	if err := c.complete(); err != nil {
 		return "", err
 	}
-	payload, err := json.Marshal(c)
+	payload, err := c.canonical()
 	if err != nil {
 		return "", err
 	}
@@ -260,11 +260,57 @@ func Authorize(c Claims, site, action string) error {
 	return nil
 }
 
-// parse splits and decodes a token without checking its signature.
+// MaxNumber is the largest iat, nbf, exp or qb: 2^53-1, the largest integer
+// every verifier (pb-host's JavaScript too) reads exactly.
+const MaxNumber = 1<<53 - 1
+
+// tokenChar reports whether c may appear in a token at all: base64url and the
+// dots. Checked before any decoding, since Go's base64 decoder skips \r and \n.
+func tokenChar(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.'
+}
+
+// payloadChar reports whether c may appear in a payload: printable ASCII but
+// for the backslash and the characters Go's encoder escapes (<, >, &), so a
+// canonical payload is the same bytes in every language.
+func payloadChar(c byte) bool {
+	return c >= 0x20 && c <= 0x7e && c != '\\' && c != '<' && c != '>' && c != '&'
+}
+
+// canonical returns the payload pb-api writes for c: json.Marshal of Claims,
+// and refuses claims no verifier could read the same way.
+func (c Claims) canonical() ([]byte, error) {
+	if c.Iat > MaxNumber || c.Nbf > MaxNumber || c.Exp > MaxNumber || c.QB > MaxNumber {
+		return nil, fail(ReasonMalformed)
+	}
+	payload, err := json.Marshal(c)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range payload {
+		if !payloadChar(b) {
+			return nil, fail(ReasonMalformed)
+		}
+	}
+	return payload, nil
+}
+
+// parse splits and decodes a token without checking its signature. The
+// payload must be exactly what pb-api's signer writes (canonical): no other
+// field order, key spelling, number form, whitespace, null or unknown field,
+// so every verifier reads the same claims from it.
 func parse(token string) (Claims, string, []byte, error) {
 	malformed := fail(ReasonMalformed)
+	if len(token) > MaxLength {
+		return Claims{}, "", nil, malformed
+	}
+	for i := 0; i < len(token); i++ {
+		if !tokenChar(token[i]) {
+			return Claims{}, "", nil, malformed
+		}
+	}
 	rest, ok := strings.CutPrefix(token, Prefix)
-	if !ok || len(token) > MaxLength {
+	if !ok {
 		return Claims{}, "", nil, malformed
 	}
 	payloadB64, sigB64, ok := strings.Cut(rest, ".")
@@ -279,15 +325,15 @@ func parse(token string) (Claims, string, []byte, error) {
 	if err != nil || len(sig) != ed25519.SignatureSize {
 		return Claims{}, "", nil, malformed
 	}
-	if !bytes.HasPrefix(bytes.TrimLeft(payload, " \t\r\n"), []byte("{")) {
-		return Claims{}, "", nil, malformed
-	}
 	var c Claims
 	if err := json.Unmarshal(payload, &c); err != nil {
 		return Claims{}, "", nil, malformed
 	}
 	if err := c.complete(); err != nil {
 		return Claims{}, "", nil, err
+	}
+	if canonical, err := c.canonical(); err != nil || !bytes.Equal(canonical, payload) {
+		return Claims{}, "", nil, malformed
 	}
 	return c, Prefix + payloadB64, sig, nil
 }

@@ -1756,16 +1756,19 @@ func (q *Queries) RenameProject(ctx context.Context, arg RenameProjectParams) (i
 }
 
 const setCLILoginPolled = `-- name: SetCLILoginPolled :execrows
-UPDATE cli_logins SET last_polled_at = $1 WHERE device_code_hash = $2
+UPDATE cli_logins SET last_polled_at = $1
+WHERE device_code_hash = $2
+  AND (last_polled_at IS NULL OR last_polled_at <= $3)
 `
 
 type SetCLILoginPolledParams struct {
-	LastPolledAt   sql.NullTime
+	PolledAt       sql.NullTime
 	DeviceCodeHash []byte
+	PolledBefore   sql.NullTime
 }
 
 func (q *Queries) SetCLILoginPolled(ctx context.Context, arg SetCLILoginPolledParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, setCLILoginPolled, arg.LastPolledAt, arg.DeviceCodeHash)
+	result, err := q.db.ExecContext(ctx, setCLILoginPolled, arg.PolledAt, arg.DeviceCodeHash, arg.PolledBefore)
 	if err != nil {
 		return 0, err
 	}

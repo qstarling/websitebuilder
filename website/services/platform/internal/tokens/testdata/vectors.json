@@ -303,6 +303,142 @@
       "site": "blog",
       "action": "deploy",
       "want": "malformed"
+    },
+    {
+      "name": "malformed: a second site key in another case",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJTaXRlIjoiZXZpbCIsImFjdCI6WyJyZWFkIiwiZGVwbG95Il0sImlhdCI6MTc4OTk5OTkwMCwibmJmIjoxNzg5OTk5OTAwLCJleHAiOjE3OTAwMDA4MDAsImp0aSI6Imp0aS12ZWN0b3ItMDAwMDAwMDAwMCJ9.03U8u7t0fSmYUEE1NAITOk7NhG2wOIE9cpCGN010f1pRLG3tZ0PVg4-EPbjz9gqPfqczmfC81xt82xtDmKCsAQ",
+      "audience": "pb-host",
+      "site": "evil",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: a site key with a long s",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCLFv2l0ZSI6ImV2aWwiLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.HZYQNh1w2ncHmfJr529hCBb9kcQdJyPpq5dbKG_VlO7tChu4gCjjfI9ONDfEa0nQFLgkpgsOxISR0vsxCBM4AA",
+      "audience": "pb-host",
+      "site": "evil",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: a site key with an escaped long s",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwiXHUwMTdmaXRlIjoiZXZpbCIsImFjdCI6WyJyZWFkIiwiZGVwbG95Il0sImlhdCI6MTc4OTk5OTkwMCwibmJmIjoxNzg5OTk5OTAwLCJleHAiOjE3OTAwMDA4MDAsImp0aSI6Imp0aS12ZWN0b3ItMDAwMDAwMDAwMCJ9.pcrnO5zByJSjT-65ALpcTPbVaCnM3l1y-Sw1rxRPEn_jPQv-2S22Dgqvoc7TXM39keCudaXvz_CCNflOBhw9DQ",
+      "audience": "pb-host",
+      "site": "evil",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: a second aud key in capitals",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItYXNzZXRzIiwiQVVEIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.adYlvmU71rDVgMgaxOegEUwvV52uKtfLBdAiJAnfI2Sm6C2BUsuaYdaW0P1PlcR7MX97E5-eu4g1kTFz2tmkBA",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: a second act key in another case",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJBY3QiOlsicHJvbW90ZSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.ceU1CnQ4jzDe0qQ4GdJaIsLXjJeRH2ly4gKdyv5WltMhdVfv22ZMhGdDRumkU6RQ97kFvI87p0LVs6huUJmUAw",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "promote",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: exp in exponent form",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxLjc5MDAwMDhlOSwianRpIjoianRpLXZlY3Rvci0wMDAwMDAwMDAwIn0.z44F9os3z3uN22_PRpYObR_Ok4pUo2aBbJ-57yR7d5dE3Dfz2qPO_t9LiWZE1Y_n9-MrjJxjZQo0Fz_d2SGLCg",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: exp with a fraction of zero",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLjAsImp0aSI6Imp0aS12ZWN0b3ItMDAwMDAwMDAwMCJ9.P39W3qrCHXx5xygo6jfdBkFpeaN_OhAIDspUibv5tk6UK_54HAbSwbccpuhAd6l3FaoP6QEvRCeSt0gSpXeCBA",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: exp past 2^53",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjo5MDA3MTk5MjU0NzQwOTkzLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.H2ZkTZe-wxOmPffDRY-1HEHTYv_BCkW7mQLM_B1_s_2yELs4Ejur9FbvpA59a4FmHpIT-7vm802UhOkE8uYwDg",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: qb past 2^53",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItYXNzZXRzIiwic3ViIjoidXNyX2FsaWNlYWxpY2VhbGljZWFsaWNlYWxpY2UiLCJhY3QiOlsidXBsb2FkIl0sImlhdCI6MTc4OTk5OTkwMCwibmJmIjoxNzg5OTk5OTAwLCJleHAiOjE3OTAwMDA4MDAsImp0aSI6Imp0aS12ZWN0b3ItMTExMTExMTExMSIsInFiIjo5MjIzMzcyMDM2ODU0Nzc1ODA3fQ.RwqE1YNUhksrkeu29k3lF_ovz6aSIz0YBi6gMODihJhTHDCTQVMk9opF6ogJeKM0OGkND536vN1zFBl0Wae-AQ",
+      "audience": "pb-assets",
+      "site": "",
+      "action": "upload",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: act holds null",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsiZGVwbG95IixudWxsXSwiaWF0IjoxNzg5OTk5OTAwLCJuYmYiOjE3ODk5OTk5MDAsImV4cCI6MTc5MDAwMDgwMCwianRpIjoianRpLXZlY3Rvci0wMDAwMDAwMDAwIn0.2xu-HIW23tYBSscIV2rHzlEWWOvLCIXNTMJ4RcXVBfM2UdCD-3kqoykHmCUcAaxUyqgt8kyZUpdbSqQwq0jmBQ",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: a newline in the signature",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.kw1J_aXl7BbP1xbou9RS\nYpihxLO2KhZoX7TOD1KPNCQEQl-olV_-Njt29R4-3MHMMYErTN3Jnjj24_tTvbkbBw",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: a carriage return in the signature",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.kw1J_aXl7BbP1xbou9RS\rYpihxLO2KhZoX7TOD1KPNCQEQl-olV_-Njt29R4-3MHMMYErTN3Jnjj24_tTvbkbBw",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: a newline inside the payload, signed",
+      "token": "pbdt1.eyJraWQiOi\nIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.aKs4TdbL1yPYh6dG-wtRmXahK23QXkcnLhm7zvcPtNL4WQlc4YoVDFJ0jscWkND7gXIvY5lLnNbdEP3W0Ye7CA",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: whitespace in the payload",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjogInBiLWhvc3QiLCJzdWIiOiJ1c3JfYWxpY2VhbGljZWFsaWNlYWxpY2VhbGljZSIsInNpdGUiOiJibG9nIiwiYWN0IjpbInJlYWQiLCJkZXBsb3kiXSwiaWF0IjoxNzg5OTk5OTAwLCJuYmYiOjE3ODk5OTk5MDAsImV4cCI6MTc5MDAwMDgwMCwianRpIjoianRpLXZlY3Rvci0wMDAwMDAwMDAwIn0.2rhEzBD3eaKKXE9QA6dI1mMPYiQxocZ1S-BsAsBKnnOGiyb51QeXIaF1iZDykYBSIrhoppqzfSpiXMNXdaJOCg",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: an unknown field",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJleHRyYSI6MSwianRpIjoianRpLXZlY3Rvci0wMDAwMDAwMDAwIn0.AxQ8RDs--R2R5XDs2UYqFicKh_VhhnuhLtD33O8R0gg9luuy8JUnxcfJpVhCo4TZfZn0-T8SjzlVL1BtjgrrAA",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: fields in another order",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiYXVkIjoicGItaG9zdCIsImlzcyI6InBiLWFwaSIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.5Gar69i-2r9jFe1GigFcVTjSujAVwhb-RDJlpUaA3ZAQCyhLtakGqhP--8y5UaoRlz0zoQ5h2F5eeITWzVUsBA",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
+    },
+    {
+      "name": "malformed: an escaped character",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsXHUwMDZmZyIsImFjdCI6WyJyZWFkIiwiZGVwbG95Il0sImlhdCI6MTc4OTk5OTkwMCwibmJmIjoxNzg5OTk5OTAwLCJleHAiOjE3OTAwMDA4MDAsImp0aSI6Imp0aS12ZWN0b3ItMDAwMDAwMDAwMCJ9.aSzeDN-0eT9Qgd3l4lseISqk-a1HHEUYOmpv2XlwXTKTr9lcpxHnWhp4vdmMfCB8g0MjFFelW2xtjMOktmMKDA",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "malformed"
     }
   ]
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
 
@@ -90,13 +91,15 @@ func (s *Server) pollCLILogin(w http.ResponseWriter, r *http.Request, rq *reques
 		s.fail(w, r, err)
 		return
 	}
-	// Each device code may poll once per interval, whatever address it comes from.
-	if login.LastPolledAt != nil && rq.now.Sub(*login.LastPolledAt) < cliPollSeconds*time.Second {
+	// Each device code may poll once per interval, whatever address it comes from. Recording the poll is the check,
+	// in one statement, so polls racing each other cannot all pass.
+	err = s.store.SetCLILoginPolled(ctx, hash, rq.now, rq.now.Add(-cliPollSeconds*time.Second))
+	if errors.Is(err, store.ErrNotFound) {
 		w.Header().Set("Retry-After", strconv.Itoa(cliPollSeconds))
 		writeError(w, http.StatusTooManyRequests, "slow-down", "Poll at most every "+strconv.Itoa(cliPollSeconds)+" seconds.")
 		return
 	}
-	if err := s.store.SetCLILoginPolled(ctx, hash, rq.now); err != nil && !errors.Is(err, store.ErrNotFound) {
+	if err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -194,7 +197,17 @@ type pendingLoginView struct {
 	IPPrefix  string    `json:"ipPrefix"`
 }
 
+// spendCode spends a guess at a user code from the user's bucket (the route
+// spent the address's): each lookup or answer costs one, found or not, so
+// user codes cannot be guessed (RFC 8628, section 5.1).
+func (s *Server) spendCode(w http.ResponseWriter, rq *request) bool {
+	return s.spend(w, ratelimit.CLICode, "user:"+rq.actor.User.ID)
+}
+
 func (s *Server) getCLILogin(w http.ResponseWriter, r *http.Request, rq *request) {
+	if !s.spendCode(w, rq) {
+		return
+	}
 	login, err := s.pendingLogin(r, rq, r.PathValue("code"))
 	if err != nil {
 		s.fail(w, r, err)
@@ -212,7 +225,7 @@ func (s *Server) approveCLILogin(w http.ResponseWriter, r *http.Request, rq *req
 		Deny     bool   `json:"deny"`
 		grant
 	}
-	if !decode(w, r, &body) {
+	if !decode(w, r, &body) || !s.spendCode(w, rq) {
 		return
 	}
 	ctx := r.Context()
