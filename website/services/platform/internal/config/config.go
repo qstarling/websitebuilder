@@ -334,6 +334,8 @@ func registrable(host string) string {
 }
 
 // setServiceURLs reads the other services' origins for the editor's CSP.
+// The editor sends deploy and upload tokens to them, so they must be https,
+// but for localhost with -dev.
 func (c *Config) setServiceURLs(assets, host string) error {
 	for _, v := range []struct {
 		flag, raw string
@@ -345,6 +347,9 @@ func (c *Config) setServiceURLs(assets, host string) error {
 		u, err := parseOrigin(v.raw)
 		if err != nil {
 			return fmt.Errorf("%s: %w", v.flag, err)
+		}
+		if u.Scheme == "http" && !(c.Dev && isLoopbackHost(u.Hostname())) {
+			return fmt.Errorf("%s must be https:// (http:// is allowed only for localhost with -dev)", v.flag)
 		}
 		*v.dst = u.String()
 	}

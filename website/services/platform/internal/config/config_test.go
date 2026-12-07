@@ -41,6 +41,17 @@ func TestDefaultsWithDev(t *testing.T) {
 	}
 }
 
+// With -dev, the services may be on localhost over http.
+func TestLocalServiceURLsWithDev(t *testing.T) {
+	c, err := parse(t, []string{"-dev", "-host-url", "http://localhost:8787", "-assets-url", "http://127.0.0.1:8790"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HostURL != "http://localhost:8787" || c.AssetsURL != "http://127.0.0.1:8790" {
+		t.Errorf("host %s, assets %s", c.HostURL, c.AssetsURL)
+	}
+}
+
 func TestProduction(t *testing.T) {
 	c, err := parse(t, []string{
 		"-public-url", "https://Builder.Example.com/", "-rp-id", "example.com",
@@ -71,6 +82,9 @@ func TestRefusals(t *testing.T) {
 		{"path in public url", []string{"-public-url", "https://example.com/app"}, nil, "must be an origin"},
 		{"rp id elsewhere", []string{"-public-url", "https://a.example.com", "-rp-id", "other.com"}, nil, "parent domain"},
 		{"http origin", []string{"-dev", "-allow-origin", "http://evil.example"}, nil, "only for localhost"},
+		{"http host url", []string{"-public-url", "https://builder.example.com", "-host-url", "http://example.com"}, nil, "-host-url must be https"},
+		{"http assets url with dev", []string{"-dev", "-assets-url", "http://example.com"}, nil, "-assets-url must be https"},
+		{"local http assets url", []string{"-public-url", "https://builder.example.com", "-assets-url", "http://localhost:8787"}, nil, "-assets-url must be https"},
 		{"same site", []string{"-public-url", "https://builder.example.com", "-sites-url", "https://sites.example.com"}, nil, "same site"},
 		{"same site, co.uk", []string{"-public-url", "https://a.example.co.uk", "-sites-url", "https://b.example.co.uk"}, nil, "same site"},
 		{"unicode host", []string{"-public-url", "https://xn--bcher-kva.de", "-sites-url", "https://sites.b\u00fccher.de"}, nil, "punycode"},

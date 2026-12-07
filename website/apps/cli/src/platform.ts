@@ -44,6 +44,27 @@ export function normalizeApiUrl(value: string): string | null {
   return /^https?:\/\/[^\s/?#@]+$/i.test(trimmed) ? trimmed : null;
 }
 
+/** Whether a URL is plain http to another machine than this one (localhost, *.localhost, 127.0.0.0/8 or ::1). */
+export function isPlainHttpElsewhere(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const loopback = host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host);
+  return parsed.protocol === 'http:' && !loopback;
+}
+
+/** `url`, unless it is plain http to another machine: the tokens sent to it could be read on the way. */
+export function requireSecureUrl(url: string, what: string): string {
+  if (isPlainHttpElsewhere(url)) {
+    throw new PlatformError(`${what} at ${url} must be https:// (http:// is allowed only for localhost), since tokens are sent to it.`);
+  }
+  return url;
+}
+
 /** Answers that end a poll, and what each means. */
 export type PollResult =
   | { kind: 'pending' }
@@ -58,8 +79,9 @@ const MESSAGES: Record<string, string> = {
   'not-configured': 'The account server does not issue deploy tokens: it needs a signing key and pb-host\'s address (-host-url).',
 };
 
+/** A client for the account server at `apiUrl`, which must be https but for localhost. */
 export function createPlatform(apiUrl: string, fetcher: PlatformFetch = (url, init) => fetch(url, init)) {
-  const base = `${apiUrl}/api/v1`;
+  const base = `${requireSecureUrl(apiUrl, 'The account server')}/api/v1`;
 
   async function send(method: string, path: string, token: string | null, body?: unknown): Promise<{ status: number; data: unknown }> {
     const headers: Record<string, string> = { Accept: 'application/json' };

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { HostStore, createHost, fixedKeys, keyId, parseDeployKeys } from '@portfolio-blog/host';
 import { credentialsPath, readCredentials, run } from './index.js';
+import { isPlainHttpElsewhere } from './platform.js';
 
 const TOKEN = `pbt_abcdefgh_${'A'.repeat(43)}`;
 const OTHER = `pbt_bcdefghi_${'B'.repeat(43)}`;
@@ -260,5 +261,46 @@ describe('pb deploy with an account', () => {
     const c = capture();
     expect(await run(['deploy', await writeDoc('Saved'), '--site', 'blog'], c.io, env(), deps)).toBe(0);
     expect(c.out()).toContain('Preview: http://');
+  });
+});
+
+describe('tokens only over https, but to this machine', () => {
+  it('tells this machine from others', () => {
+    for (const url of ['http://localhost:8791', 'http://pb.localhost', 'http://127.0.0.1:1', 'http://127.9.8.7', 'http://[::1]:8791', 'https://example.com']) {
+      expect(isPlainHttpElsewhere(url), url).toBe(false);
+    }
+    for (const url of ['http://example.com', 'HTTP://Example.com:80', 'http://128.0.0.1', 'http://localhost.example.com', 'http://[::2]']) {
+      expect(isPlainHttpElsewhere(url), url).toBe(true);
+    }
+  });
+
+  it('refuses an account server over plain http elsewhere, however it is given', async () => {
+    const login = capture();
+    expect(await run(['login', '--api', 'http://example.com'], login.io, env(), deps)).toBe(1);
+    expect(login.err()).toContain('The account server at http://example.com must be https://');
+    expect(await run(['whoami'], capture().io, { ...env(), PB_API_TOKEN: TOKEN, PB_API_URL: 'http://example.com' }, deps)).toBe(1);
+    await mkdir(join(dir, 'config', 'pb'), { recursive: true });
+    const path = credentialsPath(env())!;
+    await writeFile(path, JSON.stringify({ apiUrl: 'http://example.com', token: TOKEN, username: 'alice' }), { mode: 0o600 });
+    const saved = capture();
+    expect(await run(['whoami'], saved.io, env(), deps)).toBe(1);
+    expect(saved.err()).toContain('must be https://');
+  });
+
+  it('asks for no deploy token for a host over plain http elsewhere', async () => {
+    const c = capture();
+    const signedIn = { ...env(), PB_API_TOKEN: TOKEN, PB_API_URL: fakeApi.url };
+    expect(await run(['deploys', '--site', 'blog', '--host', 'http://example.com'], c.io, signedIn, deps)).toBe(1);
+    expect(c.err()).toContain('The host at http://example.com must be https://');
+    expect(fakeApi.issued).toHaveLength(0);
+  });
+
+  it('warns when $PB_HOST_TOKEN goes over plain http elsewhere', async () => {
+    const c = capture();
+    await run(['deploys', '--site', 'blog', '--host', 'http://example.invalid:1'], c.io, { ...env(), PB_HOST_TOKEN: 'legacy' }, deps);
+    expect(c.err()).toContain('warning: sending PB_HOST_TOKEN over plain http to example.invalid:1');
+    const local = capture();
+    await run(['deploys', '--site', 'blog', '--host', hostUrl], local.io, { ...env(), PB_HOST_TOKEN: 'legacy' }, deps);
+    expect(local.err()).not.toContain('warning');
   });
 });

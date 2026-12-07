@@ -24,7 +24,7 @@ import {
 } from '@portfolio-blog/publisher';
 import { CredentialsError, readCredentials } from './credentials.js';
 import { loginCommand, logoutCommand, whoamiCommand, type LoginDeps } from './login.js';
-import { createPlatform, type DeployAccess } from './platform.js';
+import { createPlatform, isPlainHttpElsewhere, requireSecureUrl, type DeployAccess } from './platform.js';
 import { writeSite } from './write.js';
 
 export interface Io {
@@ -288,7 +288,7 @@ async function publishCommand(args: readonly string[], values: Values, io: Io): 
  * token for the site with `access`, from pb-api, and the host is the one pb-api names (unless --host is given);
  * otherwise the host's own token, $PB_HOST_TOKEN.
  */
-async function hosting(values: Values, env: Env, access: DeployAccess, deps: LoginDeps): Promise<{ target: HostTarget; site: string }> {
+async function hosting(values: Values, env: Env, access: DeployAccess, io: Io, deps: LoginDeps): Promise<{ target: HostTarget; site: string }> {
   const site = values.site;
   if (site === undefined || site === '') throw new UsageError('Missing --site <name>.');
   if (!isSiteName(site)) throw new UsageError(`${JSON.stringify(site)} is not a valid site name: use 1 to 49 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.`);
@@ -297,25 +297,32 @@ async function hosting(values: Values, env: Env, access: DeployAccess, deps: Log
     if (url === null) throw new UsageError(`${JSON.stringify(raw)} is not an http(s) address of a host.`);
     return url;
   };
-  if (values.host !== undefined) hostUrl(values.host);
+  // A deploy token goes only to https (or this machine); --host is checked before one is asked for.
+  const secureHostUrl = (raw: string) => requireSecureUrl(hostUrl(raw), 'The host');
+  const pinned = values.host !== undefined ? hostUrl(values.host) : undefined;
   const credentials = await readCredentials(env);
   if (credentials !== null) {
+    if (pinned !== undefined) secureHostUrl(pinned);
     const platform = createPlatform(credentials.apiUrl, deps.fetch);
     const issue = () => platform.deployToken(credentials.token, site, access);
     const first = await issue();
+    const url = secureHostUrl(pinned ?? first.hostUrl);
     // One token serves every request of the command, until the host says it has expired.
     const token = renewingToken(first.token, async () => (await issue()).token);
-    return { target: { url: hostUrl(values.host ?? first.hostUrl), token }, site };
+    return { target: { url, token }, site };
   }
-  const url = hostUrl(values.host ?? env.PB_HOST_URL ?? DEFAULT_HOST_URL);
+  const url = hostUrl(pinned ?? env.PB_HOST_URL ?? DEFAULT_HOST_URL);
   const token = env.PB_HOST_TOKEN?.trim();
+  if (token && isPlainHttpElsewhere(url)) {
+    io.stderr(`warning: sending PB_HOST_TOKEN over plain http to ${new URL(url).host}\n`);
+  }
   return { target: { url, ...(token ? { token } : {}) }, site };
 }
 
 async function deployCommand(args: readonly string[], values: Values, io: Io, env: Env, deps: LoginDeps): Promise<number> {
   const input = oneDocument(args);
   if (values['link-assets'] && values['asset-store'] !== undefined) throw new UsageError('--link-assets and --asset-store cannot be used together.');
-  const { target, site } = await hosting(values, env, values.prod === true ? 'production' : 'deploy', deps);
+  const { target, site } = await hosting(values, env, values.prod === true ? 'production' : 'deploy', io, deps);
 
   const info = await getSiteInfo(target, site);
   // The host serves every site and preview at the root of its own address, so links must not carry a base path.
@@ -359,7 +366,7 @@ async function deployCommand(args: readonly string[], values: Values, io: Io, en
 async function deploysCommand(args: readonly string[], values: Values, io: Io, env: Env, deps: LoginDeps): Promise<number> {
   if (args.length > 0) throw new UsageError('"pb deploys" takes no arguments besides --site.');
   // Listing only reads: a read-only token.
-  const { target, site } = await hosting(values, env, 'read', deps);
+  const { target, site } = await hosting(values, env, 'read', io, deps);
   const deploys = await listDeploys(target, site);
   if (deploys.length === 0) {
     io.stdout(`${site} has no deploys yet.\n`);
@@ -374,7 +381,7 @@ async function deploysCommand(args: readonly string[], values: Values, io: Io, e
 
 async function promoteCommand(args: readonly string[], values: Values, io: Io, env: Env, deps: LoginDeps): Promise<number> {
   if (args.length !== 1) throw new UsageError('Expected exactly one deploy id.');
-  const { target, site } = await hosting(values, env, 'production', deps);
+  const { target, site } = await hosting(values, env, 'production', io, deps);
   const info = await setProduction(target, site, args[0]!);
   io.stdout(`${site} now serves ${info.production?.id ?? args[0]} at ${info.productionUrl}\n`);
   return 0;
