@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { DeployError, deploySite, getSiteInfo, isSiteName, listDeploys, normalizeHostUrl, setProduction, toSiteName, type DeployFetcher } from './deploy.js';
+import { DeployError, deploySite, getSiteInfo, isSiteName, listDeploys, normalizeHostUrl, renewingToken, setProduction, toSiteName, type DeployFetcher } from './deploy.js';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const deployInfo = { id: 'abcdefghijkl', site: 'blog', status: 'pending', createdAt: '2026-01-01T00:00:00Z', fileCount: 2, bytes: 5, previewUrl: 'http://abcdefghijkl--blog.localhost:8790', production: false };
@@ -163,5 +163,15 @@ describe('deploy tokens from a source', () => {
     await expect(getSiteInfo(target, 'blog', fetcher)).rejects.toThrow('Could not get a deploy token: the account server is down');
     await expect(getSiteInfo(target, 'blog', fetcher)).rejects.toThrow('Sign in again.');
     expect((await getSiteInfo(target, 'blog', fetcher)).site).toBe('blog');
+  });
+
+  it('renewingToken keeps one token until that one is said to have expired', async () => {
+    let issued = 0;
+    const source = renewingToken('t0', async () => `t${++issued}`);
+    expect(await source()).toBe('t0');
+    expect(await source('older')).toBe('t0');
+    expect(await source('t0')).toBe('t1');
+    expect(await source()).toBe('t1');
+    expect(issued).toBe(1);
   });
 });
