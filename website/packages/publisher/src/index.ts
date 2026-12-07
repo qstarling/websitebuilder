@@ -41,6 +41,7 @@ export {
   isSiteName,
   listDeploys,
   normalizeHostUrl,
+  renewingToken,
   setProduction,
   toSiteName,
 } from './deploy.js';

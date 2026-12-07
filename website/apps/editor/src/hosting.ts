@@ -11,6 +11,7 @@ import {
   getSiteInfo,
   isSiteName,
   normalizeHostUrl,
+  renewingToken,
   setProduction,
   toSiteName,
   type DeployFetcher,
@@ -79,14 +80,16 @@ export function writeSiteName(storage: StorageLike, projectId: string, name: str
  * one token in memory and asks for another only when the host says it expired.
  */
 export async function accountTarget(account: AccountHosting, site: string, access: DeployAccess): Promise<HostTarget> {
-  let current = await account.deployToken(site, access);
-  return {
-    url: current.hostUrl,
-    token: async (expired) => {
-      if (expired !== undefined && expired === current.token) current = await account.deployToken(site, access);
-      return current.token;
-    },
-  };
+  const first = await account.deployToken(site, access);
+  return { url: first.hostUrl, token: renewingToken(first.token, async () => (await account.deployToken(site, access)).token) };
+}
+
+/** Where deploys go: the signed-in account's host and tokens, else the host settings. Throws a DeployError. */
+async function hostTarget(settings: HostSettings, account: AccountHosting | null | undefined, site: string, access: DeployAccess): Promise<HostTarget> {
+  if (account) return accountTarget(account, site, access);
+  const url = normalizeHostUrl(settings.url);
+  if (url === null) throw new DeployError(`Set the host's address first, e.g. ${DEFAULT_HOST_URL}.`);
+  return { url, ...(settings.token !== '' ? { token: settings.token } : {}) };
 }
 
 export type DeployOutcome =
@@ -124,12 +127,8 @@ export async function deployDocument(doc: SiteDocument, request: DeployRequest):
   if (!isSiteName(request.site)) {
     return { ok: false, message: 'The site name can have lowercase letters, digits and single hyphens (up to 49), and must start and end with a letter or digit.' };
   }
-  const url = normalizeHostUrl(request.settings.url);
-  if (!request.account && url === null) return { ok: false, message: `Set the host's address first, e.g. ${DEFAULT_HOST_URL}.` };
   try {
-    const target = request.account
-      ? await accountTarget(request.account, request.site, request.production ? 'production' : 'deploy')
-      : { url: url!, ...(request.settings.token !== '' ? { token: request.settings.token } : {}) };
+    const target = await hostTarget(request.settings, request.account, request.site, request.production ? 'production' : 'deploy');
     request.onStatus?.('Asking the host…');
     const info = await getSiteInfo(target, request.site, request.fetcher);
     const siteUrl = request.siteUrl.trim() === '' ? info.productionUrl : request.siteUrl.trim();
@@ -177,11 +176,8 @@ export async function promoteDeploy(
   fetcher?: DeployFetcher,
   account?: AccountHosting | null,
 ): Promise<{ ok: true; productionUrl: string } | { ok: false; message: string }> {
-  const url = normalizeHostUrl(settings.url);
-  if (!account && url === null) return { ok: false, message: `Set the host's address first, e.g. ${DEFAULT_HOST_URL}.` };
   try {
-    const target = account ? await accountTarget(account, site, 'production') : { url: url!, ...(settings.token !== '' ? { token: settings.token } : {}) };
-    const info = await setProduction(target, site, deployId, fetcher);
+    const info = await setProduction(await hostTarget(settings, account, site, 'production'), site, deployId, fetcher);
     return { ok: true, productionUrl: info.productionUrl };
   } catch (error) {
     return failure(error);

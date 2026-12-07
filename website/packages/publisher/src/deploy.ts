@@ -25,6 +25,15 @@ export const DEFAULT_HOST_URL = 'http://localhost:8790';
  */
 export type TokenSource = (expired?: string) => Promise<string>;
 
+/** A TokenSource that hands out `first` until the host says that one expired, then asks `renew` for another. */
+export function renewingToken(first: string, renew: () => Promise<string>): TokenSource {
+  let current = first;
+  return async (expired) => {
+    if (expired === current) current = await renew();
+    return current;
+  };
+}
+
 /** The host's deploy API, and its token when it was started with one. */
 export interface HostTarget {
   /** The API's address, e.g. `http://localhost:8790` or `https://deploy.example.com`. */
@@ -133,10 +142,8 @@ function refusal(base: string, status: number, code: string | undefined, message
 function client(target: HostTarget, fetcher: DeployFetcher | undefined) {
   const base = normalizeHostUrl(target.url);
   if (base === null) throw new DeployError(`${JSON.stringify(target.url)} is not an http(s) address of a host.`);
-  const maybeFetch = fetcher ?? runtime.fetch;
-  if (maybeFetch === undefined) throw new DeployError('fetch is not available');
-  const doFetch: DeployFetcher = maybeFetch;
-  const host: string = base;
+  const doFetch = fetcher ?? runtime.fetch;
+  if (doFetch === undefined) throw new DeployError('fetch is not available');
   const source = target.token;
   /** The current token from a source, shared by the requests running at once. */
   let current: Promise<string> | undefined;
@@ -151,12 +158,38 @@ function client(target: HostTarget, fetcher: DeployFetcher | undefined) {
     current = next;
     return next;
   };
-  async function token(): Promise<string | undefined> {
-    if (typeof source !== 'function') return source === '' ? undefined : source;
-    return current ?? fresh();
-  }
+  const send = async (token: string | undefined, method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<unknown> => {
+    const headers: Record<string, string> = {};
+    if (token !== undefined) headers.Authorization = `Bearer ${token}`;
+    if (method !== 'GET') headers[DEPLOY_HEADER] = '1';
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (raw !== undefined) headers['Content-Type'] = 'application/octet-stream';
+    let response: HttpResponse;
+    try {
+      response = await doFetch(`${base}${path}`, {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : raw !== undefined ? { body: raw } : {}),
+      });
+    } catch {
+      throw new DeployError(`Could not reach the host at ${base}. Is it running? Start it with "pb-host serve".`);
+    }
+    const text = await response.text().catch(() => '');
+    let data: unknown;
+    try {
+      data = text === '' ? undefined : JSON.parse(text);
+    } catch {
+      data = undefined;
+    }
+    if (!response.ok) {
+      const error = isRecord(data) && isRecord(data.error) ? data.error : {};
+      throw refusal(base, response.status, typeof error.code === 'string' ? error.code : undefined,
+        typeof error.message === 'string' ? error.message : undefined);
+    }
+    return data;
+  };
   return async function call(method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<unknown> {
-    const used = await token();
+    const used = typeof source === 'function' ? await (current ?? fresh()) : source || undefined;
     try {
       return await send(used, method, path, body, raw);
     } catch (error) {
@@ -171,37 +204,6 @@ function client(target: HostTarget, fetcher: DeployFetcher | undefined) {
       return send(await replacement, method, path, body, raw);
     }
   };
-
-  async function send(token: string | undefined, method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<unknown> {
-    const headers: Record<string, string> = {};
-    if (token !== undefined) headers.Authorization = `Bearer ${token}`;
-    if (method !== 'GET') headers[DEPLOY_HEADER] = '1';
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (raw !== undefined) headers['Content-Type'] = 'application/octet-stream';
-    let response: HttpResponse;
-    try {
-      response = await doFetch(`${host}${path}`, {
-        method,
-        headers,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : raw !== undefined ? { body: raw } : {}),
-      });
-    } catch {
-      throw new DeployError(`Could not reach the host at ${host}. Is it running? Start it with "pb-host serve".`);
-    }
-    const text = await response.text().catch(() => '');
-    let data: unknown;
-    try {
-      data = text === '' ? undefined : JSON.parse(text);
-    } catch {
-      data = undefined;
-    }
-    if (!response.ok) {
-      const error = isRecord(data) && isRecord(data.error) ? data.error : {};
-      throw refusal(host, response.status, typeof error.code === 'string' ? error.code : undefined,
-        typeof error.message === 'string' ? error.message : undefined);
-    }
-    return data;
-  }
 }
 
 function asDeploy(value: unknown): DeployInfo {

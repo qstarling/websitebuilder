@@ -14,6 +14,7 @@ import {
   needsSceneRuntime,
   normalizeHostUrl,
   publishSite,
+  renewingToken,
   setProduction,
   type HostTarget,
   type PublishIssue,
@@ -300,14 +301,11 @@ async function hosting(values: Values, env: Env, access: DeployAccess, deps: Log
   const credentials = await readCredentials(env);
   if (credentials !== null) {
     const platform = createPlatform(credentials.apiUrl, deps.fetch);
-    const first = await platform.deployToken(credentials.token, site, access);
+    const issue = () => platform.deployToken(credentials.token, site, access);
+    const first = await issue();
     // One token serves every request of the command, until the host says it has expired.
-    let current = first.token;
-    const source = async (expired?: string) => {
-      if (expired !== undefined && expired === current) current = (await platform.deployToken(credentials.token, site, access)).token;
-      return current;
-    };
-    return { target: { url: hostUrl(values.host ?? first.hostUrl), token: source }, site };
+    const token = renewingToken(first.token, async () => (await issue()).token);
+    return { target: { url: hostUrl(values.host ?? first.hostUrl), token }, site };
   }
   const url = hostUrl(values.host ?? env.PB_HOST_URL ?? DEFAULT_HOST_URL);
   const token = env.PB_HOST_TOKEN?.trim();
