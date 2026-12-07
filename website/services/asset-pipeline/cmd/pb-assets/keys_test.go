@@ -7,12 +7,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/uploadtoken"
 )
 
 func TestServeWithDeployKeys(t *testing.T) {
 	dir := t.TempDir()
 	keys := filepath.Join(dir, "keys.json")
-	if err := os.WriteFile(keys, []byte(`[{"kid":"k","publicKey":"`+strings.Repeat("A", 43)+`"}]`), 0o644); err != nil {
+	zero := make([]byte, 32)
+	list := `[{"kid":"` + uploadtoken.KeyID(zero) + `","publicKey":"` + strings.Repeat("A", 43) + `"}]`
+	if err := os.WriteFile(keys, []byte(list), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

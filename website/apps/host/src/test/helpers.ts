@@ -4,7 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseDeployKeys, type DeployKeys } from '../deploy-tokens.js';
+import { keyId, parseDeployKeys } from '../deploy-tokens.js';
+import { fixedKeys, type KeySource } from '../key-file.js';
 import { createHost, type Host, type HostConfig } from '../server.js';
 import { HostStore, type StoreLimits } from '../store.js';
 
@@ -114,12 +115,14 @@ export function signToken(key: KeyObject, payload: Record<string, unknown>): str
   return `${signed}.${sign(null, Buffer.from(signed), key).toString('base64url')}`;
 }
 
-/** A signing key, and the deploy keys that check its tokens. */
-export function testSigner(kid = 'test-key'): { keys: DeployKeys; publicKey: string; token(claims: Record<string, unknown>): string } {
+/** A signing key, its kid and key list entry, and the deploy keys that check its tokens. */
+export function testSigner(): { keys: KeySource; kid: string; publicKey: string; token(claims: Record<string, unknown>): string } {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519');
   const x = (publicKey.export({ format: 'jwk' }) as { x: string }).x;
+  const kid = keyId(Buffer.from(x, 'base64url'));
   return {
-    keys: parseDeployKeys(JSON.stringify([{ kid, publicKey: x }])),
+    keys: fixedKeys(parseDeployKeys(JSON.stringify([{ kid, publicKey: x }]))),
+    kid,
     publicKey: x,
     token: (claims) => {
       const now = Math.floor(Date.now() / 1000);

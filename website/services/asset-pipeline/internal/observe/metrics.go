@@ -212,18 +212,24 @@ func (h *HistogramVec) write(w io.Writer) {
 	}
 }
 
-// gaugeFunc is a gauge read when scraped, so it never goes stale.
+// gaugeFunc is a gauge, or a counter kept elsewhere, read when scraped, so it never goes stale.
 type gaugeFunc struct {
 	desc
+	kind string
 	read func() float64
 }
 
 // NewGaugeFunc registers a gauge whose value is read at every scrape.
 func (r *Registry) NewGaugeFunc(name, help string, read func() float64) {
-	r.add(&gaugeFunc{desc: desc{metricName: name, help: help}, read: read})
+	r.add(&gaugeFunc{desc: desc{metricName: name, help: help}, kind: "gauge", read: read})
+}
+
+// NewCounterFunc registers a counter kept elsewhere, read at every scrape.
+func (r *Registry) NewCounterFunc(name, help string, read func() float64) {
+	r.add(&gaugeFunc{desc: desc{metricName: name, help: help}, kind: "counter", read: read})
 }
 
 func (g *gaugeFunc) write(w io.Writer) {
-	g.header(w, "gauge")
+	g.header(w, g.kind)
 	fmt.Fprintf(w, "%s %s\n", g.metricName, formatFloat(g.read()))
 }

@@ -31,7 +31,8 @@
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { HOST_AUDIENCE, TOKEN_PREFIX, TokenError, authorizeClaims, verifyToken, type DeployAction, type DeployKeys, type TokenClaims } from './deploy-tokens.js';
+import { HOST_AUDIENCE, TOKEN_PREFIX, TokenError, authorizeClaims, verifyToken, type DeployAction, type TokenClaims } from './deploy-tokens.js';
+import type { KeySource } from './key-file.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { contentTypeFor, isFingerprinted } from './content-types.js';
@@ -58,8 +59,11 @@ export interface HostConfig {
    * on every site.
    */
   token?: string;
-  /** pb-api's public keys: when set, deploy tokens signed with them are accepted, for their site and actions. */
-  deployKeys?: DeployKeys;
+  /**
+   * pb-api's public keys, read at each request (they change in a rotation): when set, deploy tokens signed with them
+   * are accepted, for their site and actions.
+   */
+  deployKeys?: KeySource;
   /** A token for `GET /metrics` alone, for a host with deploy keys and no legacy token. */
   metricsToken?: string;
   /** The clock, in milliseconds (tests move it). */
@@ -195,6 +199,12 @@ export function createHost(config: HostConfig): Host {
   const requests = registry.counter('pb_host_http_requests_total', 'HTTP requests answered, by route and status.', ['route', 'status']);
   const latency = registry.histogram('pb_host_http_request_duration_seconds', 'Time to answer an HTTP request, by route.', ['route']);
   const authFailures = registry.counter('pb_host_auth_failures_total', 'API requests refused for their credentials, by reason.', ['reason']);
+  const keys = config.deployKeys;
+  if (keys !== undefined) {
+    registry.sampled('pb_host_deploy_keys', 'Deploy keys in use (--deploy-keys).', 'gauge', () => keys.current().size);
+    registry.sampled('pb_host_deploy_keys_reload_failures_total', 'Reloads of the deploy key file that failed; the last keys stay in use.',
+      'counter', () => keys.reloadFailures?.() ?? 0);
+  }
   const now = config.now ?? Date.now;
   const legacyToken = config.token || undefined;
   const metricsToken = config.metricsToken || undefined;
@@ -267,10 +277,14 @@ export function createHost(config: HostConfig): Host {
     const given = bearer(req);
     if (config.deployKeys !== undefined && given.startsWith(TOKEN_PREFIX)) {
       try {
-        return { via: 'deploy-token', claims: verifyToken(given, config.deployKeys, HOST_AUDIENCE, Math.floor(now() / 1000)) };
+        return { via: 'deploy-token', claims: verifyToken(given, config.deployKeys.current(), HOST_AUDIENCE, Math.floor(now() / 1000)) };
       } catch (error) {
         if (!(error instanceof TokenError)) throw error;
-        if (error.reason === 'expired') refuse('expired', 401, 'token-expired', 'The deploy token has expired; get a new one from the account server.');
+        // A token of a key no longer listed (after a rotation, or a compromised key's removal) gets the answer of an
+        // expired one, so a client asks for a new token once instead of failing.
+        if (error.reason === 'expired' || error.reason === 'unknown-key') {
+          refuse(error.reason, 401, 'token-expired', 'The deploy token has expired; get a new one from the account server.');
+        }
         refuse(error.reason, 401, 'token-invalid', 'The deploy token is not valid here.');
       }
     }

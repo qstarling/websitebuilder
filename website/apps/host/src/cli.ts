@@ -1,11 +1,10 @@
 /** `pb-host serve`: the command line of the host. Parsing is separate from starting, so it can be tested. */
 
-import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { isIP } from 'node:net';
 import { parseArgs } from 'node:util';
-import { parseDeployKeys } from './deploy-tokens.js';
-import { createHost, type Host } from './server.js';
+import { watchKeyFile } from './key-file.js';
+import { createHost, type Host, type LogEntry } from './server.js';
 import { HostStore, type StoreLimits } from './store.js';
 
 export interface Io {
@@ -48,7 +47,7 @@ export interface ServeOptions {
   allowedOrigins: string[];
   customDomains: Record<string, string>;
   token?: string;
-  /** The file of pb-api's public keys, read when the host starts. */
+  /** The file of pb-api's public keys, read when the host starts and again whenever it changes. */
   deployKeys?: string;
   metricsToken?: string;
   limits: Partial<StoreLimits>;
@@ -143,16 +142,13 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
 
 /** Opens the store and starts listening. Resolves once the server accepts connections. */
 export async function startHost(options: ServeOptions, io: Io): Promise<{ server: Server; host: Host }> {
-  let deployKeys;
-  if (options.deployKeys !== undefined) {
-    let text: string;
-    try {
-      text = await readFile(options.deployKeys, 'utf8');
-    } catch (error) {
-      throw new Error(`Cannot read the deploy keys ${options.deployKeys}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    deployKeys = parseDeployKeys(text);
-  }
+  const log = (entry: LogEntry) => io.stderr(`${JSON.stringify({ time: new Date().toISOString(), ...entry })}\n`);
+  const keyFile = options.deployKeys;
+  const deployKeys = keyFile === undefined
+    ? undefined
+    : await watchKeyFile(keyFile, {
+        onError: (error) => log({ msg: 'reloading the deploy keys failed; the last keys stay in use', file: keyFile, error: error.message }),
+      });
   const store = await HostStore.open(options.root, options.limits);
   const host = createHost({
     ...(deployKeys !== undefined ? { deployKeys } : {}),
@@ -164,9 +160,10 @@ export async function startHost(options: ServeOptions, io: Io): Promise<{ server
     customDomains: options.customDomains,
     ...(options.token !== undefined ? { token: options.token } : {}),
     // One JSON object a line, for log collectors.
-    log: (entry) => io.stderr(`${JSON.stringify({ time: new Date().toISOString(), ...entry })}\n`),
+    log,
   });
   const server = createServer(host.handle);
+  server.once('close', () => deployKeys?.close());
   // Slow clients must not hold connections open forever.
   server.headersTimeout = 30_000;
   server.requestTimeout = 10 * 60_000;

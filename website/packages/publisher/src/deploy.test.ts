@@ -136,6 +136,17 @@ describe('deploy tokens from a source', () => {
     expect(calls.at(-1)!.headers.Authorization).toBe('Bearer token-2');
   });
 
+  it('asks once for a fresh token when the host no longer lists the key a token was signed with', async () => {
+    // After a key rotation, pb-host answers a token of a key it no longer lists (unknown-key) as token-expired.
+    let issued = 0;
+    const source = async () => `token-${++issued}`;
+    const { fetcher, calls } = fake((call) =>
+      call.headers.Authorization === 'Bearer token-1' ? expired : { body: { site: 'blog', productionUrl: 'http://blog', production: null } });
+    expect((await getSiteInfo({ url: 'http://h', token: source }, 'blog', fetcher)).site).toBe('blog');
+    expect(issued).toBe(2);
+    expect(calls.map((call) => call.headers.Authorization)).toEqual(['Bearer token-1', 'Bearer token-2']);
+  });
+
   it('gives up when the new token is refused too, and on other refusals at once', async () => {
     let issued = 0;
     const source = async () => `token-${++issued}`;

@@ -6,18 +6,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createEmptyDocument } from '@portfolio-blog/document';
-import { HostStore, createHost, parseDeployKeys } from '@portfolio-blog/host';
+import { HostStore, createHost, fixedKeys, keyId, parseDeployKeys } from '@portfolio-blog/host';
 import { credentialsPath, readCredentials, run } from './index.js';
 
 const TOKEN = `pbt_abcdefgh_${'A'.repeat(43)}`;
 const OTHER = `pbt_bcdefghi_${'B'.repeat(43)}`;
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-const keys = parseDeployKeys(JSON.stringify([{ kid: 'k', publicKey: (publicKey.export({ format: 'jwk' }) as { x: string }).x }]));
+const x = (publicKey.export({ format: 'jwk' }) as { x: string }).x;
+const kid = keyId(Buffer.from(x, 'base64url'));
+const keys = fixedKeys(parseDeployKeys(JSON.stringify([{ kid, publicKey: x }])));
 
 function deployToken(site: string, act: string[], expired = false): string {
   const now = Math.floor(Date.now() / 1000) - (expired ? 2000 : 0);
-  const payload = { kid: 'k', iss: 'pb-api', aud: 'pb-host', sub: 'usr_alice', site, act, iat: now, nbf: now, exp: now + 900, jti: `j${Math.random()}` };
+  const payload = { kid, iss: 'pb-api', aud: 'pb-host', sub: 'usr_alice', site, act, iat: now, nbf: now, exp: now + 900, jti: `j${Math.random()}` };
   const signed = `pbdt1.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
   return `${signed}.${sign(null, Buffer.from(signed), privateKey).toString('base64url')}`;
 }

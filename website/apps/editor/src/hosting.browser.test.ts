@@ -23,7 +23,7 @@ import { chromium, type Browser, type BrowserContext, type CDPSession, type Page
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createEmptyDocument } from '@portfolio-blog/document';
-import { HostStore, createHost, parseDeployKeys } from '@portfolio-blog/host';
+import { HostStore, createHost, fixedKeys, parseDeployKeys } from '@portfolio-blog/host';
 import { markSkipped, startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 
 const websiteDir = fileURLToPath(new URL('../../..', import.meta.url));
@@ -144,7 +144,7 @@ beforeAll(async () => {
 
   // pb-host, with the keys pb-api printed: deploys need pb-api's deploy tokens.
   const store = await HostStore.open(join(workDir, 'host'));
-  host = createHttpServer(createHost({ store, sitesUrl: `http://localhost:${hostPort}`, allowedOrigins: [origin], deployKeys: parseDeployKeys(publicKeys) }).handle);
+  host = createHttpServer(createHost({ store, sitesUrl: `http://localhost:${hostPort}`, allowedOrigins: [origin], deployKeys: fixedKeys(parseDeployKeys(publicKeys)) }).handle);
   await new Promise<void>((resolve) => host!.listen(hostPort, '127.0.0.1', resolve));
 
   const assets = start(assetsBinary, ['serve', '-addr', `127.0.0.1:${assetsPort}`, '-store', join(workDir, 'assets'),

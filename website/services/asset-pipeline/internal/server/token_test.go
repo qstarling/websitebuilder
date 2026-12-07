@@ -20,15 +20,24 @@ import (
 
 var testKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, ed25519.SeedSize))
 
-func testKeys() uploadtoken.Keys {
-	return uploadtoken.Keys{"k": testKey.Public().(ed25519.PublicKey)}
+var testKid = uploadtoken.KeyID(testKey.Public().(ed25519.PublicKey))
+
+func testKeys() func() uploadtoken.Keys {
+	keys := uploadtoken.Keys{testKid: testKey.Public().(ed25519.PublicKey)}
+	return func() uploadtoken.Keys { return keys }
 }
 
 // uploadToken signs claims as pb-api would, over defaults for an upload token.
 func uploadToken(t *testing.T, edit func(map[string]any)) string {
 	t.Helper()
+	return uploadTokenWith(t, testKey, edit)
+}
+
+// uploadTokenWith signs an upload token with key, under its kid.
+func uploadTokenWith(t *testing.T, key ed25519.PrivateKey, edit func(map[string]any)) string {
+	t.Helper()
 	now := time.Now().Unix()
-	claims := map[string]any{"kid": "k", "iss": "pb-api", "aud": "pb-assets", "sub": "usr_alice", "act": []string{"upload"},
+	claims := map[string]any{"kid": uploadtoken.KeyID(key.Public().(ed25519.PublicKey)), "iss": "pb-api", "aud": "pb-assets", "sub": "usr_alice", "act": []string{"upload"},
 		"iat": now, "nbf": now, "exp": now + 900, "jti": "jti-1", "qb": 1 << 30}
 	if edit != nil {
 		edit(claims)
@@ -41,7 +50,7 @@ func uploadToken(t *testing.T, edit func(map[string]any)) string {
 	}
 	payload, _ := json.Marshal(c)
 	signed := uploadtoken.Prefix + base64.RawURLEncoding.EncodeToString(payload)
-	return signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(testKey, []byte(signed)))
+	return signed + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, []byte(signed)))
 }
 
 func withToken(req *http.Request, token string) *http.Request {
@@ -80,7 +89,8 @@ func TestUploadTokens(t *testing.T) {
 	}{
 		{uploadToken(t, func(c map[string]any) { c["exp"] = time.Now().Unix() - 120 }), 401, "token-expired"},
 		{uploadToken(t, func(c map[string]any) { c["aud"] = "pb-host"; c["site"] = "blog" }), 401, "token-invalid"},
-		{uploadToken(t, func(c map[string]any) { c["kid"] = "other" }), 401, "token-invalid"},
+		// A key no longer listed is answered as an expired token, so the client asks for a new one.
+		{uploadToken(t, func(c map[string]any) { c["kid"] = "other" }), 401, "token-expired"},
 		{uploadToken(t, func(c map[string]any) { c["act"] = []string{"deploy"} }), 403, "not-allowed"},
 		{uploadToken(t, func(c map[string]any) { c["site"] = "blog" }), 403, "not-allowed"},
 		{token[:len(token)-3] + "AAA", 401, "token-invalid"},

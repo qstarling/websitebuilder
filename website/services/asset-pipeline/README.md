@@ -180,7 +180,8 @@ query strings.
 `pb_assets_http_request_duration_seconds` (a histogram) by route, the uploads waiting for a turn and being processed
 (`pb_assets_uploads_waiting`, `pb_assets_uploads_active`), the memory budget's size, use and queue
 (`pb_assets_memory_budget_bytes`, `..._used_bytes`, `..._waiting`) and how long uploads waited for it
-(`pb_assets_memory_budget_wait_seconds`, by image or model). It needs the token when one is set, as a scraper's
+(`pb_assets_memory_budget_wait_seconds`, by image or model), and with deploy keys, the keys in use
+(`pb_assets_deploy_keys`) and the key file's failed reloads (`pb_assets_deploy_keys_reload_failures_total`). It needs the token when one is set, as a scraper's
 bearer token. The exposition is written by hand (`internal/observe`): a few counters, gauges and histograms do not
 warrant the Prometheus client library and its dozen modules.
 
@@ -204,7 +205,8 @@ Every web page open in your browser can reach `127.0.0.1`, and CORS does not sto
 
 ### Upload tokens and quotas
 
-With `-deploy-keys` (or `$PB_ASSETS_DEPLOY_KEYS`), pb-api's public key list from `pb-api keys generate`, uploads take
+With `-deploy-keys` (or `$PB_ASSETS_DEPLOY_KEYS`), pb-api's public key list from `pb-api keys generate` or
+`keys public` (or `GET /api/v1/deploy-keys`' `{"items": [...]}`; each kid must be its key's), uploads take
 pb-api's upload tokens (`pbdt1.…`, see pb-api's README), which the editor gets for whoever is signed in. A token must
 be signed by one of the keys, for `aud` `pb-assets`, unexpired (60 seconds of skew), with `act` `upload`. The upload
 then counts against its user (`sub`) and their quota (`qb`):
@@ -215,7 +217,10 @@ then counts against its user (`sub`) and their quota (`qb`):
   and a reservation counts until it is recorded (stored) or released (refused), so two uploads racing for the last
   bytes cannot both get them. The file is written to a temporary file and renamed.
 - **At most 200 uploads an hour** per user (`429 rate-limited`, with `Retry-After`).
-- Refusals are `401 token-expired`, `401 token-invalid` or `403 not-allowed`. Log lines of an upload carry its `sub`
+- The key file is checked every 30 seconds and read again when it changes, so a key rotation needs no restart; a
+  file that cannot be read or parsed keeps the last keys, and is logged and counted.
+- Refusals are `401 token-expired`, `401 token-invalid` or `403 not-allowed`. A token signed with a key the file no
+  longer lists (after a rotation) is answered `401 token-expired`, so the client asks pb-api for a new one. Log lines of an upload carry its `sub`
   and `jti`, never the token. This verifier is pb-api's, in `internal/uploadtoken`, and runs pb-api's shared vectors.
 
 `$PB_ASSETS_TOKEN`, the legacy single token, still works beside the keys, with no quota; the server warns about it at

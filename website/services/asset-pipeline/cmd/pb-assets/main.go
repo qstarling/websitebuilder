@@ -166,16 +166,13 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	if *keysFile == "" {
 		*keysFile = getenv(DeployKeysEnv)
 	}
-	var keys uploadtoken.Keys
+	var keys *server.KeyFile
 	if *keysFile != "" {
-		data, err := os.ReadFile(*keysFile)
-		if err == nil {
-			keys, err = uploadtoken.ParseKeys(data)
-		}
-		if err != nil {
+		if keys, err = server.OpenKeyFile(*keysFile, logger); err != nil {
 			fmt.Fprintf(stderr, "Cannot use the deploy keys %s: %v\n", *keysFile, err)
 			return 2
 		}
+		go keys.Watch(ctx, server.KeyPollInterval)
 	}
 	guarded := token != "" || keys != nil
 	if !guarded && !isLoopback(*addr) && !*insecure {
@@ -211,19 +208,20 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		return 1
 	}
 	srv, err := server.New(server.Config{
-		Store:          st,
-		Options:        opts,
-		Models:         models,
-		PublicURL:      public,
-		AllowedOrigins: allowedOrigins,
-		AllowedHosts:   splitList(*hosts),
-		Token:          token,
-		DeployKeys:     keys,
-		MetricsToken:   getenv(MetricsTokenEnv),
-		MaxUploadBytes: int64(*maxMB) << 20,
-		MaxConcurrent:  *concurrent,
-		MemoryBudget:   budget,
-		Logger:         logger,
+		Store:             st,
+		Options:           opts,
+		Models:            models,
+		PublicURL:         public,
+		AllowedOrigins:    allowedOrigins,
+		AllowedHosts:      splitList(*hosts),
+		Token:             token,
+		DeployKeys:        keysOf(keys),
+		DeployKeyFailures: failuresOf(keys),
+		MetricsToken:      getenv(MetricsTokenEnv),
+		MaxUploadBytes:    int64(*maxMB) << 20,
+		MaxConcurrent:     *concurrent,
+		MemoryBudget:      budget,
+		Logger:            logger,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -238,6 +236,21 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		return 1
 	}
 	return 0
+}
+
+// keysOf and failuresOf are a key file's methods, or nil without one.
+func keysOf(k *server.KeyFile) func() uploadtoken.Keys {
+	if k == nil {
+		return nil
+	}
+	return k.Current
+}
+
+func failuresOf(k *server.KeyFile) func() int64 {
+	if k == nil {
+		return nil
+	}
+	return k.Failures
 }
 
 // newLogger is a logger writing format ("text" or "json") to w.

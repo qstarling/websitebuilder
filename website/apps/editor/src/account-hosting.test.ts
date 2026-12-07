@@ -7,19 +7,21 @@ import { join } from 'node:path';
 import { createRoot, createSignal } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createEmptyDocument } from '@portfolio-blog/document';
-import { HostStore, createHost, parseDeployKeys } from '@portfolio-blog/host';
+import { HostStore, createHost, fixedKeys, keyId, parseDeployKeys } from '@portfolio-blog/host';
 import type { AccountHosting, DeployAccess } from './account-hosting';
 import { createAssetState } from './asset-state';
 import { accountTarget, deployDocument, promoteDeploy } from './hosting.js';
 import type { StorageLike } from './projects';
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519');
-const keys = parseDeployKeys(JSON.stringify([{ kid: 'k', publicKey: (publicKey.export({ format: 'jwk' }) as { x: string }).x }]));
+const x = (publicKey.export({ format: 'jwk' }) as { x: string }).x;
+const kid = keyId(Buffer.from(x, 'base64url'));
+const keys = fixedKeys(parseDeployKeys(JSON.stringify([{ kid, publicKey: x }])));
 const ACTS: Record<DeployAccess, string[]> = { read: ['read'], deploy: ['read', 'deploy'], production: ['read', 'deploy', 'promote'] };
 
 function deployToken(site: string, access: DeployAccess, expired = false): string {
   const now = Math.floor(Date.now() / 1000) - (expired ? 3000 : 0);
-  const payload = { kid: 'k', iss: 'pb-api', aud: 'pb-host', sub: 'usr_a', site, act: ACTS[access], iat: now, nbf: now, exp: now + 900, jti: `j${Math.random()}` };
+  const payload = { kid, iss: 'pb-api', aud: 'pb-host', sub: 'usr_a', site, act: ACTS[access], iat: now, nbf: now, exp: now + 900, jti: `j${Math.random()}` };
   const signed = `pbdt1.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
   return `${signed}.${sign(null, Buffer.from(signed), privateKey).toString('base64url')}`;
 }

@@ -39,6 +39,15 @@ func newMetrics(s *Server) *metrics {
 		func() float64 { _, used := s.memory.stats(); return float64(used) })
 	r.NewGaugeFunc("pb_assets_memory_budget_bytes", "The whole memory budget (-memory-budget-mb).",
 		func() float64 { return float64(s.memory.size) })
+	if s.cfg.DeployKeys != nil {
+		r.NewGaugeFunc("pb_assets_deploy_keys", "Deploy keys in use (-deploy-keys).",
+			func() float64 { return float64(len(s.cfg.DeployKeys())) })
+	}
+	if failures := s.cfg.DeployKeyFailures; failures != nil {
+		r.NewCounterFunc("pb_assets_deploy_keys_reload_failures_total",
+			"Reloads of the deploy key file that failed; the last keys stay in use.",
+			func() float64 { return float64(failures()) })
+	}
 	return m
 }
 

@@ -103,6 +103,16 @@ export class Histogram implements Metric {
   }
 }
 
+/** A value read when the metrics are scraped, so it never goes stale. */
+export class Sampled implements Metric {
+  constructor(readonly name: string, private readonly help: string, private readonly type: 'gauge' | 'counter', private readonly read: () => number) {}
+
+  write(out: string[]): void {
+    header(out, this.name, this.help, this.type);
+    out.push(`${this.name} ${formatValue(this.read())}`);
+  }
+}
+
 /** A set of metrics written together for a scrape, sorted by name. */
 export class Registry {
   private readonly metrics: Metric[] = [];
@@ -113,6 +123,10 @@ export class Registry {
 
   histogram(name: string, help: string, labels: readonly string[], buckets?: readonly number[]): Histogram {
     return this.add(new Histogram(name, help, labels, buckets));
+  }
+
+  sampled(name: string, help: string, type: 'gauge' | 'counter', read: () => number): Sampled {
+    return this.add(new Sampled(name, help, type, read));
   }
 
   private add<T extends Metric>(metric: T): T {
