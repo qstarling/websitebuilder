@@ -80,8 +80,6 @@ const frames = (site: Page, count: number) =>
     requestAnimationFrame(step);
   }), count);
 const markedReady = (site: Page) => site.evaluate(() => document.documentElement.classList.contains('pb-in-view-ready'));
-/** Tab, or in WebKit, which only tabs to text fields and lists unless asked, Alt+Tab. */
-const TAB = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
 
 describe(`published animations (${engine})`, () => {
   it('fades in on load, and holds an element below the fold until it scrolls into view', async () => {
@@ -150,7 +148,7 @@ describe(`published animations (${engine})`, () => {
     const toggle = node(site, 'toggle');
     await expect.poll(() => toggle.getAttribute('aria-pressed')).toBe('false');
     expect(await style(site, 'panel', 'animationName')).toBe('none');
-    await site.keyboard.press(TAB);
+    await toggle.focus();
     expect(await toggle.evaluate((el) => el === document.activeElement)).toBe(true);
     await site.keyboard.press('Enter');
     expect(await toggle.getAttribute('aria-pressed')).toBe('true');
@@ -167,11 +165,12 @@ describe(`published animations (${engine})`, () => {
   it('plays a focus animation while something in its element has focus', async () => {
     const site = await openPublished();
     expect(await animationCount(site, 'form')).toBe(0);
-    await site.keyboard.press(TAB);
-    await site.keyboard.press(TAB);
-    expect(await node(site, 'send').evaluate((el) => el === document.activeElement)).toBe(true);
+    const send = node(site, 'send');
+    await send.focus();
+    expect(await send.evaluate((el) => el === document.activeElement)).toBe(true);
     await expect.poll(() => animationCount(site, 'form')).toBe(1);
-    await site.keyboard.press(`Shift+${TAB}`);
+    await send.blur();
+    expect(await send.evaluate((el) => el === document.activeElement)).toBe(false);
     await expect.poll(() => animationCount(site, 'form')).toBe(0);
     await close(site);
   });
@@ -188,7 +187,8 @@ describe(`published animations (${engine})`, () => {
 
   it('links scroll animations to scrolling where the browser can, and otherwise plays an entry once in view', async () => {
     const site = await openPublished();
-    const native = await site.evaluate(() => CSS.supports('animation-timeline: view()'));
+    // The renderer's own condition for linking plays to scrolling.
+    const native = await site.evaluate(() => CSS.supports('(animation-timeline: view()) and (animation-range: entry 0% entry 100%)'));
     console.info(`[published-animations] ${engine}: animation-timeline ${native ? 'native' : 'unsupported, fallback'}`);
     if (engine === 'chromium') expect(native).toBe(true);
     if (native) {

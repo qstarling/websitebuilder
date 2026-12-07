@@ -283,6 +283,10 @@ describe('editor', () => {
     await easing.fill('bounce');
     await easing.blur();
     await expect.poll(() => panel.locator('.field-error').textContent()).toContain('Not saved');
+    // A heading cannot start a click: the row says so, politely announced, and the warnings list does not repeat it.
+    await panel.locator('select[name="animation-trigger-0"]').selectOption('click');
+    await expect.poll(() => panel.locator('[aria-live="polite"]').getByText('A click needs a button without a link.').count()).toBe(1);
+    expect(await panel.locator('.animation-warnings').count()).toBe(0);
     await panel.locator('select[name="animation-trigger-0"]').selectOption('hover');
 
     await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);

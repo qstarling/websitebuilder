@@ -32,7 +32,7 @@ import {
   type Stagger,
   type Timeline,
 } from '@portfolio-blog/document';
-import { animationWarnings, keyframeValueProblem, parseEasing } from '@portfolio-blog/renderer';
+import { animationWarnings, keyframeValueProblem, parseEasing, type RenderWarning } from '@portfolio-blog/renderer';
 import {
   ANIMATION_TYPES,
   DEFAULT_STAGGER_STEP,
@@ -104,7 +104,7 @@ export function AnimationPanel(props: { api: ContentEditorApi; node: Node }): JS
     }
   }
 
-  const warnings = () => animationWarnings(doc(), treeRoot(doc(), props.node.id), props.node.id);
+  const warnings = () => animationWarnings(doc(), treeRoot(doc(), props.node.id), props.node.id).filter((warning) => !explainedInRow(warning));
 
   return (
     <div class="property-section animation-section">
@@ -338,7 +338,13 @@ function PlayNotes(props: { api: ContentEditorApi; node: Node; play: NodeAnimati
       ? `In browsers without scroll-linked animation this shows still${props.play.scroll?.source === 'view' && props.play.scroll.range === 'entry' ? ', or plays once when scrolled into view' : ''}.`
       : '',
   ].filter(Boolean);
-  return <For each={notes()}>{(note) => <p class="layout-note">{note}</p>}</For>;
+  return <div aria-live="polite"><For each={notes()}>{(note) => <p class="layout-note">{note}</p>}</For></div>;
+}
+
+/** Renderer warnings a play row already gives in its own words: a missing timeline or source, a click without a button, a stagger without children. */
+const EXPLAINED = /^(A click animation must be started|A stagger plays over|An animation is started by node .*, which does not exist)/;
+function explainedInRow(warning: RenderWarning): boolean {
+  return warning.code === 'missing-timeline' || EXPLAINED.test(warning.message);
 }
 
 /** One timeline's settings and keyframes. Each saved edit replays it on the selected element. */

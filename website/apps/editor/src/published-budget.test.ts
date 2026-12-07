@@ -38,20 +38,23 @@ describe('published page budgets', () => {
 
   it('keeps each page, its CSS and its scripts within budget', () => {
     for (const { path, content } of result.files) {
-      if (path.endsWith('.js')) expect(typeof content === 'string' ? Buffer.byteLength(content) : content.length, path).toBeLessThanOrEqual(BUDGET.scriptBytes);
+      if (path.endsWith('.js')) expect(typeof content === 'string' ? Buffer.byteLength(content) : content.length, path).toBeLessThanOrEqual(SCRIPT_BYTES);
       if (!path.endsWith('.html')) continue;
       const html = content as string;
-      expect(Buffer.byteLength(html), path).toBeLessThanOrEqual(BUDGET.htmlBytes);
-      expect(gzipSync(html).length, path).toBeLessThanOrEqual(BUDGET.htmlGzip);
+      const budget = path === 'animated/index.html' ? ANIMATED_BUDGET : BUDGET;
       // The page's CSS is inline, in its <style> elements.
       const css = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].reduce((sum, match) => sum + Buffer.byteLength(match[1]!), 0);
-      expect(css, path).toBeLessThanOrEqual(BUDGET.cssBytes);
+      expect(Buffer.byteLength(html), path).toBeLessThanOrEqual(budget.htmlBytes);
+      expect(gzipSync(html).length, path).toBeLessThanOrEqual(budget.htmlGzip);
+      expect(css, path).toBeLessThanOrEqual(budget.cssBytes);
     }
   });
 });
 
-// Measured when set: the home page 3,471 bytes (1,264 gzipped) with 2,519 of CSS; the in-view script 646 bytes.
-// Raised for W3a (stagger, sequences and focus, click and scroll triggers), whose animated test page plays every kind:
-// it measured 8,062 bytes (1,698 gzipped) with 6,228 of CSS, and the motion script 1,182 bytes (capped at 1,500 by
-// the renderer's own test).
-const BUDGET = { htmlBytes: 10_000, htmlGzip: 2_100, cssBytes: 7_800, scriptBytes: 1_500 };
+// Measured when set: the home page 3,471 bytes (1,264 gzipped) with 2,519 of CSS.
+const BUDGET = { htmlBytes: 4_400, htmlGzip: 1_600, cssBytes: 3_200 };
+// The animated test page plays every kind of trigger, stagger and source, so it has a budget of its own. Measured
+// when set (W3a): 8,167 bytes (1,700 gzipped) with 6,333 of CSS.
+const ANIMATED_BUDGET = { htmlBytes: 10_200, htmlGzip: 2_100, cssBytes: 7_900 };
+// The motion script measured 1,182 bytes; the renderer's own test caps it at 1,500.
+const SCRIPT_BYTES = 1_500;
