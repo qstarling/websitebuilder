@@ -3,7 +3,6 @@ package loadtest
 import (
 	_ "embed"
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -30,9 +29,5 @@ func document(tag string, size int) ([]byte, error) {
 	if pad := size - len(small) - 1; pad > 0 {
 		page["description"] = tag + " " + strings.Repeat("x", pad)
 	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return nil, fmt.Errorf("make a document: %w", err)
-	}
-	return out, nil
+	return json.Marshal(doc)
 }

@@ -84,7 +84,7 @@ func (r Result) Write(w io.Writer) {
 	}
 	fmt.Fprintf(w, "%d users in %s: %d pushes, %d 4xx (%d of them 429), %d 5xx, %d failed requests\n",
 		len(r.Users), r.Elapsed.Round(time.Second), r.Pushes(), r.Count(between(400, 499)),
-		r.Count(func(s int) bool { return s == 429 }), r.Count(between(500, 599)), r.Count(func(s int) bool { return s == 0 }))
+		r.Count(between(429, 429)), r.Count(between(500, 599)), r.Count(between(0, 0)))
 }
 
 func between(lo, hi int) func(int) bool { return func(s int) bool { return s >= lo && s <= hi } }

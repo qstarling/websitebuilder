@@ -41,17 +41,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	res.Write(stdout)
-	failed := 0
+	code := 0
 	for i, u := range res.Users {
 		if u.Err != nil {
 			fmt.Fprintf(stderr, "user %d stopped: %v\n", i, u.Err)
-			failed++
+			code = 1
 		}
 	}
-	if failed > 0 {
-		return 1
-	}
-	return 0
+	return code
 }
 
 func parse(args []string, stderr io.Writer) (loadtest.Target, loadtest.Scenario, error) {

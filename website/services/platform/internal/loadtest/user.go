@@ -172,8 +172,7 @@ func (u *user) push(ctx context.Context, doc []byte) (pushed, moved bool, err er
 		err := json.Unmarshal(a.body, &moved)
 		u.head = moved.Head.ID
 		return false, true, err
-	}
-	if a.status == http.StatusTooManyRequests {
+	case http.StatusTooManyRequests:
 		return false, false, errLimited
 	}
 	return false, false, unexpected("push", a)
