@@ -214,14 +214,7 @@ func newServer(cfg *config.Config, st store.Store, log *slog.Logger) (*httpapi.S
 // tokens and CLI logins, so abandoned ones do not pile up, and applies the
 // retention policy to the next batch of projects.
 func sweep(ctx context.Context, st store.Store, r *retention.Sweeper, srv *httpapi.Server, log *slog.Logger) {
-	tick := time.NewTicker(5 * time.Minute)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
+	every(ctx, 5*time.Minute, func() {
 		now := store.Now()
 		sweepExpired(ctx, st, now, log)
 		res, err := r.Step(ctx, now)
@@ -232,13 +225,22 @@ func sweep(ctx context.Context, st store.Store, r *retention.Sweeper, srv *httpa
 		if len(res.Pruned) > 0 || len(res.Purged) > 0 {
 			log.Info("retention", "revisionsPruned", res.Revisions(), "projectsPurged", res.Purged)
 		}
-	}
+	})
 }
 
 // checkpoint truncates SQLite's WAL every period: under steady load its own
 // checkpoints never finish and the WAL grows by gigabytes. A checkpoint that
 // readers keep from finishing is tried again next time.
 func checkpoint(ctx context.Context, st *sqlitestore.Store, period time.Duration, log *slog.Logger) {
+	every(ctx, period, func() {
+		if _, err := st.Checkpoint(ctx); err != nil && ctx.Err() == nil {
+			log.Warn("WAL checkpoint failed", "error", err.Error())
+		}
+	})
+}
+
+// every runs f each period until ctx ends.
+func every(ctx context.Context, period time.Duration, f func()) {
 	tick := time.NewTicker(period)
 	defer tick.Stop()
 	for {
@@ -246,9 +248,7 @@ func checkpoint(ctx context.Context, st *sqlitestore.Store, period time.Duration
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-		}
-		if _, err := st.Checkpoint(ctx); err != nil && ctx.Err() == nil {
-			log.Warn("WAL checkpoint failed", "error", err.Error())
+			f()
 		}
 	}
 }
@@ -346,40 +346,42 @@ func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 	}
 	st, err := openExisting(ctx, databaseURL(getenv))
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	defer st.Close()
 	if err := store.CheckMigrations(ctx, st, false); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
+		return fail(stderr, err)
 	}
 	if args[0] == "recovery-codes" {
-		return recoveryCodes(ctx, st, args[1], stdout, stderr)
+		err = recoveryCodes(ctx, st, args[1], stdout, stderr)
+	} else {
+		err = disableUser(ctx, st, args[1], stdout)
 	}
-	return disableUser(ctx, st, args[1], stdout, stderr)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		fmt.Fprintf(stderr, "No user %q.\n", args[1])
+	case errors.Is(err, ops.ErrUserDisabled):
+		fmt.Fprintf(stderr, "User %s is disabled, so recovery codes would not let them in; no codes were issued.\n", args[1])
+	case err != nil:
+		fmt.Fprintln(stderr, err)
+	default:
+		return 0
+	}
+	return 1
 }
 
 // recoveryCodes prints a new set of a user's recovery codes.
-func recoveryCodes(ctx context.Context, st store.Store, username string, stdout, stderr io.Writer) int {
+func recoveryCodes(ctx context.Context, st store.Store, username string, stdout, stderr io.Writer) error {
 	codes, err := ops.IssueRecoveryCodes(ctx, st, username)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		fmt.Fprintf(stderr, "No user %q.\n", username)
-		return 1
-	case errors.Is(err, ops.ErrUserDisabled):
-		fmt.Fprintf(stderr, "User %s is disabled, so recovery codes would not let them in; no codes were issued.\n", username)
-		return 1
-	}
 	if err != nil {
-		return fail(stderr, err)
+		return err
 	}
 	fmt.Fprintf(stderr, "New recovery codes for %s; their earlier ones no longer work. Give them over a trusted channel:\n", username)
 	fmt.Fprintln(stdout, strings.Join(codes, "\n"))
-	return 0
+	return nil
 }
 
-func disableUser(ctx context.Context, st store.Store, username string, stdout, stderr io.Writer) int {
+func disableUser(ctx context.Context, st store.Store, username string, stdout io.Writer) error {
 	err := st.Tx(ctx, func(q store.Queries) error {
 		u, err := q.GetUserByUsername(ctx, username)
 		if err != nil {
@@ -395,16 +397,10 @@ func disableUser(ctx context.Context, st store.Store, username string, stdout, s
 			ID: store.NewID(store.PrefixAudit), UserID: u.ID, Kind: "user-disable", Target: u.ID, CreatedAt: store.Now(),
 		})
 	})
-	if errors.Is(err, store.ErrNotFound) {
-		fmt.Fprintf(stderr, "No user %q.\n", username)
-		return 1
+	if err == nil {
+		fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", username)
 	}
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", username)
-	return 0
+	return err
 }
 
 // site claim records a site that already exists on pb-host, with its owner,
