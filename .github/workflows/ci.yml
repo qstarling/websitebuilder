@@ -193,6 +193,9 @@ jobs:
 
   # pb-api: the store's conformance suite and the API tests run on SQLite and on this PostgreSQL, each test in a
   # schema of its own. PB_API_REQUIRE_POSTGRES makes a missing database a failure rather than a skip.
+  # internal/ops' restore test runs pg_dump and pg_restore inside the service container, so their version is the
+  # server's (the runner's own client is older); localhost:5432 reaches the server from inside it too.
+  # PB_API_REQUIRE_PG_TOOLS makes missing tools a failure rather than a skip.
   platform:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -239,6 +242,9 @@ jobs:
 
       - name: Go tests
         run: go test -race ./...
+        env:
+          PB_API_TEST_PG_TOOLS: docker exec -i ${{ job.services.postgres.id }}
+          PB_API_REQUIRE_PG_TOOLS: '1'
 
       # A dependency this pull request adds is checked here; advisories.yml checks the module daily for advisories
       # published later.

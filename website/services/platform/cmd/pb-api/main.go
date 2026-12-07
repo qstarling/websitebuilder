@@ -6,6 +6,9 @@
 //	pb-api invite create [-days n]       print a new invite code
 //	pb-api user disable <username>       disable an account and end its sessions
 //	pb-api keys generate -out <file>     write a new token signing key, print its public key
+//	pb-api backup -out <file>            copy the SQLite database
+//	pb-api restore -from <file>          put a SQLite backup in the database's place
+//	pb-api check [-after-restore]        check the database, after ending restored credentials
 //	pb-api site claim -name <site> -owner <username>
 //	                                     give an existing pb-host site an owner
 //
@@ -47,6 +50,13 @@ const usage = `Usage:
                                    and print its public key list for pb-host and pb-assets
   pb-api site claim -name <site> -owner <username>
                                    Give a site that already exists on pb-host an owner here
+  pb-api backup -out <file>        Copy the SQLite database to a new file, readable only by its owner
+  pb-api restore -from <file> [-force] [-revoke-api-tokens]
+                                   Put a SQLite backup in the database's place (with pb-api stopped),
+                                   end the sessions it brought back, and check it
+  pb-api check [-after-restore [-revoke-api-tokens]]
+                                   Check the database (SQLite or PostgreSQL); exit 1 on any problem.
+                                   -after-restore first ends restored sessions (after pg_restore)
 
 Run "pb-api serve -h" for the server's flags. The database is $PB_API_DATABASE_URL
 (default sqlite:./pb-api.db, or postgres://...).
@@ -79,6 +89,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return keys(args[1:], stdout, stderr)
 	case "site":
 		return site(ctx, args[1:], stdout, stderr, getenv)
+	case "backup":
+		return backup(ctx, args[1:], stdout, stderr, getenv)
+	case "restore":
+		return restore(ctx, args[1:], stdout, stderr, getenv)
+	case "check":
+		return check(ctx, args[1:], stdout, stderr, getenv)
 	}
 	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 	return 2

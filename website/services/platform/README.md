@@ -21,6 +21,10 @@ go run ./cmd/pb-api invite create -days 7                      # an invite code,
 go run ./cmd/pb-api user disable alice                         # disable an account and end its sessions
 go run ./cmd/pb-api keys generate -out signing.pem > keys.json # the token signing key, and its public key list
 go run ./cmd/pb-api site claim -name blog -owner alice         # a site already on pb-host, owned by alice here
+go run ./cmd/pb-api backup -out backups/$(date +%F).db         # a consistent copy of the SQLite database, mode 0600
+go run ./cmd/pb-api restore -from backups/2026-12-01.db -force # with pb-api stopped; ends the restored sessions
+go run ./cmd/pb-api check                                      # check the database (SQLite or PostgreSQL)
+go run ./cmd/pb-api check -after-restore                       # after pg_restore: end the restored sessions, check
 ```
 
 ## Configuration
@@ -185,6 +189,9 @@ go generate ./...                   # after changing queries, migrations or webs
 
 - PostgreSQL tests create a schema per test, and drop it after. They skip without `PB_API_TEST_POSTGRES_URL`, unless
   `PB_API_REQUIRE_POSTGRES=1`, as in CI.
+- `internal/ops`' restore test dumps a schema with `pg_dump` and restores it with `pg_restore`. It uses the local tools
+  when their major version is the server's, or the command prefix in `PB_API_TEST_PG_TOOLS` (such as
+  `docker exec -i <container>`); with neither it skips, unless `PB_API_REQUIRE_PG_TOOLS=1`, as in CI.
 - The queries are SQL, per dialect, in `internal/store/sqlitestore/queries.sql` and
   `internal/store/pgstore/queries.sql`; the migrations are in `internal/store/migrations/{sqlite,postgres}` (goose).
 - `go generate` runs sqlc v1.31.1 to turn the queries into Go, copies the SQLite adapter to PostgreSQL's, and copies

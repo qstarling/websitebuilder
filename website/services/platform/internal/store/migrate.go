@@ -25,10 +25,12 @@ func NewMigrations(dialect goose.Dialect, db *sql.DB, dir string) (*goose.Provid
 	return goose.NewProvider(dialect, db, fsys)
 }
 
-// Migrator is a store with migrations.
+// Migrator is a store with migrations, and its connection pool for the
+// operations that reach past the queries (checking and digesting tables).
 type Migrator interface {
 	Store
 	Migrations() (*goose.Provider, error)
+	DB() *sql.DB
 }
 
 // ErrPendingMigrations is returned by CheckMigrations when the database is

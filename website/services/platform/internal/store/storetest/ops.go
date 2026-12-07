@@ -1,0 +1,97 @@
+package storetest
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
+)
+
+// Credentials creates a session, a ceremony, a CLI login and an API token for u.
+func Credentials(t *testing.T, s store.Queries, u store.User) {
+	t.Helper()
+	must(t, s.CreateSession(ctx, store.Session{IDHash: []byte("session-" + u.ID), UserID: u.ID, CreatedAt: base, LastSeenAt: base,
+		IdleExpiresAt: at(60), ExpiresAt: at(120), AuthenticatedAt: base, UserAgent: "test", IPPrefix: "192.0.2.0/24"}))
+	must(t, s.CreateCeremony(ctx, store.Ceremony{ID: store.NewID(store.PrefixCeremony), Kind: "login", SessionData: []byte("{}"),
+		IP: "192.0.2.1", ExpiresAt: at(5)}))
+	must(t, s.CreateCLILogin(ctx, store.CLILogin{DeviceCodeHash: []byte("device-" + u.ID), UserCode: "U" + u.ID[len(u.ID)-7:],
+		Name: "laptop", CreatedAt: base, ExpiresAt: at(10)}))
+	must(t, s.CreateAPIToken(ctx, store.APIToken{ID: "t" + u.ID[len(u.ID)-7:], UserID: u.ID, Name: "ci", SecretHash: []byte("h"),
+		Scopes: []string{"deploy"}, AllSites: true, CreatedAt: base, ExpiresAt: at(60)}))
+}
+
+func testOperations(t *testing.T, s TestStore) {
+	alice := User(t, s, "alice")
+	p1, rev1, cfg1 := Project(t, s, alice, "", base)
+	p2, _, _ := Project(t, s, alice, "", at(1))
+	extra := []byte(`{"schemaVersion":9,"x":1}`)
+	sum := Sum(extra)
+	_, err := s.PutBlob(ctx, store.Blob{ProjectID: p1.ID, SHA256: sum, Bytes: extra, Size: int64(len(extra))})
+	must(t, err)
+	must(t, s.AddProjectBytes(ctx, p2.ID, 5))
+
+	var blobs []store.Blob
+	afterProject, afterSHA := "", []byte(nil)
+	for {
+		page, err := s.ListBlobsPage(ctx, afterProject, afterSHA, 2)
+		must(t, err)
+		if len(page) == 0 {
+			break
+		}
+		blobs = append(blobs, page...)
+		last := page[len(page)-1]
+		afterProject, afterSHA = last.ProjectID, last.SHA256
+	}
+	if len(blobs) != 3 {
+		t.Fatalf("blobs %+v", blobs)
+	}
+	for i := 1; i < len(blobs); i++ {
+		a, b := blobs[i-1], blobs[i]
+		if a.ProjectID > b.ProjectID || a.ProjectID == b.ProjectID && bytes.Compare(a.SHA256, b.SHA256) >= 0 {
+			t.Fatalf("blobs out of order: %+v", blobs)
+		}
+	}
+
+	heads, err := s.ListConfigurationHeads(ctx)
+	must(t, err)
+	if len(heads) != 2 {
+		t.Fatalf("heads %+v", heads)
+	}
+	for _, h := range heads {
+		if h.ProjectID != h.RevisionProjectID || h.Name != store.MainConfiguration ||
+			h.ConfigurationID == cfg1.ID && h.RevisionID != rev1.ID {
+			t.Errorf("head %+v", h)
+		}
+	}
+
+	sums, err := s.SumBlobSizesByProject(ctx)
+	must(t, err)
+	want := map[string]store.ProjectBytes{
+		p1.ID: {ProjectID: p1.ID, BlobBytes: rev1.Size + int64(len(extra))},
+		p2.ID: {ProjectID: p2.ID, BytesUsed: 5, BlobBytes: rev1.Size},
+	}
+	if len(sums) != 2 || sums[0] != want[sums[0].ProjectID] || sums[1] != want[sums[1].ProjectID] {
+		t.Fatalf("sums %+v, want %+v", sums, want)
+	}
+
+	Credentials(t, s, alice)
+	must(t, s.DeleteAllSessions(ctx))
+	must(t, s.DeleteAllCeremonies(ctx))
+	must(t, s.DeleteAllCLILogins(ctx))
+	if list, _ := s.ListSessions(ctx, alice.ID, base); len(list) != 0 {
+		t.Error("a session is left")
+	}
+	if n, _ := s.CountOpenCeremonies(ctx, "192.0.2.1", base); n != 0 {
+		t.Error("a ceremony is left")
+	}
+	if _, err := s.GetCLILogin(ctx, []byte("device-"+alice.ID)); err != store.ErrNotFound {
+		t.Errorf("a CLI login is left: %v", err)
+	}
+	if n, _ := s.CountAPITokens(ctx, alice.ID, base); n != 1 {
+		t.Error("the API token went with the sessions")
+	}
+	must(t, s.DeleteAllAPITokens(ctx))
+	if n, _ := s.CountAPITokens(ctx, alice.ID, base); n != 0 {
+		t.Error("an API token is left")
+	}
+}
