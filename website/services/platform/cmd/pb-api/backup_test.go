@@ -52,8 +52,12 @@ func TestBackupRestoreCheck(t *testing.T) {
 	}
 	code, stdout, stderr = runCmd(t, env, "restore", "-from", out, "-force")
 	if code != 0 || !strings.Contains(stdout, "restored") || !strings.Contains(stdout, "API tokens are kept") ||
-		!strings.Contains(stdout, "no problems") {
+		!strings.Contains(stdout, "no problems") || !strings.Contains(stdout, "pb-api user recovery-codes alice") {
 		t.Fatalf("restore: %d %s %s", code, stdout, stderr)
+	}
+	code, stdout, stderr = runCmd(t, env, "user", "recovery-codes", "alice")
+	if code != 0 || strings.Count(stdout, "\n") != 10 || !strings.Contains(stderr, "New recovery codes for alice") {
+		t.Errorf("user recovery-codes: %d %q %s", code, stdout, stderr)
 	}
 	for _, left := range []string{".restore-tmp", ".restore-tmp-wal", ".restore-tmp-shm"} {
 		if _, err := os.Stat(db + left); err == nil {
@@ -83,7 +87,7 @@ func TestBackupRefusals(t *testing.T) {
 	if code, _, stderr := runCmd(t, pg, "restore", "-from", "x"); code != 2 || !strings.Contains(stderr, "pg_restore") {
 		t.Errorf("restore to PostgreSQL: %d %s", code, stderr)
 	}
-	for _, args := range [][]string{{"backup"}, {"restore"}, {"check", "-revoke-api-tokens"}, {"check", "extra"}} {
+	for _, args := range [][]string{{"backup"}, {"restore"}, {"check", "-revoke-api-tokens"}, {"check", "-review-verbose"}, {"check", "extra"}} {
 		if code, _, _ := runCmd(t, env, args...); code != 2 {
 			t.Errorf("%v: %d", args, code)
 		}

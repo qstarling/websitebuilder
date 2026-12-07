@@ -415,11 +415,17 @@ type Queries interface {
 	DeleteExpiredCLILogins(ctx context.Context, now time.Time) error
 
 	// Operations: after a restore, the credentials a backup brought back
-	// are ended; checking a database reads every blob and head.
+	// are ended and listed; checking a database reads every blob and head.
 	DeleteAllSessions(ctx context.Context) error
 	DeleteAllCeremonies(ctx context.Context) error
 	DeleteAllCLILogins(ctx context.Context) error
 	DeleteAllAPITokens(ctx context.Context) error
+	// DeleteAllRecoveryCodes and DeleteUnusedInvites end the codes and
+	// invites a backup brings back as unused, used since or not.
+	DeleteAllRecoveryCodes(ctx context.Context) error
+	DeleteUnusedInvites(ctx context.Context) error
+	// ListUsers lists every user by username, for an operator's review.
+	ListUsers(ctx context.Context) ([]User, error)
 	// ListBlobsPage lists up to limit blobs after (afterProjectID, afterSHA),
 	// in that order; ("", nil) starts at the first.
 	ListBlobsPage(ctx context.Context, afterProjectID string, afterSHA []byte, limit int) ([]Blob, error)

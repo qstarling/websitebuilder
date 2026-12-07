@@ -63,10 +63,13 @@ The database holds every account, site, project and revision. pb-api does not ho
 up apart from it.
 
 **SQLite.** `pb-api backup` writes a consistent copy while pb-api runs (SQLite's `VACUUM INTO`). It checks the copy
-and writes it with mode 0600. It never overwrites a file. A nightly cron line (`%` must be escaped in crontab):
+and writes it with mode 0600. It never overwrites a file; on a file system without hard links (vfat, some CIFS mounts) it copies into a new file
+instead. Run it as the `pb-api` user, which owns the database, so the backup is that user's and the database's
+`-wal` and `-shm` files never become root's (which would stop pb-api writing). A nightly line for
+`/etc/cron.d/pb-api` (`%` must be escaped in crontab; `/var/backups/pb-api` belongs to `pb-api`, mode 0700):
 
 ```
-17 3 * * * PB_API_DATABASE_URL=sqlite:/var/lib/pb-api/pb-api.db /usr/local/bin/pb-api backup -out /var/backups/pb-api/$(date +\%F).db
+17 3 * * * pb-api PB_API_DATABASE_URL=sqlite:/var/lib/pb-api/pb-api.db /usr/local/bin/pb-api backup -out /var/backups/pb-api/$(date +\%F).db
 ```
 
 **PostgreSQL.** pb-api leaves PostgreSQL to its own tools, and `pb-api backup` prints the command:
@@ -99,9 +102,24 @@ between nightly backups. pb-api works with it, but does not need it, and its tes
 
 ## Restore
 
-A restored backup brings back the sessions, CLI logins and API tokens that existed when it was taken, including
-those revoked since. So every restore ends the sessions, WebAuthn ceremonies and CLI logins (everyone signs in again)
-and records the restore in the audit log.
+A restored backup brings back every credential as it was when it was taken, including those used or revoked since.
+So every restore, in one transaction:
+
+- ends every session, WebAuthn ceremony and CLI login (everyone signs in again);
+- deletes every recovery code, since a code used after the backup comes back unused and nothing tells which;
+- deletes every unused invite, for the same reason (make new ones with `pb-api invite create`);
+- records the restore in the audit log, naming all of that.
+
+What it cannot put right by itself, it lists for you to review. A user disabled since the backup is active again,
+and a passkey removed since is back; deleting them all would lock everyone out. The review has one line per user:
+username, admin, active or the date disabled, the recovery codes invalidated, and the passkeys with their newest
+use (`-review-verbose` lists each passkey). Then:
+
+- Users marked `NO PASSKEY: cannot sign in` come first. With their codes gone they have no way in: run
+  `pb-api user recovery-codes <username>`, which prints a new set once, and give it to them over a trusted channel.
+  They sign in with a code and add a passkey.
+- Disable again anyone disabled since the backup: `pb-api user disable <username>`.
+- Tell users to remove any passkey they had removed, and to make new recovery codes (Account, New recovery codes).
 
 API tokens are kept, since deleting them breaks every CI pipeline until someone runs `pb login` again. Pass
 `-revoke-api-tokens` to delete them too after any restore that follows a suspected compromise, and whenever you
@@ -120,14 +138,14 @@ systemctl start pb-api
    from a newer pb-api, applies the migrations a backup from an older one lacks, and ends the restored sessions.
 2. It refuses to replace an existing database without `-force`, or one that is in use.
 3. It moves the copy into place, so the database there never holds the backup's sessions live, even after a crash
-   halfway, and prints the `check` report. It exits 1 if the report has a problem.
+   halfway, and prints the review and the `check` report. It exits 1 if the report has a problem.
 
 **PostgreSQL.** Stop every node, then:
 
 ```sh
 pg_restore --no-owner --clean --if-exists -d "$PB_API_DATABASE_URL" /var/backups/pb-api/2026-12-01.dump
 pb-api migrate up                         # only for a backup from an older pb-api
-pb-api check -after-restore               # [-revoke-api-tokens]
+pb-api check -after-restore               # [-revoke-api-tokens] [-review-verbose]
 ```
 
 **`pb-api check`** works on either database, at any time. It counts each table's rows and reports:
@@ -138,7 +156,7 @@ pb-api check -after-restore               # [-revoke-api-tokens]
 - projects whose recorded storage is not the size of their blobs.
 
 It prints `no problems found` and exits 0, or lists each problem and exits 1. `-after-restore` first ends the
-sessions as above; run it once after each restore of PostgreSQL.
+credentials and prints the review as above; run it once after each restore of PostgreSQL.
 
 ## Rotate
 

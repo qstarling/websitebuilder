@@ -95,3 +95,32 @@ func testOperations(t *testing.T, s TestStore) {
 		t.Error("an API token is left")
 	}
 }
+
+func testRestoredCredentials(t *testing.T, s TestStore) {
+	bob, alice := User(t, s, "bob"), User(t, s, "alice")
+	for _, u := range []store.User{alice, bob} {
+		must(t, s.CreateRecoveryCode(ctx, store.RecoveryCode{ID: store.NewID(store.PrefixRecoveryCode), UserID: u.ID, CodeHash: []byte("c")}))
+	}
+	must(t, s.CreateInvite(ctx, store.Invite{CodeHash: []byte("used"), ExpiresAt: at(60)}))
+	must(t, s.CreateInvite(ctx, store.Invite{CodeHash: []byte("unused"), ExpiresAt: at(60)}))
+	must(t, s.UseInvite(ctx, []byte("used"), bob.ID, base))
+
+	users, err := s.ListUsers(ctx)
+	must(t, err)
+	if len(users) != 2 || users[0].ID != alice.ID || users[1].ID != bob.ID {
+		t.Fatalf("users %+v", users)
+	}
+	must(t, s.DeleteAllRecoveryCodes(ctx))
+	must(t, s.DeleteUnusedInvites(ctx))
+	for _, u := range users {
+		if codes, _ := s.ListUnusedRecoveryCodes(ctx, u.ID); len(codes) != 0 {
+			t.Errorf("%s keeps codes", u.Username)
+		}
+	}
+	if _, err := s.GetInvite(ctx, []byte("unused")); err != store.ErrNotFound {
+		t.Errorf("the unused invite is left: %v", err)
+	}
+	if inv, err := s.GetInvite(ctx, []byte("used")); err != nil || inv.UsedBy != bob.ID {
+		t.Errorf("the used invite went: %+v %v", inv, err)
+	}
+}

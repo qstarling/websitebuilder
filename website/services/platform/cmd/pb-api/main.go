@@ -5,6 +5,8 @@
 //	pb-api migrate up|status             apply or list database migrations
 //	pb-api invite create [-days n]       print a new invite code
 //	pb-api user disable <username>       disable an account and end its sessions
+//	pb-api user recovery-codes <username>
+//	                                     print a new set of an account's recovery codes
 //	pb-api keys generate -out <file>     write a new token signing key, print its public key
 //	pb-api keys public <pem>...          print the public key list of signing keys
 //	pb-api backup -out <file>            copy the SQLite database
@@ -35,6 +37,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/httpapi"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/ops"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/pgstore"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/sqlitestore"
@@ -46,18 +49,21 @@ const usage = `Usage:
   pb-api migrate up|status         Apply pending database migrations, or list them
   pb-api invite create [-days n]   Print a new invite code (for -signup invite)
   pb-api user disable <username>   Disable an account and end its sessions
+  pb-api user recovery-codes <username>
+                                   Replace an account's recovery codes and print the new ones once
+                                   (the way back in for an account with no passkey)
   pb-api keys generate -out <file> Write a new deploy-token signing key (PKCS #8 PEM, mode 0600)
                                    and print its public key list for pb-host and pb-assets
   pb-api keys public <pem>...      Print the public key list of signing keys (for verifiers and -publish-keys)
   pb-api site claim -name <site> -owner <username>
                                    Give a site that already exists on pb-host an owner here
   pb-api backup -out <file>        Copy the SQLite database to a new file, readable only by its owner
-  pb-api restore -from <file> [-force] [-revoke-api-tokens]
+  pb-api restore -from <file> [-force] [-revoke-api-tokens] [-review-verbose]
                                    Put a SQLite backup in the database's place (with pb-api stopped),
-                                   end the sessions it brought back, and check it
-  pb-api check [-after-restore [-revoke-api-tokens]]
+                                   end the credentials it brought back, list users to review, and check it
+  pb-api check [-after-restore [-revoke-api-tokens] [-review-verbose]]
                                    Check the database (SQLite or PostgreSQL); exit 1 on any problem.
-                                   -after-restore first ends restored sessions (after pg_restore)
+                                   -after-restore first ends restored credentials (after pg_restore)
 
 Run "pb-api serve -h" for the server's flags. The database is $PB_API_DATABASE_URL
 (default sqlite:./pb-api.db, or postgres://...).
@@ -294,8 +300,8 @@ func invite(ctx context.Context, args []string, stdout, stderr io.Writer, getenv
 }
 
 func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	if len(args) != 2 || args[0] != "disable" {
-		fmt.Fprint(stderr, "Usage: pb-api user disable <username>\n")
+	if len(args) != 2 || (args[0] != "disable" && args[0] != "recovery-codes") {
+		fmt.Fprint(stderr, "Usage: pb-api user disable|recovery-codes <username>\n")
 		return 2
 	}
 	st, err := openStore(ctx, databaseURL(getenv))
@@ -308,8 +314,30 @@ func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	err = st.Tx(ctx, func(q store.Queries) error {
-		u, err := q.GetUserByUsername(ctx, args[1])
+	if args[0] == "recovery-codes" {
+		return recoveryCodes(ctx, st, args[1], stdout, stderr)
+	}
+	return disableUser(ctx, st, args[1], stdout, stderr)
+}
+
+// recoveryCodes prints a new set of a user's recovery codes.
+func recoveryCodes(ctx context.Context, st store.Store, username string, stdout, stderr io.Writer) int {
+	codes, err := ops.IssueRecoveryCodes(ctx, st, username)
+	if errors.Is(err, store.ErrNotFound) {
+		fmt.Fprintf(stderr, "No user %q.\n", username)
+		return 1
+	}
+	if err != nil {
+		return fail(stderr, err)
+	}
+	fmt.Fprintf(stderr, "New recovery codes for %s; their earlier ones no longer work. Give them over a trusted channel:\n", username)
+	fmt.Fprintln(stdout, strings.Join(codes, "\n"))
+	return 0
+}
+
+func disableUser(ctx context.Context, st store.Store, username string, stdout, stderr io.Writer) int {
+	err := st.Tx(ctx, func(q store.Queries) error {
+		u, err := q.GetUserByUsername(ctx, username)
 		if err != nil {
 			return err
 		}
@@ -324,14 +352,14 @@ func user(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 		})
 	})
 	if errors.Is(err, store.ErrNotFound) {
-		fmt.Fprintf(stderr, "No user %q.\n", args[1])
+		fmt.Fprintf(stderr, "No user %q.\n", username)
 		return 1
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", args[1])
+	fmt.Fprintf(stdout, "disabled %s and ended its sessions\n", username)
 	return 0
 }
 

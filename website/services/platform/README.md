@@ -19,13 +19,14 @@ go run ./cmd/pb-api serve -dev                                 # http://localhos
 go run ./cmd/pb-api serve -public-url https://builder.example.com -migrate
 go run ./cmd/pb-api invite create -days 7                      # an invite code, for -signup invite
 go run ./cmd/pb-api user disable alice                         # disable an account and end its sessions
+go run ./cmd/pb-api user recovery-codes alice                  # print new recovery codes (an account with no passkey)
 go run ./cmd/pb-api keys generate -out signing.pem > keys.json # the token signing key, and its public key list
 go run ./cmd/pb-api keys public old.pem signing.pem > keys.json # the public key list of several signing keys
 go run ./cmd/pb-api site claim -name blog -owner alice         # a site already on pb-host, owned by alice here
 go run ./cmd/pb-api backup -out backups/$(date +%F).db         # a consistent copy of the SQLite database, mode 0600
-go run ./cmd/pb-api restore -from backups/2026-12-01.db -force # with pb-api stopped; ends the restored sessions
+go run ./cmd/pb-api restore -from backups/2026-12-01.db -force # with pb-api stopped; ends restored credentials, lists users to review
 go run ./cmd/pb-api check                                      # check the database (SQLite or PostgreSQL)
-go run ./cmd/pb-api check -after-restore                       # after pg_restore: end the restored sessions, check
+go run ./cmd/pb-api check -after-restore                       # after pg_restore: end restored credentials, review, check
 ```
 
 Backups, restores and the other operations are in [OPERATIONS.md](OPERATIONS.md).

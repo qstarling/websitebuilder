@@ -158,29 +158,6 @@ func CheckSchema(ctx context.Context, m store.Migrator) error {
 	return nil
 }
 
-// AfterRestore ends what a restored backup brought back that may have been
-// revoked since it was taken: every session, WebAuthn ceremony and CLI
-// login, and every API token when revokeAPITokens is set. It records the
-// restore in the audit log.
-func AfterRestore(ctx context.Context, st store.Store, revokeAPITokens bool) error {
-	return st.Tx(ctx, func(q store.Queries) error {
-		deletes := []func(context.Context) error{q.DeleteAllSessions, q.DeleteAllCeremonies, q.DeleteAllCLILogins}
-		target := "database"
-		if revokeAPITokens {
-			deletes = append(deletes, q.DeleteAllAPITokens)
-			target = "database, api-tokens"
-		}
-		for _, del := range deletes {
-			if err := del(ctx); err != nil {
-				return err
-			}
-		}
-		return q.CreateAuditEvent(ctx, store.AuditEvent{
-			ID: store.NewID(store.PrefixAudit), Kind: "restore", Target: target, CreatedAt: store.Now(),
-		})
-	})
-}
-
 // Digest is, per table, the SHA-256 of its rows in key order: two databases
 // of one dialect with equal digests hold the same rows.
 func Digest(ctx context.Context, db *sql.DB) (map[string]string, error) {

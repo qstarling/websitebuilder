@@ -86,7 +86,7 @@ func runTool(t *testing.T, prefix []string, stdin []byte, args ...string) []byte
 }
 
 // cleared are the tables AfterRestore empties or writes to.
-var cleared = []string{"sessions", "webauthn_ceremonies", "cli_logins", "audit_events"}
+var cleared = []string{"sessions", "webauthn_ceremonies", "cli_logins", "recovery_codes", "invites", "audit_events"}
 
 func TestPostgresDumpAndRestore(t *testing.T) {
 	base := storetest.PostgresURL(t)
@@ -102,7 +102,8 @@ func TestPostgresDumpAndRestore(t *testing.T) {
 	runTool(t, prefix, dump, "pg_restore", "--no-owner", "-d", base)
 
 	restored := storetest.OpenPostgresIn(t, schema)
-	must(t, AfterRestore(ctx, restored, false))
+	_, err = AfterRestore(ctx, restored, false)
+	must(t, err)
 	after := digest(t, restored)
 	for _, table := range cleared {
 		delete(before, table)

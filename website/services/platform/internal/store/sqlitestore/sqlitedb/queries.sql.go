@@ -620,6 +620,15 @@ func (q *Queries) DeleteAllCeremonies(ctx context.Context) error {
 	return err
 }
 
+const deleteAllRecoveryCodes = `-- name: DeleteAllRecoveryCodes :exec
+DELETE FROM recovery_codes
+`
+
+func (q *Queries) DeleteAllRecoveryCodes(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllRecoveryCodes)
+	return err
+}
+
 const deleteAllSessions = `-- name: DeleteAllSessions :exec
 
 DELETE FROM sessions
@@ -784,6 +793,15 @@ func (q *Queries) DeleteSiteMember(ctx context.Context, arg DeleteSiteMemberPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteUnusedInvites = `-- name: DeleteUnusedInvites :exec
+DELETE FROM invites WHERE used_at IS NULL
+`
+
+func (q *Queries) DeleteUnusedInvites(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteUnusedInvites)
+	return err
 }
 
 const deleteUserSessions = `-- name: DeleteUserSessions :exec
@@ -1740,6 +1758,42 @@ func (q *Queries) ListUnusedRecoveryCodes(ctx context.Context, userID string) ([
 			&i.UserID,
 			&i.CodeHash,
 			&i.UsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsers = `-- name: ListUsers :many
+SELECT id, username, display_name, webauthn_handle, is_admin, quota_bytes, created_at, disabled_at FROM users ORDER BY username
+`
+
+func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := q.db.QueryContext(ctx, listUsers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.DisplayName,
+			&i.WebauthnHandle,
+			&i.IsAdmin,
+			&i.QuotaBytes,
+			&i.CreatedAt,
+			&i.DisabledAt,
 		); err != nil {
 			return nil, err
 		}

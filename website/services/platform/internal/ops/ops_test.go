@@ -201,8 +201,9 @@ func TestAfterRestore(t *testing.T) {
 			must(t, st.DB().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n))
 			return n
 		}
-		must(t, AfterRestore(ctx, st, false))
-		for _, table := range []string{"sessions", "webauthn_ceremonies", "cli_logins"} {
+		_, err := AfterRestore(ctx, st, false)
+		must(t, err)
+		for _, table := range []string{"sessions", "webauthn_ceremonies", "cli_logins", "recovery_codes", "invites"} {
 			if n := count(table); n != 0 {
 				t.Errorf("%s: %d rows", table, n)
 			}
@@ -210,7 +211,8 @@ func TestAfterRestore(t *testing.T) {
 		if count("api_tokens") != 1 || count("audit_events") != 1 {
 			t.Errorf("tokens %d, audit %d", count("api_tokens"), count("audit_events"))
 		}
-		must(t, AfterRestore(ctx, st, true))
+		_, err = AfterRestore(ctx, st, true)
+		must(t, err)
 		if count("api_tokens") != 0 || count("audit_events") != 2 {
 			t.Errorf("tokens %d, audit %d", count("api_tokens"), count("audit_events"))
 		}

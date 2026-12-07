@@ -326,6 +326,15 @@ DELETE FROM cli_logins;
 -- name: DeleteAllAPITokens :exec
 DELETE FROM api_tokens;
 
+-- name: DeleteAllRecoveryCodes :exec
+DELETE FROM recovery_codes;
+
+-- name: DeleteUnusedInvites :exec
+DELETE FROM invites WHERE used_at IS NULL;
+
+-- name: ListUsers :many
+SELECT * FROM users ORDER BY username;
+
 -- name: ListBlobsPage :many
 SELECT * FROM document_blobs
 WHERE project_id > sqlc.arg(after_project_id)

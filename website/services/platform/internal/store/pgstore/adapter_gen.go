@@ -730,6 +730,17 @@ func (q queries) DeleteAllCLILogins(ctx context.Context) error {
 func (q queries) DeleteAllAPITokens(ctx context.Context) error {
 	return mapErr(q.q.DeleteAllAPITokens(ctx))
 }
+func (q queries) DeleteAllRecoveryCodes(ctx context.Context) error {
+	return mapErr(q.q.DeleteAllRecoveryCodes(ctx))
+}
+func (q queries) DeleteUnusedInvites(ctx context.Context) error {
+	return mapErr(q.q.DeleteUnusedInvites(ctx))
+}
+
+func (q queries) ListUsers(ctx context.Context) ([]store.User, error) {
+	rows, err := q.q.ListUsers(ctx)
+	return mapRows(rows, err, userFrom)
+}
 
 func (q queries) ListBlobsPage(ctx context.Context, afterProjectID string, afterSHA []byte, limit int) ([]store.Blob, error) {
 	if afterSHA == nil {
