@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -52,7 +51,7 @@ func TestKeyFileIsReadAgainWhenItChanges(t *testing.T) {
 		}
 	}
 	write(keyList(testKey))
-	keys, err := OpenKeyFile(path, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	keys, err := OpenKeyFile(path, quietLog)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +104,7 @@ func TestKeyFileComparesContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := OpenKeyFile(path, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	keys, err := OpenKeyFile(path, quietLog)
 	if err != nil {
 		t.Fatal(err)
 	}

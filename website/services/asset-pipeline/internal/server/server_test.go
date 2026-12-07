@@ -36,6 +36,9 @@ func testJPEG(t *testing.T, w, h int) []byte {
 	return buf.Bytes()
 }
 
+// quietLog discards what tests log.
+var quietLog = slog.New(slog.NewTextHandler(io.Discard, nil))
+
 func newServer(t *testing.T, mutate func(*Config)) *Server {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
@@ -55,7 +58,7 @@ func newServer(t *testing.T, mutate func(*Config)) *Server {
 		AllowedOrigins: []string{"http://localhost:5173"},
 		// httptest.NewRequest's default Host.
 		AllowedHosts: []string{"example.com"},
-		Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:       quietLog,
 	}
 	if mutate != nil {
 		mutate(&cfg)
