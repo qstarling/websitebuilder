@@ -112,9 +112,9 @@ func (s *Server) logger(r *http.Request) *slog.Logger {
 }
 
 func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request) {
-	if !s.authorised(r) {
+	if !s.metricsAllowed(r) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="assets"`)
-		writeError(w, http.StatusUnauthorized, "unauthorized", "The metrics need the asset server's token.")
+		writeError(w, http.StatusUnauthorized, "unauthorized", "The metrics need the asset server's token, or the metrics token.")
 		return
 	}
 	w.Header().Set("Content-Type", observe.ContentType)

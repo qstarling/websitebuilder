@@ -29,6 +29,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/uploadtoken"
 )
 
 const usage = `Usage:
@@ -41,6 +42,13 @@ Run "pb-assets <command> -h" for the flags of a command.
 // TokenEnv names the environment variable holding the upload token. It is not a
 // flag, so it does not show up in process listings.
 const TokenEnv = "PB_ASSETS_TOKEN"
+
+// DeployKeysEnv names the file of pb-api's public keys, when -deploy-keys is not given;
+// MetricsTokenEnv a token that reads /metrics alone.
+const (
+	DeployKeysEnv   = "PB_ASSETS_DEPLOY_KEYS"
+	MetricsTokenEnv = "PB_ASSETS_METRICS_TOKEN"
+)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -127,12 +135,13 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	concurrent := fs.Int("concurrency", 2, "uploads read and processed at once")
 	budgetMB := fs.Int("memory-budget-mb", server.DefaultMemoryBudget>>20,
 		"memory the images being processed may take together, in MB, by estimate; larger images wait their turn")
-	insecure := fs.Bool("allow-no-token", false, "allow uploads without a token on a non-loopback address")
+	insecure := fs.Bool("allow-no-token", false, "allow uploads without a token or deploy keys on a non-loopback address")
+	keysFile := fs.String("deploy-keys", "", "pb-api's public keys (pb-api keys generate): accept its upload tokens, with a quota per user (default $"+DeployKeysEnv+")")
 	logFormat := fs.String("log-format", "text", "log lines as text (key=value) or json, one object a line")
 	storeDir, build := pipelineFlags(fs)
 	buildModels := modelFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: pb-assets serve [flags]\n\nUploads need the token in $%s when it is set.\n\n", TokenEnv)
+		fmt.Fprintf(stderr, "Usage: pb-assets serve [flags]\n\nUploads need an upload token from pb-api (with -deploy-keys), or the legacy token in $%s when it is set.\n\n", TokenEnv)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -154,13 +163,28 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	}
 	defer models.Close(context.WithoutCancel(ctx))
 	token := getenv(TokenEnv)
-	if token == "" && !isLoopback(*addr) && !*insecure {
-		fmt.Fprintf(stderr, "Refusing to accept uploads from the network without a token: set $%s, listen on 127.0.0.1, or pass -allow-no-token.\n", TokenEnv)
+	if *keysFile == "" {
+		*keysFile = getenv(DeployKeysEnv)
+	}
+	var keys uploadtoken.Keys
+	if *keysFile != "" {
+		data, err := os.ReadFile(*keysFile)
+		if err == nil {
+			keys, err = uploadtoken.ParseKeys(data)
+		}
+		if err != nil {
+			fmt.Fprintf(stderr, "Cannot use the deploy keys %s: %v\n", *keysFile, err)
+			return 2
+		}
+	}
+	guarded := token != "" || keys != nil
+	if !guarded && !isLoopback(*addr) && !*insecure {
+		fmt.Fprintf(stderr, "Refusing to accept uploads from the network without a token: pass -deploy-keys (pb-api's keys), set $%s, listen on 127.0.0.1, or pass -allow-no-token.\n", TokenEnv)
 		return 2
 	}
 	allowedOrigins := splitList(*origins)
-	if token == "" && slices.Contains(allowedOrigins, "*") && !*insecure {
-		fmt.Fprintf(stderr, "Refusing -allow-origin * without a token: it lets every website you visit upload. Set $%s, list the editor's origin, or pass -allow-no-token.\n", TokenEnv)
+	if !guarded && slices.Contains(allowedOrigins, "*") && !*insecure {
+		fmt.Fprintf(stderr, "Refusing -allow-origin * without a token: it lets every website you visit upload. Pass -deploy-keys, set $%s, list the editor's origin, or pass -allow-no-token.\n", TokenEnv)
 		return 2
 	}
 	if *budgetMB <= 0 {
@@ -194,6 +218,8 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		AllowedOrigins: allowedOrigins,
 		AllowedHosts:   splitList(*hosts),
 		Token:          token,
+		DeployKeys:     keys,
+		MetricsToken:   getenv(MetricsTokenEnv),
 		MaxUploadBytes: int64(*maxMB) << 20,
 		MaxConcurrent:  *concurrent,
 		MemoryBudget:   budget,
@@ -203,7 +229,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "")
+	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "", "deployKeys", keys != nil)
+	if token != "" {
+		logger.Warn("$" + TokenEnv + " is the legacy upload token: it uploads without any quota. Prefer -deploy-keys with pb-api's upload tokens.")
+	}
 	if err := server.Run(ctx, *addr, srv); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, err)
 		return 1
