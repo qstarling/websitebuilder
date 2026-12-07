@@ -28,6 +28,8 @@ go run ./cmd/pb-api check                                      # check the datab
 go run ./cmd/pb-api check -after-restore                       # after pg_restore: end the restored sessions, check
 ```
 
+Backups, restores and the other operations are in [OPERATIONS.md](OPERATIONS.md).
+
 ## Configuration
 
 Settings that are not secret are flags (`pb-api serve -h` lists them all):
