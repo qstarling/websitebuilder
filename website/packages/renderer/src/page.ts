@@ -6,7 +6,7 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex, isRecord, type TokenIndex } from './css.js';
 import { MotionSheet } from './motion.js';
-import { MAX_RENDERED_NODES, indexChildren, renderRun, walkPage, wrapHtmlDocument, type HtmlDocumentOptions, type MotionCollector } from './render.js';
+import { MAX_RENDERED_NODES, indexChildren, renderRun, walkPage, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
 /**
@@ -23,8 +23,6 @@ function collect(doc: SiteDocument, rootId: string, tokens: TokenIndex, children
   for (const node of nodes) motion.add(node);
   return motion;
 }
-
-const collectMotion: MotionCollector = (doc, pageId, tokens, children) => collect(doc, pageId, tokens, children);
 
 /** Node `id` when it is a component's root (a detached node), else undefined. */
 function componentRoot(doc: SiteDocument, id: string): Node | undefined {
@@ -53,7 +51,7 @@ export function animationWarnings(doc: SiteDocument, rootId: string, nodeId: str
  * reported in `warnings`; this function only throws for invalid *options*.
  */
 export function renderPage(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
-  return renderRun(doc, pageId, options, collectMotion);
+  return renderRun(doc, pageId, options, collect);
 }
 
 /**

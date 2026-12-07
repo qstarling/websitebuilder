@@ -160,7 +160,9 @@ export class MotionSheet {
     if (this.acrossComponents(source.id, node.id)) {
       warn({ code: 'invalid-animation', message: `An animation is started by "${source.id}" in another component, so every copy of it starts every copy of this one.`, nodeId: node.id });
     }
-    const entry = { ...base, iterations: iterationCount(play.iterations, node.id, warn), extraDelay: this.playDelay(play.delay, node.id, warn), source: nodeSelector(source.id) };
+    const iterations = iterationCount(play.iterations, node.id, warn);
+    const extraDelay = playDelay(play.delay, () => warn({ code: 'invalid-animation', message: `An animation's delay must be a number of ms from -${MAX_ANIMATION_TIME} to ${MAX_ANIMATION_TIME}; 0 was used.`, nodeId: node.id }));
+    const entry = { ...base, iterations, extraDelay, source: nodeSelector(source.id) };
     if (play.stagger === undefined) this.push(node.id, 'own', { ...entry, ...this.where(source.id, node.id) });
     else {
       const offsets = this.staggerOffsets(node, play.stagger, fail);
@@ -223,25 +225,20 @@ export class MotionSheet {
     const above = this.ancestors(targetId);
     if (above.some((node) => node.id === sourceId)) return { relation: 'ancestor' };
     const root = this.componentRoot(targetId, above);
-    return root !== undefined && root === this.componentRoot(sourceId, this.ancestors(sourceId)) ? { relation: 'other', scope: nodeSelector(root) } : { relation: 'other' };
+    return root !== undefined && root === this.componentRoot(sourceId) ? { relation: 'other', scope: nodeSelector(root) } : { relation: 'other' };
   }
 
   /** Whether `targetId` is in a component and `sourceId` in another: no copy of one is tied to a copy of the other. */
   private acrossComponents(sourceId: string, targetId: string): boolean {
-    const target = this.componentRoot(targetId, this.ancestors(targetId));
-    const source = this.componentRoot(sourceId, this.ancestors(sourceId));
+    const target = this.componentRoot(targetId);
+    const source = this.componentRoot(sourceId);
     return target !== undefined && source !== undefined && source !== target;
   }
 
   /** The root of the component node `id` belongs to (`above` are its ancestors), or undefined when it is on a page. */
-  private componentRoot(id: string, above: readonly Node[]): string | undefined {
+  private componentRoot(id: string, above: readonly Node[] = this.ancestors(id)): string | undefined {
     const top = above.length > 0 ? above[above.length - 1] : this.nodes[id];
     return top?.parentId === null ? top.id : undefined;
-  }
-
-  /** A play's own `delay` in ms, or 0 with a warning when it is not a number within the limit. */
-  private playDelay(delay: unknown, nodeId: string, warn: Warn): number {
-    return playDelay(delay, () => warn({ code: 'invalid-animation', message: `An animation's delay must be a number of ms from -${MAX_ANIMATION_TIME} to ${MAX_ANIMATION_TIME}; 0 was used.`, nodeId }));
   }
 
   /** Each child of `node` in render order, with the ms it starts after the first; undefined (with a warning) when there are none. */
