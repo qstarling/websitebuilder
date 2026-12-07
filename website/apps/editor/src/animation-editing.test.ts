@@ -2,7 +2,16 @@ import { createEmptyDocument, getNodeErrors, removeTimeline, validateDocument, t
 import { ANIMATABLE_PROPERTIES, keyframeValueProblem } from '@portfolio-blog/renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  TRIGGERS,
   addKeyframe,
+  canStagger,
+  isFocusable,
+  parsePercent,
+  parsePlayDelay,
+  parseStep,
+  patchScrollLink,
+  treeRoot,
+  triggerSources,
   attachNewTimeline,
   attachTimeline,
   detachAnimation,
@@ -22,7 +31,8 @@ import {
   updateNodeAnimation,
   usesPresetMotion,
 } from './animation-editing';
-import { animationPreviewCss, playAnimation, stopAnimation } from './animation-preview';
+import { animationPreviewCss, stopAnimation } from './animation-preview';
+import { SCROLL_PREVIEW_MS, playAnimation } from './animation-playback';
 
 function docWithBox(): SiteDocument {
   const doc = createEmptyDocument();
@@ -157,6 +167,57 @@ describe('fields', () => {
   it.each(['0', '1.5', '1001', 'forever'])('refuses the iterations %j', (text) => {
     expect(parseIterations(text).ok).toBe(false);
   });
+
+  it('reads a stagger step, an extra delay and a percentage, empty meaning the default where there is one', () => {
+    expect(parseStep('80')).toEqual({ ok: true, value: 80 });
+    expect(['', '-1', '10001', 'x'].map((text) => parseStep(text).ok)).toEqual([false, false, false, false]);
+    expect(parsePlayDelay('')).toEqual({ ok: true, value: undefined });
+    expect(parsePlayDelay('-120')).toEqual({ ok: true, value: -120 });
+    expect(parsePlayDelay('600001').ok).toBe(false);
+    expect(parsePercent(' ')).toEqual({ ok: true, value: undefined });
+    expect(parsePercent('37.5')).toEqual({ ok: true, value: 37.5 });
+    expect(['-1', '101', 'half'].map((text) => parsePercent(text).ok)).toEqual([false, false, false]);
+  });
+
+  it('offers every trigger, labelled', () => {
+    expect(TRIGGERS.map((trigger) => trigger.value)).toEqual(['in-view', 'load', 'hover', 'focus', 'click', 'scroll']);
+    expect(TRIGGERS.find((trigger) => trigger.value === 'click')?.label).toBe('While a button is pressed');
+  });
+
+  it('refuses a scroll link that would start after it ends, and drops a page link\'s range', () => {
+    expect(patchScrollLink({ source: 'view', start: 20 }, { end: 60 })).toEqual({ ok: true, value: { source: 'view', start: 20, end: 60 } });
+    expect(patchScrollLink({ source: 'view', end: 30 }, { start: 30 })).toEqual({ ok: false, reason: 'the start must come before the end' });
+    expect(patchScrollLink({ source: 'view', range: 'entry', start: 5 }, { source: 'page', start: undefined })).toEqual({ ok: true, value: { source: 'page' } });
+  });
+});
+
+describe('what can start a play', () => {
+  const doc = (): SiteDocument => {
+    const next = docWithBox();
+    next.nodes.list = { id: 'list', type: 'container', parentId: 'home', order: 1 };
+    next.nodes.item = { id: 'item', type: 'text', parentId: 'list', properties: { text: 'Item' } };
+    next.nodes.menu = { id: 'menu', type: 'button', parentId: 'home', order: 2, properties: { label: 'Menu' } };
+    next.nodes.away = { id: 'away', type: 'button', parentId: 'home', order: 3, properties: { label: 'Away', href: '/x' } };
+    next.nodes.card = { id: 'card', type: 'container', parentId: null };
+    next.nodes.inner = { id: 'inner', type: 'button', parentId: 'card', properties: { label: 'Inner' } };
+    return next;
+  };
+
+  it('lists the other elements of the page, or of the component, and only plain buttons for a click', () => {
+    expect(treeRoot(doc(), 'item')).toBe('home');
+    expect(treeRoot(doc(), 'inner')).toBe('card');
+    expect(triggerSources(doc(), 'item', 'hover').map((node) => node.id)).toEqual(['box', 'list', 'menu', 'away']);
+    expect(triggerSources(doc(), 'item', 'click').map((node) => node.id)).toEqual(['menu']);
+    expect(triggerSources(doc(), 'menu', 'click')).toEqual([]);
+    expect(triggerSources(doc(), 'card', 'click').map((node) => node.id)).toEqual(['inner']);
+  });
+
+  it('staggers only over containers, and knows which elements take focus themselves', () => {
+    expect([doc().nodes.list!, doc().nodes.item!, doc().nodes.menu!].map(canStagger)).toEqual([true, false, false]);
+    expect(isFocusable(doc().nodes.menu!)).toBe(true);
+    expect(isFocusable({ id: 'l', type: 'interactive', parentId: 'home', properties: { kind: 'link' } })).toBe(true);
+    expect(isFocusable(doc().nodes.list!)).toBe(false);
+  });
 });
 
 describe('the canvas preview', () => {
@@ -175,6 +236,17 @@ describe('the canvas preview', () => {
     expect(playAnimation(doc, 'box', id)).toBe(true);
     expect(animationPreviewCss()).not.toBe(first);
     vi.advanceTimersByTime(playLength(doc.animations[id]!) + 100);
+    expect(animationPreviewCss()).toBe('');
+  });
+
+  it('plays a scroll play for a second, since it has no length of its own', () => {
+    vi.useFakeTimers();
+    const { doc, id } = playing();
+    expect(playAnimation(doc, 'box', id, true)).toBe(true);
+    expect(animationPreviewCss()).toContain(`${SCROLL_PREVIEW_MS}ms`);
+    vi.advanceTimersByTime(playLength({ ...doc.animations[id]!, duration: SCROLL_PREVIEW_MS }) + 99);
+    expect(animationPreviewCss()).not.toBe('');
+    vi.advanceTimersByTime(1);
     expect(animationPreviewCss()).toBe('');
   });
 

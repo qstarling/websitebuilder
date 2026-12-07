@@ -1,5 +1,5 @@
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
-import { MotionSheet } from './motion.js';
+import type { MotionSheet } from './motion.js';
 import { buildTokenIndex, type TokenIndex } from './css.js';
 import { escapeCssString, escapeHtml, nodeSelector, normalizeBasePath, sanitizeUrl } from './escape.js';
 import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } from './flow.js';
@@ -39,7 +39,7 @@ function compareSiblings(a: Node, b: Node): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-function indexChildren(doc: SiteDocument, warn: (warning: RenderWarning) => void): Map<string, Node[]> {
+export function indexChildren(doc: SiteDocument, warn: (warning: RenderWarning) => void): Map<string, Node[]> {
   const children = new Map<string, Node[]>();
   for (const node of Object.values(doc.nodes ?? {})) {
     if (!isRecord(node) || typeof node.id !== 'string' || typeof node.parentId !== 'string') {
@@ -246,7 +246,7 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
  * it entered, stopping once the count passes `limit`. `visit` sees each node within the limit after its children and
  * before the content of a component it shows: the order the renderer finishes them in.
  */
-function walkPage(doc: SiteDocument, children: Map<string, Node[]>, pageId: string, limit: number, visit?: (node: Node) => void): number {
+export function walkPage(doc: SiteDocument, children: Map<string, Node[]>, pageId: string, limit: number, visit?: (node: Node) => void): number {
   let count = 0;
   const walk = (parentId: string, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
     for (const child of children.get(parentId) ?? []) {
@@ -278,23 +278,6 @@ function walkPage(doc: SiteDocument, children: Map<string, Node[]>, pageId: stri
 export function renderedNodeCount(doc: SiteDocument, pageId: string, limit = MAX_RENDERED_NODES): number {
   if (!isRecord(doc) || !isRecord(doc.pages) || !Object.hasOwn(doc.pages, pageId)) return 0;
   return walkPage(doc, indexChildren(doc, () => {}), pageId, limit);
-}
-
-/** The page's plays, collected from every node it renders, children first, before any of it is rendered. */
-function collectMotion(doc: SiteDocument, pageId: string, tokens: TokenIndex, children: Map<string, Node[]>): MotionSheet {
-  const motion = new MotionSheet(doc, tokens, children);
-  walkPage(doc, children, pageId, MAX_RENDERED_NODES, (node) => motion.add(node));
-  return motion;
-}
-
-/**
- * The warnings `renderPage` gives about node `nodeId`'s animations on page `pageId`, for an editor to show beside
- * them without rendering the page.
- */
-export function animationWarnings(doc: SiteDocument, pageId: string, nodeId: string): RenderWarning[] {
-  if (!isRecord(doc.pages) || !Object.hasOwn(doc.pages, pageId)) return [];
-  const ignore = () => {};
-  return collectMotion(doc, pageId, buildTokenIndex(doc.tokens, ignore), indexChildren(doc, ignore)).takeWarnings(nodeId);
 }
 
 /** The pages of `doc` that render more than {@link MAX_RENDERED_NODES} nodes, so are cut short. */
@@ -370,27 +353,23 @@ export function baseCss(root: string, tokens: TokenIndex, mode: 'media' | 'conta
 }
 
 /**
- * Renders one page of a document to an HTML fragment plus the CSS it needs.
- *
- * Pure and deterministic: the same document and options always give the same
- * output, and it needs no DOM, so it runs in the editor, in a browser at
- * runtime, and in Node for static publishing. Bad document data is skipped and
- * reported in `warnings`; this function only throws for invalid *options*.
- */
-export function renderPage(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
-  return renderRun(doc, pageId, options, true);
-}
-
-/**
  * `renderPage` without motion: no animation rules, no marks for the motion script and no warnings about
  * animations, as for a canvas that holds the page still. It leaves the animation code out of a bundle that only
  * uses this.
  */
 export function renderPageStill(doc: SiteDocument, pageId: string, options: RenderOptions = {}): RenderResult {
-  return renderRun(doc, pageId, options, false);
+  return renderRun(doc, pageId, options, null);
 }
 
-function renderRun(doc: SiteDocument, pageId: string, options: RenderOptions, moving: boolean): RenderResult {
+/** Collects a page's plays before it renders (`collectMotion` in `page.ts`). */
+export type MotionCollector = (doc: SiteDocument, pageId: string, tokens: TokenIndex, children: Map<string, Node[]>) => MotionSheet;
+
+/**
+ * Renders a page, with its motion when `collect` is given. Only `renderPage` (in `page.ts`, a module of its own)
+ * passes it, so a bundle that only renders still (the editor's canvas) leaves the motion code out: a bundler keeps or
+ * drops whole modules' worth of shared code, so the motion code must not be reachable from this one.
+ */
+export function renderRun(doc: SiteDocument, pageId: string, options: RenderOptions, collect: MotionCollector | null): RenderResult {
   const { root, basePath, mode, assetPath } = checkOptions(options);
   const breakpoints = buildBreakpoints(options.breakpoints);
 
@@ -405,7 +384,7 @@ function renderRun(doc: SiteDocument, pageId: string, options: RenderOptions, mo
 
   const tokens = buildTokenIndex(doc.tokens, warn);
   const children = indexChildren(doc, warn);
-  const motion = moving ? collectMotion(doc, pageId, tokens, children) : null;
+  const motion = collect?.(doc, pageId, tokens, children) ?? null;
   const run: Run = {
     doc,
     warn,
@@ -467,26 +446,6 @@ export interface HtmlDocumentOptions extends RenderOptions {
    * scene load it as a module script (deferred, so it runs once the page is parsed); other pages do not.
    */
   sceneBootScript?: string;
-}
-
-/**
- * Renders a page as a complete, standalone HTML document: what a static publisher writes to disk.
- * Uses the page's `title` and `description`, and the viewport meta that makes breakpoints meaningful on phones.
- */
-export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', feed, motionScript, sceneBootScript, ...renderOptions } = options;
-  const result = renderPage(doc, pageId, renderOptions);
-  if (result.html === '') return result;
-
-  const page = doc.pages[pageId];
-  return wrapHtmlDocument(result, {
-    lang,
-    title: typeof page?.title === 'string' ? page.title : '',
-    description: typeof page?.description === 'string' ? page.description : '',
-    feed,
-    script: result.motionScript ? motionScript : undefined,
-    moduleScript: result.scenes ? sceneBootScript : undefined,
-  });
 }
 
 /** Puts a rendered fragment and its CSS into a complete HTML document with a title and meta description. */

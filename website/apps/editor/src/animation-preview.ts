@@ -2,16 +2,13 @@
  * The animation playing on the page canvas, if any. The canvas holds the page's own animations still (so the
  * element boxes it measures, drags and outlines are where the layout puts them) and plays one only when the
  * Animation panel asks: a Play button, or an edit to the timeline. The canvas adds `animationPreviewCss()` to its
- * frame. It is a module of its own, apart from the panel, so the canvas does not pull the panel in.
+ * frame. It is a CSS signal and nothing else, with no renderer code, so the canvas does not pull the animation code
+ * into the editor's first chunk: what to play is worked out by `animation-playback.ts`, loaded with the panel.
  */
 
 import { createSignal } from 'solid-js';
-import type { SiteDocument } from '@portfolio-blog/document';
-import { previewAnimationCss } from '@portfolio-blog/renderer';
-import { playLength } from './animation-editing';
 
 const [css, setCss] = createSignal('');
-let plays = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** The rules that play the previewed animation in the canvas frame, or `''` when none is playing. */
@@ -24,17 +21,9 @@ export function stopAnimation(): void {
   setCss('');
 }
 
-/**
- * Plays timeline `timelineId` once on node `nodeId` in the canvas, from the start even if it is playing already,
- * and stops it when it is over. Returns false (and plays nothing) when the timeline has nothing to animate.
- */
-export function playAnimation(doc: SiteDocument, nodeId: string, timelineId: string): boolean {
-  plays += 1;
-  const next = previewAnimationCss(doc, nodeId, timelineId, plays);
+/** Shows `next` on the canvas in place of any preview, and stops it after `ms` when given. */
+export function setPreviewCss(next: string, ms?: number): void {
   stopAnimation();
-  if (next === null) return false;
   setCss(next);
-  // The keyframes hold the last frame (`both`), so the preview ends by putting the element back.
-  timer = setTimeout(stopAnimation, playLength(doc.animations[timelineId]!) + 100);
-  return true;
+  if (ms !== undefined) timer = setTimeout(stopAnimation, ms);
 }

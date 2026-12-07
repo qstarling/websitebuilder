@@ -7,6 +7,7 @@
 
 import {
   addTimeline,
+  clickSources,
   defaultKeyframes,
   getTimeline,
   setNodeAnimations,
@@ -14,11 +15,15 @@ import {
   type AnimationTrigger,
   type AnimationType,
   type Keyframe,
+  type Node,
   type NodeAnimation,
+  type ScrollLink,
   type SiteDocument,
+  type Stagger,
   type Timeline,
 } from '@portfolio-blog/document';
-import { ANIMATABLE_PROPERTIES, DEFAULT_ANIMATION_DURATION, MAX_ANIMATION_ITERATIONS, MAX_ANIMATION_TIME } from '@portfolio-blog/renderer';
+import { ANIMATABLE_PROPERTIES, DEFAULT_ANIMATION_DURATION, LEAF_TYPES, MAX_ANIMATION_ITERATIONS, MAX_ANIMATION_TIME } from '@portfolio-blog/renderer';
+import { layerOrder } from './editor-state';
 import { cssName } from './style-editing';
 
 export const ANIMATION_TYPES: readonly { value: AnimationType; label: string }[] = [
@@ -33,6 +38,35 @@ export const TRIGGERS: readonly { value: AnimationTrigger; label: string }[] = [
   { value: 'in-view', label: 'When scrolled into view' },
   { value: 'load', label: 'When the page loads' },
   { value: 'hover', label: 'While hovered' },
+  { value: 'focus', label: 'While focused' },
+  { value: 'click', label: 'While a button is pressed' },
+  { value: 'scroll', label: 'Linked to scrolling' },
+];
+
+/** Which child a stagger starts from. */
+export const STAGGER_FROM: readonly { value: NonNullable<Stagger['from']>; label: string }[] = [
+  { value: 'first', label: 'First child' },
+  { value: 'last', label: 'Last child' },
+  { value: 'center', label: 'Center out' },
+];
+
+/** The step a new stagger starts with, in ms. */
+export const DEFAULT_STAGGER_STEP = 80;
+/** The longest step between two children of a stagger, in ms, as the schema allows. */
+export const MAX_STAGGER_STEP = 10_000;
+
+/** What a scroll play follows. */
+export const SCROLL_SOURCES: readonly { value: ScrollLink['source']; label: string }[] = [
+  { value: 'view', label: 'This element crossing the view' },
+  { value: 'page', label: 'The page scrolling' },
+];
+
+/** The part of an element's way across the view a scroll play spans. */
+export const SCROLL_RANGES: readonly { value: NonNullable<ScrollLink['range']>; label: string }[] = [
+  { value: 'cover', label: 'From entering to leaving the view' },
+  { value: 'contain', label: 'While wholly in view' },
+  { value: 'entry', label: 'While scrolling into view' },
+  { value: 'exit', label: 'While scrolling out of view' },
 ];
 
 /** The easings offered as suggestions; any `cubic-bezier()` or `steps()` the renderer accepts can be typed too. */
@@ -99,6 +133,46 @@ export function updateNodeAnimation(doc: SiteDocument, nodeId: string, index: nu
 /** Stops the node playing its `index`th animation. The timeline stays, for other nodes or later. */
 export function detachAnimation(doc: SiteDocument, nodeId: string, index: number): SiteDocument {
   return setNodeAnimations(doc, nodeId, animationsOf(doc, nodeId).filter((_, i) => i !== index));
+}
+
+/** The page a node is on, or the component it belongs to: where the nodes that can start its plays are. */
+export function treeRoot(doc: SiteDocument, nodeId: string): string {
+  let id = nodeId;
+  for (const seen = new Set<string>(); Object.hasOwn(doc.nodes, id) && !seen.has(id); ) {
+    seen.add(id);
+    const parentId = doc.nodes[id]!.parentId;
+    if (typeof parentId !== 'string') return id;
+    id = parentId;
+  }
+  return id;
+}
+
+/**
+ * The other elements that can start the node's `trigger` plays, in tree order: the buttons that render as
+ * `<button>` for a click, and any other element on its page (or in its component) otherwise.
+ */
+export function triggerSources(doc: SiteDocument, nodeId: string, trigger: AnimationTrigger): Node[] {
+  const root = treeRoot(doc, nodeId);
+  const nodes = trigger === 'click' ? clickSources(doc, root) : layerOrder(doc, root);
+  return nodes.filter((node) => node.id !== nodeId);
+}
+
+/** Whether a node has children a stagger can play over: it is not a leaf or a component instance. */
+export function canStagger(node: Node): boolean {
+  return !LEAF_TYPES.has(node.type);
+}
+
+/** Whether a node can take focus itself (a button or a link block), so a focus play does not need something inside it. */
+export function isFocusable(node: Node): boolean {
+  return node.type === 'button' || (node.type === 'interactive' && node.properties?.kind === 'link');
+}
+
+/** `link` with `patch` applied (`undefined` removes a field), or why not: the start must come before the end. */
+export function patchScrollLink(link: ScrollLink, patch: Partial<ScrollLink>): Parsed<ScrollLink> {
+  const next: ScrollLink = { ...link, ...patch };
+  for (const key of Object.keys(next) as (keyof ScrollLink)[]) if (next[key] === undefined) delete next[key];
+  if (next.source === 'page') delete next.range;
+  return (next.start ?? 0) < (next.end ?? 100) ? { ok: true, value: next } : { ok: false, reason: 'the start must come before the end' };
 }
 
 // =============================================================================
@@ -206,6 +280,21 @@ function parseNumber(text: string, min: number, max: number, reason: string): Pa
   const trimmed = text.trim();
   const value = Number(trimmed);
   return trimmed !== '' && Number.isFinite(value) && value >= min && value <= max ? { ok: true, value } : { ok: false, reason };
+}
+
+/** The ms between one child of a stagger starting and the next. */
+export function parseStep(text: string): Parsed<number> {
+  return parseNumber(text, 0, MAX_STAGGER_STEP, `enter a number of milliseconds from 0 to ${MAX_STAGGER_STEP}`);
+}
+
+/** A play's extra delay in ms: empty for none, or a number that may be negative. */
+export function parsePlayDelay(text: string): Parsed<number | undefined> {
+  return text.trim() === '' ? { ok: true, value: undefined } : parseDelay(text);
+}
+
+/** A percentage from 0 to 100, or empty for the default. */
+export function parsePercent(text: string): Parsed<number | undefined> {
+  return text.trim() === '' ? { ok: true, value: undefined } : parseNumber(text, 0, 100, 'enter a percentage from 0 to 100');
 }
 
 /** How many times an animation plays: empty for once (the default), a whole number, or `infinite`. */
