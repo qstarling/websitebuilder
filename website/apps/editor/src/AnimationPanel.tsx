@@ -346,9 +346,7 @@ function PlayNotes(props: { api: ContentEditorApi; node: Node; play: NodeAnimati
 
 /** Renderer warnings a play row already gives in its own words: a missing timeline or source, a click without a button, a stagger without children. */
 const EXPLAINED = /^(A click animation must be started|A stagger plays over|An animation is started by node .*, which does not exist)/;
-function explainedInRow(warning: RenderWarning): boolean {
-  return warning.code === 'missing-timeline' || EXPLAINED.test(warning.message);
-}
+const explainedInRow = (warning: RenderWarning): boolean => warning.code === 'missing-timeline' || EXPLAINED.test(warning.message);
 
 /** One timeline's settings and keyframes. Each saved edit replays it on the selected element. */
 function TimelineEditor(props: { api: ContentEditorApi; node: Node; timeline: Timeline; onDeleted(): void }): JSX.Element {

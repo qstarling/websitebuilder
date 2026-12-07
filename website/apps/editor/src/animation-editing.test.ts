@@ -213,10 +213,11 @@ describe('what can start a play', () => {
   });
 
   it('staggers only over containers, and knows which elements take focus themselves', () => {
-    expect([doc().nodes.list!, doc().nodes.item!, doc().nodes.menu!].map(canStagger)).toEqual([true, false, false]);
-    expect(isFocusable(doc().nodes.menu!)).toBe(true);
+    const { list, item, menu } = doc().nodes;
+    expect([list!, item!, menu!].map(canStagger)).toEqual([true, false, false]);
+    expect(isFocusable(menu!)).toBe(true);
     expect(isFocusable({ id: 'l', type: 'interactive', parentId: 'home', properties: { kind: 'link' } })).toBe(true);
-    expect(isFocusable(doc().nodes.list!)).toBe(false);
+    expect(isFocusable(list!)).toBe(false);
   });
 });
 
