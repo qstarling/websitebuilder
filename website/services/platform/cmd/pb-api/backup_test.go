@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/sqlitestore"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/storetest"
 )
 
@@ -54,8 +55,10 @@ func TestBackupRestoreCheck(t *testing.T) {
 		!strings.Contains(stdout, "no problems") {
 		t.Fatalf("restore: %d %s %s", code, stdout, stderr)
 	}
-	if _, err := os.Stat(db + ".restore-tmp"); err == nil {
-		t.Error("the restore copy is left")
+	for _, left := range []string{".restore-tmp", ".restore-tmp-wal", ".restore-tmp-shm"} {
+		if _, err := os.Stat(db + left); err == nil {
+			t.Errorf("%s is left", left)
+		}
 	}
 	code, stdout, _ = runCmd(t, env, "check", "-after-restore", "-revoke-api-tokens")
 	if code != 0 || !strings.Contains(stdout, "deleted every API token") || !strings.Contains(stdout, "api_tokens           0 rows") {
@@ -108,4 +111,86 @@ func seedCommandDB(t *testing.T, url string) {
 		t.Fatal(err)
 	}
 	storetest.Credentials(t, st, u)
+}
+
+// restoreSetup makes a migrated, seeded database and a backup of it.
+func restoreSetup(t *testing.T) (env map[string]string, db, backupFile string) {
+	t.Helper()
+	dir := t.TempDir()
+	db = filepath.Join(dir, "pb.db")
+	env = map[string]string{"PB_API_DATABASE_URL": "sqlite:" + db}
+	if code, _, _ := runCmd(t, env, "migrate", "up"); code != 0 {
+		t.Fatal("migrate")
+	}
+	seedCommandDB(t, env["PB_API_DATABASE_URL"])
+	backupFile = filepath.Join(dir, "backup.db")
+	if code, _, stderr := runCmd(t, env, "backup", "-out", backupFile); code != 0 {
+		t.Fatalf("backup: %s", stderr)
+	}
+	return env, db, backupFile
+}
+
+// A database something has open, such as a running pb-api, is not replaced.
+func TestRestoreRefusesADatabaseInUse(t *testing.T) {
+	env, db, backupFile := restoreSetup(t)
+	live, err := sqlitestore.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := live.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr := runCmd(t, env, "restore", "-from", backupFile, "-force")
+	if code != 1 || !strings.Contains(stderr, "in use: stop pb-api first") {
+		t.Fatalf("restore under a live connection: %d %s", code, stderr)
+	}
+	if n := countRows(t, live, "users"); n != 1 {
+		t.Errorf("the live database has %d users", n)
+	}
+	live.Close()
+	if code, _, stderr := runCmd(t, env, "restore", "-from", backupFile, "-force"); code != 0 {
+		t.Fatalf("restore once closed: %d %s", code, stderr)
+	}
+}
+
+// A backup from an older pb-api is migrated, and its credentials ended,
+// before it takes the database's place.
+func TestRestoreOfAnOlderBackup(t *testing.T) {
+	env, db, backupFile := restoreSetup(t)
+	old, err := sqlitestore.Open(backupFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := old.Migrations()
+	if err == nil {
+		_, err = p.DownTo(context.Background(), 1)
+	}
+	old.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runCmd(t, env, "restore", "-from", backupFile, "-force")
+	if code != 0 || !strings.Contains(stdout, "no problems") {
+		t.Fatalf("restore of an older backup: %d %s %s", code, stdout, stderr)
+	}
+	st, err := sqlitestore.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if n := countRows(t, st, "sessions"); n != 0 {
+		t.Errorf("%d restored sessions are live", n)
+	}
+	if n := countRows(t, st, "users"); n != 1 {
+		t.Errorf("%d users", n)
+	}
+}
+
+func countRows(t *testing.T, st *sqlitestore.Store, table string) int {
+	t.Helper()
+	var n int
+	if err := st.DB().QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

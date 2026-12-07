@@ -107,7 +107,8 @@ API tokens are kept, since deleting them breaks every CI pipeline until someone 
 `-revoke-api-tokens` to delete them too after any restore that follows a suspected compromise, and whenever you
 cannot tell whether a token was revoked after the backup was taken.
 
-**SQLite.** Stop pb-api first: `restore` cannot tell whether it is running.
+**SQLite.** Stop pb-api first. `restore` refuses a database that something has open (`the database is in use: stop
+pb-api first`), but that is a backstop, not a reason to skip the stop.
 
 ```sh
 systemctl stop pb-api
@@ -115,12 +116,11 @@ pb-api restore -from /var/backups/pb-api/2026-12-01.db -force   # [-revoke-api-t
 systemctl start pb-api
 ```
 
-1. `restore` copies the backup next to the database, checks the copy's integrity, and refuses a backup from a
-   newer pb-api.
-2. It refuses to replace an existing database without `-force`.
-3. It moves the copy into place, ends the restored sessions, and prints the `check` report. It exits 1 if the report
-   has a problem.
-4. A backup from an older pb-api needs `pb-api migrate up`, then `pb-api check -after-restore`; `restore` says so.
+1. `restore` copies the backup next to the database and works on the copy: it checks its integrity, refuses a backup
+   from a newer pb-api, applies the migrations a backup from an older one lacks, and ends the restored sessions.
+2. It refuses to replace an existing database without `-force`, or one that is in use.
+3. It moves the copy into place, so the database there never holds the backup's sessions live, even after a crash
+   halfway, and prints the `check` report. It exits 1 if the report has a problem.
 
 **PostgreSQL.** Stop every node, then:
 

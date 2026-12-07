@@ -78,8 +78,8 @@ func backup(ctx context.Context, args []string, stdout, stderr io.Writer, getenv
 	return 0
 }
 
-// restore puts a backup in the SQLite database's place, then ends the
-// credentials it brought back and checks it. pb-api must be stopped.
+// restore puts a backup in the SQLite database's place, then checks it. pb-api
+// must be stopped: restore refuses a database something has open.
 func restore(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	const usage = "Usage: pb-api restore -from <file> [-force] [-revoke-api-tokens]   (with pb-api stopped)\n"
 	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
@@ -95,23 +95,25 @@ func restore(ctx context.Context, args []string, stdout, stderr io.Writer, geten
 		fmt.Fprintf(stderr, "pb-api restore restores SQLite databases; restore PostgreSQL with its own tools.\n%s\n", pgRestoreHint)
 		return 2
 	}
-	if err := replaceDatabase(ctx, *from, path, *force); err != nil {
+	if err := replaceDatabase(ctx, *from, path, *force, *revoke); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "restored %s to %s\n", *from, path)
+	fmt.Fprintf(stdout, "restored %s to %s\n%s\n", *from, path, endedMessage(*revoke))
 	st, err := openStore(ctx, url)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	defer st.Close()
-	return checkDatabase(ctx, st, true, *revoke, stdout, stderr)
+	return checkDatabase(ctx, st, false, false, stdout, stderr)
 }
 
-// replaceDatabase copies the backup next to the database, checks the copy,
-// and moves it into the database's place.
-func replaceDatabase(ctx context.Context, from, path string, force bool) error {
+// replaceDatabase copies the backup next to the database and readies the
+// copy (prepareBackup), then moves it into the database's place while
+// holding the database's lock, so the database in place never holds the
+// backup's credentials live, and never changes under a running pb-api.
+func replaceDatabase(ctx context.Context, from, path string, force, revoke bool) error {
 	tmp := path + ".restore-tmp"
 	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -120,11 +122,18 @@ func replaceDatabase(ctx context.Context, from, path string, force bool) error {
 	if err := copyPrivate(from, tmp); err != nil {
 		return err
 	}
-	if err := checkBackup(ctx, tmp); err != nil {
+	if err := prepareBackup(ctx, tmp, revoke); err != nil {
 		return fmt.Errorf("%s: %w", from, err)
 	}
-	if _, err := os.Stat(path); err == nil && !force {
-		return fmt.Errorf("%s exists: pass -force to replace it", path)
+	if _, err := os.Stat(path); err == nil {
+		if !force {
+			return fmt.Errorf("%s exists: pass -force to replace it", path)
+		}
+		release, err := ops.LockSQLite(ctx, path)
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
 	for _, stale := range []string{path + "-wal", path + "-shm"} {
 		if err := os.Remove(stale); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -137,17 +146,33 @@ func replaceDatabase(ctx context.Context, from, path string, force bool) error {
 	return ops.SyncDir(filepath.Dir(path))
 }
 
-// checkBackup runs the integrity check on a copy of a backup, and refuses one from a newer pb-api.
-func checkBackup(ctx context.Context, path string) error {
+// prepareBackup readies a copy of a backup: it runs the integrity check,
+// refuses one from a newer pb-api, applies pending migrations (restoring is
+// a deliberate act on one node, like serve -migrate), ends the credentials
+// it brought back (ops.AfterRestore), and leaves it as one file.
+func prepareBackup(ctx context.Context, path string, revoke bool) error {
 	st, err := sqlitestore.Open(path)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	// One connection, so the journal mode can be changed at the end.
+	st.DB().SetMaxOpenConns(1)
 	if err := ops.IntegrityCheck(ctx, st.DB()); err != nil {
 		return err
 	}
-	return ops.CheckSchema(ctx, st)
+	if err := ops.CheckSchema(ctx, st); err != nil {
+		return err
+	}
+	if err := store.CheckMigrations(ctx, st, true); err != nil {
+		return err
+	}
+	if err := ops.AfterRestore(ctx, st, revoke); err != nil {
+		return err
+	}
+	// Out of WAL mode, the copy is wholly in its one file, which is what is moved.
+	_, err = st.DB().ExecContext(ctx, "PRAGMA journal_mode=DELETE")
+	return err
 }
 
 // copyPrivate copies a file to a new one only its owner can read, synced to disk.

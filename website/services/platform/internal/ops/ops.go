@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -40,6 +41,45 @@ var Tables = []struct{ Name, Order string }{
 
 // ErrNewerSchema is returned for a database written by a newer pb-api.
 var ErrNewerSchema = errors.New("backup from a newer pb-api")
+
+// ErrInUse is returned by LockSQLite for a database another process has open.
+var ErrInUse = errors.New("the database is in use: stop pb-api first")
+
+// LockSQLite takes an exclusive lock on the SQLite database at path, without
+// waiting, so nothing else is using it while the lock is held: a running
+// pb-api holds a shared lock on its WAL database even while idle. release
+// gives the lock back.
+func LockSQLite(ctx context.Context, path string) (release func(), err error) {
+	q := url.Values{}
+	q.Add("_pragma", "busy_timeout(0)")
+	q.Add("_pragma", "locking_mode(EXCLUSIVE)")
+	db, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	var n int
+	if _, err = db.ExecContext(ctx, "BEGIN EXCLUSIVE"); err == nil {
+		err = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master").Scan(&n)
+	}
+	if err != nil {
+		db.Close()
+		if isBusy(err) {
+			return nil, fmt.Errorf("%s: %w", path, ErrInUse)
+		}
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return func() {
+		_, _ = db.ExecContext(context.Background(), "ROLLBACK")
+		db.Close()
+	}, nil
+}
+
+// isBusy reports whether err is SQLite's SQLITE_BUSY (5), or one of its extended codes.
+func isBusy(err error) bool {
+	var coded interface{ Code() int }
+	return errors.As(err, &coded) && coded.Code()&0xff == 5
+}
 
 // BackupSQLite writes a consistent copy of db to out, which must not exist.
 // The copy is made by VACUUM INTO in a private folder next to out, checked,
