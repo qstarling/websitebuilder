@@ -159,10 +159,8 @@ describe('editor build', () => {
       for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion]) expect(code).not.toContain(absent);
     }
     // It is still built, in a chunk loaded later (shared by the Animation panel and publishing).
-    const scripts = chunks.filter((name) => name.endsWith('.js'));
-    const withMotion = [];
-    for (const chunk of scripts) if ((await readFile(join(outDir, 'assets', chunk), 'utf8')).includes('pb-in-view-ready')) withMotion.push(chunk);
-    expect(withMotion).not.toEqual([]);
+    const scripts = await Promise.all(chunks.filter((name) => name.endsWith('.js')).map((chunk) => readFile(join(outDir, 'assets', chunk), 'utf8')));
+    expect(scripts.some((code) => code.includes('pb-in-view-ready'))).toBe(true);
   });
 
   it('keeps the 3D view\'s chunk within its budget, with the scene module as a .wasm file of its own', async (context) => {

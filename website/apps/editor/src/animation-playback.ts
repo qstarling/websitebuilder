@@ -29,6 +29,6 @@ export function playAnimation(doc: SiteDocument, nodeId: string, timelineId: str
   }
   const timeline = doc.animations[timelineId]!;
   // The keyframes hold the last frame (`both`), so the preview ends by putting the element back.
-  setPreviewCss(next, playLength(duration === undefined ? timeline : { ...timeline, duration }) + 100);
+  setPreviewCss(next, playLength(scroll ? { ...timeline, duration } : timeline) + 100);
   return true;
 }
