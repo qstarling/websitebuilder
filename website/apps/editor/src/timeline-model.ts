@@ -51,12 +51,10 @@ function cueOf(node: Node, play: NodeAnimation): { key: string; sourceId: string
   return { key: `${play.trigger}:${sourceId}`, sourceId };
 }
 
-const quoted = (doc: SiteDocument, id: string) => `“${Object.hasOwn(doc.nodes, id) ? layerName(doc, doc.nodes[id]!) : id}”`;
-
 /** How a cue is named: "On load", "When “Hero” scrolls into view", "While “Menu” is pressed", "Scrolling: page". */
 export function cueLabel(doc: SiteDocument, trigger: AnimationTrigger, sourceId: string | null): string {
   if (sourceId === null) return trigger === 'scroll' ? 'Scrolling: page' : 'On load';
-  const source = quoted(doc, sourceId);
+  const source = `“${Object.hasOwn(doc.nodes, sourceId) ? layerName(doc, doc.nodes[sourceId]!) : sourceId}”`;
   const labels: Record<Exclude<AnimationTrigger, 'load'>, string> = {
     'in-view': `When ${source} scrolls into view`,
     hover: `While ${source} is hovered`,
@@ -187,6 +185,8 @@ export interface SliderRange {
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+/** `value` kept within `range`. */
+export const within = (value: number, range: Pick<SliderRange, 'min' | 'max'>): number => clamp(value, range.min, range.max);
 const ARROWS: Readonly<Record<string, number>> = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 };
 
 /**
@@ -198,7 +198,7 @@ export function stepValue(key: string, shift: boolean, value: number, range: Sli
   const page = range.page ?? Math.max(range.small, Math.round((range.max - range.min) / 10 / range.small) * range.small);
   const moves: Readonly<Record<string, number>> = { PageUp: value + page, PageDown: value - page, Home: range.min, End: range.max };
   const next = Object.hasOwn(ARROWS, key) ? value + ARROWS[key]! * (shift ? range.big : range.small) : moves[key];
-  return next === undefined ? null : clamp(next, range.min, range.max);
+  return next === undefined ? null : within(next, range);
 }
 
 // =============================================================================
@@ -245,15 +245,11 @@ const byTime = (a: Diamond, b: Diamond) => a.time - b.time || a.index - b.index;
 
 /** The "All properties" lane, then one lane per property the timeline animates, in the order they first appear. */
 export function lanesOf(timeline: Timeline): Lane[] {
-  const frames = timeline.keyframes.map((frame, index) => ({ index, time: frame.time, frame }));
-  const properties = [...new Set(timeline.keyframes.flatMap((frame) => Object.keys(frame.properties)))];
-  return [
-    { property: null, diamonds: frames.map(({ index, time }) => ({ index, time })).sort(byTime) },
-    ...properties.map((property) => ({
-      property,
-      diamonds: frames.filter(({ frame }) => Object.hasOwn(frame.properties, property)).map(({ index, time }) => ({ index, time })).sort(byTime),
-    })),
-  ];
+  const lane = (property: string | null): Lane => ({
+    property,
+    diamonds: timeline.keyframes.flatMap((frame, index) => (property === null || Object.hasOwn(frame.properties, property) ? [{ index, time: frame.time }] : [])).sort(byTime),
+  });
+  return [null, ...new Set(timeline.keyframes.flatMap((frame) => Object.keys(frame.properties)))].map(lane);
 }
 
 /** A keyframe time, kept from 0 to 1 and to a thousandth. */

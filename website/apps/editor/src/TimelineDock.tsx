@@ -44,7 +44,9 @@ import {
   toPx,
   toValue,
   tracksOf,
+  within,
   type Axis,
+  type Cue,
   type Diamond,
   type Lane,
   type SliderRange,
@@ -122,6 +124,11 @@ export function TimelineDock(props: TimelineDockProps): JSX.Element {
 type Dock = ReturnType<typeof createDock>;
 /** An edit a slider makes: the document with the slider at `value`. */
 type Apply = (doc: SiteDocument, value: number) => SiteDocument;
+/** A slider's `prepare` for an edit of the track it shows when the edit starts. */
+const onTrack = (track: () => Track, edit: (doc: SiteDocument, track: Track, value: number) => SiteDocument) => (): Apply => {
+  const at = track();
+  return (doc, value) => edit(doc, at, value);
+};
 
 /** The dock's state: the cue shown, its rows and axis, the draft of a drag, the playhead and what it announces. */
 function createDock(props: TimelineDockProps) {
@@ -174,6 +181,8 @@ function createDock(props: TimelineDockProps) {
   };
 
   const rowKey = (track: Track) => `${track.nodeId}:${track.index}`;
+  /** Where `value` is drawn in a lane, past a gutter that keeps a diamond at the start clear of the labels. */
+  const px = (value: number) => GUTTER + toPx(value, axis(), zoom());
   return {
     props,
     shown,
@@ -189,10 +198,10 @@ function createDock(props: TimelineDockProps) {
     announce,
     edits,
     ...playback,
-    /** Where `value` is drawn in a lane, past a gutter that keeps a diamond at the start clear of the labels. */
-    px: (value: number) => GUTTER + toPx(value, axis(), zoom()),
+    px,
     /** The value drawn at `px` in a lane. */
     at: (px: number) => toValue(px - GUTTER, axis(), zoom()),
+    laneStyle: (): JSX.CSSProperties => ({ width: `${px(axis().max) + 24}px` }),
     /** The keys' steps on the axis: 10 and 100 ms (1 and 10 %), Page Up and Page Down a tenth of it. */
     steps: () => (axis().unit === '%' ? { small: 1, big: 10, page: 10 } : { small: 10, big: 100, page: Math.max(10, Math.round((axis().max - axis().min) / 100) * 10) }),
     scale: () => pxPerUnit(axis(), zoom()),
@@ -210,6 +219,11 @@ function createDock(props: TimelineDockProps) {
   };
 }
 
+const close = () => {
+  stopAnimation();
+  closeTimeline();
+};
+
 /** Keys anywhere in the dock: Space or K plays or pauses, Escape closes it; its keys stay out of the editor's shortcuts. */
 function dockKey(event: KeyboardEvent, toggle: () => void): void {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -220,8 +234,7 @@ function dockKey(event: KeyboardEvent, toggle: () => void): void {
   const onButton = Boolean(target?.closest('button, summary'));
   if (event.key === 'Escape') {
     event.preventDefault();
-    stopAnimation();
-    closeTimeline();
+    close();
   } else if (!inField && (event.key.toLowerCase() === 'k' || (event.key === ' ' && !onButton))) {
     event.preventDefault();
     toggle();
@@ -229,7 +242,7 @@ function dockKey(event: KeyboardEvent, toggle: () => void): void {
 }
 
 /** The playhead: where it is, playing it through the cue with requestAnimationFrame, and the canvas shown at it. */
-function createPlayback(deps: { shown(): SiteDocument; cue(): ReturnType<typeof cuesOf>[number] | undefined; axis(): Axis; length(): number; announce(text: string): void }) {
+function createPlayback(deps: { shown(): SiteDocument; cue(): Cue | undefined; axis(): Axis; length(): number; announce(text: string): void }) {
   const [time, setTime] = createSignal(0);
   const [playing, setPlaying] = createSignal(false);
   const [scrubbing, setScrubbing] = createSignal(false);
@@ -304,7 +317,7 @@ function DockHeader(props: { dock: Dock; cueRef(element: HTMLSelectElement): voi
           <Index each={ZOOMS}>{(zoom) => <option value={String(zoom())}>{zoom() * 100} %</option>}</Index>
         </select>
       </label>
-      <button class="button small ghost timeline-close" onClick={() => { stopAnimation(); closeTimeline(); }}>Close</button>
+      <button class="button small ghost timeline-close" onClick={close}>Close</button>
     </div>
   );
 }
@@ -325,9 +338,9 @@ function Ruler(props: { dock: Dock }): JSX.Element {
   return (
     <div class="timeline-row timeline-ruler">
       <span class="timeline-labels">Playhead</span>
-      <div class="timeline-lane" style={{ width: `${dock.px(dock.axis().max) + 24}px` }} onPointerDown={(event) => {
+      <div class="timeline-lane" style={dock.laneStyle()} onPointerDown={(event) => {
         if (event.target !== event.currentTarget) return;
-        dock.seek(Math.min(dock.length(), Math.max(0, dock.at(event.offsetX))));
+        dock.seek(within(dock.at(event.offsetX), range()));
       }}>
         <Index each={ticks()}>{(at) => <span class="timeline-tick" aria-hidden="true" style={{ left: `${dock.px(at())}px` }}>{formatValue(at(), dock.axis().unit)}</span>}</Index>
         <Slider
@@ -356,7 +369,7 @@ function TrackRow(props: { dock: Dock; track: Track }): JSX.Element {
             {dock.isExpanded(track()) ? '▾' : '▸'}
           </button>
         </div>
-        <div class="timeline-lane" style={{ width: `${dock.px(dock.axis().max) + 24}px` }}>
+        <div class="timeline-lane" style={dock.laneStyle()}>
           <Show when={!scroll()} fallback={<div class="timeline-bar" style={barStyle(dock, track())} />}>
             <BarSliders dock={dock} track={track()} />
           </Show>
@@ -388,8 +401,8 @@ function BarSliders(props: { dock: Dock; track: Track }): JSX.Element {
   // Home and End go to the ends of the axis, or as far as the play already is beyond them.
   const range = (): SliderRange => ({ ...dock.steps(), min: Math.min(dock.axis().min, track().start), max: Math.max(dock.axis().max, track().start) });
   const snapMs = (value: number) => snap(value, dock.snapTargets(track()), 10, SNAP_PX / dock.scale());
-  const start = dock.edits(() => nudgeKey.delay(track()), () => { const at = track(); return (doc, value) => setPlayStart(doc, at, value); });
-  const duration = dock.edits(() => nudgeKey.duration(track()), () => { const at = track(); return (doc, value) => setDuration(doc, at, value); });
+  const start = dock.edits(() => nudgeKey.delay(track()), onTrack(track, setPlayStart));
+  const duration = dock.edits(() => nudgeKey.duration(track()), onTrack(track, setDuration));
   return (
     <>
       <Slider class="timeline-bar" label={`Start of ${track().name}`} value={track().start} range={range()} scale={dock.scale()} text={barText(track(), 'ms')} style={barStyle(dock, track())} snap={snapMs} {...start} />
@@ -414,11 +427,7 @@ function BarSliders(props: { dock: Dock; track: Track }): JSX.Element {
 function StepSlider(props: { dock: Dock; track: Track; offset: number }): JSX.Element {
   const dock = props.dock;
   const factor = () => props.track.step!.factor;
-  const step = dock.edits(
-    () => nudgeKey.step(props.track),
-    () => { const at = props.track; return (doc, value) => setStepFrom(doc, at, value); },
-    (value) => dock.announce(`Stagger step ${Math.round(value)} ms`),
-  );
+  const step = dock.edits(() => nudgeKey.step(props.track), onTrack(() => props.track, setStepFrom), (value) => dock.announce(`Stagger step ${Math.round(value)} ms`));
   return (
     <Slider
       class="timeline-sub-bar timeline-step" label={`Stagger step of ${props.track.name}`} value={stepOf(dock.shown(), props.track)}
@@ -435,7 +444,7 @@ function LaneRow(props: { dock: Dock; track: Track; lane: Lane }): JSX.Element {
   return (
     <div class="timeline-row timeline-keyframes">
       <span class="timeline-labels timeline-lane-name">{name()}</span>
-      <div class="timeline-lane" role="group" data-property={props.lane.property ?? ''} aria-label={`${name()} of ${props.track.name}`} style={{ width: `${dock.px(dock.axis().max) + 24}px` }}>
+      <div class="timeline-lane" role="group" data-property={props.lane.property ?? ''} aria-label={`${name()} of ${props.track.name}`} style={dock.laneStyle()}>
         <Index each={props.lane.diamonds}>{(diamond) => <DiamondSlider dock={dock} track={props.track} lane={props.lane} diamond={diamond()} />}</Index>
       </div>
     </div>
@@ -461,14 +470,16 @@ function DiamondSlider(props: { dock: Dock; track: Track; lane: Lane; diamond: D
   };
   const select = () => dock.setSelected({ nodeId: props.track.nodeId, index: props.track.index, frame: props.diamond.index });
   const playheadPercent = () => timeOnTrack(props.track, dock.time()) * 100;
+  /** Pixels per percent of the play. */
+  const scale = () => (props.track.duration * dock.scale()) / 100;
   return (
     <Slider
       ref={(el) => (element = el)} frame={props.diamond.index}
       class="timeline-diamond" selected={isSelected()} label={`${property() ?? 'Keyframe'} of ${props.track.name}`} value={at()}
-      range={{ min: 0, max: 100, small: 1, big: 10, page: 10 }} scale={(props.track.duration * dock.scale()) / 100}
+      range={{ min: 0, max: 100, small: 1, big: 10, page: 10 }} scale={scale()}
       text={`${diamondText(property(), at() / 100, props.track.duration, dock.axis().unit)}${isSelected() ? ', selected' : ''}`}
       style={{ left: `${dock.px(props.track.start + (at() / 100) * props.track.duration) - 6}px` }}
-      snap={(value) => snap(value, [playheadPercent()], 1, SNAP_PX / ((props.track.duration * dock.scale()) / 100))}
+      snap={(value) => snap(value, [playheadPercent()], 1, SNAP_PX / scale())}
       onFocus={select}
       onKeyDown={(event) => diamondKey(event, dock, props.track, property(), props.diamond, select)}
       set={(value, drag) => { if (drag) setDragAt(value); move.set(value, drag); }}
@@ -579,8 +590,6 @@ interface SliderProps {
   /** A keyframe diamond's frame index, as `data-frame`, for focus to find it after a move. */
   frame?: number;
 }
-
-const within = (value: number, range: SliderRange) => Math.min(range.max, Math.max(range.min, value));
 
 /** A handle with slider semantics: keys step it, a pointer drags it (Alt: no snapping), Escape drops a drag. */
 function Slider(props: SliderProps): JSX.Element {
