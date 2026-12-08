@@ -127,6 +127,9 @@ importers:
 
   apps/host:
     devDependencies:
+      '@portfolio-blog/publisher':
+        specifier: workspace:*
+        version: link:../../packages/publisher
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.7
@@ -202,6 +205,9 @@ importers:
 
   packages/renderer:
     dependencies:
+      '@portfolio-blog/document':
+        specifier: workspace:*
+        version: link:../document
       '@portfolio-blog/schema-ts':
         specifier: workspace:*
         version: link:../schema-ts

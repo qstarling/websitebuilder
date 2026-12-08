@@ -5,50 +5,22 @@
  * the document's design tokens, so they match the rest of the site without any per-node styling.
  */
 
+import { isPublished, isRecord, publishedTime, type ContentKind } from '@portfolio-blog/document/helpers';
 import type { ContentItem, ContentListing, SiteDocument } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex } from './css.js';
-import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
+import { escapeHtml, sanitizeUrl, tag } from './escape.js';
 import { renderMarkdown } from './markdown.js';
-import { tag } from './nodes.js';
 import { baseCss, checkOptions, parseNow, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
+import { cleanRoute, getListing, siteLink } from './routes.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
-/** The two collections of `SiteDocument.content`. */
-export type ContentKind = 'posts' | 'projects';
-
-const LISTING_FIELD = { posts: 'postsListing', projects: 'projectsListing' } as const;
+export type { ContentKind } from '@portfolio-blog/document/helpers';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function items(doc: SiteDocument, kind: ContentKind): ContentItem[] {
   const list = isRecord(doc.content) ? (doc.content as Record<string, unknown>)[kind] : undefined;
   return Array.isArray(list) ? (list as unknown[]).filter((item): item is ContentItem => isRecord(item) && typeof item.id === 'string') : [];
-}
-
-/** A collection's listing settings, or undefined when it has no listing page. */
-export function getListing(doc: SiteDocument, kind: ContentKind): ContentListing | undefined {
-  const listing = isRecord(doc.content) ? (doc.content as Record<string, unknown>)[LISTING_FIELD[kind]] : undefined;
-  return isRecord(listing) && typeof listing.route === 'string' ? (listing as unknown as ContentListing) : undefined;
-}
-
-/** The publication time in ms, or null for a draft (or a timestamp that does not parse). */
-function publishedTime(item: ContentItem): number | null {
-  if (typeof item.publishedAt !== 'string' || item.publishedAt === '') return null;
-  const time = Date.parse(item.publishedAt);
-  return Number.isFinite(time) ? time : null;
-}
-
-/**
- * True when the item has a publication time, and it is not after `now` (ms) when that is given.
- * Items without one are drafts and are not published; items dated after `now` are scheduled.
- */
-export function isPublishedItem(item: Pick<ContentItem, 'publishedAt'>, now?: number): boolean {
-  const time = publishedTime(item as ContentItem);
-  return time !== null && (now === undefined || time <= now);
 }
 
 /**
@@ -57,7 +29,7 @@ export function isPublishedItem(item: Pick<ContentItem, 'publishedAt'>, now?: nu
  */
 export function publishedItems(doc: SiteDocument, kind: ContentKind, now?: number): ContentItem[] {
   return items(doc, kind)
-    .filter((item) => isPublishedItem(item, now))
+    .filter((item) => isPublished(item, now))
     .sort((a, b) => {
       const byTime = (publishedTime(b) ?? 0) - (publishedTime(a) ?? 0);
       if (byTime !== 0) return byTime;
@@ -74,15 +46,6 @@ export function formatDate(iso: string): string | null {
   if (!Number.isFinite(time)) return null;
   const date = new Date(time);
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
-}
-
-/** `/blog//post/` -> `/blog/post`: the route as the publisher serves it. */
-function cleanRoute(route: string): string {
-  return `/${route.split('/').filter(Boolean).join('/')}`;
-}
-
-function siteLink(route: string, basePath: string): string {
-  return withBasePath(cleanRoute(route), basePath);
 }
 
 /** The item's tags: non-empty strings, trimmed, each once. */

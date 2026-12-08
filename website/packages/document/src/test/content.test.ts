@@ -46,6 +46,29 @@ describe('slugify', () => {
   });
 });
 
+describe('trimTrailingSlashes', () => {
+  it.each([
+    ['', ''],
+    ['/', ''],
+    ['///', ''],
+    ['/blog', '/blog'],
+    ['/blog///', '/blog'],
+    ['/a//b/', '/a//b'],
+    ['https://host.test/', 'https://host.test'],
+  ])('trims %j to %j', (raw, expected) => {
+    expect(trimTrailingSlashes(raw)).toBe(expected);
+  });
+
+  it('trims 100,000 characters of slashes that do not reach the end quickly', () => {
+    const raw = `a${'/'.repeat(100_000)}a/`;
+    const before = process.cpuUsage();
+    expect(trimTrailingSlashes(raw)).toBe(raw.slice(0, -1));
+    const { user, system } = process.cpuUsage(before);
+    expect((user + system) / 1000).toBeLessThan(500);
+  });
+});
+
+
 describe('isPublished', () => {
   const NOW = Date.parse('2024-06-01T00:00:00Z');
 

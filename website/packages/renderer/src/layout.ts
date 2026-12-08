@@ -10,6 +10,7 @@
  * same boxes from the same rules, so the editor knows where everything lands.
  */
 
+import { isRecord } from '@portfolio-blog/document/helpers';
 import { formatNumber } from './css.js';
 import type { RenderWarning } from './types.js';
 
@@ -40,10 +41,6 @@ export function buildBreakpoints(custom?: Readonly<Record<string, number>>): Map
     map.set(name, width);
   }
   return map;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Reads a node's `layout` into rects sorted by breakpoint. Invalid rects are skipped with a warning. */

@@ -3,10 +3,11 @@
  * takes from the document; attribute names and tag names are always ours.
  */
 
+import { isRecord, own } from '@portfolio-blog/document/helpers';
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { pictureSources, type PictureSources } from './assets.js';
 import { formatNumber, isSafeCssValue } from './css.js';
-import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
+import { escapeHtml, sanitizeUrl, tag, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
 import { renderScene } from './scene.js';
 import type { RenderWarning } from './types.js';
@@ -53,31 +54,6 @@ export const LEAF_TYPES: ReadonlySet<string> = new Set<string>(['text', 'heading
 /** The kinds an `interactive` node can be. Both work without JavaScript. */
 export const INTERACTIVE_KINDS = ['link', 'disclosure'] as const;
 export type InteractiveKind = (typeof INTERACTIVE_KINDS)[number];
-
-/** Whether `node` is a link block: an `interactive` node whose children all go to one address. */
-export function isLinkBlock(node: Node): boolean {
-  return node.type === 'interactive' && isRecord(node.properties) && node.properties.kind === 'link';
-}
-
-const VOID_ELEMENTS = new Set(['img', 'source']);
-
-/** Builds an element. Attributes with an `undefined` value are left out. */
-export function tag(name: string, attributes: Record<string, string | undefined>, inner = ''): string {
-  let open = `<${name}`;
-  for (const [key, value] of Object.entries(attributes)) {
-    if (value !== undefined) open += ` ${key}="${escapeHtml(value)}"`;
-  }
-  return VOID_ELEMENTS.has(name) ? `${open}>` : `${open}>${inner}</${name}>`;
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Own property lookup, so ids like "__proto__" or "constructor" never reach the prototype chain. */
-export function own<T>(record: Record<string, T> | undefined, key: string): T | undefined {
-  return record && Object.hasOwn(record, key) ? record[key] : undefined;
-}
 
 function str(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;

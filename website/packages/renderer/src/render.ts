@@ -1,10 +1,11 @@
+import { isLinkBlock, isRecord } from '@portfolio-blog/document/helpers';
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import type { MotionSheet } from './motion.js';
 import { buildTokenIndex, type TokenIndex } from './css.js';
-import { escapeCssString, escapeHtml, nodeSelector, normalizeBasePath, sanitizeUrl } from './escape.js';
+import { escapeCssString, escapeHtml, nodeSelector, normalizeBasePath, sanitizeUrl, tag } from './escape.js';
 import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } from './flow.js';
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
-import { LEAF_TYPES, isLinkBlock, renderElement, tag, type NodeContext } from './nodes.js';
+import { LEAF_TYPES, renderElement, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
 import { sceneCss } from './scene.js';
 import { resolveStyles } from './style.js';
@@ -23,10 +24,6 @@ export const MAX_RENDERED_NODES = 10_000;
 
 // Simple selectors only: it is placed in front of other selectors, so no commas, braces, or comments.
 const SAFE_ROOT_SELECTOR = /^[A-Za-z0-9_\s.#:[\]="'>~+*-]+$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function orderOf(node: Node): number {
   return typeof node.order === 'number' && Number.isFinite(node.order) ? node.order : Number.MAX_SAFE_INTEGER;

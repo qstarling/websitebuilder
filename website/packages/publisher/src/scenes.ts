@@ -2,12 +2,11 @@
  * What publishing needs to know about 3D scenes: the assets a `model3d` node uses, a model's bundled file, and the
  * scene runtime's files (`PublishOptions.sceneRuntime`, from `@portfolio-blog/scene-runtime/files`).
  */
+import { isRecord } from '@portfolio-blog/document/helpers';
 import { MODEL_FILE_PATTERN } from '@portfolio-blog/renderer';
 import type { AssetRef, SiteDocument } from '@portfolio-blog/schema-ts';
 import type { PublishedAsset, PublishedFile } from './types.js';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const SHA256 = /^[0-9a-f]{64}$/;
 /** A runtime file: `assets/scene-<part>.<12 hex>.<js|wasm>`, named by its content like the asset pipeline's files. */

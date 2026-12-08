@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { isPublished } from '@portfolio-blog/document/helpers';
 import type { ContentItem } from '@portfolio-blog/schema-ts';
 import {
   collectTags,
   formatDate,
-  isPublishedItem,
   publishedItems,
   renderContentItem,
   renderContentItemDocument,
@@ -61,8 +61,8 @@ describe('scheduled items (L7)', () => {
   it('counts every dated item as published unless a time is given', () => {
     expect(publishedItems(doc(), 'posts').map((item) => item.id)).toEqual(['later', 'now']);
     expect(publishedItems(doc(), 'posts', NOW).map((item) => item.id)).toEqual(['now']);
-    expect(isPublishedItem({ publishedAt: '2024-06-02T00:00:00Z' }, NOW)).toBe(false);
-    expect(isPublishedItem({ publishedAt: '2024-06-01T00:00:00Z' }, NOW)).toBe(true);
+    expect(isPublished({ publishedAt: '2024-06-02T00:00:00Z' }, NOW)).toBe(false);
+    expect(isPublished({ publishedAt: '2024-06-01T00:00:00Z' }, NOW)).toBe(true);
     expect(collectTags(doc(), 'posts', NOW).map((entry) => entry.slug)).toEqual(['live']);
   });
 

@@ -4,6 +4,8 @@
  * break out of the markup or the stylesheet.
  */
 
+import { trimTrailingSlashes } from '@portfolio-blog/document/helpers';
+
 const HTML_ESCAPES: Readonly<Record<string, string>> = {
   '&': '&amp;',
   '<': '&lt;',
@@ -15,6 +17,17 @@ const HTML_ESCAPES: Readonly<Record<string, string>> = {
 /** Escapes text for HTML content or a quoted attribute value. */
 export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
+}
+
+const VOID_ELEMENTS = new Set(['img', 'source']);
+
+/** Builds an element. Attributes with an `undefined` value are left out. */
+export function tag(name: string, attributes: Record<string, string | undefined>, inner = ''): string {
+  let open = `<${name}`;
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value !== undefined) open += ` ${key}="${escapeHtml(value)}"`;
+  }
+  return VOID_ELEMENTS.has(name) ? `${open}>` : `${open}>${inner}</${name}>`;
 }
 
 /**
@@ -51,16 +64,6 @@ export function sanitizeUrl(raw: unknown): string | null {
   const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(compact);
   if (scheme && !ALLOWED_URL_SCHEMES.has((scheme[1] ?? '').toLowerCase())) return null;
   return url;
-}
-
-/**
- * `value` without the slashes at its end. By index rather than with /\/+$/: a regex anchored only at the end retries
- * from every slash of a run that does not reach the end, which is quadratic on a long run.
- */
-export function trimTrailingSlashes(value: string): string {
-  let end = value.length;
-  while (end > 0 && value[end - 1] === '/') end--;
-  return value.slice(0, end);
 }
 
 const BASE_SEGMENT = /^(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2})+$/;

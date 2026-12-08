@@ -1,3 +1,4 @@
+import { isPublished, isRecord } from '@portfolio-blog/document/helpers';
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
   MOTION_SCRIPT,
@@ -5,7 +6,6 @@ import {
   collectTags,
   escapeHtml,
   getListing,
-  isPublishedItem,
   normalizeBasePath,
   publishedItems,
   renderContentItemDocument,
@@ -25,10 +25,6 @@ import { modelFile, readSceneRuntime, sceneAssetIds, type SceneRuntime } from '.
 import type { PublishIssue, PublishOptions, PublishResult, PublishedAsset, PublishedFile, PublishedPage } from './types.js';
 
 const HTML = 'text/html; charset=utf-8';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** `https://host[/path]`, no credentials, query or fragment. Returns the origin and the path, or null. */
 function parseSiteUrl(value: string): { origin: string; path: string } | null {
@@ -242,7 +238,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     const items = doc && isRecord(doc) ? publishedItems(doc, collection, now) : [];
     if (doc && isRecord(doc)) {
       const kind = collection === 'posts' ? 'Post' : 'Project';
-      const scheduled = publishedItems(doc, collection).filter((item) => !isPublishedItem(item, now));
+      const scheduled = publishedItems(doc, collection).filter((item) => !isPublished(item, now));
       for (const item of scheduled.reverse()) {
         warnings.push({
           code: 'scheduled',
