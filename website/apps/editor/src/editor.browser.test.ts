@@ -692,10 +692,13 @@ describe('editor: the site header, footer and navigation', () => {
       about: { id: 'about', route: '/about', title: 'About' },
     };
     doc.nodes = { hello: { id: 'hello', type: 'heading', parentId: 'home', order: 0, properties: { text: 'Hello', level: 1 } } };
+    await importAsNewProject(doc);
+    await canvas().locator('[data-node-id="hello"]').waitFor();
+  }
+  async function importAsNewProject(doc: object) {
     await page.getByRole('button', { name: 'Import', exact: true }).click();
     await page.locator('.modal textarea').fill(JSON.stringify(doc));
     await page.getByRole('button', { name: 'Import as new project' }).click();
-    await canvas().locator('[data-node-id="hello"]').waitFor();
   }
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? null);
   const rows = () => page.getByRole('list', { name: 'Navigation links' }).getByRole('listitem');
@@ -766,9 +769,7 @@ describe('editor: the site header, footer and navigation', () => {
       brandNav: { id: 'brandNav', type: 'nav', parentId: 'brand', order: 1, properties: {} },
     };
     doc.site = { nav: [{ label: 'Home', page: 'home' }, { label: 'About', page: 'about' }], header: { component: 'brand' }, footer: { text: 'f' } };
-    await page.getByRole('button', { name: 'Import', exact: true }).click();
-    await page.locator('.modal textarea').fill(JSON.stringify(doc));
-    await page.getByRole('button', { name: 'Import as new project' }).click();
+    await importAsNewProject(doc);
     const chromeHeader = canvas().locator('header[data-pb-chrome]');
     await chromeHeader.locator('[data-node-id="brandName"]').waitFor();
     const selected = () => page.locator('.selected-summary small').allTextContents();
@@ -803,8 +804,7 @@ describe('editor: the site header, footer and navigation', () => {
     expect(await selected()).toEqual(['inst']);
     // Off the canvas, so the instance's hover outline does not stand in for the selection's.
     await page.mouse.move(0, 0);
-    const outline = (locator: Locator) =>
-      locator.evaluate((el) => getComputedStyle(el).outlineStyle);
+    const outline = (locator: Locator) => locator.evaluate((el) => getComputedStyle(el).outlineStyle);
     await expect.poll(() => outline(canvas().locator('main [data-node-id="inst"]'))).toBe('solid');
     for (const element of await chromeHeader.locator('[data-node-id]').all()) expect(await outline(element)).toBe('none');
   });
