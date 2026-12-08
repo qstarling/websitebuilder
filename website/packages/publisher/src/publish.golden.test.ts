@@ -26,11 +26,14 @@ const VARIANTS: Record<string, PublishOptions> = {
 
 const sha256 = (content: string | Uint8Array): string => createHash('sha256').update(content).digest('hex');
 
-/** `{fixture}/{variant}/{path}` -> the SHA-256 of that published file, plus the bundled assets and the warnings. */
-function outputHashes(): Record<string, string> {
+/**
+ * `{fixture}/{variant}/{path}` -> the SHA-256 of that published file, plus the bundled assets and the warnings, with
+ * `change` applied to each saved document before it is migrated.
+ */
+function outputHashes(change: (saved: Record<string, unknown>) => unknown = (saved) => saved): Record<string, string> {
   const hashes: Record<string, string> = {};
   for (const name of readdirSync(GOLDEN).filter((file) => file.endsWith('.json')).sort()) {
-    const doc = migrateDocument(JSON.parse(readFileSync(new URL(name, GOLDEN), 'utf8')));
+    const doc = migrateDocument(change(JSON.parse(readFileSync(new URL(name, GOLDEN), 'utf8'))));
     if (doc === null) throw new Error(`${name} does not migrate`);
     const fixture = name.replace(/\.json$/, '');
     for (const [variant, options] of Object.entries(VARIANTS)) {
@@ -49,5 +52,12 @@ describe('published output of documents saved before the current version', () =>
     const hashes = outputHashes();
     if (process.env.W7_GOLDEN === 'write') writeFileSync(OUTPUT, `${JSON.stringify(hashes, null, 2)}\n`);
     expect(hashes).toEqual(JSON.parse(readFileSync(OUTPUT, 'utf8')));
+  });
+
+  it('is unchanged by a top-level site they had, which version 10 dropped as an unknown key', () => {
+    const recorded = JSON.parse(readFileSync(OUTPUT, 'utf8'));
+    for (const site of [{ name: 'Stray', header: {}, footer: { text: 'x' }, nav: [{ label: 'Home', page: 'home' }] }, 'junk']) {
+      expect(outputHashes((saved) => ({ ...saved, site }))).toEqual(recorded);
+    }
   });
 });

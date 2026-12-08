@@ -119,10 +119,12 @@ function v9ToV10(doc: RawDocument): RawDocument {
 /**
  * Version 11 adds the site's shared header, footer and navigation (`site`), the `nav` node type, and gives
  * `Page.layout` its meaning: `site` or `bare`. Nothing ever read `Page.layout`, so dropping any other value changes
- * no output. The bump makes an older editor refuse a document with `site` or a `nav` node, which it would otherwise
- * drop or render as unknown.
+ * no output. A top-level `site` in a version 10 document was an unknown key, which loading dropped, so it is dropped
+ * here too: it must not start showing a header, nor make the document invalid. The bump makes an older editor refuse
+ * a document with `site` or a `nav` node, which it would otherwise drop or render as unknown.
  */
-function v10ToV11(doc: RawDocument): RawDocument {
+function v10ToV11(raw: RawDocument): RawDocument {
+  const { site: _site, ...doc } = raw;
   const pages = doc.pages;
   if (!isRecord(pages)) return doc;
   const migrated = Object.fromEntries(
