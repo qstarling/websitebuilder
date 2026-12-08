@@ -10,6 +10,7 @@ import { formatNumber, isSafeCssValue } from './css.js';
 import { escapeHtml, sanitizeUrl, tag, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
 import { renderScene } from './scene.js';
+import { navItems, navLinks, type Current } from './site-nav.js';
 import type { RenderWarning } from './types.js';
 
 export interface NodeContext {
@@ -32,6 +33,10 @@ export interface NodeContext {
   sceneWasm?: string;
   /** Set when the page has a scene the viewer can enhance, so the boot script and scene CSS are added. */
   scenes?: { found: boolean };
+  /** What is being rendered, so a `nav` node can mark the link to it with `aria-current`. */
+  current?: Current;
+  /** Set when a `nav` node renders, so the navigation's CSS is added. */
+  navs?: { found: boolean };
 }
 
 /** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
@@ -42,14 +47,14 @@ function siteUrl(raw: unknown, ctx: NodeContext): string | null {
 
 const KNOWN_TYPES = new Set<string>([
   'root', 'frame', 'section', 'container', 'text', 'heading',
-  'image', 'button', 'vector', 'model3d', 'component', 'interactive',
+  'image', 'button', 'vector', 'model3d', 'component', 'interactive', 'nav',
 ]);
 
 /**
  * Types that render their own content and have no place for children. A `component` node is an
  * instance: its content is the component it names, so children of its own are not rendered.
  */
-export const LEAF_TYPES: ReadonlySet<string> = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d', 'component']);
+export const LEAF_TYPES: ReadonlySet<string> = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d', 'component', 'nav']);
 
 /** The kinds an `interactive` node can be. Both work without JavaScript. */
 export const INTERACTIVE_KINDS = ['link', 'disclosure'] as const;
@@ -234,6 +239,17 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   }
 }
 
+/** A `nav` node: the site's navigation, labelled for assistive technology (`properties.label`, default "Site"). */
+function renderNav(node: Node, common: Record<string, string | undefined>, ctx: NodeContext): string {
+  if (ctx.navs) ctx.navs.found = true;
+  const links = navLinks(ctx, node.id);
+  const label = isRecord(node.properties) ? str(node.properties.label) : undefined;
+  const attributes = { ...common, 'aria-label': label || 'Site' };
+  if (links.length > 0) return tag('nav', attributes, tag('ul', { class: 'pb-nav-list' }, navItems(links)));
+  ctx.warn({ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: node.id });
+  return tag('nav', attributes);
+}
+
 /** Renders one node. `inner` is the already-rendered children (empty for leaf types). */
 export function renderElement(node: Node, inner: string, ctx: NodeContext, rects: readonly ResolvedRect[] = []): string {
   const props = isRecord(node.properties) ? node.properties : {};
@@ -351,6 +367,9 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
 
     case 'model3d':
       return renderScene(node, ctx, rects, common);
+
+    case 'nav':
+      return renderNav(node, common, ctx);
 
     default:
       ctx.warn({ code: 'unknown-node-type', message: `Unknown node type "${String(node.type)}"; rendered as a plain container.`, nodeId: node.id });

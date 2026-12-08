@@ -79,15 +79,10 @@ export const ASSETS_DIR = 'assets';
  */
 export const MOTION_SCRIPT_PATH = `${ASSETS_DIR}/motion.348b4f064360.js`;
 
-/**
- * Assets the published pages show, sorted by id: images on image nodes, and the models and posters of the scenes
- * `model3d` nodes show, in the pages' node trees and the trees of the components their instances show. Assets only
- * shown by detached nodes or unused components are not published.
- */
-function usedAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<SiteDocument['assets']>[string][] {
-  if (!isRecord(doc)) return [];
-  const assets = isRecord(doc.assets) ? doc.assets : {};
-  const nodes = isRecord(doc.nodes) ? doc.nodes : {};
+type AssetRefs = NonNullable<SiteDocument['assets']>[string][];
+
+/** Each node's children, by parent id. */
+function childrenByParent(nodes: Record<string, unknown>): Map<string, Record<string, unknown>[]> {
   const children = new Map<string, Record<string, unknown>[]>();
   for (const node of Object.values(nodes)) {
     if (!isRecord(node) || typeof node.parentId !== 'string') continue;
@@ -95,9 +90,36 @@ function usedAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<
     siblings.push(node);
     children.set(node.parentId, siblings);
   }
+  return children;
+}
+
+/**
+ * Assets the published pages show, sorted by id: images on image nodes, and the models and posters of the scenes
+ * `model3d` nodes show, in the pages' node trees, the trees of the components their instances show, and the
+ * `components` the site header and footer show. Assets only shown by detached nodes or unused components are not
+ * published.
+ */
+function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: readonly string[]): AssetRefs {
+  if (!isRecord(doc)) return [];
+  const assets = isRecord(doc.assets) ? doc.assets : {};
+  const nodes = isRecord(doc.nodes) ? doc.nodes : {};
+  const children = childrenByParent(nodes);
   const ids = new Set<string>();
   const seen = new Set<string>();
   const queue = [...pageIds];
+  const visit = (node: Record<string, unknown>) => {
+    const props = isRecord(node.properties) ? node.properties : {};
+    if (node.type === 'image' && typeof props.assetId === 'string' && Object.hasOwn(assets, props.assetId)) ids.add(props.assetId);
+    for (const id of sceneAssetIds(doc, node)) if (Object.hasOwn(assets, id)) ids.add(id);
+  };
+  // A component renders in place, so its root node counts too, then its subtree.
+  const enterComponent = (id: unknown) => {
+    const component = typeof id === 'string' && Object.hasOwn(nodes, id) ? nodes[id] : undefined;
+    if (!isRecord(component) || component.parentId !== null) return;
+    visit(component);
+    queue.push(id as string);
+  };
+  components.forEach(enterComponent);
   while (queue.length > 0) {
     const parent = queue.pop()!;
     if (seen.has(parent)) continue;
@@ -105,26 +127,26 @@ function usedAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<
     for (const node of children.get(parent) ?? []) {
       if (typeof node.id !== 'string') continue;
       queue.push(node.id);
-      const props = isRecord(node.properties) ? node.properties : {};
-      if (node.type === 'image' && typeof props.assetId === 'string' && Object.hasOwn(assets, props.assetId)) ids.add(props.assetId);
-      for (const id of sceneAssetIds(doc, node)) if (Object.hasOwn(assets, id)) ids.add(id);
-      if (node.type === 'component' && typeof props.component === 'string' && Object.hasOwn(nodes, props.component)) {
-        const component = nodes[props.component];
-        // The component node itself renders in place, so it counts too, then its subtree.
-        if (isRecord(component) && component.parentId === null) {
-          const cprops = isRecord(component.properties) ? component.properties : {};
-          if (component.type === 'image' && typeof cprops.assetId === 'string' && Object.hasOwn(assets, cprops.assetId)) ids.add(cprops.assetId);
-          for (const id of sceneAssetIds(doc, component)) if (Object.hasOwn(assets, id)) ids.add(id);
-          queue.push(props.component);
-        }
-      }
+      visit(node);
+      if (node.type === 'component' && isRecord(node.properties)) enterComponent(node.properties.component);
     }
   }
-  return [...ids].sort().map((id) => assets[id]!).filter(isRecord) as NonNullable<SiteDocument['assets']>[string][];
+  return [...ids].sort().map((id) => assets[id]!).filter(isRecord) as AssetRefs;
+}
+
+/**
+ * The components the site header and footer show, when some published page has them: any post, project, listing or
+ * tag page, or a page whose layout is not `bare`.
+ */
+function chromeComponents(doc: SiteDocument, pages: readonly PublishedPage[]): string[] {
+  const site = isRecord(doc?.site) ? doc.site : {};
+  const bare = (page: PublishedPage) => page.kind === 'page' && (doc.pages as Record<string, { layout?: unknown }>)[page.pageId!]?.layout === 'bare';
+  if (pages.every(bare)) return [];
+  return [site.header, site.footer].flatMap((region) => (isRecord(region) && typeof region.component === 'string' ? [region.component] : []));
 }
 
 /** The files to bundle for `assets`, once each, sorted by path: image variants, and models' GLBs. */
-function bundledAssets(assets: readonly NonNullable<SiteDocument['assets']>[string][]): PublishedAsset[] {
+function bundledAssets(assets: AssetRefs): PublishedAsset[] {
   const byPath = new Map<string, PublishedAsset>();
   for (const asset of assets) {
     const model = modelFile(asset);
@@ -338,7 +360,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
   }
 
-  const usedAssetRefs = usedAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])));
+  const usedAssetRefs = usedAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])), chromeComponents(doc, pages));
   const assets = options.bundleAssets === true ? bundledAssets(usedAssetRefs) : [];
   let sceneRuntime: SceneRuntime | undefined;
   if (options.sceneRuntime !== undefined) {

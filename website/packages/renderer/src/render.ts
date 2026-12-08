@@ -1,4 +1,4 @@
-import { isLinkBlock, isRecord } from '@portfolio-blog/document/helpers';
+import { isLinkBlock, isRecord, own } from '@portfolio-blog/document/helpers';
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import type { MotionSheet } from './motion.js';
 import { buildTokenIndex, type TokenIndex } from './css.js';
@@ -8,6 +8,8 @@ import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, t
 import { LEAF_TYPES, renderElement, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
 import { sceneCss } from './scene.js';
+import { chromeCss, renderChrome, type Chrome, type ChromeMode } from './chrome.js';
+import type { Current } from './site-nav.js';
 import { resolveStyles } from './style.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
@@ -90,12 +92,17 @@ function spend(budget: Run['budget'], nodeId: string): boolean {
   return false;
 }
 
-/** The component a `component` node shows: a detached node (`parentId: null`), or undefined. */
+/** Component `id`: a detached node (`parentId: null`), or undefined. */
+function detachedNode(doc: SiteDocument, id: string): Node | undefined {
+  const component = id !== '' && isRecord(doc.nodes) ? own(doc.nodes, id) : undefined;
+  return isRecord(component) && component.parentId === null ? component : undefined;
+}
+
+/** The component a `component` node shows, or undefined. */
 function componentOf(doc: SiteDocument, node: Node): { id: string; component: Node | undefined } {
   const props = isRecord(node.properties) ? node.properties : {};
   const id = typeof props.component === 'string' ? props.component : '';
-  const component = id !== '' && isRecord(doc.nodes) && Object.hasOwn(doc.nodes, id) ? doc.nodes[id] : undefined;
-  return { id, component: isRecord(component) && component.parentId === null ? component : undefined };
+  return { id, component: detachedNode(doc, id) };
 }
 
 /** A sheet that keeps nothing, for repeat renders of a component whose rules are already written. */
@@ -149,16 +156,22 @@ function containChildren(selector: string, laidOut: ResolvedRect[][], sheet: Sty
  */
 function renderInstance(node: Node, depth: number, run: Run): string {
   const { id, component } = componentOf(run.doc, node);
-  if (!component) {
-    run.warn({
-      code: 'missing-component',
-      message: id === '' ? 'A component instance does not say which component it shows.' : `Component "${id}" does not exist; the instance is empty.`,
-      nodeId: node.id,
-    });
-    return '';
-  }
+  if (component) return renderInstanceOf(id, component, depth, run, node.id);
+  run.warn({
+    code: 'missing-component',
+    message: id === '' ? 'A component instance does not say which component it shows.' : `Component "${id}" does not exist; the instance is empty.`,
+    nodeId: node.id,
+  });
+  return '';
+}
+
+/**
+ * A component (a detached node and its subtree) rendered in place, for an instance (`nodeId`) or the site header or
+ * footer. Its CSS is written once per sheet, its own `layout` is ignored, and one that contains itself stops there.
+ */
+function renderInstanceOf(id: string, component: Node, depth: number, run: Run, nodeId?: string): string {
   if (run.expanding.includes(id)) {
-    run.warn({ code: 'cycle', message: `Component "${id}" contains an instance of itself; the repeat was skipped.`, nodeId: node.id });
+    run.warn({ code: 'cycle', message: `Component "${id}" contains an instance of itself; the repeat was skipped.`, ...(nodeId === undefined ? {} : { nodeId }) });
     return '';
   }
   if (!spend(run.budget, id)) return '';
@@ -367,13 +380,11 @@ export type MotionCollector = (doc: SiteDocument, pageId: string, tokens: TokenI
  * drops whole modules' worth of shared code, so the motion code must not be reachable from this one.
  */
 export function renderRun(doc: SiteDocument, pageId: string, options: RenderOptions, collect: MotionCollector | null): RenderResult {
-  const { root, basePath, mode, assetPath } = checkOptions(options);
-  const breakpoints = buildBreakpoints(options.breakpoints);
-
+  const setup = checkOptions(options);
   const warnings: RenderWarning[] = [];
   const warn = (warning: RenderWarning) => warnings.push(warning);
 
-  const page = isRecord(doc.pages) && Object.hasOwn(doc.pages, pageId) ? doc.pages[pageId] : undefined;
+  const page = isRecord(doc.pages) ? own(doc.pages, pageId) : undefined;
   if (!page) {
     warn({ code: 'missing-page', message: `Page "${pageId}" does not exist.` });
     return { html: '', css: '', warnings };
@@ -382,41 +393,111 @@ export function renderRun(doc: SiteDocument, pageId: string, options: RenderOpti
   const tokens = buildTokenIndex(doc.tokens, warn);
   const children = indexChildren(doc, warn);
   const motion = collect?.(doc, pageId, tokens, children) ?? null;
-  const run: Run = {
-    doc,
-    warn,
-    basePath,
-    ...(assetPath === undefined ? {} : { assetPath }),
-    tokens,
-    breakpoints,
-    children,
-    sheet: new Stylesheet(),
-    motion,
-    ...(motion ? { inViewNodes: motion.inView, toggleNodes: motion.toggles } : {}),
-    ...(options.sceneWasm === undefined ? {} : { sceneWasm: options.sceneWasm }),
-    scenes: { found: false },
-    visited: new Set([pageId]),
-    styledComponents: new Set(),
-    expanding: [],
-    budget: { left: MAX_RENDERED_NODES, warned: false, warn },
-  };
+  const current: Current = { route: typeof page.route === 'string' ? page.route : '', page: pageId };
+  const base = { ...setup, breakpoints: buildBreakpoints(options.breakpoints), tokens, children, warn, current, sceneWasm: options.sceneWasm };
+  const run = newRun(doc, base, motion);
+  run.visited.add(pageId);
 
   const body = renderChildren(pageId, 0, run);
   const selector = pageSelector(pageId);
   run.sheet.add(0, selector, containChildren(selector, body.laidOut, run.sheet));
 
-  const html = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
-  const scenes = run.scenes!.found;
-  const css = [baseCss(root, tokens, mode), scenes ? sceneCss(`:where(${root})`) : '', run.sheet.toCss(mode), motion?.toCss()]
+  const shared = { sheet: run.sheet, styledComponents: run.styledComponents, pageNavs: run.navs!.found };
+  const chrome = siteChrome(doc, { ...base, ...shared, chrome: options.chrome ?? 'on', layout: page.layout });
+  const main = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
+  const scenes = run.scenes!.found || chrome.scenes;
+  const css = [baseCss(setup.root, tokens, setup.mode), chrome.css, scenes ? sceneCss(`:where(${setup.root})`) : '', run.sheet.toCss(setup.mode), motion?.toCss()]
     .filter(Boolean)
     .join('\n');
   return {
-    html,
+    html: aroundMain(chrome, main),
     css,
     warnings,
     ...(motion?.needsScript ? { motionScript: true as const } : {}),
     ...(scenes ? { scenes: true as const } : {}),
   };
+}
+
+/** What a render starts from: the checked options, the document's tokens and node tree, and what is being rendered. */
+interface RunSetup {
+  basePath: string;
+  assetPath: string | undefined;
+  sceneWasm?: string | undefined;
+  breakpoints: ReadonlyMap<string, number>;
+  tokens: TokenIndex;
+  children: Map<string, Node[]>;
+  warn: (warning: RenderWarning) => void;
+  current: Current;
+}
+
+/** A fresh traversal state, with a node budget, a stylesheet and components of its own. */
+function newRun(doc: SiteDocument, setup: RunSetup, motion: MotionSheet | null): Run {
+  return {
+    doc,
+    warn: setup.warn,
+    basePath: setup.basePath,
+    ...(setup.assetPath === undefined ? {} : { assetPath: setup.assetPath }),
+    tokens: setup.tokens,
+    breakpoints: setup.breakpoints,
+    children: setup.children,
+    sheet: new Stylesheet(),
+    motion,
+    ...(motion ? { inViewNodes: motion.inView, toggleNodes: motion.toggles } : {}),
+    ...(setup.sceneWasm === undefined ? {} : { sceneWasm: setup.sceneWasm }),
+    scenes: { found: false },
+    navs: { found: false },
+    current: setup.current,
+    visited: new Set(),
+    styledComponents: new Set(),
+    expanding: [],
+    budget: { left: MAX_RENDERED_NODES, warned: false, warn: setup.warn },
+  };
+}
+
+/** `main` (a `<main>` element) with the header before it and the footer after it, and the skip link's target on it. */
+export function aroundMain(chrome: Chrome, main: string): string {
+  return chrome.before + (chrome.skip ? main.replace(/^<main /, '<main id="pb-main" ') : main) + chrome.after;
+}
+
+/** What the site header and footer render with. */
+export interface ChromeSetup extends RunSetup {
+  root: string;
+  mode: 'media' | 'container';
+  chrome: ChromeMode;
+  /** The page's `layout`; undefined for posts, listings and tag pages. */
+  layout?: unknown;
+  /** A page's stylesheet and rendered components: a component the page shows too then gets its CSS once. */
+  sheet?: Stylesheet;
+  styledComponents?: Set<string>;
+  /** Set when the page has a `nav` node, which needs the navigation's CSS. */
+  pageNavs?: boolean;
+}
+
+/** Whether a node of the component `id` (the component's root included) has plays, which the header and footer do not play. */
+function hasPlays(doc: SiteDocument, children: Map<string, Node[]>, component: Node): boolean {
+  const animated = (node: Node) => Array.isArray(node.animations) && node.animations.length > 0;
+  let found = animated(component);
+  walkPage(doc, children, component.id, MAX_RENDERED_NODES, (node) => (found ||= animated(node)));
+  return found;
+}
+
+/**
+ * The site header and footer (see `chrome.ts`), rendered with a budget of {@link MAX_RENDERED_NODES} nodes of their
+ * own and no motion. `css` holds the header's, footer's and navigation's rules, and the components' rules unless they
+ * go into the page's `sheet`.
+ */
+export function siteChrome(doc: SiteDocument, setup: ChromeSetup): Chrome & { css: string; scenes: boolean } {
+  const run = newRun(doc, setup, null);
+  if (setup.sheet) run.sheet = setup.sheet;
+  if (setup.styledComponents) run.styledComponents = setup.styledComponents;
+  const component = (id: string) => {
+    const node = detachedNode(doc, id);
+    return node ? { html: renderInstanceOf(id, node, 0, run), animated: hasPlays(doc, setup.children, node) } : null;
+  };
+  const chrome = renderChrome({ doc, basePath: setup.basePath, current: setup.current, warn: setup.warn, root: setup.root, chrome: setup.chrome, component }, setup.layout);
+  const styled = chrome.before !== '' || chrome.after !== '' || run.navs!.found || setup.pageNavs === true;
+  const css = [styled ? chromeCss(setup.root) : '', setup.sheet ? '' : run.sheet.toCss(setup.mode)].filter(Boolean).join('\n');
+  return { ...chrome, css, scenes: run.scenes!.found };
 }
 
 /** A feed a page advertises in its head, so browsers and feed readers can find it. */
