@@ -51,4 +51,18 @@ describe('publishing the site header and footer', () => {
     }
     expect(html(result, 'landing/index.html')).not.toContain('pb-site-');
   });
+
+  it('reports a problem with the site navigation once, not for every page', () => {
+    const doc = siteDoc({ home: undefined, about: undefined, work: undefined }, true);
+    doc.site = { ...doc.site, nav: [{ label: 'Gone', page: 'gone' }], header: {}, footer: { nav: true } };
+    doc.nodes.menu = { id: 'menu', type: 'nav', parentId: 'home', order: 0, properties: {} };
+    const result = publishSite(doc, { now: '2025-01-01T00:00:00Z' });
+    const message = 'Navigation link "Gone" goes to page "gone", which does not exist; it was left out.';
+    // Once from the page's own navigation element (rendered first, in the page's body), once from the header and footer.
+    expect(result.warnings.filter((warning) => warning.message === message)).toEqual([
+      { code: 'missing-page', message, nodeId: 'menu' },
+      { code: 'missing-page', message },
+    ]);
+    expect(result.warnings.some((warning) => 'site' in warning)).toBe(false);
+  });
 });

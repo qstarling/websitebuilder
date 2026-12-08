@@ -26,6 +26,11 @@ export interface RenderWarning {
   code: RenderWarningCode;
   message: string;
   nodeId?: string;
+  /**
+   * Set when the warning is about the site's shared header, footer or navigation (`SiteDocument.site`), which every
+   * page shows alike, so a site publisher reports it once rather than for each page.
+   */
+  site?: true;
 }
 
 export interface RenderOptions {

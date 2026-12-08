@@ -18,6 +18,7 @@ import {
   type ContentKind,
   type HtmlDocumentOptions,
   type RenderResult,
+  type RenderWarning,
 } from '@portfolio-blog/renderer';
 import { FEED_PATH, rssFeed, type FeedEntry } from './feed.js';
 import { findPathConflicts, routeToPath } from './routes.js';
@@ -173,6 +174,25 @@ function bundledAssets(assets: AssetRefs): PublishedAsset[] {
 }
 
 const LOCAL_HOST = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)/i;
+
+/**
+ * Adds a page's render warnings to `warnings`, with the page or post they came from. A warning about the site's
+ * header, footer or navigation (`site`) is the same on every page, so it is added once, about no page.
+ */
+function warningReporter(warnings: PublishIssue[]) {
+  const seen = new Set<string>();
+  return {
+    report({ site, ...warning }: RenderWarning, about: Pick<PublishIssue, 'pageId' | 'contentId' | 'collection'>): void {
+      if (!site) {
+        warnings.push({ ...warning, ...about });
+        return;
+      }
+      const key = JSON.stringify([warning.code, warning.message, warning.nodeId]);
+      if (!seen.has(key)) warnings.push(warning);
+      seen.add(key);
+    },
+  };
+}
 
 /**
  * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript but the
@@ -433,6 +453,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
   };
   let needsMotionScript = false;
   const scenePages: string[] = [];
+  const siteWarnings = warningReporter(warnings);
   for (const page of pages) {
     let rendered: RenderResult;
     if (page.kind === 'page') {
@@ -450,9 +471,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
       page.kind === 'page'
         ? { pageId: page.pageId! }
         : { collection: page.collection!, ...(page.contentId === undefined ? {} : { contentId: page.contentId }) };
-    for (const warning of rendered.warnings) {
-      warnings.push({ ...warning, ...about });
-    }
+    for (const warning of rendered.warnings) siteWarnings.report(warning, about);
     if (rendered.motionScript) needsMotionScript = true;
     if (rendered.scenes) scenePages.push(page.route);
     files.push({ path: page.path, content: rendered.html, contentType: HTML });

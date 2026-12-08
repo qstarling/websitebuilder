@@ -108,18 +108,19 @@ describe('the site header and footer', () => {
     const result = renderPage(doc, 'home');
     expect(currentOf(result.html)).toEqual(['Home:page']);
     expect(result.warnings).toEqual([
-      { code: 'invalid-url', message: 'Navigation link "Evil" uses a disallowed address; it was left out.' },
-      { code: 'missing-page', message: 'Navigation link "Gone" goes to page "gone", which does not exist; it was left out.' },
-      { code: 'missing-page', message: 'Navigation link "Work" goes to the projects listing, which does not exist; it was left out.' },
+      { code: 'invalid-url', message: 'Navigation link "Evil" uses a disallowed address; it was left out.', site: true },
+      { code: 'missing-page', message: 'Navigation link "Gone" goes to page "gone", which does not exist; it was left out.', site: true },
+      { code: 'missing-page', message: 'Navigation link "Work" goes to the projects listing, which does not exist; it was left out.', site: true },
     ]);
   });
 
   it('report each bad link once, though the header and footer both show the navigation', () => {
-    const doc = siteDoc({ nav: [{ label: 'Gone', page: 'gone' }, { label: '' } as NavItem, { label: 'Nowhere' } as NavItem], header: {}, footer: { nav: true } });
+    const doc = siteDoc({ nav: [{ label: 'Gone', page: 'gone' }, { label: '' } as NavItem, { label: 'Nowhere' } as NavItem, { label: 'Blank', url: ' ' }], header: {}, footer: { nav: true } });
     expect(renderPage(doc, 'home').warnings.map((warning) => warning.message)).toEqual([
       'Navigation link "Gone" goes to page "gone", which does not exist; it was left out.',
       'A navigation link without a label was left out.',
       'Navigation link "Nowhere" has nowhere to go; it was left out.',
+      'Navigation link "Blank" has no address; it was left out.',
     ]);
   });
 
@@ -180,6 +181,8 @@ describe('a component as the header or footer', () => {
   it('stops at a component that contains itself', () => {
     const doc = siteDoc({ header: { component: 'logo' } }, [logo(), node('self', 'component', 'logo', { properties: { component: 'logo' } })]);
     expect(codes(renderPage(doc, 'home'))).toEqual(['cycle']);
+    // A warning from inside the header is about the site, like the header's own.
+    expect(renderPage(doc, 'home').warnings.every((warning) => warning.site === true)).toBe(true);
   });
 
   it('does not play its animations, and says so once per region', () => {
@@ -234,7 +237,7 @@ describe('the nav node', () => {
   it('is empty, with a warning, while the navigation has no links', () => {
     const result = renderPage(doc([], [node('menu', 'nav', 'home')]), 'home');
     expect(result.html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"></nav>');
-    expect(result.warnings).toEqual([{ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: 'menu' }]);
+    expect(result.warnings).toEqual([{ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: 'menu', site: true }]);
   });
 });
 

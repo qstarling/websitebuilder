@@ -486,10 +486,12 @@ function hasPlays(doc: SiteDocument, children: Map<string, Node[]>, component: N
 
 /**
  * The site header and footer (see `chrome.ts`), rendered with a budget of {@link MAX_RENDERED_NODES} nodes of their
- * own and no motion. `css` holds the header's, footer's and navigation's rules, and the components' rules unless they
- * go into the page's `sheet`.
+ * own and no motion, their warnings marked `site`. `css` holds the header's, footer's and navigation's rules, and the
+ * components' rules unless they go into the page's `sheet`.
  */
-export function siteChrome(doc: SiteDocument, setup: ChromeSetup): Chrome & { css: string; scenes: boolean } {
+export function siteChrome(doc: SiteDocument, chromeSetup: ChromeSetup): Chrome & { css: string; scenes: boolean } {
+  // Whatever the header and footer warn about is the same on every page.
+  const setup = { ...chromeSetup, warn: (warning: RenderWarning) => chromeSetup.warn({ ...warning, site: true }) };
   const run = newRun(doc, setup, null);
   if (setup.sheet) run.sheet = setup.sheet;
   if (setup.styledComponents) run.styledComponents = setup.styledComponents;

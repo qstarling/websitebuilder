@@ -246,7 +246,7 @@ function renderNav(node: Node, common: Record<string, string | undefined>, ctx: 
   const label = isRecord(node.properties) ? str(node.properties.label) : undefined;
   const attributes = { ...common, 'aria-label': label || 'Site' };
   if (links.length > 0) return tag('nav', attributes, tag('ul', { class: 'pb-nav-list' }, navItems(links)));
-  ctx.warn({ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: node.id });
+  ctx.warn({ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: node.id, site: true });
   return tag('nav', attributes);
 }
 

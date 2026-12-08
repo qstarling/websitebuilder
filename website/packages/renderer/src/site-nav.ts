@@ -60,6 +60,7 @@ function listingLink(label: string, kind: ContentKind, ctx: NavContext): NavLink
 }
 
 function urlLink(label: string, raw: unknown, ctx: NavContext): NavLink | Problem {
+  if (typeof raw === 'string' && raw.trim() === '') return { code: 'invalid-url', text: 'has no address' };
   const url = sanitizeUrl(raw);
   if (url === null) return { code: 'invalid-url', text: 'uses a disallowed address' };
   const here = ctx.current !== undefined && isRootRelative(url) && routeKey(url) === routeKey(ctx.current.route);
@@ -74,10 +75,10 @@ function link(item: Record<string, unknown>, label: string, ctx: NavContext): Na
   return { code: 'invalid-node', text: 'has nowhere to go' };
 }
 
-/** The links of `site.nav`, in order. Each one that cannot be resolved is left out with a warning. */
+/** The links of `site.nav`, in order. Each one that cannot be resolved is left out with a warning about the site. */
 export function navLinks(ctx: NavContext, nodeId?: string): NavLink[] {
   const nav = isRecord(ctx.doc.site) && Array.isArray(ctx.doc.site.nav) ? (ctx.doc.site.nav as unknown[]) : [];
-  const about = nodeId === undefined ? {} : { nodeId };
+  const about = { ...(nodeId === undefined ? {} : { nodeId }), site: true as const };
   return nav.flatMap((item) => {
     if (!isRecord(item) || typeof item.label !== 'string' || item.label === '') {
       ctx.warn({ code: 'invalid-node', message: 'A navigation link without a label was left out.', ...about });
