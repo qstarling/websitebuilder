@@ -476,7 +476,7 @@ export interface ChromeSetup extends RunSetup {
   pageNavs?: boolean;
 }
 
-/** Whether a node of the component `id` (the component's root included) has plays, which the header and footer do not play. */
+/** Whether `component` or a node in it has plays, which the header and footer do not play. */
 function hasPlays(doc: SiteDocument, children: Map<string, Node[]>, component: Node): boolean {
   const animated = (node: Node) => Array.isArray(node.animations) && node.animations.length > 0;
   let found = animated(component);
@@ -499,7 +499,7 @@ export function siteChrome(doc: SiteDocument, chromeSetup: ChromeSetup): Chrome 
     const node = detachedNode(doc, id);
     return node ? { html: renderInstanceOf(id, node, 0, run), animated: hasPlays(doc, setup.children, node) } : null;
   };
-  const chrome = renderChrome({ doc, basePath: setup.basePath, current: setup.current, warn: setup.warn, root: setup.root, chrome: setup.chrome, component }, setup.layout);
+  const chrome = renderChrome({ ...setup, doc, component }, setup.layout);
   const styled = chrome.before !== '' || chrome.after !== '' || run.navs!.found || setup.pageNavs === true;
   const css = [styled ? chromeCss(setup.root) : '', setup.sheet ? '' : run.sheet.toCss(setup.mode)].filter(Boolean).join('\n');
   return { ...chrome, css, scenes: run.scenes!.found };

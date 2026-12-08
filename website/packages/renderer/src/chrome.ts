@@ -13,12 +13,10 @@
 import { isRecord } from '@portfolio-blog/document/helpers';
 import { escapeHtml, tag, withBasePath } from './escape.js';
 import { navItems, navLinks, type NavContext, type NavLink } from './site-nav.js';
+import type { RenderOptions } from './types.js';
 
-/**
- * How the header and footer render: `on` (published pages), `inert` (the editor's canvas and previews: shown, but out
- * of the way of clicks and focus, with no skip link) or `off` (not at all).
- */
-export type ChromeMode = 'on' | 'inert' | 'off';
+/** How the header and footer render (see `RenderOptions.chrome`). */
+export type ChromeMode = NonNullable<RenderOptions['chrome']>;
 
 export interface ChromeContext extends NavContext {
   /** The selector the page's CSS is scoped to (`RenderOptions.rootSelector`). */
@@ -76,19 +74,15 @@ function componentRegion(region: Region, id: string, ctx: ChromeContext): string
   return rendered.html;
 }
 
-/** A region's element around `inner`, or nothing when `inner` is empty. */
-function region(name: Region, inner: string, inert: boolean): string {
-  if (inner === '') return '';
-  const marks = inert ? { inert: '', 'data-pb-chrome': '' } : {};
-  return tag(name, { class: `pb-site-${name}`, 'data-site-region': name, ...marks }, inner);
-}
-
-/** The header or footer as `settings` describe it: absent, a component, or built in. */
+/** The header or footer as `settings` describe it (absent, a component, or built in), or nothing when it is empty. */
 function renderRegion(name: Region, settings: unknown, site: Record<string, unknown>, links: () => NavLink[], ctx: ChromeContext): string {
   if (!isRecord(settings)) return '';
-  if (typeof settings.component === 'string') return region(name, componentRegion(name, settings.component, ctx), ctx.chrome === 'inert');
-  const inner = name === 'header' ? builtInHeader(site, links, ctx) : builtInFooter(settings, links);
-  return region(name, inner, ctx.chrome === 'inert');
+  const inner = typeof settings.component === 'string'
+    ? componentRegion(name, settings.component, ctx)
+    : name === 'header' ? builtInHeader(site, links, ctx) : builtInFooter(settings, links);
+  if (inner === '') return '';
+  const marks = ctx.chrome === 'inert' ? { inert: '', 'data-pb-chrome': '' } : {};
+  return tag(name, { class: `pb-site-${name}`, 'data-site-region': name, ...marks }, inner);
 }
 
 /** `fn`, called at most once. */
