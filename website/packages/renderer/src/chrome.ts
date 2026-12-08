@@ -120,17 +120,20 @@ export function renderChrome(ctx: ChromeContext, layout: unknown): Chrome {
 export function chromeCss(root: string): string {
   const s = `:where(${root})`;
   const navs = `${s} :where(.pb-site-nav, .pb-nav)`;
+  const md = 'var(--space-md, 16px)';
+  const line = '1px solid var(--color-border, rgba(0, 0, 0, 0.12))';
+  const outline = '2px solid var(--color-primary, currentColor)';
   return [
-    `${s} .pb-skip { position: absolute; z-index: 1000; left: var(--space-md, 16px); top: var(--space-md, 16px); width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; padding: var(--space-sm, 8px) var(--space-md, 16px); background: var(--color-surface, #fff); color: var(--color-text-primary, #111); }`,
-    `${s} .pb-skip:focus { width: auto; height: auto; clip-path: none; outline: 2px solid var(--color-primary, currentColor); }`,
-    `${s} .pb-site-header { border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.12)); }`,
-    `${s} .pb-site-footer { border-top: 1px solid var(--color-border, rgba(0, 0, 0, 0.12)); }`,
-    `${s} .pb-site-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-md, 16px); max-width: 72rem; margin: 0 auto; padding: var(--space-md, 16px) var(--space-lg, 24px); overflow-wrap: anywhere; }`,
+    `${s} .pb-skip { position: absolute; z-index: 1000; left: ${md}; top: ${md}; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; background: var(--color-surface, #fff); color: var(--color-text-primary, #111); }`,
+    `${s} .pb-skip:focus { width: auto; height: auto; clip-path: none; padding: var(--space-sm, 8px) ${md}; outline: ${outline}; }`,
+    `${s} .pb-site-header { border-bottom: ${line}; }`,
+    `${s} .pb-site-footer { border-top: ${line}; }`,
+    `${s} .pb-site-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: ${md}; max-width: 72rem; margin: 0 auto; padding: ${md} var(--space-lg, 24px); overflow-wrap: anywhere; }`,
     `${s} .pb-site-name { font-weight: var(--font-weight-bold, 700); color: inherit; text-decoration: none; }`,
     `${s} .pb-site-note { margin: 0; }`,
-    `${navs} ul { display: flex; flex-wrap: wrap; gap: var(--space-xs, 4px) var(--space-md, 16px); margin: 0; padding: 0; list-style: none; }`,
+    `${navs} ul { display: flex; flex-wrap: wrap; gap: var(--space-xs, 4px) ${md}; margin: 0; padding: 0; list-style: none; }`,
     `${navs} a { color: inherit; text-decoration: none; }`,
     `${navs} a[aria-current] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 0.25em; }`,
-    `${s} :where(.pb-site-header, .pb-site-footer, .pb-nav) a:focus-visible { outline: 2px solid var(--color-primary, currentColor); outline-offset: 2px; }`,
+    `${s} :where(.pb-site-header, .pb-site-footer, .pb-nav) a:focus-visible { outline: ${outline}; outline-offset: 2px; }`,
   ].join('\n');
 }
