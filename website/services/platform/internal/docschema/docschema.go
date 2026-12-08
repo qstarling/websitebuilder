@@ -252,7 +252,7 @@ func falsy(value any) bool {
 // fields, with missing or null scenes and assets as empty maps.
 func normalize(obj map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, field := range []string{"schemaVersion", "tokens", "pages", "nodes", "animations", "content"} {
+	for _, field := range []string{"schemaVersion", "tokens", "pages", "nodes", "animations", "content", "site"} {
 		if value, present := obj[field]; present {
 			out[field] = value
 		}

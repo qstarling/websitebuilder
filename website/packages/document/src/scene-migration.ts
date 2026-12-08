@@ -7,11 +7,11 @@
  */
 
 import { createUniqueId } from './ids.js';
+import { isRecord } from './records.js';
 import { validator } from './schema-validators.js';
 
 type Raw = Record<string, unknown>;
 
-const isRecord = (value: unknown): value is Raw => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isValid = (value: unknown, def: string): boolean => validator.validateDef(value, 'SiteDocument', def);
 
 /** The schema's limits: `Vec3` coordinates, hotspots per scene, and a hotspot label's length. */

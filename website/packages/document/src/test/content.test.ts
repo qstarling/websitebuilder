@@ -7,6 +7,7 @@ import {
   getContentListingErrors,
   getDocumentErrors,
   isPublished,
+  publishedTime,
   removeContentItem,
   setContentListing,
   slugify,
@@ -33,10 +34,36 @@ describe('slugify', () => {
     expect(slugify(input)).toBe(slug);
   });
 
+  it('gives the fallback for text with nothing usable', () => {
+    expect(slugify('***', 'project')).toBe('project');
+    expect(slugify('My Site!', 'project')).toBe('my-site');
+  });
+
   it('keeps slugs to 60 characters without a trailing dash', () => {
     const slug = slugify('word '.repeat(40));
     expect(slug.length).toBeLessThanOrEqual(60);
     expect(slug.endsWith('-')).toBe(false);
+  });
+});
+
+describe('isPublished', () => {
+  const NOW = Date.parse('2024-06-01T00:00:00Z');
+
+  it.each([
+    [null, undefined, false],
+    ['', undefined, false],
+    ['not a date', undefined, false],
+    ['2024-06-02T00:00:00Z', undefined, true],
+    ['2024-06-02T00:00:00Z', NOW, false],
+    ['2024-06-01T00:00:00Z', NOW, true],
+    ['2024-06-01T02:00:00+02:00', NOW, true],
+  ])('%j as of %j is %j', (publishedAt, now, published) => {
+    expect(isPublished({ publishedAt }, now)).toBe(published);
+  });
+
+  it('reads the publication time, or null for a draft', () => {
+    expect(publishedTime({ publishedAt: '2024-06-01T00:00:00Z' })).toBe(NOW);
+    expect(publishedTime({ publishedAt: 'nope' })).toBeNull();
   });
 });
 

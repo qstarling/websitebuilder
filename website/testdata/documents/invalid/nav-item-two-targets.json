@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 11,
+  "tokens": {
+    "colors": {
+      "primary": "#3b82f6",
+      "secondary": "#8b5cf6",
+      "background": "transparent",
+      "surface": "#ffffff"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, Cambria, serif",
+        "mono": "JetBrains Mono, SF Mono, monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    },
+    "radii": {
+      "sm": 4,
+      "md": 8,
+      "lg": 16,
+      "full": 9999
+    },
+    "shadows": {
+      "sm": "0 1px 2px rgba(0, 0, 0, 0.08)",
+      "md": "0 4px 12px rgba(0, 0, 0, 0.12)",
+      "lg": "0 12px 32px rgba(0, 0, 0, 0.16)"
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Home"
+    }
+  },
+  "nodes": {},
+  "animations": {},
+  "scenes": {},
+  "assets": {},
+  "site": {
+    "nav": [
+      {
+        "label": "Home",
+        "page": "home",
+        "url": "/"
+      }
+    ]
+  }
+}

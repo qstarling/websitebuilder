@@ -170,5 +170,33 @@
   "trigger-unknown.json": {
     "code": "invalid-document",
     "paths": []
+  },
+  "nav-item-two-targets.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "nav-item-no-target.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "nav-item-empty-label.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "site-extra-property.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "nav-listing-unknown.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "page-layout-unknown.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "nav-url-not-uri-reference.json": {
+    "code": "invalid-document",
+    "paths": []
   }
 }
