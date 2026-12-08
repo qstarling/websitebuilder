@@ -177,6 +177,9 @@ importers:
 
   packages/publisher:
     dependencies:
+      '@portfolio-blog/document':
+        specifier: workspace:*
+        version: link:../document
       '@portfolio-blog/renderer':
         specifier: workspace:*
         version: link:../renderer

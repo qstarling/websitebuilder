@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 10,
+  "tokens": {
+    "colors": {
+      "primary": "#ff5a36",
+      "secondary": "#8b5cf6",
+      "background": "#f4f1ea",
+      "surface": "#fffdf8",
+      "textPrimary": "#171717"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, serif",
+        "mono": "monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Title of home"
+    },
+    "about": {
+      "id": "about",
+      "route": "/about",
+      "title": "Title of about"
+    },
+    "notFound": {
+      "id": "notFound",
+      "route": "/404",
+      "title": "Title of notFound"
+    }
+  },
+  "nodes": {
+    "to-about": {
+      "id": "to-about",
+      "type": "button",
+      "parentId": "home",
+      "properties": {
+        "label": "About",
+        "href": "/about"
+      }
+    },
+    "to-home": {
+      "id": "to-home",
+      "type": "button",
+      "parentId": "notFound",
+      "properties": {
+        "label": "Home",
+        "href": "/"
+      }
+    },
+    "photo": {
+      "id": "photo",
+      "type": "image",
+      "parentId": "about",
+      "properties": {
+        "src": "/img/me.jpg",
+        "alt": ""
+      }
+    },
+    "out": {
+      "id": "out",
+      "type": "button",
+      "parentId": "about",
+      "properties": {
+        "label": "Out",
+        "href": "https://example.org/"
+      }
+    },
+    "b": {
+      "id": "b",
+      "type": "container",
+      "parentId": "about",
+      "order": 9,
+      "layout": [
+        {
+          "breakpoint": "tablet",
+          "x": 0,
+          "y": 0,
+          "width": 1,
+          "height": 1
+        }
+      ]
+    }
+  },
+  "animations": {},
+  "scenes": {},
+  "assets": {}
+}
