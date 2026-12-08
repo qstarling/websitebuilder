@@ -5,7 +5,7 @@
  */
 import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, SCHEMA_VERSION } from '@portfolio-blog/document';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { recordStatus } from './test/browser-status';
 import { throttle } from './test/browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
@@ -602,7 +602,9 @@ describe('editor', () => {
   });
 
   it('shows no navigation the published page does not have (M7)', async () => {
-    expect(await canvas().locator('nav').count()).toBe(0);
+    // Only the site header's, shown inert as on the published page.
+    expect(await canvas().locator('nav').count()).toBe(1);
+    expect(await canvas().locator('[data-pb-chrome][inert] nav[aria-label="Site"]').count()).toBe(1);
     expect(await canvas().getByText('Contact').count()).toBe(0);
   });
 
@@ -677,6 +679,181 @@ describe('editor', () => {
     await page.getByRole('button', { name: 'Insert Level 3' }).click();
     await expect.poll(() => page.locator('.layer-item', { hasText: 'Level 3' }).count()).toBe(1);
     expect(await page.locator('.status').textContent()).not.toMatch(/Not inserted/);
+  });
+});
+
+describe('editor: the site header, footer and navigation', () => {
+  /** Opens a document with three pages, no site settings and a heading on the home page. */
+  async function openThreePages() {
+    const doc = createEmptyDocument();
+    doc.pages = {
+      home: { id: 'home', route: '/', title: 'Home' },
+      contact: { id: 'contact', route: '/contact', title: 'Contact' },
+      about: { id: 'about', route: '/about', title: 'About' },
+    };
+    doc.nodes = { hello: { id: 'hello', type: 'heading', parentId: 'home', order: 0, properties: { text: 'Hello', level: 1 } } };
+    await importAsNewProject(doc);
+    await canvas().locator('[data-node-id="hello"]').waitFor();
+  }
+  async function importAsNewProject(doc: object) {
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await page.locator('.modal textarea').fill(JSON.stringify(doc));
+    await page.getByRole('button', { name: 'Import as new project' }).click();
+  }
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? null);
+  const rows = () => page.getByRole('list', { name: 'Navigation links' }).getByRole('listitem');
+  const header = () => canvas().locator('header[data-pb-chrome][inert]');
+
+  it('sets up the header and its links from the keyboard, shown inert on the canvas', async () => {
+    await openThreePages();
+    const tab = page.getByRole('tab', { name: 'Site' });
+    await tab.focus();
+    await page.keyboard.press('Enter');
+    expect(await tab.getAttribute('aria-selected')).toBe('true');
+
+    const name = page.getByRole('textbox', { name: 'Site name' });
+    await name.focus();
+    await page.keyboard.type('Studio');
+    // From None to the built-in header: arrow keys move through a radio group, choosing as they go.
+    await page.getByRole('radio', { name: 'None' }).first().focus();
+    await page.keyboard.press('ArrowDown');
+    expect(await page.getByRole('radio', { name: 'Name and navigation' }).isChecked()).toBe(true);
+
+    // "Add link" adds the first page no link goes to, and focuses its label.
+    const add = page.getByRole('button', { name: 'Add link' });
+    await add.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rows().count()).toBe(1);
+    expect(await rows().first().getByRole('textbox', { name: 'Label' }).inputValue()).toBe('Home');
+    expect(await page.evaluate(() => (document.activeElement as HTMLInputElement).value)).toBe('Home');
+
+    // The second goes to Contact; point it at About with its select, and name it.
+    await add.focus();
+    await page.keyboard.press('Enter');
+    const second = rows().nth(1);
+    await second.getByRole('combobox', { name: 'Links to' }).selectOption({ label: 'About' });
+    await second.getByRole('textbox', { name: 'Label' }).focus();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('About');
+    await expect.poll(() => header().locator('nav a').allTextContents()).toEqual(['Home', 'About']);
+
+    // Move up keeps focus on the moved link's Move up button, now disabled at the top.
+    await page.getByRole('button', { name: 'Move up “About”' }).focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => header().locator('nav a').allTextContents()).toEqual(['About', 'Home']);
+    expect(await focused()).toBe('Move up “About”');
+    expect(await page.getByRole('button', { name: 'Move up “About”' }).getAttribute('aria-disabled')).toBe('true');
+    expect(await header().locator('.pb-site-name').textContent()).toBe('Studio');
+
+    // The header is for looking at: a click on it selects nothing.
+    const box = (await header().boundingBox())!;
+    await page.mouse.click(box.x + 4, box.y + box.height / 2);
+    expect(await page.locator('.selected-summary').count()).toBe(0);
+    expect(await canvas().locator('a.pb-skip').count()).toBe(0);
+
+    // One Undo puts the order back.
+    await page.getByRole('button', { name: 'Move up “About”' }).focus();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => header().locator('nav a').allTextContents()).toEqual(['Home', 'About']);
+    expect(await rows().first().getByRole('textbox', { name: 'Label' }).inputValue()).toBe('Home');
+  });
+
+  it('keeps a custom header out of the way: no selection, focus, navigation or outline from it', async () => {
+    const doc = createEmptyDocument();
+    doc.pages = { home: { id: 'home', route: '/', title: 'Home' }, about: { id: 'about', route: '/about', title: 'About' } };
+    doc.nodes = {
+      title: { id: 'title', type: 'heading', parentId: 'home', order: 0, properties: { text: 'Hello', level: 1 } },
+      inst: { id: 'inst', type: 'component', parentId: 'home', order: 1, properties: { component: 'brand' } },
+      brand: { id: 'brand', type: 'container', parentId: null, properties: { label: 'Brand' } },
+      brandName: { id: 'brandName', type: 'heading', parentId: 'brand', order: 0, properties: { text: 'Brand', level: 2 } },
+      brandNav: { id: 'brandNav', type: 'nav', parentId: 'brand', order: 1, properties: {} },
+    };
+    doc.site = { nav: [{ label: 'Home', page: 'home' }, { label: 'About', page: 'about' }], header: { component: 'brand' }, footer: { text: 'f' } };
+    await importAsNewProject(doc);
+    const chromeHeader = canvas().locator('header[data-pb-chrome]');
+    await chromeHeader.locator('[data-node-id="brandName"]').waitFor();
+    const selected = () => page.locator('.selected-summary small').allTextContents();
+
+    // (b) Both regions are inert.
+    expect(await chromeHeader.evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+    expect(await canvas().locator('footer[data-pb-chrome]').evaluate((el) => (el as HTMLElement).inert)).toBe(true);
+
+    // (a) With the page's heading selected, a click on the header's heading does not select it (or anything in the
+    // header): the click reaches no element of the page, so the selection clears.
+    await canvas().locator('main [data-node-id="title"]').click();
+    expect(await selected()).toEqual(['title']);
+    const heading = (await chromeHeader.locator('[data-node-id="brandName"]').boundingBox())!;
+    await page.mouse.click(heading.x + heading.width / 2, heading.y + heading.height / 2);
+    await expect.poll(selected).toEqual([]);
+
+    // (c) A header link cannot take focus.
+    const link = chromeHeader.locator('a', { hasText: 'About' });
+    await link.focus();
+    expect(await canvas().locator('body').evaluate(() => document.activeElement?.closest('header') ?? null)).toBeNull();
+
+    // (d) A click on it does not navigate the canvas.
+    const frame = (await (await page.locator('iframe[title="Page canvas"]').elementHandle())!.contentFrame())!;
+    const before = await frame.evaluate(() => location.href);
+    const box = (await link.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    expect(await frame.evaluate(() => location.href)).toBe(before);
+    expect(await canvas().locator('main [data-node-id="title"]').count()).toBe(1);
+
+    // (e) The instance of the same component on the page, selected, is outlined there and not in the header.
+    await canvas().locator('main [data-node-id="inst"]').click();
+    expect(await selected()).toEqual(['inst']);
+    // Off the canvas, so the instance's hover outline does not stand in for the selection's.
+    await page.mouse.move(0, 0);
+    const outline = (locator: Locator) => locator.evaluate((el) => getComputedStyle(el).outlineStyle);
+    await expect.poll(() => outline(canvas().locator('main [data-node-id="inst"]'))).toBe('solid');
+    for (const element of await chromeHeader.locator('[data-node-id]').all()) expect(await outline(element)).toBe('none');
+  });
+
+  it('removes a link from the keyboard, moving focus to the next one, or to Add link', async () => {
+    await page.getByRole('tab', { name: 'Site' }).click();
+    // The sample links Home; add a link to an address after it.
+    await page.getByRole('button', { name: 'Add link' }).click();
+    await expect.poll(() => rows().count()).toBe(2);
+    expect(await rows().nth(1).getByRole('combobox', { name: 'Links to' }).inputValue()).toBe('url');
+    await page.getByRole('button', { name: 'Remove “Home”' }).focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rows().count()).toBe(1);
+    expect(await page.evaluate(() => (document.activeElement as HTMLInputElement).value)).toBe('Link');
+    await page.getByRole('button', { name: 'Remove “Link”' }).focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rows().count()).toBe(0);
+    expect(await focused()).toBe('Add link');
+
+    // As with every removal, a notice offers to undo it, which brings the link back.
+    const undo = page.getByRole('button', { name: 'Undo: Link “Link” removed' });
+    await undo.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rows().count()).toBe(1);
+    expect(await rows().first().getByRole('textbox', { name: 'Label' }).inputValue()).toBe('Link');
+  });
+
+  it('leaves the header and footer off a bare page, and off a component being edited', async () => {
+    await expect.poll(() => canvas().locator('[data-pb-chrome]').count()).toBe(2);
+    const show = page.getByRole('checkbox', { name: 'Show the site header and footer on this page' });
+    await show.uncheck();
+    await expect.poll(() => canvas().locator('[data-pb-chrome]').count()).toBe(0);
+    await show.check();
+    await expect.poll(() => canvas().locator('[data-pb-chrome]').count()).toBe(2);
+    await page.locator('.layer-item', { hasText: 'Project card' }).click();
+    await page.getByRole('button', { name: 'Make component' }).click();
+    await page.getByRole('button', { name: 'Edit component' }).click();
+    await expect.poll(() => canvas().locator('[data-pb-chrome]').count()).toBe(0);
+    expect(await canvas().locator('main').count()).toBe(1);
+  });
+
+  it('adds a navigation element whose links are edited in the Site tab', async () => {
+    await page.getByRole('button', { name: '+ navigation' }).click();
+    await expect.poll(() => canvas().locator('main nav.pb-nav a').allTextContents()).toEqual(['Home']);
+    expect(await page.locator('.right-panel').getByText("Shows the site's navigation links.").count()).toBe(1);
+    await contentInput('label').fill('Main');
+    await expect.poll(() => canvas().locator('main nav.pb-nav').getAttribute('aria-label')).toBe('Main');
+    await page.getByRole('button', { name: 'Edit links' }).click();
+    expect(await page.getByRole('tab', { name: 'Site' }).getAttribute('aria-selected')).toBe('true');
   });
 });
 

@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 10,
+  "tokens": {
+    "colors": {
+      "primary": "#ff5a36",
+      "secondary": "#8b5cf6",
+      "background": "#f4f1ea",
+      "surface": "#fffdf8",
+      "textPrimary": "#171717"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, serif",
+        "mono": "monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Title of home"
+    },
+    "about": {
+      "id": "about",
+      "route": "/about",
+      "title": "Title of about"
+    }
+  },
+  "nodes": {
+    "title": {
+      "id": "title",
+      "type": "heading",
+      "parentId": "home",
+      "properties": {
+        "text": "Hi"
+      },
+      "animations": [
+        {
+          "timelineId": "fade",
+          "trigger": "in-view"
+        }
+      ]
+    },
+    "menu": {
+      "id": "menu",
+      "type": "button",
+      "parentId": "home",
+      "order": 1,
+      "properties": {
+        "label": "Menu"
+      },
+      "animations": [
+        {
+          "timelineId": "fade",
+          "trigger": "click"
+        }
+      ]
+    },
+    "copy": {
+      "id": "copy",
+      "type": "text",
+      "parentId": "about",
+      "properties": {
+        "text": "About"
+      },
+      "animations": [
+        {
+          "timelineId": "fade",
+          "trigger": "load"
+        }
+      ]
+    }
+  },
+  "animations": {
+    "fade": {
+      "id": "fade",
+      "type": "fade",
+      "keyframes": [
+        {
+          "time": 0,
+          "properties": {
+            "opacity": 0
+          }
+        },
+        {
+          "time": 1,
+          "properties": {
+            "opacity": 1
+          }
+        }
+      ]
+    }
+  },
+  "scenes": {},
+  "assets": {}
+}

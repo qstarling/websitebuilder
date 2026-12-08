@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 10,
+  "tokens": {
+    "colors": {
+      "primary": "#ff5a36",
+      "secondary": "#8b5cf6",
+      "background": "#f4f1ea",
+      "surface": "#fffdf8",
+      "textPrimary": "#171717"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, Cambria, serif",
+        "mono": "JetBrains Mono, SF Mono, monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    },
+    "radii": {
+      "sm": 4,
+      "md": 8,
+      "lg": 16,
+      "full": 9999
+    },
+    "shadows": {
+      "sm": "0 1px 2px rgba(0, 0, 0, 0.08)",
+      "md": "0 4px 12px rgba(0, 0, 0, 0.12)",
+      "lg": "0 12px 32px rgba(0, 0, 0, 0.16)"
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Home"
+    }
+  },
+  "nodes": {
+    "hero": {
+      "id": "hero",
+      "type": "section",
+      "parentId": "home",
+      "order": 0,
+      "properties": {
+        "label": "Hero"
+      },
+      "style": {
+        "padding": "0 xxl xxl"
+      }
+    },
+    "eyebrow": {
+      "id": "eyebrow",
+      "type": "text",
+      "parentId": "hero",
+      "order": 0,
+      "properties": {
+        "text": "Independent designer & developer"
+      },
+      "style": {
+        "marginTop": 76,
+        "color": "#6b6a63",
+        "fontSize": 11,
+        "textTransform": "uppercase",
+        "letterSpacing": ".12em"
+      }
+    },
+    "name": {
+      "id": "name",
+      "type": "heading",
+      "parentId": "hero",
+      "order": 1,
+      "properties": {
+        "text": "Avery Stone",
+        "level": 1
+      },
+      "style": {
+        "marginTop": 14,
+        "maxWidth": 650,
+        "fontFamily": "serif",
+        "fontSize": 72,
+        "lineHeight": 0.93,
+        "letterSpacing": "-.055em",
+        "fontWeight": 500
+      }
+    },
+    "intro": {
+      "id": "intro",
+      "type": "text",
+      "parentId": "hero",
+      "order": 2,
+      "properties": {
+        "text": "I design expressive digital products with sharp visual systems and thoughtful motion."
+      },
+      "style": {
+        "marginTop": 30,
+        "maxWidth": 470,
+        "color": "#57574f",
+        "fontSize": "lg",
+        "lineHeight": 1.55
+      }
+    },
+    "project": {
+      "id": "project",
+      "type": "container",
+      "parentId": "hero",
+      "order": 3,
+      "properties": {
+        "label": "Selected work"
+      },
+      "style": {
+        "marginTop": 58
+      }
+    },
+    "project-label": {
+      "id": "project-label",
+      "type": "text",
+      "parentId": "project",
+      "order": 0,
+      "properties": {
+        "text": "Selected work"
+      },
+      "style": {
+        "marginBottom": 13,
+        "fontSize": 11,
+        "textTransform": "uppercase",
+        "letterSpacing": ".12em"
+      }
+    },
+    "project-card": {
+      "id": "project-card",
+      "type": "container",
+      "parentId": "project",
+      "order": 1,
+      "properties": {
+        "label": "Project card"
+      },
+      "style": {
+        "height": 250,
+        "display": "grid",
+        "alignContent": "end",
+        "gap": 8,
+        "padding": 24,
+        "background": "#1d1d1b",
+        "color": "#fff"
+      }
+    },
+    "project-index": {
+      "id": "project-index",
+      "type": "text",
+      "parentId": "project-card",
+      "order": 0,
+      "properties": {
+        "text": "01"
+      },
+      "style": {
+        "color": "#aaa99f",
+        "fontSize": 11
+      }
+    },
+    "project-title": {
+      "id": "project-title",
+      "type": "heading",
+      "parentId": "project-card",
+      "order": 1,
+      "properties": {
+        "text": "Brand System",
+        "level": 3
+      },
+      "style": {
+        "fontFamily": "serif",
+        "fontSize": 34,
+        "fontWeight": 400
+      }
+    }
+  },
+  "animations": {},
+  "scenes": {},
+  "assets": {}
+}

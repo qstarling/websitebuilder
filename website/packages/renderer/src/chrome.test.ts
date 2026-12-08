@@ -1,0 +1,268 @@
+import type { ContentItem, NavItem, Node, Site, SiteDocument } from '@portfolio-blog/schema-ts';
+import { describe, expect, it } from 'vitest';
+import {
+  MAX_RENDERED_NODES,
+  renderContentItem,
+  renderContentItemDocument,
+  renderContentListing,
+  renderHtmlDocument,
+  renderPage,
+  renderPageStill,
+  renderTagIndex,
+  renderTagPage,
+  type RenderResult,
+} from './index.js';
+import { count, makeDoc, node } from './test/fixtures.js';
+
+const post: ContentItem = { id: 'hello', route: '/blog/hello', title: 'Hello', body: 'Hi', tags: ['News'], publishedAt: '2024-05-01T10:00:00Z' };
+
+/** A site with pages home, about and landing, a blog, `site`, and extra nodes. */
+function siteDoc(site: Site | undefined, nodes: Node[] = []): SiteDocument {
+  return makeDoc(nodes, {
+    pages: {
+      home: { id: 'home', route: '/', title: 'Home' },
+      about: { id: 'about', route: '/about', title: 'About' },
+      landing: { id: 'landing', route: '/landing', title: 'Landing', layout: 'bare' },
+    },
+    content: { posts: [post], projects: [], postsListing: { route: '/blog', title: 'Blog' } },
+    ...(site === undefined ? {} : { site }),
+  });
+}
+
+const HOME: NavItem = { label: 'Home', page: 'home' };
+const ABOUT: NavItem = { label: 'About', page: 'about' };
+const BLOG: NavItem = { label: 'Blog', listing: 'posts' };
+const builtIn = (nav: NavItem[], name = 'Studio'): Site => ({ name, nav, header: {} });
+const codes = (result: RenderResult) => result.warnings.map((warning) => warning.code);
+const between = (html: string, open: string, close: string) => html.slice(html.indexOf(open), html.indexOf(close) + close.length);
+const header = (html: string) => between(html, '<header class="pb-site-header"', '</header>');
+
+/** The links of the first site navigation in `html`, with their aria-current. */
+const currentOf = (html: string) =>
+  [...header(html).matchAll(/<a href="([^"]*)"(?: aria-current="(\w+)")?>([^<]*)<\/a>/g)].map(([, , current, label]) => `${label}:${current ?? '-'}`);
+
+describe('the site header and footer', () => {
+  it('change nothing without a site', () => {
+    const doc = siteDoc(undefined, [node('t', 'text', 'home', { properties: { text: 'Hi' } })]);
+    expect(renderPage(doc, 'home')).toEqual(renderPage(doc, 'home', { chrome: 'off' }));
+    expect(renderContentItem(doc, 'posts', 'hello')).toEqual(renderContentItem(doc, 'posts', 'hello', { chrome: 'off' }));
+  });
+
+  it('write the built-in header with the name and the navigation, and a skip link to main', () => {
+    const { html } = renderPage(siteDoc(builtIn([HOME, ABOUT])), 'about');
+    expect(html).toBe(
+      '<a class="pb-skip" href="#pb-main">Skip to content</a>\n'
+      + '<header class="pb-site-header" data-site-region="header"><div class="pb-site-bar"><a class="pb-site-name" href="/">Studio</a>'
+      + '<nav class="pb-site-nav" aria-label="Site"><ul><li><a href="/">Home</a></li><li><a href="/about" aria-current="page">About</a></li></ul></nav>'
+      + '</div></header>\n'
+      + '<main id="pb-main" tabindex="-1" data-page-id="about" class="pb-page"></main>',
+    );
+  });
+
+  it('leave out the name or the navigation when empty, and the header and skip link when both are', () => {
+    expect(header(renderPage(siteDoc(builtIn([], 'Studio')), 'home').html)).toBe(
+      '<header class="pb-site-header" data-site-region="header"><div class="pb-site-bar"><a class="pb-site-name" href="/">Studio</a></div></header>',
+    );
+    expect(header(renderPage(siteDoc(builtIn([HOME], '')), 'home').html)).toBe(
+      '<header class="pb-site-header" data-site-region="header"><div class="pb-site-bar"><nav class="pb-site-nav" aria-label="Site"><ul><li><a href="/" aria-current="page">Home</a></li></ul></nav></div></header>',
+    );
+    const neither = renderPage(siteDoc(builtIn([], ' ')), 'home');
+    expect(neither.html).toBe('<main data-page-id="home" class="pb-page"></main>');
+    expect(neither.css).toBe(renderPage(siteDoc(undefined), 'home').css);
+  });
+
+  it('write the built-in footer with its text, and the navigation when asked', () => {
+    const footer = (settings: Site['footer']) => renderPage(siteDoc({ nav: [HOME], footer: settings }), 'home').html;
+    expect(footer({ text: '© Studio & co' })).toBe(
+      '<main data-page-id="home" class="pb-page"></main>\n'
+      + '<footer class="pb-site-footer" data-site-region="footer"><div class="pb-site-bar"><p class="pb-site-note">© Studio &amp; co</p></div></footer>',
+    );
+    expect(footer({ nav: true })).toContain(
+      '<footer class="pb-site-footer" data-site-region="footer"><div class="pb-site-bar"><nav class="pb-site-nav" aria-label="Footer"><ul><li><a href="/" aria-current="page">Home</a></li></ul></nav></div></footer>',
+    );
+    expect(footer({})).toBe('<main data-page-id="home" class="pb-page"></main>');
+  });
+
+  it('mark the current page, the listing page, and the listing of a post, tag page or tag index', () => {
+    const doc = siteDoc(builtIn([HOME, ABOUT, BLOG, { label: 'Top', url: '/About/' }, { label: 'Hash', url: '/about#team' }]));
+    expect(currentOf(renderPage(doc, 'about').html)).toEqual(['Home:-', 'About:page', 'Blog:-', 'Top:page', 'Hash:-']);
+    expect(currentOf(renderContentListing(doc, 'posts').html)).toEqual(['Home:-', 'About:-', 'Blog:page', 'Top:-', 'Hash:-']);
+    for (const result of [renderContentItem(doc, 'posts', 'hello'), renderTagPage(doc, 'posts', 'news'), renderTagIndex(doc, 'posts')]) {
+      expect(currentOf(result.html)).toEqual(['Home:-', 'About:-', 'Blog:true', 'Top:-', 'Hash:-']);
+    }
+    const urlHome = siteDoc(builtIn([{ label: 'Root', url: '/' }, { label: 'Other host', url: '//example.com/' }]));
+    expect(currentOf(renderPage(urlHome, 'home').html)).toEqual(['Root:page', 'Other host:-']);
+  });
+
+  it('put the base path in front of the site links but not other addresses', () => {
+    const doc = siteDoc(builtIn([ABOUT, BLOG, { label: 'Out', url: 'https://example.org/x' }, { label: 'Mail', url: 'mailto:a@b.c' }]));
+    expect(header(renderPage(doc, 'home', { basePath: '/site' }).html)).toBe(
+      '<header class="pb-site-header" data-site-region="header"><div class="pb-site-bar"><a class="pb-site-name" href="/site/">Studio</a>'
+      + '<nav class="pb-site-nav" aria-label="Site"><ul><li><a href="/site/about">About</a></li><li><a href="/site/blog">Blog</a></li>'
+      + '<li><a href="https://example.org/x">Out</a></li><li><a href="mailto:a@b.c">Mail</a></li></ul></nav></div></header>',
+    );
+  });
+
+  it('leave out links with a disallowed address or a missing page or listing, with a warning', () => {
+    const doc = siteDoc(builtIn([{ label: 'Evil', url: 'javascript:alert(1)' }, { label: 'Gone', page: 'gone' }, { label: 'Work', listing: 'projects' }, HOME]));
+    const result = renderPage(doc, 'home');
+    expect(currentOf(result.html)).toEqual(['Home:page']);
+    expect(result.warnings).toEqual([
+      { code: 'invalid-url', message: 'Navigation link "Evil" uses a disallowed address; it was left out.', site: true },
+      { code: 'missing-page', message: 'Navigation link "Gone" goes to page "gone", which does not exist; it was left out.', site: true },
+      { code: 'missing-page', message: 'Navigation link "Work" goes to the projects listing, which does not exist; it was left out.', site: true },
+    ]);
+  });
+
+  it('report each bad link once, though the header and footer both show the navigation', () => {
+    const doc = siteDoc({ nav: [{ label: 'Gone', page: 'gone' }, { label: '' } as NavItem, { label: 'Nowhere' } as NavItem, { label: 'Blank', url: ' ' }], header: {}, footer: { nav: true } });
+    expect(renderPage(doc, 'home').warnings.map((warning) => warning.message)).toEqual([
+      'Navigation link "Gone" goes to page "gone", which does not exist; it was left out.',
+      'A navigation link without a label was left out.',
+      'Navigation link "Nowhere" has nowhere to go; it was left out.',
+      'Navigation link "Blank" has no address; it was left out.',
+    ]);
+  });
+
+  it('are left out of a bare page, and of every page with chrome off', () => {
+    const doc = siteDoc(builtIn([HOME]));
+    expect(renderPage(doc, 'landing').html).toBe('<main data-page-id="landing" class="pb-page"></main>');
+    expect(renderPage(doc, 'home', { chrome: 'off' })).toEqual(renderPage(siteDoc(undefined), 'home'));
+  });
+
+  it('are inert in the editor, with no skip link', () => {
+    const { html } = renderPageStill(siteDoc({ ...builtIn([HOME]), footer: { text: 'x' } }), 'home', { chrome: 'inert' });
+    expect(html).toBe(
+      '<header class="pb-site-header" data-site-region="header" inert="" data-pb-chrome=""><div class="pb-site-bar"><a class="pb-site-name" href="/">Studio</a>'
+      + '<nav class="pb-site-nav" aria-label="Site"><ul><li><a href="/" aria-current="page">Home</a></li></ul></nav></div></header>\n'
+      + '<main data-page-id="home" class="pb-page"></main>\n'
+      + '<footer class="pb-site-footer" data-site-region="footer" inert="" data-pb-chrome=""><div class="pb-site-bar"><p class="pb-site-note">x</p></div></footer>',
+    );
+  });
+
+  it('write their CSS once, after the base rules, only with a region', () => {
+    const { css } = renderPage(siteDoc(builtIn([HOME])), 'home');
+    expect(count(css, '.pb-site-bar {')).toBe(1);
+    expect(css.indexOf('.pb-skip')).toBeGreaterThan(css.indexOf('box-sizing'));
+    expect(css).toContain('a[aria-current] { text-decoration: underline;');
+  });
+});
+
+describe('a component as the header or footer', () => {
+  const logo = (extra: Partial<Node> = {}) => node('logo', 'container', null, { properties: { label: 'Logo' }, style: { padding: 'md' }, ...extra });
+  const mark = node('mark', 'heading', 'logo', { properties: { text: 'S', level: 2 } });
+
+  it('renders through the instance path, its own layout ignored', () => {
+    const doc = siteDoc({ header: { component: 'logo' } }, [logo({ layout: [{ breakpoint: 'base', x: 1, y: 2, width: 3, height: 4 }] }), mark]);
+    const result = renderPage(doc, 'home');
+    expect(header(result.html)).toBe(
+      '<header class="pb-site-header" data-site-region="header"><div data-node-id="logo" class="pb-node pb-container"><h2 data-node-id="mark" class="pb-node pb-heading">S</h2></div></header>',
+    );
+    expect(result.css).toContain('[data-node-id="logo"] { padding: var(--space-md); }');
+    expect(result.css).not.toContain('left: 1px');
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('writes its CSS once when the page shows it too', () => {
+    const doc = siteDoc({ header: { component: 'logo' }, footer: { component: 'logo' } }, [logo(), mark, node('inst', 'component', 'home', { properties: { component: 'logo' } })]);
+    const result = renderPage(doc, 'home');
+    expect(count(result.html, 'data-node-id="mark"')).toBe(3);
+    expect(count(result.css, '[data-node-id="logo"] {')).toBe(1);
+  });
+
+  it('is left out with a warning when it is missing or not a component', () => {
+    for (const component of ['gone', 'mark']) {
+      const result = renderPage(siteDoc({ header: { component } }, [logo(), mark]), 'home');
+      expect(result.html).toBe('<main data-page-id="home" class="pb-page"></main>');
+      expect(codes(result)).toEqual(['missing-component']);
+    }
+  });
+
+  it('stops at a component that contains itself', () => {
+    const doc = siteDoc({ header: { component: 'logo' } }, [logo(), node('self', 'component', 'logo', { properties: { component: 'logo' } })]);
+    expect(codes(renderPage(doc, 'home'))).toEqual(['cycle']);
+    // A warning from inside the header is about the site, like the header's own.
+    expect(renderPage(doc, 'home').warnings.every((warning) => warning.site === true)).toBe(true);
+  });
+
+  it('does not play its animations, and says so once per region', () => {
+    const doc = siteDoc({ header: { component: 'logo' }, footer: { component: 'logo' } }, [logo(), node('mark', 'heading', 'logo', { animations: [{ timelineId: 'fade', trigger: 'load' }] })]);
+    doc.animations = { fade: { id: 'fade', type: 'fade', keyframes: [{ time: 0, properties: { opacity: 0 } }, { time: 1, properties: { opacity: 1 } }] } };
+    const result = renderPage(doc, 'home');
+    expect(result.warnings.map((warning) => warning.message)).toEqual([
+      'Animations in the site header and footer do not play yet (the header has some).',
+      'Animations in the site header and footer do not play yet (the footer has some).',
+    ]);
+    expect(result.css).not.toContain('@keyframes');
+    expect(result.html).not.toContain('data-pb-in-view');
+  });
+
+  it('has a node budget of its own', () => {
+    const many = Array.from({ length: MAX_RENDERED_NODES }, (_, i) => node(`n${i}`, 'text', 'home', { order: i }));
+    const result = renderPage(siteDoc({ header: { component: 'logo' } }, [...many, logo(), mark]), 'home');
+    expect(codes(result)).toEqual([]);
+    expect(header(result.html)).toContain('data-node-id="mark"');
+    expect(result.html).toContain('data-node-id="n9999"');
+  });
+
+  it('boots a 3D scene in the header on content pages too', () => {
+    const doc = siteDoc({ header: { component: 'logo' } }, [logo(), node('m', 'model3d', 'logo', { properties: { sceneId: 's', label: 'Chair' } })]);
+    doc.assets = { chair: { id: 'chair', type: 'model', url: 'https://a.example/chair.0123456789ab.glb', model: { file: 'chair.0123456789ab.glb', bytes: 1, sha256: '0123456789ab'.padEnd(64, '0'), triangles: 1, vertices: 3, textures: 0, bounds: { min: [0, 0, 0], max: [1, 1, 1] }, extensions: [] } } };
+    doc.scenes = { s: { id: 's', modelAssetId: 'chair', camera: { type: 'perspective' } } };
+    const item = renderContentItemDocument(doc, 'posts', 'hello', { sceneBootScript: '/assets/scene-boot.0123456789ab.js' });
+    expect(item.scenes).toBe(true);
+    expect(item.html).toContain('<script type="module" src="/assets/scene-boot.0123456789ab.js"></script>');
+    expect(item.html).toContain('.pb-scene-stage');
+    expect(renderHtmlDocument(doc, 'home', { sceneBootScript: '/b.js' }).html).toContain('<script type="module" src="/b.js"></script>');
+  });
+});
+
+describe('the nav node', () => {
+  const doc = (nav: NavItem[], nodes: Node[]) => siteDoc({ nav }, nodes);
+
+  it('shows the site navigation in a page, labelled', () => {
+    const result = renderPage(doc([HOME, ABOUT], [node('menu', 'nav', 'home', { properties: { label: 'Main' } })]), 'home');
+    expect(result.html).toBe(
+      '<main data-page-id="home" class="pb-page"><nav data-node-id="menu" class="pb-node pb-nav" aria-label="Main"><ul class="pb-nav-list">'
+      + '<li><a href="/" aria-current="page">Home</a></li><li><a href="/about">About</a></li></ul></nav></main>',
+    );
+    expect(result.css).toContain(':where(.pb-site-nav, .pb-nav) ul { display: flex;');
+  });
+
+  it('shows it in a component, named "Site" by default', () => {
+    const nodes = [node('bar', 'container', null), node('menu', 'nav', 'bar'), node('inst', 'component', 'about', { properties: { component: 'bar' } })];
+    expect(renderPage(doc([ABOUT], nodes), 'about').html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"><ul class="pb-nav-list"><li><a href="/about" aria-current="page">About</a></li></ul></nav>');
+  });
+
+  it('is empty, with a warning, while the navigation has no links', () => {
+    const result = renderPage(doc([], [node('menu', 'nav', 'home')]), 'home');
+    expect(result.html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"></nav>');
+    expect(result.warnings).toEqual([{ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: 'menu', site: true }]);
+  });
+});
+
+describe('chrome on content pages', () => {
+  const doc = siteDoc({ ...builtIn([BLOG]), footer: { text: 'f' } });
+
+  it.each([
+    ['an item', () => renderContentItem(doc, 'posts', 'hello'), 'data-content-id="hello"'],
+    ['a listing', () => renderContentListing(doc, 'posts'), 'data-listing="posts"><div class="pb-content pb-listing">'],
+    ['a tag page', () => renderTagPage(doc, 'posts', 'news'), 'data-tag="news"'],
+    ['the tag index', () => renderTagIndex(doc, 'posts'), 'data-tags=""'],
+  ])('wraps %s', (_, render, marker) => {
+    const { html, css } = render();
+    expect(html.startsWith('<a class="pb-skip" href="#pb-main">Skip to content</a>\n<header class="pb-site-header"')).toBe(true);
+    expect(html).toMatch(/\n<main id="pb-main" tabindex="-1" class="pb-page"/);
+    expect(html).toContain(marker);
+    expect(html.endsWith('<footer class="pb-site-footer" data-site-region="footer"><div class="pb-site-bar"><p class="pb-site-note">f</p></div></footer>')).toBe(true);
+    expect(count(css, '.pb-site-bar {')).toBe(1);
+    expect(css).toContain(':where(#pb-main):focus { outline: none; }');
+  });
+});
+
+describe('chrome output', () => {
+  it('is deterministic', () => {
+    const doc = siteDoc({ ...builtIn([HOME, ABOUT, BLOG]), footer: { component: 'bar', text: 'x' } }, [node('bar', 'container', null), node('menu', 'nav', 'bar')]);
+    expect(renderPage(doc, 'home')).toEqual(renderPage(structuredClone(doc), 'home'));
+  });
+});

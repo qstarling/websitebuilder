@@ -9,7 +9,9 @@ import type { AssetRef, Hotspot, Node, Scene3D, SceneControls } from '@portfolio
 import { pictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
-import { imageSizes, isRecord, own, tag, type NodeContext } from './nodes.js';
+import { isRecord, own } from '@portfolio-blog/document/helpers';
+import { tag } from './escape.js';
+import { imageSizes, type NodeContext } from './nodes.js';
 import type { SceneData, SceneHotspotData, SceneLighting } from './scene-data.js';
 import type { RenderWarning } from './types.js';
 

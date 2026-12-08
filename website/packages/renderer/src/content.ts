@@ -5,50 +5,25 @@
  * the document's design tokens, so they match the rest of the site without any per-node styling.
  */
 
+import { isPublished, isRecord, publishedTime, type ContentKind } from '@portfolio-blog/document/helpers';
 import type { ContentItem, ContentListing, SiteDocument } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex } from './css.js';
-import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
+import { escapeHtml, sanitizeUrl, tag } from './escape.js';
 import { renderMarkdown } from './markdown.js';
-import { tag } from './nodes.js';
-import { baseCss, checkOptions, parseNow, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
+import { buildBreakpoints } from './layout.js';
+import { aroundMain, baseCss, checkOptions, indexChildren, parseNow, siteChrome, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
+import { sceneCss } from './scene.js';
+import type { Current } from './site-nav.js';
+import { cleanRoute, getListing, siteLink } from './routes.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
-/** The two collections of `SiteDocument.content`. */
-export type ContentKind = 'posts' | 'projects';
-
-const LISTING_FIELD = { posts: 'postsListing', projects: 'projectsListing' } as const;
+export type { ContentKind } from '@portfolio-blog/document/helpers';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function items(doc: SiteDocument, kind: ContentKind): ContentItem[] {
   const list = isRecord(doc.content) ? (doc.content as Record<string, unknown>)[kind] : undefined;
   return Array.isArray(list) ? (list as unknown[]).filter((item): item is ContentItem => isRecord(item) && typeof item.id === 'string') : [];
-}
-
-/** A collection's listing settings, or undefined when it has no listing page. */
-export function getListing(doc: SiteDocument, kind: ContentKind): ContentListing | undefined {
-  const listing = isRecord(doc.content) ? (doc.content as Record<string, unknown>)[LISTING_FIELD[kind]] : undefined;
-  return isRecord(listing) && typeof listing.route === 'string' ? (listing as unknown as ContentListing) : undefined;
-}
-
-/** The publication time in ms, or null for a draft (or a timestamp that does not parse). */
-function publishedTime(item: ContentItem): number | null {
-  if (typeof item.publishedAt !== 'string' || item.publishedAt === '') return null;
-  const time = Date.parse(item.publishedAt);
-  return Number.isFinite(time) ? time : null;
-}
-
-/**
- * True when the item has a publication time, and it is not after `now` (ms) when that is given.
- * Items without one are drafts and are not published; items dated after `now` are scheduled.
- */
-export function isPublishedItem(item: Pick<ContentItem, 'publishedAt'>, now?: number): boolean {
-  const time = publishedTime(item as ContentItem);
-  return time !== null && (now === undefined || time <= now);
 }
 
 /**
@@ -57,7 +32,7 @@ export function isPublishedItem(item: Pick<ContentItem, 'publishedAt'>, now?: nu
  */
 export function publishedItems(doc: SiteDocument, kind: ContentKind, now?: number): ContentItem[] {
   return items(doc, kind)
-    .filter((item) => isPublishedItem(item, now))
+    .filter((item) => isPublished(item, now))
     .sort((a, b) => {
       const byTime = (publishedTime(b) ?? 0) - (publishedTime(a) ?? 0);
       if (byTime !== 0) return byTime;
@@ -74,15 +49,6 @@ export function formatDate(iso: string): string | null {
   if (!Number.isFinite(time)) return null;
   const date = new Date(time);
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
-}
-
-/** `/blog//post/` -> `/blog/post`: the route as the publisher serves it. */
-function cleanRoute(route: string): string {
-  return `/${route.split('/').filter(Boolean).join('/')}`;
-}
-
-function siteLink(route: string, basePath: string): string {
-  return withBasePath(cleanRoute(route), basePath);
 }
 
 /** The item's tags: non-empty strings, trimmed, each once. */
@@ -235,18 +201,35 @@ function contentCss(root: string): string {
   ].join('\n');
 }
 
-function finish(
-  doc: SiteDocument,
-  options: RenderOptions,
-  build: (ctx: { basePath: string; root: string; now: number | undefined; warn: (warning: RenderWarning) => void }) => string,
-): RenderResult {
-  const { root, basePath, mode, now } = checkOptions(options);
+/** A content page's `<main>`, and what it is for the site navigation's `aria-current`. */
+interface Built {
+  html: string;
+  current: Current;
+}
+
+type Builder = (ctx: { basePath: string; now: number | undefined; warn: (warning: RenderWarning) => void }) => Built | null;
+
+/** Builds a content page, with the site header and footer around it. Nothing when `build` finds nothing to show. */
+function finish(doc: SiteDocument, options: RenderOptions, build: Builder): RenderResult {
+  const setup = checkOptions(options);
   const warnings: RenderWarning[] = [];
   const warn = (warning: RenderWarning) => warnings.push(warning);
   const tokens = buildTokenIndex(doc.tokens, warn);
-  const html = build({ basePath, root, now, warn });
-  if (html === '') return { html: '', css: '', warnings };
-  return { html, css: `${baseCss(root, tokens, mode)}\n${contentCss(root)}`, warnings };
+  const page = build({ basePath: setup.basePath, now: setup.now, warn });
+  if (page === null) return { html: '', css: '', warnings };
+  const chrome = siteChrome(doc, {
+    ...setup,
+    sceneWasm: options.sceneWasm,
+    breakpoints: buildBreakpoints(options.breakpoints),
+    tokens,
+    children: indexChildren(doc, () => {}),
+    warn,
+    current: page.current,
+    chrome: options.chrome ?? 'on',
+  });
+  const scenes = chrome.scenes ? sceneCss(`:where(${setup.root})`) : '';
+  const css = [baseCss(setup.root, tokens, setup.mode), chrome.css, scenes, contentCss(setup.root)].filter(Boolean).join('\n');
+  return { html: aroundMain(chrome, page.html), css, warnings, ...(chrome.scenes ? { scenes: true as const } : {}) };
 }
 
 /**
@@ -259,7 +242,7 @@ export function renderContentItem(doc: SiteDocument, kind: ContentKind, id: stri
     const item = items(doc, kind).find((candidate) => candidate.id === id);
     if (!item) {
       warn({ code: 'missing-page', message: `There is no ${kind === 'posts' ? 'post' : 'project'} "${id}".` });
-      return '';
+      return null;
     }
     const listing = getListing(doc, kind);
     const back = listing
@@ -272,7 +255,8 @@ export function renderContentItem(doc: SiteDocument, kind: ContentKind, id: stri
     });
     const article = tag('article', { class: 'pb-content pb-article' },
       back + header + coverImage(item, 'pb-cover', warn) + (body === '' ? '' : tag('div', { class: 'pb-body' }, `\n${body}\n`)));
-    return tag('main', { class: 'pb-page', 'data-content-kind': kind, 'data-content-id': item.id }, article);
+    const html = tag('main', { class: 'pb-page', 'data-content-kind': kind, 'data-content-id': item.id }, article);
+    return { html, current: { route: typeof item.route === 'string' ? item.route : '', inListing: kind } };
   });
 }
 
@@ -292,9 +276,9 @@ function itemList(items: ContentItem[], listing: ContentListing, basePath: strin
     : tag('p', { class: 'pb-empty' }, 'Nothing has been published here yet.');
 }
 
-function noListing(kind: ContentKind, warn: (warning: RenderWarning) => void): string {
+function noListing(kind: ContentKind, warn: (warning: RenderWarning) => void): null {
   warn({ code: 'missing-page', message: `The ${kind} have no listing page.` });
-  return '';
+  return null;
 }
 
 /**
@@ -313,7 +297,8 @@ export function renderContentListing(doc: SiteDocument, kind: ContentKind, optio
       : '';
     const header = tag('header', {}, tag('h1', {}, escapeHtml(String(listing.title ?? ''))) + intro + browse);
     const list = itemList(publishedItems(doc, kind, now), listing, basePath, warn);
-    return tag('main', { class: 'pb-page', 'data-listing': kind }, tag('div', { class: 'pb-content pb-listing' }, header + list));
+    const html = tag('main', { class: 'pb-page', 'data-listing': kind }, tag('div', { class: 'pb-content pb-listing' }, header + list));
+    return { html, current: { route: listing.route, listing: kind } };
   });
 }
 
@@ -330,15 +315,16 @@ export function renderTagPage(doc: SiteDocument, kind: ContentKind, slug: string
     const entry = collectTags(doc, kind, now).find((candidate) => candidate.slug === slug);
     if (!entry) {
       warn({ code: 'missing-page', message: `No published ${kind === 'posts' ? 'post' : 'project'} has the tag "${slug}".` });
-      return '';
+      return null;
     }
     const back = tag('p', { class: 'pb-back' },
       tag('a', { href: siteLink(listing.route, basePath) }, `← ${escapeHtml(String(listing.title ?? ''))}`) + ' · ' +
       tag('a', { href: siteLink(tagIndexRoute(listing.route), basePath) }, 'All tags'));
     const header = tag('header', {}, tag('h1', {}, escapeHtml(tagPageTitle(kind, entry.name))));
     const list = itemList(entry.items, listing, basePath, warn);
-    return tag('main', { class: 'pb-page', 'data-listing': kind, 'data-tag': entry.slug },
+    const html = tag('main', { class: 'pb-page', 'data-listing': kind, 'data-tag': entry.slug },
       tag('div', { class: 'pb-content pb-listing pb-tag-page' }, back + header + list));
+    return { html, current: { route: tagRoute(listing.route, entry.slug), inListing: kind } };
   });
 }
 
@@ -355,9 +341,20 @@ export function renderTagIndex(doc: SiteDocument, kind: ContentKind, options: Re
         tag('a', { class: 'pb-tag', href: siteLink(tagRoute(listing.route, entry.slug), basePath), rel: 'tag' },
           `${escapeHtml(entry.name)} ${tag('span', { class: 'pb-count' }, String(entry.items.length))}`))).join('\n')}\n`)
       : tag('p', { class: 'pb-empty' }, 'Nothing published here has tags yet.');
-    return tag('main', { class: 'pb-page', 'data-listing': kind, 'data-tags': '' },
+    const html = tag('main', { class: 'pb-page', 'data-listing': kind, 'data-tags': '' },
       tag('div', { class: 'pb-content pb-listing pb-tag-index' }, back + header + list));
+    return { html, current: { route: tagIndexRoute(listing.route), inListing: kind } };
   });
+}
+
+/**
+ * A content page as a complete HTML document, with the scene runtime's boot script when its header or footer shows a
+ * 3D scene. `meta` is only read when the page rendered.
+ */
+function contentDocument(result: RenderResult, options: HtmlDocumentOptions, meta: () => { title: string; description?: string | null }): RenderResult {
+  if (result.html === '') return result;
+  const moduleScript = result.scenes ? options.sceneBootScript : undefined;
+  return wrapHtmlDocument(result, { lang: options.lang ?? 'en', feed: options.feed, moduleScript, ...meta() });
 }
 
 /** `renderContentItem` as a complete HTML document; the excerpt becomes the meta description. */
@@ -367,36 +364,29 @@ export function renderContentItemDocument(
   id: string,
   options: HtmlDocumentOptions = {},
 ): RenderResult {
-  const { lang = 'en', feed, ...renderOptions } = options;
-  const result = renderContentItem(doc, kind, id, renderOptions);
-  if (result.html === '') return result;
-  const item = items(doc, kind).find((candidate) => candidate.id === id)!;
-  return wrapHtmlDocument(result, { lang, title: String(item.title ?? ''), description: item.excerpt, feed });
+  return contentDocument(renderContentItem(doc, kind, id, options), options, () => {
+    const item = items(doc, kind).find((candidate) => candidate.id === id)!;
+    return { title: String(item.title ?? ''), description: item.excerpt };
+  });
 }
 
 /** `renderContentListing` as a complete HTML document. */
 export function renderContentListingDocument(doc: SiteDocument, kind: ContentKind, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', feed, ...renderOptions } = options;
-  const result = renderContentListing(doc, kind, renderOptions);
-  if (result.html === '') return result;
-  const listing = getListing(doc, kind)!;
-  return wrapHtmlDocument(result, { lang, title: String(listing.title ?? ''), description: listing.description, feed });
+  return contentDocument(renderContentListing(doc, kind, options), options, () => {
+    const listing = getListing(doc, kind)!;
+    return { title: String(listing.title ?? ''), description: listing.description };
+  });
 }
 
 /** `renderTagPage` as a complete HTML document. */
 export function renderTagPageDocument(doc: SiteDocument, kind: ContentKind, slug: string, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', feed, ...renderOptions } = options;
-  const result = renderTagPage(doc, kind, slug, renderOptions);
-  if (result.html === '') return result;
-  const entry = collectTags(doc, kind, parseNow(renderOptions.now)).find((candidate) => candidate.slug === slug)!;
-  return wrapHtmlDocument(result, { lang, title: tagPageTitle(kind, entry.name), feed });
+  return contentDocument(renderTagPage(doc, kind, slug, options), options, () => {
+    const entry = collectTags(doc, kind, parseNow(options.now)).find((candidate) => candidate.slug === slug)!;
+    return { title: tagPageTitle(kind, entry.name) };
+  });
 }
 
 /** `renderTagIndex` as a complete HTML document. */
 export function renderTagIndexDocument(doc: SiteDocument, kind: ContentKind, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', feed, ...renderOptions } = options;
-  const result = renderTagIndex(doc, kind, renderOptions);
-  if (result.html === '') return result;
-  const listing = getListing(doc, kind)!;
-  return wrapHtmlDocument(result, { lang, title: `Tags · ${String(listing.title ?? '')}`, feed });
+  return contentDocument(renderTagIndex(doc, kind, options), options, () => ({ title: `Tags · ${String(getListing(doc, kind)!.title ?? '')}` }));
 }

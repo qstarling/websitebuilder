@@ -1,3 +1,4 @@
+import { isRecord } from '@portfolio-blog/document/helpers';
 import type { ContentItem, ContentListing, SiteDocument } from '@portfolio-blog/schema-ts';
 import { escapeHtml, sanitizeUrl } from '@portfolio-blog/renderer';
 
@@ -31,8 +32,6 @@ interface EnclosureFile {
   bytes: number;
   mimeType: string;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * The files the asset pipeline describes, by address, for those whose size it recorded. A cover image is an
