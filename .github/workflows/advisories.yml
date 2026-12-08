@@ -78,7 +78,7 @@ jobs:
 
       # The Go version comes from the module's go.mod, whose toolchain line names the patch release with the
       # standard library's security fixes.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: website/services/asset-pipeline/go.mod
           cache-dependency-path: website/services/asset-pipeline/go.sum
