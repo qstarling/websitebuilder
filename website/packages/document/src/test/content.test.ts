@@ -68,7 +68,6 @@ describe('trimTrailingSlashes', () => {
   });
 });
 
-
 describe('isPublished', () => {
   const NOW = Date.parse('2024-06-01T00:00:00Z');
 

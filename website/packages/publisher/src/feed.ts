@@ -33,7 +33,6 @@ interface EnclosureFile {
   mimeType: string;
 }
 
-
 /**
  * The files the asset pipeline describes, by address, for those whose size it recorded. A cover image is an
  * address, so this is how its size is found: an enclosure without its real `length` is invalid RSS.
