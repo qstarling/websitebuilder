@@ -55,7 +55,7 @@ describe('the site header and footer', () => {
       + '<header class="pb-site-header" data-site-region="header"><div class="pb-site-bar"><a class="pb-site-name" href="/">Studio</a>'
       + '<nav class="pb-site-nav" aria-label="Site"><ul><li><a href="/">Home</a></li><li><a href="/about" aria-current="page">About</a></li></ul></nav>'
       + '</div></header>\n'
-      + '<main id="pb-main" data-page-id="about" class="pb-page"></main>',
+      + '<main id="pb-main" tabindex="-1" data-page-id="about" class="pb-page"></main>',
     );
   });
 
@@ -249,10 +249,11 @@ describe('chrome on content pages', () => {
   ])('wraps %s', (_, render, marker) => {
     const { html, css } = render();
     expect(html.startsWith('<a class="pb-skip" href="#pb-main">Skip to content</a>\n<header class="pb-site-header"')).toBe(true);
-    expect(html).toMatch(/\n<main id="pb-main" class="pb-page"/);
+    expect(html).toMatch(/\n<main id="pb-main" tabindex="-1" class="pb-page"/);
     expect(html).toContain(marker);
     expect(html.endsWith('<footer class="pb-site-footer" data-site-region="footer"><div class="pb-site-bar"><p class="pb-site-note">f</p></div></footer>')).toBe(true);
     expect(count(css, '.pb-site-bar {')).toBe(1);
+    expect(css).toContain(':where(#pb-main):focus { outline: none; }');
   });
 });
 

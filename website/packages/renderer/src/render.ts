@@ -454,9 +454,12 @@ function newRun(doc: SiteDocument, setup: RunSetup, motion: MotionSheet | null):
   };
 }
 
-/** `main` (a `<main>` element) with the header before it and the footer after it, and the skip link's target on it. */
+/**
+ * `main` (a `<main>` element) with the header before it and the footer after it, and the skip link's target on it:
+ * focusable from script only (`tabindex="-1"`), so following the link moves focus there in every engine.
+ */
 export function aroundMain(chrome: Chrome, main: string): string {
-  return chrome.before + (chrome.skip ? main.replace(/^<main /, '<main id="pb-main" ') : main) + chrome.after;
+  return chrome.before + (chrome.skip ? main.replace(/^<main /, '<main id="pb-main" tabindex="-1" ') : main) + chrome.after;
 }
 
 /** What the site header and footer render with. */

@@ -44,7 +44,7 @@ beforeEach((context) => {
 
 /**
  * The sample portfolio with an About page, a blog with a tagged post, and links to the home page, the blog listing and
- * the About page (as an address). The home page also has a `nav` element, so its main content has links of its own.
+ * the About page (as an address). The home page also has a `nav` element of its own.
  */
 function siteDocument(): SiteDocument {
   const starter = makeStarterDocument();
@@ -102,21 +102,22 @@ describe(`the published site header and footer (${engine})`, () => {
     expect(paths).toEqual(expect.arrayContaining(['index.html', 'about/index.html', 'blog/index.html', 'blog/tags/notes/index.html']));
   });
 
-  it('shows the skip link on the first Tab, and Enter moves on into the page’s main content', async () => {
+  it('shows the skip link when it is focused, and following it moves focus to the page’s main content', async () => {
     const site = await openPublished('/');
     const skip = site.locator('a.pb-skip');
+    expect(await skip.getAttribute('href')).toBe('#pb-main');
     expect(await skip.boundingBox()).toMatchObject({ width: 1, height: 1 });
-    await site.keyboard.press('Tab');
+    await skip.focus();
     expect(await skip.evaluate((el) => el === document.activeElement)).toBe(true);
     const box = (await skip.boundingBox())!;
     expect(box.width).toBeGreaterThan(20);
     expect(box.height).toBeGreaterThan(10);
 
-    await site.keyboard.press('Enter');
+    await skip.press('Enter');
     await expect.poll(() => site.evaluate(() => location.hash)).toBe('#pb-main');
-    await site.keyboard.press('Tab');
-    // Past the header's links: the first link in main, the Sections navigation's.
-    expect(await site.evaluate(() => [document.activeElement?.closest('main')?.id, document.activeElement?.closest('nav')?.getAttribute('aria-label')])).toEqual(['pb-main', 'Sections']);
+    // main takes focus from script only, which following a link to it gives it in every engine.
+    await expect.poll(() => site.evaluate(() => document.activeElement === document.querySelector('main#pb-main'))).toBe(true);
+    expect(await site.locator('main#pb-main').evaluate((el) => (el as HTMLElement).tabIndex)).toBe(-1);
     await close(site);
   });
 

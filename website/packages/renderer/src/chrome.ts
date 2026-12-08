@@ -33,7 +33,7 @@ export interface Chrome {
   before: string;
   /** The footer, after a newline; empty without one. */
   after: string;
-  /** Set when there is a skip link, so `<main>` must carry its target, `id="pb-main"`. */
+  /** Set when there is a skip link, so `<main>` must carry its target, `id="pb-main"` (with `tabindex="-1"`). */
   skip: boolean;
 }
 
@@ -126,6 +126,8 @@ export function chromeCss(root: string): string {
   return [
     `${s} .pb-skip { position: absolute; z-index: 1000; left: ${md}; top: ${md}; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; background: var(--color-surface, #fff); color: var(--color-text-primary, #111); }`,
     `${s} .pb-skip:focus { width: auto; height: auto; clip-path: none; padding: var(--space-sm, 8px) ${md}; outline: ${outline}; }`,
+    // Main takes focus from the skip link only to move the starting point; a ring around the whole page is noise.
+    `${s} :where(#pb-main):focus { outline: none; }`,
     `${s} .pb-site-header { border-bottom: ${line}; }`,
     `${s} .pb-site-footer { border-top: ${line}; }`,
     `${s} .pb-site-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: ${md}; max-width: 72rem; margin: 0 auto; padding: ${md} var(--space-lg, 24px); overflow-wrap: anywhere; }`,
