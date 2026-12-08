@@ -51,6 +51,8 @@ export interface ContentEditorApi {
   revertIfInvalid(field: string, input: HTMLInputElement | HTMLTextAreaElement, saved: string): void;
   isInvalid(field: string): boolean;
   FieldError(props: { field: string; prefix?: boolean }): JSX.Element;
+  /** Says that the edit just applied removed something (`"Timeline fade deleted"`), with an Undo. */
+  removed(message: string): void;
 }
 
 const NOUN: Record<ContentKind, { one: string; many: string }> = {

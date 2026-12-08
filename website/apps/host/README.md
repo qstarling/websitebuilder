@@ -47,6 +47,19 @@ serves every site at the root of its address.
 
 ## Running it for real
 
+With pb-api ([`website/services/platform`](../../services/platform/README.md)), deploys carry pb-api's short-lived
+deploy tokens, each for one user and one site, and the host needs only pb-api's public keys:
+
+```sh
+pb-api keys generate -out /etc/pb/signing.pem > /etc/pb/deploy-keys.json
+node apps/host/dist/bin.js serve --deploy-keys /etc/pb/deploy-keys.json \
+  --addr 0.0.0.0:8790 --root /var/lib/pb-host --sites-url https://sites.example.com --api-url https://deploy.example.com \
+  --allow-origin https://editor.example.com
+```
+
+Without pb-api, the legacy single token still works (and can be set beside the keys, for clients not moved yet; the
+host warns that it bypasses the per-site checks):
+
 ```sh
 export PB_HOST_TOKEN="$(openssl rand -hex 32)"     # keep it secret; give it to whoever may deploy
 node apps/host/dist/bin.js serve \
@@ -68,24 +81,65 @@ node apps/host/dist/bin.js serve \
 | `--custom-domain` | | `<host>=<site>`: also serve a site's production deploy at your own domain; repeatable |
 | `--keep-deploys` | `20` | Finished deploys kept per site, besides production; older ones are deleted |
 | `--max-file-mb` / `--max-deploy-mb` | `100` / `1024` | Largest file, and largest deploy |
-| `--allow-no-token` | | Listen beyond this computer without a token (when a proxy in front checks who deploys) |
+| `--deploy-keys` | `$PB_HOST_DEPLOY_KEYS` | pb-api's public keys, `[{ "kid", "publicKey" }]` as `pb-api keys generate` or `keys public` prints them, or `GET /api/v1/deploy-keys`' `{ "items": [...] }`: accept its deploy tokens. Each kid must be its key's. The file is read every 30 seconds and used again when its content changes, so a key rotation needs no restart; a file that cannot be read or parsed keeps the last keys, and is counted once per broken content or error |
+| `--allow-no-token` | | Listen beyond this computer without a token or deploy keys (when a proxy in front checks who deploys) |
 
 What you set up around it, with any provider:
 
 - **DNS**: a wildcard record, `*.sites.example.com`, pointing at the host (and a record for each custom domain).
 - **TLS**: a wildcard certificate for `*.sites.example.com`, in whatever terminates HTTPS in front of the host
   (Caddy, nginx, a load balancer, a CDN). The proxy must pass the original `Host` header through; the host serves by it.
-- **The token**: in `$PB_HOST_TOKEN`, never on the command line. The CLI reads it from `$PB_HOST_TOKEN` too; the
-  editor asks for it in the publish dialog and keeps it in the browser's local storage, like the asset server's token.
+- **Deploy keys** from pb-api, or **the legacy token** in `$PB_HOST_TOKEN`, never on the command line. Signed in to
+  pb-api, the CLI and the editor get deploy tokens themselves and keep them in memory. Without pb-api, the CLI reads
+  `$PB_HOST_TOKEN`, and the editor asks for it in the publish dialog and keeps it in the browser's local storage, like
+  the asset server's token. `$PB_HOST_METRICS_TOKEN`, when set, also reads `/metrics`; with deploy keys and no legacy
+  token it is the only way to.
 - **The API on its own domain** (`--api-url`) is a good idea: no site can then share a parent domain with it.
 
 Nothing here is specific to a provider. Deploying to a static hosting service instead stays possible with
 `pb publish --out <dir>` and that service's own tools.
 
+### A Content Security Policy
+
+`pb-host` sends no `Content-Security-Policy`; if the proxy in front adds one, it must allow what published pages
+use. Pages keep their CSS inline, in a `<style>` element, and load scripts only from their own origin, never inline:
+
+- `script-src 'self'` is enough for every page without a 3D scene, the motion script (in-view animations and click
+  toggles) included.
+- Pages with a 3D scene also need **`script-src 'self' 'wasm-unsafe-eval'`**: the viewer runs the camera maths as
+  WebAssembly, and three.js's meshopt decoder is WebAssembly too. Under plain `'self'` the scenes show their poster
+  and the list of hotspots (with one console warning), as they do without JavaScript. Publishing says so with a
+  `needs-wasm-csp` warning.
+- Models with embedded textures load them through `blob:` URLs, so `img-src` and `connect-src`, if you set them,
+  need `blob:`. No workers are started, so `worker-src` needs nothing.
+- `style-src`, if you set it, needs `'unsafe-inline'` for the inline CSS.
+
+The host serves `.wasm` as `application/wasm`, so the viewer compiles the module while it downloads, and `.glb` as
+`model/gltf-binary`.
+
 ## The API
 
-Every request needs `Authorization: Bearer <token>` when the host has a token, and every request that changes
-something needs the header `X-PB-Deploy: 1`, which a form on another website cannot send. A browser may call the API
+Every request needs `Authorization: Bearer <token>`: a deploy token from pb-api, or the legacy token, when the host
+has keys or a token. Every request that changes something needs the header `X-PB-Deploy: 1`, which a form on
+another website cannot send.
+
+A deploy token (`pbdt1.…`, see pb-api's README) is checked with the deploy keys (Ed25519, by `node:crypto`): its
+signature, `aud` `pb-host`, `exp` and `nbf` with 60 seconds of skew, and then that its `site` is the site in the path
+and its `act` allows the route's action. pb-host's tests run pb-api's shared token vectors. A token signed with a key
+the file does not list (an old key, after a rotation) is answered as an expired one, `401 token-expired`, so clients ask
+pb-api for a new token once; it is counted as `unknown-key`.
+
+| Route | Action |
+| --- | --- |
+| `GET` a site or its deploys | `read` |
+| `POST` deploys | `deploy`, and `promote` when `production` is true (checked once the body is read) |
+| `PUT` a file | `deploy` |
+| `POST` finish | `deploy`, and `promote` for a deploy started for production |
+| `POST` production | `promote` |
+
+A refused token is `401 token-expired` (get a new one; the publisher does so once, by itself) or `401
+token-invalid`, or `403 wrong-site` or `403 not-allowed`; a missing or wrong legacy token is `401 unauthorized`.
+The legacy token may do everything on every site. A browser may call the API
 only from an origin in `--allow-origin`; a request from any other origin is refused, and sites' own addresses never
 reach the API.
 
@@ -98,6 +152,7 @@ reach the API.
 | `POST /v1/sites/{site}/deploys/{id}/finish` | `{ deploy }`; `409` with `missing` if files are still missing |
 | `POST /v1/sites/{site}/production` with `{ deploy }` | the site, now serving that deploy |
 | `GET /healthz` | `ok` |
+| `GET /metrics` | Prometheus metrics (below) |
 
 A deploy lists its files by content hash first, and only the files the host does not have are uploaded, so an
 unchanged image is never sent twice. Each upload must have exactly the size and SHA-256 the deploy listed, and only
@@ -106,6 +161,25 @@ hashes a pending deploy lists are accepted, so nothing else can be stored. Error
 
 Site names are 1 to 49 lowercase letters, digits and single hyphens (so `<deploy id>--<site>` fits in one DNS label).
 File paths are plain relative names: no `.` or `..` segments, no backslashes, colons or other special characters.
+
+## Logs, request IDs and metrics
+
+Every answer, sites' included, has an `X-Request-ID` header: the client's own when it sent one of 1 to 128 letters,
+digits and `-_.:/` (so a proxy's log and this one share it), or else a new random one. The host logs to stderr one
+JSON object a line: one per request (`"msg": "request"`, with `request_id`, `method`, `host`, `path`, `route`,
+`status` and `duration_ms`; a client that left before the answer is logged with status 499), and one per deploy
+started or finished, production change and internal error. API entries also say how the request was authorised
+(`auth`: `deploy-token`, `legacy-token` or `open`) and, for a deploy token, its user and ID (`sub`, `jti`). Entries
+never hold a token, other headers or query strings.
+
+`GET /metrics` on the API address answers in the Prometheus text format, and needs the token like the rest of the API:
+`pb_host_http_requests_total` by route and status, `pb_host_http_request_duration_seconds`, a histogram by route,
+`pb_host_auth_failures_total` by reason (`expired`, `unknown-key`, `bad-signature`, `wrong-site`, `not-allowed`,
+`missing`, …), and with deploy keys, `pb_host_deploy_keys` (the keys in use) and
+`pb_host_deploy_keys_reload_failures_total`.
+A route is a fixed name (`GET /v1/sites/:site/deploys`, `site` for every site file, `unknown-host`, `api` for an
+unknown API path), so no client can add labels. It is written by hand (`src/observe.ts`), as the host has no runtime
+dependencies.
 
 ## Storage
 

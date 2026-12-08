@@ -10,6 +10,7 @@ import {
   isPublished,
   removeContentItem,
   slugify,
+  trimTrailingSlashes,
   uniqueRoute,
   type ContentItem,
   type ContentKind,
@@ -67,7 +68,7 @@ export function routePrefix(doc: SiteDocument, kind: ContentKind): string {
  */
 export function routeForTitle(doc: SiteDocument, kind: ContentKind, item: ContentItem, title: string): string {
   if (isPublished(item)) return item.route;
-  const prefix = routePrefix(doc, kind).replace(/\/+$/, '');
+  const prefix = trimTrailingSlashes(routePrefix(doc, kind));
   const fromTitle = new RegExp(`^${escapeRegExp(`${prefix}/${slugify(item.title)}`)}(?:-\\d+)?$`);
   if (!fromTitle.test(item.route)) return item.route;
   return uniqueRoute(removeContentItem(doc, kind, item.id), prefix, slugify(title));

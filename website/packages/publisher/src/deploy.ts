@@ -9,6 +9,7 @@
  * Like the rest of this package it uses only `fetch` and Web Crypto, so it runs in browsers and in Node.
  */
 
+import { trimTrailingSlashes } from '@portfolio-blog/renderer';
 import type { SiteFile } from './types.js';
 
 /** Sent with every request that changes something; the host refuses such requests without it. */
@@ -17,11 +18,28 @@ export const DEPLOY_HEADER = 'X-PB-Deploy';
 /** Where `pb-host serve` takes deploys by default. */
 export const DEFAULT_HOST_URL = 'http://localhost:8790';
 
+/**
+ * Where a deploy token comes from when it is not fixed: pb-api issues short-lived ones (`POST /sites/{site}/deploy-tokens`).
+ * Called before the first request, and again with the token the host said has expired, so a long deploy outlives its
+ * first token. A source may hand out the same token again until it is told that one expired.
+ */
+export type TokenSource = (expired?: string) => Promise<string>;
+
+/** A TokenSource that hands out `first` until the host says that one expired, then asks `renew` for another. */
+export function renewingToken(first: string, renew: () => Promise<string>): TokenSource {
+  let current = first;
+  return async (expired) => {
+    if (expired === current) current = await renew();
+    return current;
+  };
+}
+
 /** The host's deploy API, and its token when it was started with one. */
 export interface HostTarget {
   /** The API's address, e.g. `http://localhost:8790` or `https://deploy.example.com`. */
   url: string;
-  token?: string;
+  /** The host's own token (PB_HOST_TOKEN), or a source of deploy tokens from pb-api. */
+  token?: string | TokenSource;
 }
 
 export interface DeployInfo {
@@ -88,15 +106,16 @@ export function toSiteName(text: string): string {
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    // Runs of dashes are already one dash here, so one at each end is all there can be.
+    .replace(/^-|-$/g, '')
     .slice(0, 49)
-    .replace(/-+$/, '');
+    .replace(/-$/, '');
   return name === '' ? 'site' : name;
 }
 
 /** `scheme://host[:port][/path]` without a trailing slash, or null when it is not an http(s) address. */
 export function normalizeHostUrl(value: string): string | null {
-  const trimmed = value.trim().replace(/\/+$/, '');
+  const trimmed = trimTrailingSlashes(value.trim());
   if (!/^https?:\/\/[^\s/?#@]+(?:\/[^\s?#]*)?$/i.test(trimmed)) return null;
   return trimmed;
 }
@@ -111,15 +130,37 @@ function toBytes(content: string | Uint8Array): Uint8Array {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** What the host's 401 and 403 answers mean, for the codes whose own message would not say what to do. */
+function refusal(base: string, status: number, code: string | undefined, message: string | undefined): DeployError {
+  if (code === 'token-expired') return new DeployError('The deploy token expired. Deploy again to get a new one.', status, code);
+  if (code === 'token-invalid') return new DeployError(`The host at ${base} does not accept tokens from this account server; check its --deploy-keys.`, status, code);
+  if (status === 401) return new DeployError(`The host at ${base} needs its deploy token (PB_HOST_TOKEN), or the token is wrong.`, 401, code);
+  return new DeployError(message ?? `The host answered ${status}.`, status, code);
+}
+
 /** Talks to one host: adds the token and the deploy header, and turns every failure into a `DeployError`. */
 function client(target: HostTarget, fetcher: DeployFetcher | undefined) {
   const base = normalizeHostUrl(target.url);
   if (base === null) throw new DeployError(`${JSON.stringify(target.url)} is not an http(s) address of a host.`);
   const doFetch = fetcher ?? runtime.fetch;
   if (doFetch === undefined) throw new DeployError('fetch is not available');
-  return async function call(method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<unknown> {
+  const source = target.token;
+  /** The current token from a source, shared by the requests running at once. */
+  let current: Promise<string> | undefined;
+  /** The token last found expired. */
+  let stale: string | undefined;
+  const fresh = (expired?: string): Promise<string> => {
+    const next = (source as TokenSource)(expired).catch((error: unknown) => {
+      // A failed fetch is not kept: the next request asks again.
+      if (current === next) current = undefined;
+      throw error instanceof DeployError ? error : new DeployError(`Could not get a deploy token: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    current = next;
+    return next;
+  };
+  const send = async (token: string | undefined, method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<unknown> => {
     const headers: Record<string, string> = {};
-    if (target.token !== undefined && target.token !== '') headers.Authorization = `Bearer ${target.token}`;
+    if (token !== undefined) headers.Authorization = `Bearer ${token}`;
     if (method !== 'GET') headers[DEPLOY_HEADER] = '1';
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (raw !== undefined) headers['Content-Type'] = 'application/octet-stream';
@@ -142,12 +183,26 @@ function client(target: HostTarget, fetcher: DeployFetcher | undefined) {
     }
     if (!response.ok) {
       const error = isRecord(data) && isRecord(data.error) ? data.error : {};
-      const code = typeof error.code === 'string' ? error.code : undefined;
-      if (response.status === 401) throw new DeployError(`The host at ${base} needs its deploy token (PB_HOST_TOKEN), or the token is wrong.`, 401, code);
-      const message = typeof error.message === 'string' ? error.message : `The host answered ${response.status}.`;
-      throw new DeployError(message, response.status, code);
+      throw refusal(base, response.status, typeof error.code === 'string' ? error.code : undefined,
+        typeof error.message === 'string' ? error.message : undefined);
     }
     return data;
+  };
+  return async function call(method: string, path: string, body?: unknown, raw?: Uint8Array): Promise<unknown> {
+    const used = typeof source === 'function' ? await (current ?? fresh()) : source || undefined;
+    try {
+      return await send(used, method, path, body, raw);
+    } catch (error) {
+      // An expired token is replaced once, then the request is sent again: long deploys outlive their first token.
+      if (!(error instanceof DeployError) || error.code !== 'token-expired' || typeof source !== 'function') throw error;
+      // Requests that fail together with the same token share one new token.
+      let replacement = current;
+      if (stale !== used || replacement === undefined) {
+        stale = used;
+        replacement = fresh(used);
+      }
+      return send(await replacement, method, path, body, raw);
+    }
   };
 }
 

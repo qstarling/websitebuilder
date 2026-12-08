@@ -1,0 +1,214 @@
+/**
+ * Accessibility checks with axe-core, in Chromium: the editor's main screen, each Inspector panel, the 3D view and
+ * the publish dialog, on the dev server like editor.browser.test.ts; and a published page of the sample portfolio.
+ * Each check fails on any WCAG 2.2 A or AA violation axe finds, except the ones EXCLUDED lists with its reason.
+ * Needs Chromium, or SKIP_BROWSER=1 to skip.
+ */
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { addContentItem, createEmptyDocument, type SiteDocument } from '@portfolio-blog/document';
+import { publishSite } from '@portfolio-blog/publisher';
+import type { AxeResults, ElementContext, Result } from 'axe-core';
+import { chromium, type Browser, type Page } from 'playwright';
+import { createServer, type ViteDevServer } from 'vite';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
+import { ASSET_SERVER, CUBE, CUBE_ASSET, CUBE_FILE } from '../test/cube';
+import { makeStarterDocument } from './starter-documents';
+import { timelinePage } from './test-documents';
+
+const AXE_SOURCE = readFileSync(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+
+/** Rules turned off, each with why. A rule listed here is off for every check in this file. */
+const EXCLUDED: Record<string, string> = {};
+
+
+let server: ViteDevServer | undefined;
+let browser: Browser | undefined;
+let launchError: unknown;
+let url = '';
+let page: Page;
+const skipBrowser = process.env.SKIP_BROWSER === '1';
+
+beforeAll(async () => {
+  try {
+    browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader'] });
+  } catch (error) {
+    launchError = error;
+    if (skipBrowser) console.warn('\n[a11y.browser.test] SKIPPED: Chromium could not be launched and SKIP_BROWSER=1 is set.\n');
+    return;
+  }
+  server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
+    logLevel: 'error',
+    // A dependency cache of its own, as each browser test file has (see editor.browser.test.ts).
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-a11y-test', import.meta.url)),
+    server: { port: 0, strictPort: false, host: '127.0.0.1' },
+  });
+  await server.listen();
+  url = server.resolvedUrls!.local[0]!;
+});
+
+afterAll(async () => {
+  await writeCoverage('a11y.browser');
+  await browser?.close();
+  await server?.close();
+});
+
+beforeEach(async (context) => {
+  if (!browser) {
+    if (skipBrowser) return context.skip();
+    throw new Error(
+      'Chromium could not be launched, so the accessibility checks cannot run. Install it with '
+      + '`pnpm exec playwright install chromium`, or set SKIP_BROWSER=1 to skip them.\n'
+      + `Launch error: ${launchError instanceof Error ? launchError.message : String(launchError)}`,
+    );
+  }
+  page = await (await browser.newContext()).newPage();
+  await startCoverage(page);
+  await page.route(`${ASSET_SERVER}/**`, (route) => route.request().url().endsWith(`/files/${CUBE_FILE}`)
+    ? route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'model/gltf-binary', body: CUBE })
+    : route.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: 'not found' }));
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+});
+
+afterEach(async () => {
+  if (page) await takeCoverage(page);
+  await page?.context().close();
+});
+
+/** One line per violation: the rule, its impact, and the first few elements with what to fix. */
+function describeViolations(violations: Result[]): string {
+  return violations.map((v) => `${v.id} (${v.impact}): ${v.help}\n${v.nodes.slice(0, 5).map((n) => `    ${n.target.join(' ')}: ${n.failureSummary?.replaceAll('\n', ' ')}`).join('\n')}`).join('\n');
+}
+
+/** Runs axe on `target` (the whole page by default) of `on`, and expects no violations. */
+async function expectAccessible(on: Page, target: ElementContext = { exclude: [] }): Promise<void> {
+  if (!(await on.evaluate(() => 'axe' in window))) await on.addScriptTag({ content: AXE_SOURCE });
+  const rules = Object.fromEntries(Object.keys(EXCLUDED).map((id) => [id, { enabled: false }]));
+  // The canvas is the user's page in a frame; the published page is checked on its own below.
+  const options = { runOnly: { type: 'tag', values: TAGS }, rules, iframes: false };
+  const results = (await on.evaluate(
+    ([context, runOptions]) => (window as unknown as { axe: { run(c: unknown, o: unknown): Promise<unknown> } }).axe.run(context, runOptions),
+    [target as unknown, options as unknown],
+  )) as AxeResults;
+  expect(describeViolations(results.violations)).toBe('');
+}
+
+const canvas = () => page.frameLocator('iframe[title="Page canvas"]');
+
+/** Imports `doc` as a new project. */
+async function importDocument(doc: SiteDocument) {
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  const importer = page.getByRole('dialog', { name: 'Import document' });
+  await importer.locator('textarea').fill(JSON.stringify(doc));
+  await importer.getByRole('button', { name: 'Import as new project' }).click();
+}
+
+describe('accessibility (axe)', () => {
+  it('the main screen', async () => {
+    await expectAccessible(page);
+  });
+
+  it('the Inspector with a text element selected: content, layout, style and animation', async () => {
+    await canvas().locator('[data-node-id="name"]').click();
+    await page.locator('.style-section').waitFor();
+    await expectAccessible(page);
+  });
+
+  it('the Timeline dock, open with a row\'s keyframes shown and a keyframe selected', async () => {
+    await importDocument(timelinePage());
+    await canvas().locator('[data-node-id="hero"]').click();
+    await page.getByRole('button', { name: 'Open timeline' }).click();
+    const dock = page.getByRole('region', { name: 'Motion timeline' });
+    await dock.getByRole('button', { name: 'Keyframes of Hero, rise' }).click();
+    await dock.getByRole('slider', { name: 'Keyframe of Hero' }).first().focus();
+    await dock.locator('.timeline-keyframe input').first().waitFor();
+    await dock.locator('.timeline-help summary').click();
+    await expectAccessible(page);
+  });
+
+  it('the Inspector with a page selected', async () => {
+    await page.locator('.page-item', { hasText: 'Home' }).first().click();
+    await page.getByRole('button', { name: 'Delete page' }).waitFor();
+    await expectAccessible(page);
+  });
+
+  it('the page and post lists with an item selected, a draft among them', async () => {
+    // The selected item's route and the draft marker are small text on the selected background; the Home page's
+    // route, "/", is punctuation, which axe does not check, so another page and a post are selected here.
+    const doc = createEmptyDocument();
+    doc.pages.home = { id: 'home', route: '/', title: 'Home' };
+    doc.pages.work = { id: 'work', route: '/work', title: 'Work' };
+    await importDocument(addContentItem(doc, 'posts', { title: 'A draft post' }).document);
+    await page.locator('.page-item', { hasText: 'Work' }).click();
+    await page.locator('.page-item.active', { hasText: '/work' }).waitFor();
+    await expectAccessible(page);
+
+    await page.locator('nav[aria-label="Posts"] .page-item.draft', { hasText: 'A draft post' }).click();
+    await page.locator('nav[aria-label="Posts"] .page-item.draft.active').waitFor();
+    await expectAccessible(page);
+  });
+
+  it('the Theme tab', async () => {
+    await page.getByRole('tab', { name: 'Theme' }).click();
+    await page.getByRole('tabpanel').waitFor();
+    await expectAccessible(page);
+  });
+
+  it('the vector panel', async () => {
+    await page.getByRole('button', { name: '+ vector' }).click();
+    await page.locator('.vector-panel').waitFor();
+    await expectAccessible(page);
+  });
+
+  it('the image panel', async () => {
+    await page.getByRole('button', { name: '+ image' }).click();
+    await page.getByText('Upload image…').waitFor();
+    await expectAccessible(page);
+  });
+
+  it('the 3D scene panel and the 3D view', async () => {
+    const doc = createEmptyDocument();
+    doc.pages.home = { id: 'home', route: '/', title: 'Home' };
+    doc.nodes.cube = {
+      id: 'cube', type: 'model3d', parentId: 'home', order: 0,
+      layout: [{ breakpoint: 'base', x: 40, y: 40, width: 400, height: 300 }],
+      properties: { sceneId: 'cube-scene', label: 'Cube' },
+    };
+    doc.assets[CUBE_ASSET.id] = CUBE_ASSET;
+    doc.scenes['cube-scene'] = {
+      id: 'cube-scene', modelAssetId: CUBE_ASSET.id, camera: { type: 'perspective' },
+      hotspots: [{ id: 'front', type: 'info', label: 'Front', description: 'The front face.', position: [0, 0, 1], normal: [0, 0, 1] }],
+    };
+    await importDocument(doc);
+    await canvas().locator('[data-node-id="cube"]').click();
+    await page.locator('.scene-panel').waitFor();
+    await expectAccessible(page);
+
+    await page.getByRole('button', { name: 'Open 3D view…' }).click();
+    const dialog = page.getByRole('dialog', { name: /^3D view/ });
+    await dialog.locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
+    await expectAccessible(page, '.scene-dialog');
+  });
+
+  it('the publish dialog', async () => {
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    await page.getByTestId('publish-files').locator('li').first().waitFor();
+    await expectAccessible(page);
+  });
+
+  it('a published page of the sample portfolio', async () => {
+    const result = publishSite(makeStarterDocument());
+    expect(result.errors).toEqual([]);
+    const html = result.files.find((file) => file.path === 'index.html')!.content as string;
+    const site = await page.context().newPage();
+    await site.route('http://published.test/', (route) => route.fulfill({ body: html, contentType: 'text/html' }));
+    await site.goto('http://published.test/');
+    await expectAccessible(site);
+  });
+});

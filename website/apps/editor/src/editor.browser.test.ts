@@ -4,10 +4,13 @@
  * to install it, unless SKIP_BROWSER=1 is set: then they are skipped, with a notice saying so.
  */
 import { fileURLToPath } from 'node:url';
-import { createEmptyDocument } from '@portfolio-blog/document';
+import { createEmptyDocument, SCHEMA_VERSION } from '@portfolio-blog/document';
 import { chromium, type Browser, type Page } from 'playwright';
+import { recordStatus } from './test/browser-status';
+import { throttle } from './test/browser-throttle';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 import { nestedComponents } from './test-documents';
 
 let server: ViteDevServer | undefined;
@@ -35,6 +38,9 @@ beforeAll(async () => {
     root: fileURLToPath(new URL('..', import.meta.url)),
     configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
     logLevel: 'error',
+    // A dependency cache of its own: the browser test files run at once, each with a dev server, and servers
+    // sharing one cache replace each other's optimized dependencies while pages are loading them.
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-editor-test', import.meta.url)),
     server: { port: 0, strictPort: false, host: '127.0.0.1' },
   });
   await server.listen();
@@ -42,6 +48,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await writeCoverage('editor.browser');
   await browser?.close();
   await server?.close();
 });
@@ -61,11 +68,14 @@ beforeEach(async (context) => {
   }
   // A context of its own per test, so a test can open a second tab on the same storage.
   page = await (await browser.newContext()).newPage();
+  await startCoverage(page);
+  await throttle(page);
   await page.goto(url);
   await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
 });
 
 afterEach(async () => {
+  if (page) await takeCoverage(page);
   await page?.context().close();
 });
 
@@ -73,6 +83,11 @@ afterEach(async () => {
 const contentInput = (key: string) => page.locator(`.property-section input[name="${key}"]`);
 /** The page canvas: the sandboxed frame the rendered page is shown in. */
 const canvas = () => page.frameLocator('iframe[title="Page canvas"]');
+/** The files the publish dialog lists, once publishing (which fetches its engine first) has reported. */
+async function publishedFiles(): Promise<string[]> {
+  await page.getByTestId('publish-files').locator('li').first().waitFor();
+  return page.getByTestId('publish-files').locator('li').allTextContents();
+}
 const focusedValue = () => page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.value ?? null);
 
 describe('editor', () => {
@@ -123,7 +138,7 @@ describe('editor', () => {
     await expect.poll(fontSize).toBe('72px');
     await page.getByRole('button', { name: 'Desktop' }).click();
     await expect.poll(fontSize).toBe('60px');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(fontSize).toBe('72px');
   });
 
@@ -137,10 +152,25 @@ describe('editor', () => {
     await expect.poll(fontSize).toBe('60px');
     await page.getByRole('button', { name: 'Mobile' }).click();
     await expect.poll(fontSize).toBe('72px');
+    // The frame narrows with a transition from md's 768px, so the canvas shows base a frame before the editor's
+    // resize observer does: wait until the Style panel edits at base, at the final width.
+    await expect.poll(() => page.locator('.style-section h3 small').textContent()).toBe('Editing base · 390px');
     await size.fill('48');
     await expect.poll(fontSize).toBe('48px');
     await page.getByRole('button', { name: 'Desktop' }).click();
     await expect.poll(fontSize).toBe('60px');
+  });
+
+  it('keeps "Change every size" ticked while editing one element, and clears it for another', async () => {
+    await page.getByRole('button', { name: 'Desktop' }).click();
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const allSizes = page.locator('.style-section input[name="style-all-sizes"]');
+    await allSizes.check();
+    await page.locator('.style-section input[name="style-font-size-custom"]').fill('60');
+    await expect.poll(() => canvas().locator('[data-node-id="name"]').evaluate((el) => getComputedStyle(el).fontSize)).toBe('60px');
+    expect(await allSizes.isChecked()).toBe(true);
+    await page.getByRole('button', { name: 'Brand System' }).click();
+    await expect.poll(() => allSizes.isChecked()).toBe(false);
   });
 
   it('applies a theme color token, and refuses a value the renderer would drop', async () => {
@@ -185,9 +215,9 @@ describe('editor', () => {
     expect(stored.tokens.typography.fontFamily.serif).toBe('"Courier New", monospace');
     expect(stored.tokens.spacing.xxl).toBe(60);
 
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => hero.evaluate((el) => getComputedStyle(el).paddingLeft)).toBe('48px');
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).fontFamily)).toContain('Georgia');
     await expect.poll(() => serif.inputValue()).toBe('Georgia, Cambria, serif');
   });
@@ -233,6 +263,48 @@ describe('editor', () => {
     await expect.poll(() => heading.evaluate((el) => getComputedStyle(el).maxWidth)).toBe('400px');
   });
 
+  it('animates an element: creates, previews, edits and deletes a timeline, and saves it', async () => {
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    const heading = canvas().locator('[data-node-id="name"]');
+    const animationName = () => heading.evaluate((el) => getComputedStyle(el).animationName);
+    const panel = page.locator('.animation-section');
+    // The canvas holds the page's own animations still, so it measures where the layout puts each box.
+    expect(await animationName()).toBe('none');
+
+    await panel.locator('select[name="animation-add"]').selectOption({ label: 'New fade' });
+    await expect.poll(() => panel.locator('select[name="animation-trigger-0"]').inputValue()).toBe('in-view');
+    const duration = panel.locator('input[name="timeline-duration"]');
+    await duration.fill('3000');
+    await duration.blur();
+    // Each saved edit replays the timeline on the canvas.
+    await expect.poll(animationName).toMatch(/^pb-preview-\d+$/);
+
+    const easing = panel.locator('input[name="timeline-easing"]');
+    await easing.fill('bounce');
+    await easing.blur();
+    await expect.poll(() => panel.locator('.field-error').textContent()).toContain('Not saved');
+    // A heading cannot start a click: the row says so, politely announced, and the warnings list does not repeat it.
+    await panel.locator('select[name="animation-trigger-0"]').selectOption('click');
+    await expect.poll(() => panel.locator('[aria-live="polite"]').getByText('A click needs a button without a link.').count()).toBe(1);
+    expect(await panel.locator('.animation-warnings').count()).toBe(0);
+    await panel.locator('select[name="animation-trigger-0"]').selectOption('hover');
+
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    const stored = JSON.parse((await page.evaluate(() => {
+      const id = localStorage.getItem('portfolio-builder-last-project');
+      return localStorage.getItem(`portfolio-builder-project:${id}`);
+    }))!);
+    const [animation] = stored.nodes.name.animations;
+    expect(animation.trigger).toBe('hover');
+    expect(stored.animations[animation.timelineId]).toMatchObject({ type: 'fade', duration: 3000, easing: 'ease-out' });
+
+    await panel.getByRole('button', { name: 'Delete timeline' }).click();
+    await expect.poll(() => panel.locator('.animation-row').count()).toBe(0);
+    await expect.poll(animationName).toBe('none');
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => panel.locator('select[name="animation-trigger-0"]').inputValue()).toBe('hover');
+  });
+
   it('undoes and redoes an edit (M5)', async () => {
     await page.getByRole('button', { name: 'Avery Stone' }).click();
     const input = contentInput('text');
@@ -240,7 +312,7 @@ describe('editor', () => {
     const heading = canvas().locator('[data-node-id="name"]');
     await expect.poll(() => heading.textContent()).toBe('Someone Else');
 
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => heading.textContent()).toBe('Avery Stone');
     expect(await input.inputValue()).toBe('Avery Stone');
 
@@ -261,7 +333,7 @@ describe('editor', () => {
     await expect.poll(() => dialog.count()).toBe(0);
     await expect.poll(() => page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(0);
 
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(1);
   });
 
@@ -306,7 +378,7 @@ describe('editor', () => {
     // A blank project has one empty page and no undo history from the other project.
     expect(await page.getByRole('button', { name: 'Avery Stone' }).count()).toBe(0);
     expect(await page.getByText('No elements on this page.').count()).toBe(1);
-    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
     await page.getByRole('button', { name: '+ heading' }).click();
     await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
 
@@ -387,7 +459,7 @@ describe('editor', () => {
     expect(await page.locator('.status').textContent()).toMatch(/all changes saved/i);
     expect(await page.getByRole('alert').count()).toBe(0);
     // The version it replaced is one Undo away.
-    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(false);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(false);
   });
 
   it('refuses to save over newer work from another tab until told which to keep (M2)', async () => {
@@ -474,6 +546,29 @@ describe('editor', () => {
     await page.getByRole('button', { name: 'Detach' }).click();
     await expect.poll(() => instances.count()).toBe(1);
     expect(await canvas().locator('h3').allTextContents()).toEqual(['Identity', 'Identity']);
+  });
+
+  it('leaves the component being edited when Import replaces the document', async () => {
+    await page.locator('.layer-item', { hasText: 'Project card' }).click();
+    await page.getByRole('button', { name: 'Make component' }).click();
+    await page.getByRole('button', { name: 'Edit component' }).click();
+    const banner = page.getByRole('status').filter({ hasText: 'Editing component' });
+    await banner.waitFor();
+
+    const doc = createEmptyDocument();
+    doc.pages.blank = { id: 'blank', route: '/', title: 'Blank' };
+    doc.nodes.welcome = { id: 'welcome', type: 'heading', parentId: 'blank', order: 0, properties: { text: 'Welcome', level: 1 } };
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Import document' });
+    await dialog.locator('textarea').fill(JSON.stringify(doc));
+    await dialog.getByRole('button', { name: 'Import', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Replace document' }).click();
+    await expect.poll(() => dialog.count()).toBe(0);
+
+    // The imported document has no such component, so the canvas shows its page again.
+    await expect.poll(() => banner.count()).toBe(0);
+    await expect.poll(() => canvas().locator('[data-node-id="welcome"]').textContent()).toBe('Welcome');
+    expect(await page.locator('.layer-item').allTextContents()).toHaveLength(1);
   });
 
   it('adds a link block and puts new elements inside it', async () => {
@@ -570,9 +665,11 @@ describe('editor', () => {
     await dialog.getByRole('button', { name: 'Replace document' }).click();
     await expect.poll(() => dialog.count()).toBe(0);
 
+    // The import's autosave can land after the refusal and say "All changes saved" over it.
+    const shown = await recordStatus(page);
     await page.getByRole('button', { name: 'Insert Level 4' }).click();
-    await expect.poll(() => page.locator('.status').textContent())
-      .toBe('Not inserted: the page "Home" would show more than 10,000 elements, the most a page can render.');
+    await expect.poll(shown)
+      .toContain('Not inserted: the page "Home" would show more than 10,000 elements, the most a page can render.');
     expect(await page.locator('.layer-item').count()).toBe(0);
     expect(await canvas().locator('[data-component]').count()).toBe(0);
 
@@ -582,6 +679,8 @@ describe('editor', () => {
     expect(await page.locator('.status').textContent()).not.toMatch(/Not inserted/);
   });
 });
+
+// The published animations' tests are in published-animations.browser.test.ts, which runs on every engine.
 
 describe('editor: posts', () => {
   const field = (name: string) => page.locator(`.right-panel [name="${name}"]`);
@@ -607,7 +706,7 @@ describe('editor: posts', () => {
 
     // A draft is not published...
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    let files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    let files = await publishedFiles();
     expect(files).toContain('blog/index.html');
     expect(files).not.toContain('blog/hello-world/index.html');
     await page.getByRole('button', { name: 'Close' }).first().click();
@@ -616,7 +715,7 @@ describe('editor: posts', () => {
     await field('published').check();
     await expect.poll(() => preview().locator('time').count()).toBe(1);
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    files = await publishedFiles();
     expect(files).toEqual(expect.arrayContaining(['blog/index.html', 'blog/hello-world/index.html', 'index.html']));
   });
 
@@ -655,7 +754,7 @@ describe('editor: posts', () => {
       const id = localStorage.getItem('portfolio-builder-last-project');
       return localStorage.getItem(`portfolio-builder-project:${id}`);
     }))!);
-    expect(stored.schemaVersion).toBe(6);
+    expect(stored.schemaVersion).toBe(SCHEMA_VERSION);
     expect(stored.content.posts[0].tags).toEqual(['design', 'process']);
   });
 
@@ -669,7 +768,7 @@ describe('editor: posts', () => {
     expect(await preview().locator('a.pb-tag').first().getAttribute('href')).toBe('/blog/tags/rust');
 
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
-    let files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    let files = await publishedFiles();
     expect(files).toEqual(expect.arrayContaining(['blog/tags/index.html', 'blog/tags/rust/index.html', 'blog/tags/web-dev/index.html']));
     expect(files).not.toContain('feed.xml');
 
@@ -683,7 +782,7 @@ describe('editor: posts', () => {
     await page.getByRole('button', { name: 'Close' }).first().click();
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     expect(await address.inputValue()).toBe('https://me.example');
-    files = await page.getByTestId('publish-files').locator('li').allTextContents();
+    files = await publishedFiles();
     expect(files).toContain('feed.xml');
   });
 
@@ -692,7 +791,7 @@ describe('editor: posts', () => {
     await field('title').fill('Short-lived');
     await page.getByRole('button', { name: 'Delete post' }).click();
     await expect.poll(() => page.locator('.content-list').first().getByText('Short-lived', { exact: true }).count()).toBe(0);
-    await page.getByRole('button', { name: 'Undo' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect.poll(() => page.locator('.content-list').first().getByText('Short-lived', { exact: true }).count()).toBe(1);
   });
 
@@ -760,7 +859,7 @@ describe('editor: posts', () => {
 
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     expect(await page.locator('.modal [name="bundle-images"]').isChecked()).toBe(true);
-    expect(await page.getByTestId('publish-files').locator('li').allTextContents()).toContain('assets/ (3 image files)');
+    expect(await publishedFiles()).toContain('assets/ (3 files from the asset server)');
     const downloaded = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Download site.zip' }).click();
     const zip = await (await downloaded).createReadStream().then(async (stream) => {

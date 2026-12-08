@@ -1,0 +1,9 @@
+[package]
+name = "wasm-json-bridge"
+version = "0.1.0"
+description = "The Wasm exports (alloc, invoke, output) through which packages/layout sends JSON requests to the editor's Rust crates."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

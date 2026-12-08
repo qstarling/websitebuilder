@@ -5,6 +5,7 @@
  */
 
 import { createSignal, type Accessor } from 'solid-js';
+import type { AccountHosting } from './account-hosting';
 import type { Node, SiteDocument, ValidationIssue } from '@portfolio-blog/document';
 import { DEFAULT_ASSET_SERVER, clearImage, placeAsset, uploadImage, type AssetServerSettings } from './assets.js';
 import { describeIssues } from './editor-state';
@@ -20,6 +21,8 @@ export interface AssetDeps {
   /** Applies an edit; returns why it was refused, or an empty list. */
   tryCommit(next: SiteDocument): ValidationIssue[];
   setStatus(status: string): void;
+  /** The signed-in account, whose upload tokens and asset server replace the settings below. */
+  account?: Accessor<AccountHosting | null>;
 }
 
 export type AssetState = ReturnType<typeof createAssetState>;
@@ -40,6 +43,26 @@ export function createAssetState(deps: AssetDeps) {
   };
   const [server, setServer] = createSignal(readAssetServer());
   const [uploading, setUploading] = createSignal(false);
+  /** The account's upload token, kept in memory (never stored) until a minute before it expires. */
+  let upload: { from: AccountHosting; target: AssetServerSettings; expires: number } | null = null;
+
+  /** Where uploads go: the account's asset server with an upload token when signed in, else the settings. */
+  async function uploadTarget(): Promise<AssetServerSettings> {
+    const account = deps.account?.();
+    if (!account) return server();
+    if (upload?.from !== account || upload.expires - Date.now() < 60_000) {
+      const issued = await account.uploadToken();
+      upload = { from: account, target: { url: issued.assetsUrl, token: issued.token }, expires: Date.parse(issued.expiresAt) };
+    }
+    return upload.target;
+  }
+  /** Sends an upload to uploadTarget(); not getting an upload token is a failed upload too. */
+  function uploadVia<T>(send: (target: AssetServerSettings) => Promise<T>): Promise<T | { ok: false; message: string }> {
+    return uploadTarget().then(send, (error: unknown) => ({
+      ok: false as const,
+      message: `No upload token from your account: ${error instanceof Error ? error.message : String(error)}`,
+    }));
+  }
   const [uploadError, setUploadError] = createSignal<string | null>(null);
 
   function changeServer(patch: Partial<AssetServerSettings>) {
@@ -60,7 +83,7 @@ export function createAssetState(deps: AssetDeps) {
     setUploading(true);
     deps.setStatus(`Optimizing ${file.name}…`);
     try {
-      const result = await uploadImage(server(), file, file.name);
+      const result = await uploadVia((target) => uploadImage(target, file, file.name));
       if (!result.ok) {
         setUploadError(result.message);
         deps.setStatus('Image not uploaded');
@@ -93,5 +116,9 @@ export function createAssetState(deps: AssetDeps) {
     deps.tryCommit(clearImage(deps.document(), node.id));
   }
 
-  return { server, changeServer, uploading, uploadError, uploadToSelected, useAsset, removeImage };
+  return {
+    server, changeServer, uploadTarget, uploadVia, uploading, uploadError, uploadToSelected, useAsset, removeImage,
+    /** Whether uploads go to the signed-in account's asset server. */
+    viaAccount: () => !!deps.account?.(),
+  };
 }

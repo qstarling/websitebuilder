@@ -1,3 +1,4 @@
 # Written by scripts/build-wasm.mjs. The .d.ts stand-in is committed so lint works without Rust.
 src/generated/*
 !src/generated/solver-wasm.d.ts
+!src/generated/vector-wasm.d.ts

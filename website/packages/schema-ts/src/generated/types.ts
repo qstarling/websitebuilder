@@ -24,6 +24,20 @@ export type NodeType =
   | "component"
   | "interactive";
 /**
+ * What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), the node first scrolling into view (`in-view`, which needs the small motion script the publisher adds; without it the node shows without animating), the node or something inside it having focus (`focus`), the trigger button being pressed (`click`, a toggle that needs the motion script), or scrolling (`scroll`, whose progress follows the scroll position; see `scroll`).
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "AnimationTrigger".
+ */
+export type AnimationTrigger = "load" | "hover" | "in-view" | "focus" | "click" | "scroll";
+/**
+ * What a scroll-linked animation follows: the node crossing the viewport (`view`) or the whole page scrolling (`page`).
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "ScrollSource".
+ */
+export type ScrollSource = "view" | "page";
+/**
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "AnimationType".
  */
@@ -36,12 +50,57 @@ export type AnimationType = "fade" | "slide" | "scale" | "rotate" | "custom";
  */
 export type EasingFunction = string;
 /**
+ * A point or direction: x, y and z, each within ±1,000,000.
+ *
  * @minItems 3
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "Vec3".
  */
 export type Vec3 = [number, number, number];
+/**
+ * What a `button` hotspot does: a closed set, so a published page never runs anything a document names. `dispatch` fires a `pb-scene-action` event on the page with this name.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "HotspotAction".
+ */
+export type HotspotAction =
+  | {
+      type: "frame";
+    }
+  | {
+      type: "setView";
+      view: SceneView;
+    }
+  | {
+      type: "resetCamera";
+    }
+  | {
+      type: "toggleAutoRotate";
+    }
+  | {
+      type: "dispatch";
+      name: string;
+    };
+/**
+ * What a key can do in a published scene.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "SceneAction".
+ */
+export type SceneAction =
+  | "orbitLeft"
+  | "orbitRight"
+  | "orbitUp"
+  | "orbitDown"
+  | "panLeft"
+  | "panRight"
+  | "panUp"
+  | "panDown"
+  | "zoomIn"
+  | "zoomOut"
+  | "reset"
+  | "toggleAutoRotate";
 /**
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "VectorShapeType".
@@ -55,7 +114,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 6;
+  schemaVersion: 10;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -76,7 +135,7 @@ export interface SiteDocument {
     [k: string]: Timeline;
   };
   /**
-   * 3D scene configurations with hotspots, lighting, and camera settings.
+   * 3D scenes, keyed by id: a model with its camera, controls and hotspots. `model3d` nodes show them.
    */
   scenes: {
     [k: string]: Scene3D;
@@ -290,6 +349,10 @@ export interface Node {
   properties?: {
     [k: string]: unknown;
   };
+  /**
+   * Timelines (from the document's `animations`) this node plays, and what starts each one. Later entries win where two animate the same property at once.
+   */
+  animations?: NodeAnimation[];
   [k: string]: unknown;
 }
 /**
@@ -358,6 +421,70 @@ export interface StyleOverride {
   style: StyleRefs;
 }
 /**
+ * A node playing one timeline. Nothing animates for visitors who ask for reduced motion.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "NodeAnimation".
+ */
+export interface NodeAnimation {
+  /**
+   * Key of the timeline in the document's `animations`.
+   */
+  timelineId: string;
+  trigger: AnimationTrigger;
+  /**
+   * How many times the timeline plays: a whole number, or `infinite`. Default 1.
+   */
+  iterations?: number | "infinite";
+  /**
+   * Ms added to the timeline's delay for this play only, to build sequences. Default 0.
+   */
+  delay?: number;
+  /**
+   * The node whose hover, focus, click or in-view state starts this play. Default: this node. For `click` it must render as a `<button>` (a `button` node without a link, not inside a link block), which the renderer checks.
+   */
+  triggerNodeId?: string;
+  stagger?: Stagger;
+  scroll?: ScrollLink;
+}
+/**
+ * Plays the animation on each direct child of the node in turn instead of on the node itself: child i gets i x `step` ms of extra delay, counted from `from`.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "Stagger".
+ */
+export interface Stagger {
+  /**
+   * Ms between one child starting and the next.
+   */
+  step: number;
+  /**
+   * Which child starts first. Default `first`.
+   */
+  from?: "first" | "last" | "center";
+}
+/**
+ * How a `scroll` animation follows scrolling. Where the browser cannot link animations to scrolling, the node shows still, except that a `view` link over `entry` plays once when the node scrolls into view.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "ScrollLink".
+ */
+export interface ScrollLink {
+  source: ScrollSource;
+  /**
+   * The part of the node's way across the viewport the animation spans (`view` only). Default `cover`.
+   */
+  range?: "cover" | "contain" | "entry" | "exit";
+  /**
+   * Where in the range the animation starts, in %. Default 0.
+   */
+  start?: number;
+  /**
+   * Where in the range it ends, in %; more than `start`. Default 100.
+   */
+  end?: number;
+}
+/**
  * Keyframe-based animation timeline.
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
@@ -398,66 +525,166 @@ export interface Keyframe {
   };
 }
 /**
- * 3D scene configuration with hotspots, lighting, and keyboard controls.
+ * A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it. A scene with no model yet is published as its poster, label and hotspot list.
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "Scene3D".
  */
 export interface Scene3D {
   id: string;
-  modelUrl: string;
+  /**
+   * Key of an asset of type `model` in the document's `assets`. Left out until a model is uploaded.
+   */
+  modelAssetId?: string;
+  /**
+   * Key of an `image` asset shown before the model loads, and instead of it where it cannot load.
+   */
+  posterAssetId?: string;
+  /**
+   * Plain text shown under the scene.
+   */
+  description?: string;
   camera: CameraSettings;
+  controls?: SceneControls;
+  /**
+   * @maxItems 32
+   */
   hotspots?: Hotspot[];
   lighting?: LightingSettings;
   /**
-   * Maps a keyboard `event.code` (e.g. `KeyW`, `Space`) to an action name.
+   * Maps a keyboard `event.code` to an action, on top of the defaults (arrows orbit, Shift and the arrows pan, plus and minus zoom, Home resets). Tab, Escape, Enter and Space, and keys with Ctrl, Meta or Alt, cannot be bound.
    */
   keybindings?: {
-    [k: string]: string;
+    [k: string]: SceneAction;
   };
-  [k: string]: unknown;
 }
 /**
+ * The camera a scene starts with, orbiting `target` (default: the centre of the model). Without a `position` the viewer fits the model in view. The orbit always keeps +Y up, so `up` is not used.
+ *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "CameraSettings".
  */
 export interface CameraSettings {
   type: "perspective" | "orthographic";
   /**
-   * Vertical field of view in degrees (perspective cameras).
+   * Vertical field of view in degrees (perspective cameras). Default 45.
    */
   fov?: number;
   position?: Vec3;
   target?: Vec3;
   up?: Vec3;
+  limits?: CameraLimits;
 }
 /**
+ * How far visitors can move the camera. Angles are degrees: the polar angle from straight above (0) to straight below (180), the azimuth around the vertical axis from the front (+Z, 0) toward +X. An azimuth range with min greater than max runs the other way, through ±180.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "CameraLimits".
+ */
+export interface CameraLimits {
+  minDistance: number;
+  maxDistance: number;
+  minPolar: number;
+  maxPolar: number;
+  minAzimuth?: number;
+  maxAzimuth?: number;
+  /**
+   * Whether visitors can move the point the camera orbits.
+   */
+  pan: boolean;
+  /**
+   * Whether visitors can move the camera nearer or further.
+   */
+  zoom: boolean;
+}
+/**
+ * How a published scene behaves.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "SceneControls".
+ */
+export interface SceneControls {
+  /**
+   * Turn slowly until the visitor interacts. Never for visitors who ask for reduced motion; a pause button is always shown.
+   */
+  autoRotate: boolean;
+  /**
+   * Degrees per second.
+   */
+  autoRotateSpeed: number;
+  /**
+   * How long the camera keeps gliding after input: 0 stops at once.
+   */
+  damping: number;
+  /**
+   * `visible` loads the model as it nears the viewport; `interaction` waits for a "View in 3D" button.
+   */
+  load: "visible" | "interaction";
+}
+/**
+ * A labelled point on a model, at `position` in the model's space (the default scene, after node transforms), optionally with the `normal` of the surface there, so it can fade when it faces away. In a published scene the hotspots are a list that works without JavaScript, in this order, which is also the tab order: a `link` is a link, an `info` hotspot shows its description, a `navigation` hotspot moves the camera to its `view`, and a `button` runs its `action`.
+ *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "Hotspot".
  */
 export interface Hotspot {
   id: string;
   position: Vec3;
+  normal?: Vec3;
   label: string;
   type: "button" | "link" | "info" | "navigation";
+  /**
+   * Plain text. Shown by `info` hotspots.
+   */
+  description?: string;
+  /**
+   * A `link` hotspot's address; relative addresses are allowed, and unsafe ones are dropped when rendering.
+   */
   url?: string;
-  action?: {
-    [k: string]: unknown;
-  };
+  view?: SceneView;
+  action?: HotspotAction;
 }
 /**
+ * Where the camera goes: angles in degrees as in `CameraLimits`, and a distance from `target`.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "SceneView".
+ */
+export interface SceneView {
+  azimuth: number;
+  polar: number;
+  distance: number;
+  target: Vec3;
+}
+/**
+ * The scene's own lights, which replace the viewer's default ones (a soft sky light and a sun). An empty object counts as none set, and keeps the defaults.
+ *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "LightingSettings".
  */
 export interface LightingSettings {
   /**
-   * Global ambient light intensity.
+   * Light from every direction. 0 or left out: none.
    */
   ambient?: number;
   directional?: DirectionalLight;
-  pointLights?: PointLight[];
+  /**
+   * @maxItems 8
+   */
+  pointLights?:
+    | []
+    | [PointLight]
+    | [PointLight, PointLight]
+    | [PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight, PointLight, PointLight, PointLight]
+    | [PointLight, PointLight, PointLight, PointLight, PointLight, PointLight, PointLight, PointLight];
 }
 /**
+ * Light from far away, like the sun: placed at `position` and shining along `direction` (toward `position + direction`), in the model's space.
+ *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "DirectionalLight".
  */
@@ -467,6 +694,8 @@ export interface DirectionalLight {
   direction: Vec3;
 }
 /**
+ * A bulb at `position` in the model's space, fading with the square of the distance. Intensity is in physical units (candela), so a model in centimetres may need a large one.
+ *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "PointLight".
  */
@@ -485,7 +714,7 @@ export interface AssetRef {
   id: string;
   type: "image" | "model" | "font" | "audio" | "video";
   /**
-   * The default file: for a processed image, the JPEG or PNG fallback at its largest width.
+   * The default file: for a processed image, the JPEG or PNG fallback at its largest width. May be relative, like a model a version 8 document linked by path. Renderers still check every URL: an unsafe one (`javascript:`) is dropped when rendering, not here.
    */
   url: string;
   /**
@@ -505,6 +734,7 @@ export interface AssetRef {
    * Encoded copies of the image at several widths and formats. Every file is named by its content hash, so it never changes and can be cached forever.
    */
   variants?: AssetVariant[];
+  model?: ModelInfo;
   metadata?: {
     [k: string]: unknown;
   };
@@ -535,6 +765,37 @@ export interface AssetVariant {
    * The file's full SHA-256, as 64 lowercase hex digits; its first 12 are the hash in `file`. Publishing checks a bundled file against it. Documents from before the pipeline wrote it lack it, and only the 12 digits in the name are checked.
    */
   sha256?: string;
+}
+/**
+ * A `model` asset the pipeline processed: one self-contained GLB, named by its content hash, and what is in it.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "ModelInfo".
+ */
+export interface ModelInfo {
+  /**
+   * The file's name in the pipeline's store, e.g. `chair.3f9a1c2b7d4e.glb`. Publishing with bundled assets copies it to `assets/<file>`.
+   */
+  file: string;
+  bytes: number;
+  /**
+   * The file's full SHA-256; its first 12 hex digits are the hash in `file`.
+   */
+  sha256: string;
+  triangles: number;
+  vertices: number;
+  textures: number;
+  /**
+   * The default scene's axis-aligned box, after node transforms.
+   */
+  bounds: {
+    min: Vec3;
+    max: Vec3;
+  };
+  /**
+   * The glTF extensions the file uses (`extensionsUsed`).
+   */
+  extensions: string[];
 }
 /**
  * Blog posts and projects, stored in the document itself. Each item is published as its own page at its `route`, and each collection can also get a listing page.
@@ -625,7 +886,30 @@ export interface ContentListing {
   description?: string;
 }
 /**
- * A primitive shape produced by the vector editor. Stored on a `vector` node via `properties.shapes`.
+ * The `properties` of a `vector` node. Other keys are allowed, as on every node.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "VectorProperties".
+ */
+export interface VectorProperties {
+  /**
+   * Accessible name of the drawing (`aria-label`).
+   */
+  label?: string;
+  /**
+   * The SVG `viewBox`: min-x, min-y, width and height, separated by spaces. Default `0 0 100 100`.
+   */
+  viewBox?: string;
+  /**
+   * The drawing's shapes, back to front: later shapes are painted over earlier ones.
+   *
+   * @maxItems 2000
+   */
+  shapes?: VectorShape[];
+  [k: string]: unknown;
+}
+/**
+ * A primitive shape produced by the vector editor, in the units of its node's `viewBox`. Stored on a `vector` node via `properties.shapes`.
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "VectorShape".
@@ -633,6 +917,10 @@ export interface ContentListing {
 export interface VectorShape {
   id: string;
   type: VectorShapeType;
+  /**
+   * Layer name shown in the editor. Not published.
+   */
+  name?: string;
   /**
    * SVG path data for `path` shapes.
    */
@@ -650,7 +938,40 @@ export interface VectorShape {
   cx?: number;
   cy?: number;
   radius?: number;
+  /**
+   * Degrees clockwise about the centre of the unrotated shape. Only `rect` and `ellipse` shapes keep a rotation; the editor rotates the other shapes by moving their points, so it is ignored on them.
+   */
+  rotation?: number;
   fill?: string;
   stroke?: string;
   strokeWidth?: number;
+  /**
+   * How overlapping parts of a path are filled. Default `nonzero`.
+   */
+  fillRule?: "nonzero" | "evenodd";
+  /**
+   * Shape of open line ends. Default `butt`.
+   */
+  strokeLinecap?: "butt" | "round" | "square";
+  /**
+   * Shape of corners. Default `miter`.
+   */
+  strokeLinejoin?: "miter" | "round" | "bevel";
+}
+/**
+ * The `properties` of a `model3d` node. Other keys are allowed, as on every node.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "Model3DProperties".
+ */
+export interface Model3DProperties {
+  /**
+   * Key of the scene in the document's `scenes`. Left out until one is chosen; the node then shows only its label.
+   */
+  sceneId?: string;
+  /**
+   * Accessible name of the scene (`aria-label`).
+   */
+  label: string;
+  [k: string]: unknown;
 }

@@ -1,0 +1,18 @@
+# sqlc turns each dialect's queries into Go; see generate.go.
+version: "2"
+sql:
+  - engine: sqlite
+    schema: migrations/sqlite
+    queries: sqlitestore/queries.sql
+    gen:
+      go:
+        package: sqlitedb
+        out: sqlitestore/sqlitedb
+  - engine: postgresql
+    schema: migrations/postgres
+    queries: pgstore/queries.sql
+    gen:
+      go:
+        package: pgdb
+        out: pgstore/pgdb
+        sql_package: database/sql

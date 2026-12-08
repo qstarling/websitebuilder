@@ -30,7 +30,7 @@ import { SCHEMA_VERSION } from './index';
 describe('SiteDocument', () => {
   describe('SCHEMA_VERSION', () => {
     test('should have the correct version number', () => {
-      expect(SCHEMA_VERSION).toBe(6);
+      expect(SCHEMA_VERSION).toBe(10);
     });
   });
 
@@ -38,7 +38,7 @@ describe('SiteDocument', () => {
     test('should create a document with default tokens', () => {
       const doc = createEmptyDocument();
       
-      expect(doc.schemaVersion).toBe(6);
+      expect(doc.schemaVersion).toBe(10);
       expect(doc.pages).toEqual({});
       expect(doc.nodes).toEqual({});
       expect(doc.animations).toEqual({});
@@ -176,10 +176,12 @@ describe('SiteDocument', () => {
         doc.nodes[`n${i}`] = createNode(`n${i}`, 'container', parent, 0);
         parent = `n${i}`;
       }
-      const start = Date.now();
+      // CPU time, so a busy machine's wait for a core does not count.
+      const cpu = () => process.cpuUsage().user / 1000;
+      const start = cpu();
       expect(getDescendantIds(doc, 'home').size).toBe(20000);
       // The old per-parent scan was quadratic: 20k nodes took many seconds.
-      expect(Date.now() - start).toBeLessThan(1000);
+      expect(cpu() - start).toBeLessThan(1000);
     });
 
     test('does not loop on a parent cycle', () => {

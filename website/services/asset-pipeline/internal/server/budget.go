@@ -60,6 +60,13 @@ func (b *budget) acquire(ctx context.Context, n int64) (int64, error) {
 	}
 }
 
+// stats is how many wait, and how much of the budget is taken, for metrics.
+func (b *budget) stats() (waiting int, used int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.waiters.Len(), b.used
+}
+
 // release returns n taken by acquire.
 func (b *budget) release(n int64) {
 	b.mu.Lock()

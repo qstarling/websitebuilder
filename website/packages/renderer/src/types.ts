@@ -15,7 +15,11 @@ export type RenderWarningCode =
   | 'depth-limit'
   | 'node-budget'
   | 'missing-component'
-  | 'nested-link';
+  | 'nested-link'
+  | 'missing-timeline'
+  | 'invalid-animation'
+  | 'missing-scene'
+  | 'missing-asset';
 
 /** Something in the document that was skipped or degraded instead of rendered as written. */
 export interface RenderWarning {
@@ -64,6 +68,12 @@ export interface RenderOptions {
    * Throws a `TypeError` if it is not a valid time.
    */
   now?: number | string;
+  /**
+   * Where the host serves the scene-interaction Wasm (`assets/scene-interaction.<h>.wasm` from
+   * `@portfolio-blog/scene-runtime/files`), used as given: put any base path in front. 3D scenes write it into their
+   * data for the viewer. Left out, as in the editor's previews, they render with an empty one.
+   */
+  sceneWasm?: string;
 }
 
 export interface RenderResult {
@@ -73,4 +83,15 @@ export interface RenderResult {
   css: string;
   /** Problems found in the document. Rendering never throws for bad document data. */
   warnings: RenderWarning[];
+  /**
+   * Set when the page has plays that need `MOTION_SCRIPT` (see `HtmlDocumentOptions.motionScript`): `in-view` and
+   * `click` plays, and scroll plays that fall back to playing in view. Without the script they show without
+   * animating.
+   */
+  motionScript?: true;
+  /**
+   * Set when the page has a 3D scene the viewer can enhance. It only does so when the page loads the scene runtime's
+   * boot script (see `HtmlDocumentOptions.sceneBootScript`); without it the scene shows its poster and hotspot list.
+   */
+  scenes?: true;
 }

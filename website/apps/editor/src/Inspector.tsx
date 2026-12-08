@@ -6,18 +6,40 @@
  */
 
 import { For, Show, type Accessor } from 'solid-js';
-import type { Node, Page, SiteDocument } from '@portfolio-blog/document';
+import type { Node, Page, SiteDocument, ValidationIssue } from '@portfolio-blog/document';
 import type { Frame } from '@portfolio-blog/layout';
 import { AssetPanel } from './AssetPanel';
 import type { AssetState } from './asset-state';
+import type { SolverStatus } from './canvas-state';
 import { componentName, instanceTarget, instancesOf, isComponent } from './components';
 import type { CommitCheck, ContentEditorApi } from './ContentEditor';
 import { editablePropertyKeys } from './editor-state';
 import type { FieldErrorState } from './field-errors';
-import { HIDDEN_PROPERTIES, kindLabel, propertyField, typeIcon, type InspectorEdits } from './inspector-state';
+import { HIDDEN_PROPERTIES, kindLabel, layoutUnavailableNote, propertyField, typeIcon, type InspectorEdits } from './inspector-state';
+import { PanelBoundary } from './crash';
+import { OnDemandPanel, onDemand } from './on-demand';
 import { LEAF_TYPES, clearRects, flowAt, rectAt, setFlowEnabled, type FlowRule } from './layout-editing';
 import { StylePanel } from './StylePanel';
+import { VectorPanel } from './VectorPanel';
+import type { VectorEditor } from './vector-state';
 import { siblingIndex } from './tree-editing';
+
+/** The Animation section, fetched the first time an element is selected. */
+const animationPanel = onDemand(() => import('./AnimationPanel').then((module) => module.AnimationPanel), 'The animation tools');
+
+/** The 3D scene panel, with the 3D view: three.js loads only when a 3D element is selected. */
+const scenePanel = onDemand(() => import('./ScenePanel').then((module) => module.default), 'The 3D scene tools');
+
+/** What the 3D scene panel needs from the editor besides the rest of the inspector's API. */
+export interface SceneHost {
+  /** Applies an edit; returns why it was refused, or an empty list. */
+  tryCommit(next: SiteDocument): ValidationIssue[];
+  setStatus(status: string): void;
+  /** The 3D view opened or closed: the editor's own shortcuts wait while it is open. */
+  dialogChanged(open: boolean): void;
+  undo(): void;
+  redo(): void;
+}
 
 export interface InspectorApi {
   document: Accessor<SiteDocument>;
@@ -43,6 +65,8 @@ export interface InspectorApi {
   breakpointName: Accessor<string>;
   /** Where the solver placed the selected element, when it is laid out on this page. */
   selectedFrame: Accessor<Frame | null>;
+  /** Whether the layout solver has loaded, which `selectedFrame` waits for. */
+  solverStatus: Accessor<SolverStatus>;
   positionFreely(): void;
   moveSelected(delta: number): void;
   duplicateSelected(): void;
@@ -51,6 +75,8 @@ export interface InspectorApi {
   deleteSelectedNode(): void;
   /** Shows the Theme panel in place of the properties. */
   openTheme(): void;
+  vector: VectorEditor;
+  scene: SceneHost;
 }
 
 /** The active page's title, route and theme, shown when nothing is selected. */
@@ -197,15 +223,28 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       }>
         <LayoutSection api={api} node={node()} />
       </Show>
-      <StylePanel
-        api={api.contentApi}
-        node={node()}
-        width={api.frameWidth()}
-        flowContainer={!LEAF_TYPES.has(node().type) && (node().flow ?? []).length > 0}
-      />
+      <PanelBoundary name="style panel">
+        <StylePanel
+          api={api.contentApi}
+          node={node()}
+          width={api.frameWidth()}
+          flowContainer={!LEAF_TYPES.has(node().type) && (node().flow ?? []).length > 0}
+        />
+      </PanelBoundary>
       <Show when={node().type === 'image'}>
-        <AssetPanel assets={api.assets} node={node()} document={api.document} />
+        <PanelBoundary name="image panel">
+          <AssetPanel assets={api.assets} node={node()} document={api.document} />
+        </PanelBoundary>
       </Show>
+      <Show when={node().type === 'vector'}>
+        <PanelBoundary name="vector panel">
+          <VectorPanel api={api.contentApi} edits={api.edits} fields={api.fields} node={node()} vector={api.vector} />
+        </PanelBoundary>
+      </Show>
+      <Show when={node().type === 'model3d'}>
+        <OnDemandPanel component={scenePanel} props={{ api, get node() { return node(); } }} what="3D scene tools" />
+      </Show>
+      <OnDemandPanel component={animationPanel} props={{ api: api.contentApi, get node() { return node(); } }} what="animation tools" />
       <div class="property-section">
         <h3>Content</h3>
         {/* Keyed by property name (a string compares by value), so typing re-renders the value
@@ -245,7 +284,7 @@ function LayoutSection(props: { api: InspectorApi; node: Node }) {
   return (
     <div class="property-section layout-section">
       <h3>Layout <small>Editing {api.breakpointName()} · {api.frameWidth()}px</small></h3>
-      <Show when={api.selectedFrame()} fallback={<p class="layout-note">Not laid out on this page.</p>}>
+      <Show when={api.selectedFrame()} fallback={<p class="layout-note">{layoutUnavailableNote(api.solverStatus())}</p>}>
         {(frame) => {
           const rect = () => rectAt(node(), api.frameWidth());
           const flow = () => flowAt(node(), api.frameWidth());

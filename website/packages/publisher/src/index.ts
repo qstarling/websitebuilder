@@ -11,8 +11,9 @@
  * Writing the files to disk is the CLI's job (`@portfolio-blog/cli`); this package never touches a file system.
  */
 
-export { ASSETS_DIR, publishSite } from './publish.js';
+export { ASSETS_DIR, MOTION_SCRIPT_PATH, publishSite } from './publish.js';
 export { assetMatches, fetchAsset, loadAssets } from './assets.js';
+export { needsSceneRuntime } from './scenes.js';
 export type { AssetFailure, Fetcher, LoadedAssets } from './assets.js';
 export { createZip } from './zip.js';
 export type { ZipOptions } from './zip.js';
@@ -40,7 +41,8 @@ export {
   isSiteName,
   listDeploys,
   normalizeHostUrl,
+  renewingToken,
   setProduction,
   toSiteName,
 } from './deploy.js';
-export type { DeployFetcher, DeployInfo, DeployOptions, HostTarget, SiteInfo } from './deploy.js';
+export type { DeployFetcher, DeployInfo, DeployOptions, HostTarget, SiteInfo, TokenSource } from './deploy.js';

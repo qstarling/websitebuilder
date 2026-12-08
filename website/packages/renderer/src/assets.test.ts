@@ -1,7 +1,7 @@
 import type { AssetRef, AssetVariant } from '@portfolio-blog/schema-ts';
 import { describe, expect, it } from 'vitest';
 import { assetFiles, pictureSources } from './assets.js';
-import { renderPage } from './render.js';
+import { renderPage } from './page.js';
 import { makeDoc, node } from './test/fixtures.js';
 
 const BASE = 'https://assets.example.com/files';

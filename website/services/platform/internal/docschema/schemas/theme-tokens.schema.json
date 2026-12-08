@@ -1,0 +1,137 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "theme-tokens.schema.json",
+  "title": "ThemeTokens",
+  "description": "Design tokens referencing color, spacing, typography, corner radius and shadow values. Nodes reference these rather than duplicating them.",
+  "type": "object",
+  "required": ["colors", "spacing", "typography"],
+  "additionalProperties": false,
+  "properties": {
+    "colors": { "$ref": "#/$defs/ColorMap" },
+    "spacing": { "$ref": "#/$defs/SpacingMap" },
+    "typography": { "$ref": "#/$defs/TypographySpec" },
+    "radii": { "$ref": "#/$defs/RadiusMap" },
+    "shadows": { "$ref": "#/$defs/ShadowMap" }
+  },
+  "$defs": {
+    "Color": {
+      "type": "string",
+      "format": "color"
+    },
+    "ColorMap": {
+      "type": "object",
+      "description": "Named color palette with semantic names; additional custom colors are allowed. Every value is a CSS color: hex (#rgb, #rrggbb, #rrggbbaa), rgb()/rgba()/hsl()/hsla(), or a named color such as `transparent`. `color` is a custom format registered by the validator.",
+      "required": ["primary", "secondary", "background", "surface"],
+      "properties": {
+        "primary": { "$ref": "#/$defs/Color" },
+        "secondary": { "$ref": "#/$defs/Color" },
+        "background": { "$ref": "#/$defs/Color" },
+        "surface": { "$ref": "#/$defs/Color" },
+        "textPrimary": { "$ref": "#/$defs/Color" },
+        "textSecondary": { "$ref": "#/$defs/Color" },
+        "border": { "$ref": "#/$defs/Color" },
+        "success": { "$ref": "#/$defs/Color" },
+        "error": { "$ref": "#/$defs/Color" },
+        "warning": { "$ref": "#/$defs/Color" }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "format": "color",
+        "tsType": "string | undefined"
+      }
+    },
+    "SpacingMap": {
+      "type": "object",
+      "description": "Consistent spacing scale in pixels. Used for margins, padding, and gaps.",
+      "required": ["xs", "sm", "md", "lg", "xl", "xxl"],
+      "additionalProperties": false,
+      "properties": {
+        "xs": { "type": "number", "minimum": 0 },
+        "sm": { "type": "number", "minimum": 0 },
+        "md": { "type": "number", "minimum": 0 },
+        "lg": { "type": "number", "minimum": 0 },
+        "xl": { "type": "number", "minimum": 0 },
+        "xxl": { "type": "number", "minimum": 0 }
+      }
+    },
+    "RadiusMap": {
+      "type": "object",
+      "description": "Corner radius scale in pixels, for `border-radius`. Optional: documents from before version 6 have none, and the renderer then writes no radius variables. `full` is meant for pills and circles.",
+      "required": ["sm", "md", "lg", "full"],
+      "additionalProperties": false,
+      "properties": {
+        "sm": { "type": "number", "minimum": 0 },
+        "md": { "type": "number", "minimum": 0 },
+        "lg": { "type": "number", "minimum": 0 },
+        "full": { "type": "number", "minimum": 0 }
+      }
+    },
+    "ShadowMap": {
+      "type": "object",
+      "description": "Shadow scale as CSS `box-shadow` values, such as `0 1px 2px rgba(0, 0, 0, 0.08)`. Optional, like `radii`. The renderer skips a value that is not safe CSS (no `url()`, semicolons or braces).",
+      "required": ["sm", "md", "lg"],
+      "additionalProperties": false,
+      "properties": {
+        "sm": { "$ref": "#/$defs/Shadow" },
+        "md": { "$ref": "#/$defs/Shadow" },
+        "lg": { "$ref": "#/$defs/Shadow" }
+      }
+    },
+    "Shadow": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "TypographySpec": {
+      "type": "object",
+      "description": "Font families and sizing system.",
+      "required": ["fontFamily", "fontSize", "fontWeight", "lineHeight"],
+      "additionalProperties": false,
+      "properties": {
+        "fontFamily": {
+          "type": "object",
+          "required": ["sans", "serif", "mono"],
+          "additionalProperties": false,
+          "properties": {
+            "sans": { "type": "string" },
+            "serif": { "type": "string" },
+            "mono": { "type": "string" }
+          }
+        },
+        "fontSize": {
+          "type": "object",
+          "description": "Font sizes in pixels.",
+          "required": ["xs", "sm", "md", "lg", "xl"],
+          "additionalProperties": false,
+          "properties": {
+            "xs": { "type": "number", "minimum": 0 },
+            "sm": { "type": "number", "minimum": 0 },
+            "md": { "type": "number", "minimum": 0 },
+            "lg": { "type": "number", "minimum": 0 },
+            "xl": { "type": "number", "minimum": 0 }
+          }
+        },
+        "fontWeight": {
+          "type": "object",
+          "required": ["regular", "medium", "bold"],
+          "additionalProperties": false,
+          "properties": {
+            "regular": { "type": "number", "minimum": 0 },
+            "medium": { "type": "number", "minimum": 0 },
+            "bold": { "type": "number", "minimum": 0 }
+          }
+        },
+        "lineHeight": {
+          "type": "object",
+          "required": ["tight", "normal", "relaxed"],
+          "additionalProperties": false,
+          "properties": {
+            "tight": { "type": "number", "minimum": 0 },
+            "normal": { "type": "number", "minimum": 0 },
+            "relaxed": { "type": "number", "minimum": 0 }
+          }
+        }
+      }
+    }
+  }
+}

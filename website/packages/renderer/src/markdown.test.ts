@@ -92,7 +92,9 @@ describe('renderMarkdown safety', () => {
       expect(element).toMatch(/^<\/?(p|a|img|em|strong|del|code|pre|br)((?: (?:href|src|alt|title|loading|decoding|class)="[^"<>]*")*)>$/);
       expect(element).not.toMatch(/(?:href|src)="\s*javascript:/i);
     }
-    expect(html.replace(/<[^>]*>/g, '')).not.toMatch(/[<>"]/);
+    // And the text between those tags is escaped: no `<`, `>` or `"` of its own.
+    for (const text of html.split(/<[^>]*>/)) expect(text).not.toMatch(/[<>"]/);
+    expect(html).not.toMatch(/<script/i);
   });
 
   it('keeps the text of a link it drops and says why', () => {
@@ -160,10 +162,17 @@ describe('renderMarkdown performance (M3)', () => {
     'trailing spaces': `a${' '.repeat(SIZE)}b\nc`,
   };
 
+  // CPU time rather than wall time: on a busy machine the test can wait seconds for a core, which says nothing
+  // about the parser. A quadratic regression costs CPU and still fails.
+  const cpuMs = () => {
+    const { user, system } = process.cpuUsage();
+    return (user + system) / 1000;
+  };
+
   it.each(Object.entries(inputs))('renders 100 KB of %s quickly', (_name, source) => {
-    const start = performance.now();
+    const start = cpuMs();
     md(source);
-    // Generous for slow CI machines: these take a few tens of milliseconds.
-    expect(performance.now() - start).toBeLessThan(1500);
+    // These take a few tens of milliseconds.
+    expect(cpuMs() - start).toBeLessThan(1500);
   });
 });

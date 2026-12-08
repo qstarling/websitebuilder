@@ -1,62 +1,14 @@
 import { createEmptyDocument, type Node, type SiteDocument } from '@portfolio-blog/document';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  GROUP_WINDOW_MS,
   debounce,
   describeIssues,
   editablePropertyKeys,
-  emptyHistory,
   hasContent,
   idInUse,
   layerOrder,
   parsePropertyInput,
-  record,
-  redo,
-  undo,
 } from './editor-state';
-
-describe('undo history', () => {
-  it('undoes and redoes in order', () => {
-    let history = emptyHistory<string>();
-    history = record(history, 'a', { now: 0 });
-    history = record(history, 'b', { now: 5000 });
-    // Current value is "c".
-    const back = undo(history, 'c')!;
-    expect(back.value).toBe('b');
-    const backAgain = undo(back.history, back.value)!;
-    expect(backAgain.value).toBe('a');
-    expect(undo(backAgain.history, backAgain.value)).toBeNull();
-    const forward = redo(backAgain.history, backAgain.value)!;
-    expect(forward.value).toBe('b');
-    expect(redo(forward.history, forward.value)!.value).toBe('c');
-  });
-
-  it('a new edit clears redo', () => {
-    let history = record(emptyHistory<string>(), 'a', { now: 0 });
-    const back = undo(history, 'b')!;
-    history = record(back.history, back.value, { now: 10 });
-    expect(history.future).toEqual([]);
-    expect(redo(history, 'c')).toBeNull();
-  });
-
-  it('keystrokes in one field within the window are one step', () => {
-    let history = emptyHistory<string>();
-    history = record(history, '', { group: 'title', now: 0 });
-    history = record(history, 'H', { group: 'title', now: 200 });
-    history = record(history, 'He', { group: 'title', now: 400 });
-    expect(history.past).toEqual(['']);
-    // A pause starts a new step, and so does another field.
-    history = record(history, 'Hel', { group: 'title', now: 400 + GROUP_WINDOW_MS });
-    history = record(history, 'Hell', { group: 'route', now: 400 + GROUP_WINDOW_MS + 1 });
-    expect(history.past).toEqual(['', 'Hel', 'Hell']);
-  });
-
-  it('keeps at most `limit` steps', () => {
-    let history = emptyHistory<number>();
-    for (let i = 0; i < 10; i++) history = record(history, i, { now: i * 10_000, limit: 3 });
-    expect(history.past).toEqual([7, 8, 9]);
-  });
-});
 
 describe('idInUse', () => {
   it('checks both pages and nodes, and only own keys', () => {

@@ -3,7 +3,8 @@
 import { createServer, type Server } from 'node:http';
 import { isIP } from 'node:net';
 import { parseArgs } from 'node:util';
-import { createHost, type Host } from './server.js';
+import { watchKeyFile } from './key-file.js';
+import { createHost, type Host, type LogEntry } from './server.js';
 import { HostStore, type StoreLimits } from './store.js';
 
 export interface Io {
@@ -24,13 +25,17 @@ Options:
       --allow-origin <origin>  A browser origin that may deploy (the editor); repeatable
                                (default: http://localhost:5173 and http://127.0.0.1:5173)
       --custom-domain <host=site>  Also serve a site's production deploy at <host>; repeatable
+      --deploy-keys <file>     pb-api's public keys (pb-api keys generate): accept its deploy tokens,
+                               each for one site and user (default: $PB_HOST_DEPLOY_KEYS)
       --keep-deploys <n>       Finished deploys kept per site besides production (default: 20)
       --max-file-mb <n>        Largest file in a deploy (default: 100)
       --max-deploy-mb <n>      Largest deploy, all files together (default: 1024)
-      --allow-no-token         Listen on a non-loopback address, or allow every origin, without a token
+      --allow-no-token         Listen on a non-loopback address, or allow every origin, without a token or keys
   -h, --help                   Show this help
 
-The deploy token is read from $PB_HOST_TOKEN. Without it, the host only listens on a loopback address.
+With --deploy-keys, deploys need a deploy token from pb-api for their site. The legacy single token, which
+may deploy to every site, is read from $PB_HOST_TOKEN; $PB_HOST_METRICS_TOKEN, when set, also reads /metrics.
+Without a token or keys, the host only listens on a loopback address.
 `;
 
 export interface ServeOptions {
@@ -42,6 +47,9 @@ export interface ServeOptions {
   allowedOrigins: string[];
   customDomains: Record<string, string>;
   token?: string;
+  /** The file of pb-api's public keys, read when the host starts and again whenever it changes. */
+  deployKeys?: string;
+  metricsToken?: string;
   limits: Partial<StoreLimits>;
 }
 
@@ -74,6 +82,7 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
         'max-file-mb': { type: 'string' },
         'max-deploy-mb': { type: 'string' },
         'allow-no-token': { type: 'boolean' },
+        'deploy-keys': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -94,9 +103,11 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
     }
     const allowedOrigins = values['allow-origin'] ?? DEFAULT_ORIGINS;
     const token = env.PB_HOST_TOKEN?.trim() || undefined;
-    if (token === undefined && !values['allow-no-token']) {
-      if (!isLoopbackAddress(host)) throw new Error(`Listening on ${host} lets other computers deploy. Set $PB_HOST_TOKEN, or pass --allow-no-token if something in front of the host checks who deploys.`);
-      if (allowedOrigins.includes('*')) throw new Error('--allow-origin * lets every website deploy from your browser. Set $PB_HOST_TOKEN, or pass --allow-no-token.');
+    const deployKeys = values['deploy-keys'] ?? (env.PB_HOST_DEPLOY_KEYS?.trim() || undefined);
+    const metricsToken = env.PB_HOST_METRICS_TOKEN?.trim() || undefined;
+    if (token === undefined && deployKeys === undefined && !values['allow-no-token']) {
+      if (!isLoopbackAddress(host)) throw new Error(`Listening on ${host} lets other computers deploy. Pass --deploy-keys (pb-api's keys) or set $PB_HOST_TOKEN, or pass --allow-no-token if something in front of the host checks who deploys.`);
+      if (allowedOrigins.includes('*')) throw new Error('--allow-origin * lets every website deploy from your browser. Pass --deploy-keys or set $PB_HOST_TOKEN, or pass --allow-no-token.');
     }
     const mb = (value: number | undefined) => (value === undefined ? undefined : value * 1024 * 1024);
     const limits: Partial<StoreLimits> = {};
@@ -119,6 +130,8 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
         allowedOrigins,
         customDomains,
         ...(token !== undefined ? { token } : {}),
+        ...(deployKeys !== undefined ? { deployKeys } : {}),
+        ...(metricsToken !== undefined ? { metricsToken } : {}),
         limits,
       },
     };
@@ -129,17 +142,28 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
 
 /** Opens the store and starts listening. Resolves once the server accepts connections. */
 export async function startHost(options: ServeOptions, io: Io): Promise<{ server: Server; host: Host }> {
+  const log = (entry: LogEntry) => io.stderr(`${JSON.stringify({ time: new Date().toISOString(), ...entry })}\n`);
+  const keyFile = options.deployKeys;
+  const deployKeys = keyFile === undefined
+    ? undefined
+    : await watchKeyFile(keyFile, {
+        onError: (error) => log({ msg: 'reloading the deploy keys failed; the last keys stay in use', file: keyFile, error: error.message }),
+      });
   const store = await HostStore.open(options.root, options.limits);
   const host = createHost({
+    ...(deployKeys !== undefined ? { deployKeys } : {}),
+    ...(options.metricsToken !== undefined ? { metricsToken: options.metricsToken } : {}),
     store,
     sitesUrl: options.sitesUrl,
     ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),
     allowedOrigins: options.allowedOrigins,
     customDomains: options.customDomains,
     ...(options.token !== undefined ? { token: options.token } : {}),
-    log: (line) => io.stderr(`${new Date().toISOString()} ${line}\n`),
+    // One JSON object a line, for log collectors.
+    log,
   });
   const server = createServer(host.handle);
+  server.once('close', () => deployKeys?.close());
   // Slow clients must not hold connections open forever.
   server.headersTimeout = 30_000;
   server.requestTimeout = 10 * 60_000;
@@ -174,12 +198,20 @@ export async function main(argv: readonly string[], env: Record<string, string |
         `  deploy API:  ${api}\n` +
         `  sites:       ${host.productionUrl('<site>')}\n` +
         `  previews:    ${host.previewUrl('<site>', '<deploy>')}\n` +
-        (options.token !== undefined
+        (options.deployKeys !== undefined ? `  deploy keys: ${options.deployKeys} (deploy tokens from pb-api, one site each)\n` : '') +
+        (options.token !== undefined || options.deployKeys !== undefined
           ? ''
           : isLoopbackAddress(options.host)
             ? '  no deploy token: only this computer can deploy\n'
             : '  no deploy token: anyone who can reach this address can deploy\n'),
     );
+    if (options.token !== undefined) {
+      io.stderr(
+        options.deployKeys !== undefined
+          ? 'warning: $PB_HOST_TOKEN is set beside --deploy-keys. The legacy token bypasses the per-site checks of deploy tokens: whoever holds it can deploy to every site. Unset it once every client uses pb-api.\n'
+          : 'warning: $PB_HOST_TOKEN is the legacy single deploy token, which can deploy to every site. Prefer --deploy-keys with pb-api\'s deploy tokens.\n',
+      );
+    }
     return null;
   } catch (error) {
     io.stderr(`Cannot start: ${error instanceof Error ? error.message : String(error)}\n`);

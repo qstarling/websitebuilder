@@ -134,6 +134,17 @@ func Probe(data []byte, limits Limits) (Format, image.Config, error) {
 // metadata (EXIF, GPS position, colour profiles) is dropped, because only the
 // pixels are kept. Animated GIF, WebP and AVIF images keep their first frame.
 func Decode(data []byte, limits Limits) (Decoded, error) {
+	decoded, err := DecodeUnoriented(data, limits)
+	if err == nil && decoded.Format == JPEG {
+		decoded.Image = Orient(decoded.Image, ExifOrientation(data))
+	}
+	return decoded, err
+}
+
+// DecodeUnoriented is Decode without turning JPEGs upright: for a model's
+// textures, whose texture coordinates address the pixels as stored and which
+// glTF viewers draw without reading EXIF.
+func DecodeUnoriented(data []byte, limits Limits) (Decoded, error) {
 	format, cfg, err := Probe(data, limits)
 	if err != nil {
 		return Decoded{}, err
@@ -152,9 +163,6 @@ func Decode(data []byte, limits Limits) (Decoded, error) {
 	}
 	if b := img.Bounds(); b.Dx() != cfg.Width || b.Dy() != cfg.Height {
 		return Decoded{}, fmt.Errorf("%w: its size does not match its header", ErrCorrupt)
-	}
-	if format == JPEG {
-		img = Orient(img, ExifOrientation(data))
 	}
 	return Decoded{Image: img, Format: format}, nil
 }

@@ -46,6 +46,32 @@ describe('pb publish', () => {
     expect(await files(out)).toEqual(expect.arrayContaining(['about/index.html', 'index.html', MANIFEST]));
   });
 
+  it('writes the scene runtime for a site with a 3D scene, and only then', async () => {
+    const path = await writeDoc({ home: '/' });
+    const doc = JSON.parse(await readFile(path, 'utf8'));
+    doc.assets = { chair: { id: 'chair', type: 'model', url: 'https://cdn.example.com/chair.glb' } };
+    doc.scenes = { s: { id: 's', modelAssetId: 'chair', camera: { type: 'perspective' } } };
+    doc.nodes = { m: { id: 'm', type: 'model3d', parentId: 'home', properties: { sceneId: 's', label: 'Chair' } } };
+    await writeFile(path, JSON.stringify(doc));
+    const out = join(dir, 'site');
+    const c = capture();
+    expect(await run(['publish', path, '--out', out], c.io)).toBe(0);
+    const written = await files(out);
+    expect(written.filter((p) => p.startsWith('assets/scene-')).map((p) => p.replace(/\.[0-9a-f]{12}\./, '.<hash>.'))).toEqual([
+      'assets/scene-boot.<hash>.js',
+      'assets/scene-interaction.<hash>.wasm',
+      'assets/scene-viewer.<hash>.js',
+    ]);
+    const wasm = written.find((p) => p.endsWith('.wasm'))!;
+    expect((await readFile(join(out, wasm))).subarray(0, 4).toString('latin1')).toBe('\0asm');
+    expect(c.err()).toContain("'wasm-unsafe-eval'");
+
+    const plain = await writeDoc({ home: '/' }, 'plain.json');
+    const plainOut = join(dir, 'plain');
+    expect(await run(['publish', plain, '--out', plainOut], capture().io)).toBe(0);
+    expect((await files(plainOut)).some((p) => p.startsWith('assets/'))).toBe(false);
+  });
+
   it('adds sitemap and robots with --site-url, and passes --lang', async () => {
     const doc = await writeDoc({ home: '/' });
     const out = join(dir, 'site');

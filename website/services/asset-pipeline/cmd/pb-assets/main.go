@@ -1,8 +1,9 @@
 // Command pb-assets is the asset pipeline: it turns uploaded images into
-// responsive, content-hashed AVIF, WebP and JPEG/PNG variants.
+// responsive, content-hashed AVIF, WebP and JPEG/PNG variants, and glTF/GLB
+// models into one optimised GLB.
 //
-//	pb-assets serve [flags]          run the upload API the editor talks to
-//	pb-assets add [flags] <image>... process images into the store and print their AssetRefs
+//	pb-assets serve [flags]         run the upload API the editor talks to
+//	pb-assets add [flags] <file>... process images and models into the store and print their AssetRefs
 package main
 
 import (
@@ -23,14 +24,17 @@ import (
 	"syscall"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model/gltfpack"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/uploadtoken"
 )
 
 const usage = `Usage:
-  pb-assets serve [flags]           Run the upload API for the editor
-  pb-assets add [flags] <image>...  Process images into the store and print their AssetRefs as JSON
+  pb-assets serve [flags]          Run the upload API for the editor
+  pb-assets add [flags] <file>...  Process images and glTF/GLB models into the store and print their AssetRefs as JSON
 
 Run "pb-assets <command> -h" for the flags of a command.
 `
@@ -38,6 +42,13 @@ Run "pb-assets <command> -h" for the flags of a command.
 // TokenEnv names the environment variable holding the upload token. It is not a
 // flag, so it does not show up in process listings.
 const TokenEnv = "PB_ASSETS_TOKEN"
+
+// DeployKeysEnv names the file of pb-api's public keys, when -deploy-keys is not given;
+// MetricsTokenEnv a token that reads /metrics alone.
+const (
+	DeployKeysEnv   = "PB_ASSETS_DEPLOY_KEYS"
+	MetricsTokenEnv = "PB_ASSETS_METRICS_TOKEN"
+)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -57,7 +68,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 	case "serve":
 		return serve(ctx, args[1:], stderr, getenv)
 	case "add":
-		return add(args[1:], stdout, stderr)
+		return add(ctx, args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 	return 2
@@ -90,6 +101,27 @@ func pipelineFlags(fs *flag.FlagSet) (storeDir *string, build func() (pipeline.O
 	}
 }
 
+// modelFlags registers the 3D model flags shared by both commands.
+func modelFlags(fs *flag.FlagSet) func() (model.Options, error) {
+	opts := model.DefaultOptions()
+	maxMB := fs.Int("max-model-mb", opts.Limits.MaxBytes>>20, "largest glTF/GLB model accepted, in MB")
+	webp := fs.Bool("model-webp", false, "write model textures as WebP (EXT_texture_webp) instead of JPEG/PNG")
+	simplify := fs.Float64("model-simplify", 1, "share of each model's triangles to keep, above 0 and at most 1 (1 keeps every one)")
+	timeout := fs.Duration("model-timeout", opts.Pack.Timeout, "longest one model's optimisation may take")
+	memoryMB := fs.Int("model-memory-mb", int(opts.Pack.MemoryBytes()>>20), "memory one model's optimisation may use, in MB")
+	return func() (model.Options, error) {
+		opts.Limits.MaxBytes = *maxMB << 20
+		opts.WebP = *webp
+		opts.Simplify = *simplify
+		opts.Pack.Timeout = *timeout
+		if *memoryMB <= 0 || *memoryMB > 4096 || *timeout <= 0 {
+			return opts, fmt.Errorf("-model-memory-mb must be 1 to 4096, and -model-timeout positive")
+		}
+		opts.Pack.MemoryPages = uint32(*memoryMB * (1 << 20) / gltfpack.PageSize)
+		return opts, opts.Validate()
+	}
+}
+
 func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(string) string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -101,12 +133,16 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		"comma-separated extra Host names the server answers to, besides loopback names and -public-url's host, or *")
 	maxMB := fs.Int("max-upload-mb", 25, "largest upload accepted, in MB")
 	concurrent := fs.Int("concurrency", 2, "uploads read and processed at once")
+	uploadsPerHour := fs.Int("uploads-per-hour", server.DefaultUploadsPerHour, "uploads a user may make an hour with upload tokens")
 	budgetMB := fs.Int("memory-budget-mb", server.DefaultMemoryBudget>>20,
 		"memory the images being processed may take together, in MB, by estimate; larger images wait their turn")
-	insecure := fs.Bool("allow-no-token", false, "allow uploads without a token on a non-loopback address")
+	insecure := fs.Bool("allow-no-token", false, "allow uploads without a token or deploy keys on a non-loopback address")
+	keysFile := fs.String("deploy-keys", "", "pb-api's public keys (pb-api keys generate): accept its upload tokens, with a quota per user (default $"+DeployKeysEnv+")")
+	logFormat := fs.String("log-format", "text", "log lines as text (key=value) or json, one object a line")
 	storeDir, build := pipelineFlags(fs)
+	buildModels := modelFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: pb-assets serve [flags]\n\nUploads need the token in $%s when it is set.\n\n", TokenEnv)
+		fmt.Fprintf(stderr, "Usage: pb-assets serve [flags]\n\nUploads need an upload token from pb-api (with -deploy-keys), or the legacy token in $%s when it is set.\n\n", TokenEnv)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -117,18 +153,43 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	logger, err := newLogger(*logFormat, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	models, code := newModels(ctx, buildModels, stderr)
+	if models == nil {
+		return code
+	}
+	defer models.Close(context.WithoutCancel(ctx))
 	token := getenv(TokenEnv)
-	if token == "" && !isLoopback(*addr) && !*insecure {
-		fmt.Fprintf(stderr, "Refusing to accept uploads from the network without a token: set $%s, listen on 127.0.0.1, or pass -allow-no-token.\n", TokenEnv)
+	if *keysFile == "" {
+		*keysFile = getenv(DeployKeysEnv)
+	}
+	var deployKeys func() uploadtoken.Keys
+	var keyFailures func() int64
+	if *keysFile != "" {
+		keys, err := server.OpenKeyFile(*keysFile, logger)
+		if err != nil {
+			fmt.Fprintf(stderr, "Cannot use the deploy keys %s: %v\n", *keysFile, err)
+			return 2
+		}
+		go keys.Watch(ctx, server.KeyPollInterval)
+		deployKeys, keyFailures = keys.Current, keys.Failures
+	}
+	guarded := token != "" || deployKeys != nil
+	if !guarded && !isLoopback(*addr) && !*insecure {
+		fmt.Fprintf(stderr, "Refusing to accept uploads from the network without a token: pass -deploy-keys (pb-api's keys), set $%s, listen on 127.0.0.1, or pass -allow-no-token.\n", TokenEnv)
 		return 2
 	}
 	allowedOrigins := splitList(*origins)
-	if token == "" && slices.Contains(allowedOrigins, "*") && !*insecure {
-		fmt.Fprintf(stderr, "Refusing -allow-origin * without a token: it lets every website you visit upload. Set $%s, list the editor's origin, or pass -allow-no-token.\n", TokenEnv)
+	if !guarded && slices.Contains(allowedOrigins, "*") && !*insecure {
+		fmt.Fprintf(stderr, "Refusing -allow-origin * without a token: it lets every website you visit upload. Pass -deploy-keys, set $%s, list the editor's origin, or pass -allow-no-token.\n", TokenEnv)
 		return 2
 	}
-	if *budgetMB <= 0 {
-		fmt.Fprintln(stderr, "-memory-budget-mb must be positive")
+	if *budgetMB <= 0 || *uploadsPerHour <= 0 {
+		fmt.Fprintln(stderr, "-memory-budget-mb and -uploads-per-hour must be positive")
 		return 2
 	}
 	budget := int64(*budgetMB) << 20
@@ -150,24 +211,31 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	srv, err := server.New(server.Config{
-		Store:          st,
-		Options:        opts,
-		PublicURL:      public,
-		AllowedOrigins: allowedOrigins,
-		AllowedHosts:   splitList(*hosts),
-		Token:          token,
-		MaxUploadBytes: int64(*maxMB) << 20,
-		MaxConcurrent:  *concurrent,
-		MemoryBudget:   budget,
-		Logger:         logger,
+		Store:             st,
+		Options:           opts,
+		Models:            models,
+		PublicURL:         public,
+		AllowedOrigins:    allowedOrigins,
+		AllowedHosts:      splitList(*hosts),
+		Token:             token,
+		DeployKeys:        deployKeys,
+		DeployKeyFailures: keyFailures,
+		MetricsToken:      getenv(MetricsTokenEnv),
+		MaxUploadBytes:    int64(*maxMB) << 20,
+		MaxConcurrent:     *concurrent,
+		UploadsPerHour:    *uploadsPerHour,
+		MemoryBudget:      budget,
+		Logger:            logger,
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "")
+	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "", "deployKeys", deployKeys != nil)
+	if token != "" {
+		logger.Warn("$" + TokenEnv + " is the legacy upload token: it uploads without any quota. Prefer -deploy-keys with pb-api's upload tokens.")
+	}
 	if err := server.Run(ctx, *addr, srv); err != nil && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -175,13 +243,40 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	return 0
 }
 
-func add(args []string, stdout, stderr io.Writer) int {
+// newLogger is a logger writing format ("text" or "json") to w.
+func newLogger(format string, w io.Writer) (*slog.Logger, error) {
+	switch format {
+	case "text":
+		return slog.New(slog.NewTextHandler(w, nil)), nil
+	case "json":
+		return slog.New(slog.NewJSONHandler(w, nil)), nil
+	}
+	return nil, fmt.Errorf("-log-format must be text or json, not %q", format)
+}
+
+// newModels builds the model processor from its flags, or returns the exit code.
+func newModels(ctx context.Context, build func() (model.Options, error), stderr io.Writer) (*model.Processor, int) {
+	opts, err := build()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, 2
+	}
+	models, err := model.NewProcessor(ctx, opts)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return nil, 1
+	}
+	return models, 0
+}
+
+func add(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	baseURL := fs.String("base-url", "http://127.0.0.1:8787", "address the store will be served from, used in file URLs")
 	storeDir, build := pipelineFlags(fs)
+	buildModels := modelFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: pb-assets add [flags] <image>...\n\nPrints a JSON object of AssetRefs by id, ready to merge into a document's \"assets\".")
+		fmt.Fprintln(stderr, "Usage: pb-assets add [flags] <file>...\n\nPrints a JSON object of AssetRefs by id, ready to merge into a document's \"assets\".")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -196,6 +291,11 @@ func add(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
+	models, code := newModels(ctx, buildModels, stderr)
+	if models == nil {
+		return code
+	}
+	defer models.Close(context.WithoutCancel(ctx))
 	st, err := store.Open(*storeDir)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -210,7 +310,7 @@ func add(args []string, stdout, stderr io.Writer) int {
 			failed = true
 			continue
 		}
-		asset, _, err := server.Ingest(st, data, file, opts)
+		asset, err := ingestFile(ctx, st, opts, models, data, file)
 		if err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", file, err)
 			failed = true
@@ -228,6 +328,21 @@ func add(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// ingestFile processes an image or a model into the store.
+func ingestFile(ctx context.Context, st *store.Store, opts pipeline.Options, models *model.Processor, data []byte, name string) (
+	pipeline.Asset, error) {
+	if _, ok := model.Sniff(data); !ok {
+		asset, _, err := server.Ingest(st, data, name, opts)
+		return asset, err
+	}
+	parsed, err := model.Check(data, models.Options().Limits)
+	if err != nil {
+		return pipeline.Asset{}, err
+	}
+	asset, _, err := server.IngestModel(ctx, st, models, parsed, data, name)
+	return asset, err
 }
 
 func usageCode(err error) int {

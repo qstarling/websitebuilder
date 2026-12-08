@@ -164,3 +164,97 @@ describe('version 5 to 6: optional radius and shadow tokens', () => {
     expect(migrateDocument({ ...base, tokens: { ...base.tokens, shadows: { ...base.tokens.shadows, xl: '0 0 1px red' } } })).toBeNull();
   });
 });
+
+describe('version 6 to 7: nodes can play timelines', () => {
+  const node = { id: 'title', type: 'heading', parentId: 'home', order: 0, properties: { text: 'Hi' } };
+  const timeline = { id: 'fade-in', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 400 };
+  const v6 = () => ({
+    ...createEmptyDocument(),
+    schemaVersion: 6,
+    pages: { home: { id: 'home', route: '/', title: 'Home' } },
+    nodes: { title: node },
+    animations: { 'fade-in': timeline },
+  });
+
+  it('keeps a version 6 document, timelines included, as it is', () => {
+    const { schemaVersion: _version, ...rest } = v6();
+    expect(migrateDocument(v6())).toEqual({ ...rest, schemaVersion: SCHEMA_VERSION });
+  });
+
+  it('accepts a node that plays a timeline and rejects a malformed reference', () => {
+    const withAnimations = (animations: unknown) => ({ ...v6(), schemaVersion: SCHEMA_VERSION, nodes: { title: { ...node, animations } } });
+    expect(migrateDocument(withAnimations([{ timelineId: 'fade-in', trigger: 'in-view' }]))).not.toBeNull();
+    expect(migrateDocument(withAnimations([{ timelineId: 'fade-in', trigger: 'scroll' }]))).toBeNull();
+  });
+});
+
+describe('version 7 to 8: vector shapes are checked', () => {
+  const rect = { id: 'r', type: 'rect', x: 0, y: 0, width: 10, height: 10, fill: '#111' };
+  const v7 = (properties: unknown) => ({
+    ...createEmptyDocument(),
+    schemaVersion: 7,
+    pages: { home: { id: 'home', route: '/', title: 'Home' } },
+    nodes: {
+      logo: { id: 'logo', type: 'vector', parentId: 'home', order: 0, properties },
+      title: { id: 'title', type: 'heading', parentId: 'home', order: 1, properties: { text: 'Hi', viewBox: 'free' } },
+    },
+  });
+
+  it('keeps valid shapes, the viewBox and the label as they are', () => {
+    const properties = { label: 'Logo', viewBox: '0 0 10 10', shapes: [rect], color: 'kept' };
+    expect(migrateDocument(v7(properties))?.nodes.logo.properties).toEqual(properties);
+  });
+
+  it('drops the shapes the renderer skipped, and an invalid viewBox and label', () => {
+    const migrated = migrateDocument(v7({
+      label: 42,
+      viewBox: '0 0 <script>',
+      shapes: [rect, 'not a shape', { ...rect, id: 'w', width: -5 }, { id: 'p', type: 'path', d: 'M0 0 url(x)' }, { ...rect, id: 'x', onclick: 'x' }],
+    }));
+    expect(migrated?.nodes.logo.properties).toEqual({ shapes: [rect] });
+    expect(migrated?.nodes.title.properties).toEqual({ text: 'Hi', viewBox: 'free' });
+  });
+
+  it('drops shapes that are not a list and keeps at most 2000', () => {
+    expect(migrateDocument(v7({ shapes: 'none' }))?.nodes.logo.properties).toEqual({});
+    const many = Array.from({ length: 2001 }, (_, i) => ({ ...rect, id: `r${i}` }));
+    expect((migrateDocument(v7({ shapes: many }))?.nodes.logo.properties?.shapes as unknown[]).length).toBe(2000);
+  });
+
+  it('accepts the new shape fields in a version 8 document', () => {
+    const shape = { ...rect, rotation: 30, name: 'Box', fillRule: 'evenodd', strokeLinecap: 'square', strokeLinejoin: 'round' };
+    const doc = { ...v7({ shapes: [shape] }), schemaVersion: SCHEMA_VERSION };
+    expect(migrateDocument(doc)?.nodes.logo.properties?.shapes).toEqual([shape]);
+    expect(migrateDocument({ ...v7({ shapes: [{ ...shape, fillRule: 'odd' }] }), schemaVersion: SCHEMA_VERSION })).toBeNull();
+  });
+});
+
+describe('version 9 to 10: sequences, cross-node triggers, focus, click and scroll', () => {
+  const title = { id: 'title', type: 'heading', parentId: 'home', order: 0, properties: { text: 'Hi' } };
+  const timeline = { id: 'fade-in', type: 'fade', keyframes: [{ time: 0, properties: {} }], duration: 400 };
+  const plays = [
+    { timelineId: 'fade-in', trigger: 'load' },
+    { timelineId: 'fade-in', trigger: 'hover', iterations: 2 },
+    { timelineId: 'fade-in', trigger: 'in-view' },
+  ];
+  const v9 = (version = 9) => ({
+    ...createEmptyDocument(),
+    schemaVersion: version,
+    pages: { home: { id: 'home', route: '/', title: 'Home' } },
+    nodes: { title: { ...title, animations: plays } },
+    animations: { 'fade-in': timeline },
+  });
+
+  it('keeps a version 9 document with load, hover and in-view plays as it is, but for the version', () => {
+    const { schemaVersion: _version, ...rest } = v9();
+    expect(migrateDocument(v9())).toEqual({ ...rest, schemaVersion: 10 });
+  });
+
+  it('runs a version 3 document through the whole chain to 10', () => {
+    expect(migrateDocument(v9(3))?.schemaVersion).toBe(10);
+  });
+
+  it('refuses version 11', () => {
+    expect(migrateDocument(v9(11))).toBeNull();
+  });
+});

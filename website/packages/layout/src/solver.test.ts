@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { LayoutSolver, LayoutSolverError, loadLayoutSolver, loadLayoutSolverSync, snapTargets } from './index.js';
+import { LayoutSolver, LayoutSolverError, WasmJsonError, loadLayoutSolver, loadLayoutSolverSync, snapTargets } from './index.js';
 import { makeDoc, node, rect } from './test/fixtures.js';
 
 let solver: LayoutSolver;
@@ -117,6 +117,11 @@ describe('malformed responses', () => {
     ['an error that is not a string', '{"ok": false, "error": 7}'],
   ])('throws LayoutSolverError for %s', (_label, reply) => {
     expect(() => new LayoutSolver(fakeInstance(reply))).toThrow(LayoutSolverError);
+  });
+
+  it('throws the generic WasmJsonError, which LayoutSolverError still names', () => {
+    expect(LayoutSolverError).toBe(WasmJsonError);
+    expect(() => new LayoutSolver(fakeInstance('null'))).toThrow(WasmJsonError);
   });
 
   it('still accepts a well-formed reply', () => {

@@ -14,7 +14,8 @@
       ],
       "outputs": [
         "dist/**",
-        "src/generated/solver-wasm.ts"
+        "src/generated/solver-wasm.ts",
+        "src/generated/vector-wasm.ts"
       ]
     },
     "test": {

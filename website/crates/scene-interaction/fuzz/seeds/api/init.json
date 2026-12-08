@@ -1,0 +1,1 @@
+{"op": "sceneInit", "camera": {"type": "perspective", "fov": 45}, "limits": {"minDistance": 2, "maxDistance": 20, "minPolar": 10, "maxPolar": 170, "pan": true, "zoom": true}, "bounds": {"min": [-1, -1, -1], "max": [1, 1, 1]}, "viewport": {"w": 800, "h": 600}}

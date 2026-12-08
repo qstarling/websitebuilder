@@ -6,11 +6,11 @@
 
 import { createSignal, type Accessor } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
-import { createZip, fetchAsset, loadAssets, publishSite, type DeployInfo, type Fetcher, type PublishResult } from '@portfolio-blog/publisher';
-import { hasBundlableImages } from './assets.js';
+import type { DeployInfo, Fetcher, PublishResult } from '@portfolio-blog/publisher';
+import { hasBundlableAssets } from './assets.js';
+import { sceneRuntimeOptions } from './scene-runtime.js';
 import {
   deployDocument,
-  forgetSiteName,
   promoteDeploy,
   readHostSettings,
   readSiteName,
@@ -18,21 +18,16 @@ import {
   writeSiteName,
   type HostSettings,
 } from './hosting.js';
+import { downloadBlob } from './import-export';
 import { slugify, type StorageLike } from './projects';
+import { SITE_URL_KEY_PREFIX } from './publish-keys';
+import type { AccountHosting, AccountSite } from './account-hosting';
 
-/** Where each project's site address (used for the sitemap and RSS feed) is remembered, by project id. */
-const SITE_URL_KEY_PREFIX = 'portfolio-builder-site-url:';
-
-/** Hands `blob` to the browser as a download. */
-export function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  // Revoking right after click() can cancel the download in some browsers; give it time to start.
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
+/**
+ * The publishing engine (pages, feeds, the zip), fetched the first time the site is published: the editor's first
+ * chunk stays small, and publishing is already asynchronous.
+ */
+export const loadPublisher = () => import('@portfolio-blog/publisher');
 
 // Skip the HTTP cache: the canvas loaded these same URLs as plain images, and a cached copy saved without
 // CORS headers would make this cross-origin fetch fail.
@@ -50,6 +45,8 @@ export interface PublishDeps {
   /** The open project's id and name: the site address is kept per project, and the zip is named after it. */
   project: Accessor<{ id: string; name: string }>;
   setStatus(status: string): void;
+  /** The signed-in account: deploys go to its sites, with its deploy tokens, and no token is asked for or kept. */
+  account?: Accessor<AccountHosting | null>;
 }
 
 export type PublishState = ReturnType<typeof createPublishState>;
@@ -77,13 +74,49 @@ export function createPublishState(deps: PublishDeps) {
   const [deployStatus, setDeployStatus] = createSignal<string | null>(null);
   const [deployError, setDeployError] = createSignal<string | null>(null);
   const [lastDeploy, setLastDeploy] = createSignal<LastDeploy | null>(null);
+  const account = () => deps.account?.() ?? null;
+  /** The signed-in account's sites, read each time the dialog opens; null when signed out or not read yet. */
+  const [sites, setSites] = createSignal<AccountSite[] | null>(null);
 
-  function publish() {
+  /** Reads the account's sites, and picks one when the project's site name is none of them. */
+  async function loadSites(from: AccountHosting) {
+    try {
+      const list = await from.sites();
+      if (account() !== from) return;
+      setSites(list);
+      if (list.length > 0 && !list.some((site) => site.name === siteName())) setSiteName(list[0]!.name);
+    } catch (error) {
+      setSites([]);
+      setDeployError(`Your account's sites could not be read: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /** Counts publishes, so one that waited for the scene runtime does not overwrite a newer one's report. */
+  let publishRun = 0;
+
+  async function publish() {
+    const run = ++publishRun;
     setDeployError(null);
+    const signedIn = account();
+    if (signedIn) void loadSites(signedIn);
+    else setSites(null);
     const doc = deps.document();
     const address = siteUrl().trim();
-    const bundleAssets = bundleImages() && hasBundlableImages(doc);
-    const result = publishSite(doc, { ...(address === '' ? {} : { siteUrl: address }), ...(bundleAssets ? { bundleAssets } : {}) });
+    const bundleAssets = bundleImages() && hasBundlableAssets(doc);
+    let loaded: [Awaited<ReturnType<typeof loadPublisher>>, Awaited<ReturnType<typeof sceneRuntimeOptions>>];
+    try {
+      loaded = await Promise.all([loadPublisher(), sceneRuntimeOptions(doc)]);
+    } catch {
+      if (run === publishRun) deps.setStatus('Publish failed: the publishing tools could not be loaded. Check your connection and try again.');
+      return;
+    }
+    if (run !== publishRun) return;
+    const [{ publishSite }, runtime] = loaded;
+    const result = publishSite(doc, {
+      ...(address === '' ? {} : { siteUrl: address }),
+      ...(bundleAssets ? { bundleAssets } : {}),
+      ...runtime,
+    });
     setDownloadError(null);
     setReport(result);
     deps.setStatus(result.ok ? `Published ${result.pages.length} page(s)` : 'Publish failed');
@@ -98,12 +131,12 @@ export function createPublishState(deps: PublishDeps) {
     } catch {
       // A full storage only means the address is asked for again next time.
     }
-    publish();
+    void publish();
   }
 
   function changeBundleImages(value: boolean) {
     setBundleImages(value);
-    publish();
+    void publish();
   }
 
   /** Downloads the site as a zip, with copies of its images fetched from the asset server when they are bundled. */
@@ -113,12 +146,14 @@ export function createPublishState(deps: PublishDeps) {
     setDownloadError(null);
     setDownloading(true);
     try {
+      // Loaded already: a report comes from publishing.
+      const { createZip, fetchAsset, loadAssets } = await loadPublisher();
       const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, fetchUncached));
       if (images.failures.length > 0) {
         const first = images.failures[0]!;
         setDownloadError(
           `${images.failures.length} image file(s) could not be fetched from the asset server, so nothing was downloaded ` +
-          `(first: ${first.asset.file}: ${first.reason}). Check that the asset server is running, or turn off "Include images".`,
+          `(first: ${first.asset.file}: ${first.reason}). Check that the asset server is running, or turn off "Include images and models".`,
         );
         return;
       }
@@ -154,6 +189,7 @@ export function createPublishState(deps: PublishDeps) {
         siteUrl: siteUrl(),
         bundleImages: bundleImages(),
         production,
+        account: account(),
         assetFetcher: fetchUncached,
         onStatus: setDeployStatus,
       });
@@ -177,7 +213,7 @@ export function createPublishState(deps: PublishDeps) {
     setDeployError(null);
     setDeploying('promote');
     try {
-      const outcome = await promoteDeploy(host(), last.deploy.site, last.deploy.id);
+      const outcome = await promoteDeploy(host(), last.deploy.site, last.deploy.id, undefined, account());
       if (!outcome.ok) {
         setDeployError(outcome.message);
         return;
@@ -198,16 +234,6 @@ export function createPublishState(deps: PublishDeps) {
     setDeployError(null);
   }
 
-  /** Forgets a deleted project's site address and site name. */
-  function forgetProject(id: string) {
-    try {
-      storage.removeItem(SITE_URL_KEY_PREFIX + id);
-    } catch {
-      // Only a convenience; nothing to do.
-    }
-    forgetSiteName(storage, id);
-  }
-
   return {
     report,
     close: () => setReport(null),
@@ -221,6 +247,10 @@ export function createPublishState(deps: PublishDeps) {
     downloadSite,
     host,
     changeHost,
+    /** Whether deploys go through the signed-in account, to its sites. */
+    viaAccount: () => account() !== null,
+    /** The account's sites; null until they are read. */
+    sites,
     siteName,
     changeSiteName,
     deploying,
@@ -230,6 +260,5 @@ export function createPublishState(deps: PublishDeps) {
     deploy,
     promote,
     openProject,
-    forgetProject,
   };
 }

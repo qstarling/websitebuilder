@@ -15,6 +15,9 @@
  * rather than guessed at.
  */
 
+import { v8ToV9 } from './scene-migration.js';
+import { validateNode, validateVectorShape } from './schema-validators.js';
+
 /** A raw, untrusted document of one specific version. */
 export type RawDocument = Record<string, unknown>;
 
@@ -53,11 +56,74 @@ function v5ToV6(doc: RawDocument): RawDocument {
   return { ...doc };
 }
 
+/**
+ * Version 7 lets a node play timelines from `animations` (`Node.animations`, each with a trigger). Nodes allow extra
+ * fields, so an older editor would load a version 7 document, drop the animations from the published site without a
+ * word, and leave references behind when it deletes a timeline; the bump makes it refuse the document instead. No
+ * version 6 node has the field, so the document is already valid.
+ */
+function v6ToV7(doc: RawDocument): RawDocument {
+  return { ...doc };
+}
+
+/** The most shapes version 8 allows on one vector node, from `VectorProperties.shapes.maxItems`. */
+const MAX_VECTOR_SHAPES = 2000;
+
+/** Whether a vector node whose properties are only `{ [key]: value }` is valid, so the schema decides, not a copy of it. */
+const vectorPropertyIsValid = (key: string, value: unknown): boolean =>
+  validateNode({ id: 'probe', type: 'vector', parentId: null, properties: { [key]: value } });
+
+/**
+ * Version 7 vector properties, as version 8 checks them. The renderer has always skipped a malformed shape and drawn
+ * the default viewBox in place of a malformed one, so dropping them here changes nothing that was published.
+ */
+function vectorPropertiesV8(properties: RawDocument): RawDocument {
+  const { viewBox, label, shapes, ...rest } = properties;
+  const next: RawDocument = { ...rest };
+  if (viewBox !== undefined && vectorPropertyIsValid('viewBox', viewBox)) next.viewBox = viewBox;
+  if (label !== undefined && vectorPropertyIsValid('label', label)) next.label = label;
+  if (Array.isArray(shapes)) next.shapes = shapes.filter((shape: unknown) => validateVectorShape(shape)).slice(0, MAX_VECTOR_SHAPES);
+  return next;
+}
+
+/**
+ * Version 8 checks the shapes of `vector` nodes (`VectorProperties`): each one against `VectorShape`, which also
+ * gains a rotation, a fill rule, line caps and joins, and a name. Version 7 never checked them, so this drops
+ * invalid shapes, shapes beyond 2000, an invalid viewBox and a non-string label. Shapes allow no extra fields, so
+ * an older editor would drop a rotation on the next save without a word; the bump makes it refuse the document.
+ */
+function v7ToV8(doc: RawDocument): RawDocument {
+  const nodes = doc.nodes;
+  if (!isRecord(nodes)) return doc;
+  const migrated = Object.fromEntries(
+    Object.entries(nodes).map(([id, node]) =>
+      isRecord(node) && node.type === 'vector' && isRecord(node.properties)
+        ? [id, { ...node, properties: vectorPropertiesV8(node.properties) }]
+        : [id, node],
+    ),
+  );
+  return { ...doc, nodes: migrated };
+}
+
+/**
+ * Version 10 lets a play start from another node (`triggerNodeId`), wait longer (`delay`), run over a node's children
+ * in turn (`stagger`) or follow scrolling (`scroll`), and adds the `focus`, `click` and `scroll` triggers. No version 9
+ * document uses the new fields or trigger values, so it is already valid; the bump makes an older editor refuse a
+ * version 10 document instead of failing to validate an unknown trigger.
+ */
+function v9ToV10(doc: RawDocument): RawDocument {
+  return { ...doc };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
   4: v4ToV5,
   5: v5ToV6,
+  6: v6ToV7,
+  7: v7ToV8,
+  8: v8ToV9,
+  9: v9ToV10,
 };
 
 function isRecord(value: unknown): value is RawDocument {

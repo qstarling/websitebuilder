@@ -1,13 +1,53 @@
 /** The publish report: what would be published or why it cannot be, the site address, the download, and deploying to a host. */
 
-import { For, Show, untrack, type Accessor } from 'solid-js';
+import { For, Show, untrack, type Accessor, type JSX } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { isSiteName, normalizeHostUrl } from '@portfolio-blog/publisher';
-import { hasBundlableImages } from './assets.js';
+import { hasBundlableAssets } from './assets.js';
 import type { PublishState } from './publish-state';
 
 /** Scrolls a message that just appeared into view, since the dialog's body scrolls. */
 const revealSoon = (element: HTMLElement) => queueMicrotask(() => element.scrollIntoView?.({ block: 'nearest' }));
+
+/** The host's address and its own token, for deploys without an account. */
+function LegacyHost(props: { state: PublishState }): JSX.Element {
+  const state = props.state;
+  return (
+    <>
+      <label>Site name
+        <input
+          name="site-name"
+          value={state.siteName()}
+          aria-invalid={!isSiteName(state.siteName())}
+          onChange={(event) => state.changeSiteName(event.currentTarget.value)}
+        />
+      </label>
+      <label>Host address
+        <input
+          name="host-url"
+          type="url"
+          value={state.host().url}
+          aria-invalid={normalizeHostUrl(state.host().url) === null}
+          onChange={(event) => state.changeHost({ url: event.currentTarget.value.trim() })}
+        />
+      </label>
+      <label>Deploy token
+        <input
+          name="host-token"
+          type="password"
+          autocomplete="off"
+          value={state.host().token}
+          placeholder="Only if the host has one"
+          onChange={(event) => state.changeHost({ token: event.currentTarget.value.trim() })}
+        />
+      </label>
+      <small>
+        Run it with <code>pb-host serve</code> (in <code>website/apps/host</code>). Every deploy gets a preview address of its own;
+        "Deploy live" also makes it the site.
+      </small>
+    </>
+  );
+}
 
 export function PublishDialog(props: { publish: PublishState; document: Accessor<SiteDocument> }) {
   const state = props.publish;
@@ -31,15 +71,15 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                 />
                 <small>Where the site will live. With it, the download also has a sitemap and an RSS feed of your posts.</small>
               </label>
-              <Show when={hasBundlableImages(props.document())}>
+              <Show when={hasBundlableAssets(props.document())}>
                 <label class="checkbox">
                   <input type="checkbox" name="bundle-images" checked={state.bundleImages()} onChange={(event) => state.changeBundleImages(event.currentTarget.checked)} />
-                  Include images in the site
+                  Include images and models in the site
                 </label>
                 <small class="publish-note">
                   {state.bundleImages()
-                    ? 'The download carries its own copies of the images, fetched from the asset server.'
-                    : 'Pages link to the images on the asset server, so it must stay reachable at its address.'}
+                    ? 'The download carries its own copies of the images and models, fetched from the asset server.'
+                    : 'Pages link to the images and models on the asset server, so it must stay reachable at its address.'}
                 </small>
               </Show>
               <Show when={report().errors.length > 0}>
@@ -52,7 +92,7 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                 <ul class="published-files" data-testid="publish-files">
                   <For each={report().files}>{(file) => <li><code>{file.path}</code></li>}</For>
                   <Show when={report().assets.length > 0}>
-                    <li><code>assets/</code> ({report().assets.length} image files)</li>
+                    <li><code>assets/</code> ({report().assets.length} files from the asset server)</li>
                   </Show>
                 </ul>
               </Show>
@@ -79,37 +119,20 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
               <Show when={report().ok}>
                 <details class="hosting" open={untrack(() => state.lastDeploy() !== null)}>
                   <summary>Host</summary>
-                  <label>Site name
-                    <input
-                      name="site-name"
-                      value={state.siteName()}
-                      aria-invalid={!isSiteName(state.siteName())}
-                      onChange={(event) => state.changeSiteName(event.currentTarget.value)}
-                    />
-                  </label>
-                  <label>Host address
-                    <input
-                      name="host-url"
-                      type="url"
-                      value={state.host().url}
-                      aria-invalid={normalizeHostUrl(state.host().url) === null}
-                      onChange={(event) => state.changeHost({ url: event.currentTarget.value.trim() })}
-                    />
-                  </label>
-                  <label>Deploy token
-                    <input
-                      name="host-token"
-                      type="password"
-                      autocomplete="off"
-                      value={state.host().token}
-                      placeholder="Only if the host has one"
-                      onChange={(event) => state.changeHost({ token: event.currentTarget.value.trim() })}
-                    />
-                  </label>
-                  <small>
-                    Run it with <code>pb-host serve</code> (in <code>website/apps/host</code>). Every deploy gets a preview address of its own;
-                    "Deploy live" also makes it the site.
-                  </small>
+                  <Show when={state.viaAccount()} fallback={<LegacyHost state={state} />}>
+                  <Show when={state.sites()} fallback={<p class="publish-note">Reading your account's sites…</p>}>
+                    {(sites) => (
+                      <Show when={sites().length > 0} fallback={<p class="publish-note">Your account has no sites yet: deploys go to one of your account's sites.</p>}>
+                        <label>Site
+                          <select name="site-name" value={state.siteName()} onChange={(event) => state.changeSiteName(event.currentTarget.value)}>
+                            <For each={sites()}>{(site) => <option value={site.name}>{site.name}{site.role === 'owner' ? '' : ' (editor: previews only)'}</option>}</For>
+                          </select>
+                        </label>
+                        <small>Deploys use short-lived tokens from your account. Every deploy gets a preview address of its own; "Deploy live" also makes it the site.</small>
+                      </Show>
+                    )}
+                  </Show>
+                  </Show>
                 </details>
               </Show>
               <Show when={state.downloadError()}>{(message) => <p class="import-error" role="alert" data-testid="download-error">{message()}</p>}</Show>

@@ -2,7 +2,9 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "outDir": "./dist",
-    "rootDir": "./src"
+    "rootDir": "./src",
+    // The tests run in Node; what ships runs in browsers too, so it may not use Node's globals.
+    "types": []
   },
   "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/test"]
 }

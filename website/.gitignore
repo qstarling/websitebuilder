@@ -5,3 +5,4 @@ dist/
 target/
 asset-store/
 host-store/
+coverage/

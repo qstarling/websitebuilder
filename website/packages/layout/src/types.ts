@@ -1,4 +1,4 @@
-import type { SiteDocument } from '@portfolio-blog/schema-ts';
+import type { SiteDocument, VectorShape } from '@portfolio-blog/schema-ts';
 
 /** A box in px. */
 export interface Box {
@@ -88,4 +88,80 @@ export interface SnapOptions {
   targets?: readonly Box[];
 }
 
-export type { SiteDocument };
+/** A point in a vector node's viewBox units (shapes are drawn in them, not in px). */
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/**
+ * A point of a path. Handles are absolute positions; a missing one sits on the anchor. The segment from `a` to
+ * `b` is a cubic through `a.out` and `b.in`, or a line when both are missing.
+ */
+export interface Anchor extends Point {
+  in?: Point;
+  out?: Point;
+}
+
+export interface SubPath {
+  /** A closed subpath has one more segment, from its last anchor back to its first. */
+  closed: boolean;
+  anchors: Anchor[];
+}
+
+/** Path data as the editor works on it. */
+export interface PathModel {
+  subpaths: SubPath[];
+}
+
+export interface NormalizedPath {
+  /** Absolute `M`/`L`/`C`/`Z` data with at most three decimals, which the renderer always accepts. */
+  d: string;
+  model: PathModel;
+}
+
+export interface ShapeBounds {
+  /** Per shape, in input order; `null` for a shape the renderer would skip. */
+  shapes: (Box | null)[];
+  /** Around every shape that has bounds, or `null` when none has. */
+  union: Box | null;
+}
+
+export interface ShapeHit {
+  /** Index of the shape in the input. */
+  index: number;
+  part: 'fill' | 'stroke';
+  /** For a stroke hit on a path: the segment hit and where on it, ready for `VectorGeometry.splitSegment`. */
+  subpath?: number;
+  segment?: number;
+  t?: number;
+  /** The nearest point on the outline for a stroke hit, the tested point for a fill hit. */
+  point: Point;
+}
+
+/** Clockwise angles, in y-down coordinates like SVG's `rotate()`; a negative scale flips. */
+export type ShapeTransform =
+  | { type: 'translate'; dx: number; dy: number }
+  | { type: 'scale'; sx: number; sy: number; origin: Point }
+  | { type: 'rotate'; degrees: number; origin: Point };
+
+export interface ShapeTransformResult {
+  /** The shapes, in input order. One the renderer would skip comes back unchanged. */
+  shapes: VectorShape[];
+  /** Ids of the turned rects and ellipses that a scale along one axis made into paths. */
+  converted: string[];
+}
+
+export interface SplitResult extends NormalizedPath {
+  /** Index of the new anchor in its subpath. */
+  anchor: number;
+}
+
+export interface PointSnap {
+  point: Point;
+  dx: number;
+  dy: number;
+  guides: Guide[];
+}
+
+export type { SiteDocument, VectorShape };

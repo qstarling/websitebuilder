@@ -8,25 +8,25 @@ import {
   DEFAULT_HOST_URL,
   DeployError,
   deploySite,
-  fetchAsset,
   getSiteInfo,
   isSiteName,
-  loadAssets,
   normalizeHostUrl,
-  publishSite,
+  renewingToken,
   setProduction,
   toSiteName,
   type DeployFetcher,
   type DeployInfo,
   type Fetcher,
+  type HostTarget,
 } from '@portfolio-blog/publisher';
-import { hasBundlableImages } from './assets.js';
+import type { AccountHosting, DeployAccess } from './account-hosting';
+import { hasBundlableAssets } from './assets.js';
+import { sceneRuntimeOptions } from './scene-runtime.js';
 import type { StorageLike } from './projects';
+import { SITE_NAME_KEY_PREFIX } from './publish-keys';
 
 /** The host's address and deploy token, shared by every project (like the asset server's). */
 const HOST_KEY = 'portfolio-builder-host';
-/** Each project's site name on the host, by project id. */
-const SITE_NAME_KEY_PREFIX = 'portfolio-builder-site-name:';
 
 export interface HostSettings {
   /** The host's deploy API, e.g. `http://localhost:8790`. */
@@ -75,12 +75,21 @@ export function writeSiteName(storage: StorageLike, projectId: string, name: str
   }
 }
 
-export function forgetSiteName(storage: StorageLike, projectId: string): void {
-  try {
-    storage.removeItem(SITE_NAME_KEY_PREFIX + projectId);
-  } catch {
-    // Only a convenience.
-  }
+/**
+ * The host and deploy tokens for `site` from the signed-in account: the host pb-api names, and a source that keeps
+ * one token in memory and asks for another only when the host says it expired.
+ */
+export async function accountTarget(account: AccountHosting, site: string, access: DeployAccess): Promise<HostTarget> {
+  const first = await account.deployToken(site, access);
+  return { url: first.hostUrl, token: renewingToken(first.token, async () => (await account.deployToken(site, access)).token) };
+}
+
+/** Where deploys go: the signed-in account's host and tokens, else the host settings. Throws a DeployError. */
+async function hostTarget(settings: HostSettings, account: AccountHosting | null | undefined, site: string, access: DeployAccess): Promise<HostTarget> {
+  if (account) return accountTarget(account, site, access);
+  const url = normalizeHostUrl(settings.url);
+  if (url === null) throw new DeployError(`Set the host's address first, e.g. ${DEFAULT_HOST_URL}.`);
+  return { url, ...(settings.token !== '' ? { token: settings.token } : {}) };
 }
 
 export type DeployOutcome =
@@ -97,6 +106,8 @@ export interface DeployRequest {
   /** Make the deploy live, not only a preview. */
   production: boolean;
   fetcher?: DeployFetcher;
+  /** The signed-in account: its deploy tokens and host replace `settings`. */
+  account?: AccountHosting | null;
   /** How images are fetched from the asset server. */
   assetFetcher?: Fetcher;
   onStatus?(status: string): void;
@@ -113,13 +124,11 @@ const failure = (error: unknown): { ok: false; message: string } => ({
  * throws: every failure comes back as a message to show.
  */
 export async function deployDocument(doc: SiteDocument, request: DeployRequest): Promise<DeployOutcome> {
-  const url = normalizeHostUrl(request.settings.url);
-  if (url === null) return { ok: false, message: `Set the host's address first, e.g. ${DEFAULT_HOST_URL}.` };
   if (!isSiteName(request.site)) {
     return { ok: false, message: 'The site name can have lowercase letters, digits and single hyphens (up to 49), and must start and end with a letter or digit.' };
   }
-  const target = { url, ...(request.settings.token !== '' ? { token: request.settings.token } : {}) };
   try {
+    const target = await hostTarget(request.settings, request.account, request.site, request.production ? 'production' : 'deploy');
     request.onStatus?.('Asking the host…');
     const info = await getSiteInfo(target, request.site, request.fetcher);
     const siteUrl = request.siteUrl.trim() === '' ? info.productionUrl : request.siteUrl.trim();
@@ -132,8 +141,10 @@ export async function deployDocument(doc: SiteDocument, request: DeployRequest):
     if (path !== '/' && path !== '') {
       return { ok: false, message: `The host serves sites at the root of their address, so the site address cannot have a path (${siteUrl}). Clear it to use ${info.productionUrl}.` };
     }
-    const bundleAssets = request.bundleImages && hasBundlableImages(doc);
-    const result = publishSite(doc, { siteUrl, ...(bundleAssets ? { bundleAssets } : {}) });
+    const bundleAssets = request.bundleImages && hasBundlableAssets(doc);
+    // The publishing engine is a chunk of its own (see publish-state.ts); a failed load is reported like any failure.
+    const { fetchAsset, loadAssets, publishSite } = await import('@portfolio-blog/publisher');
+    const result = publishSite(doc, { siteUrl, ...(bundleAssets ? { bundleAssets } : {}), ...(await sceneRuntimeOptions(doc)) });
     if (!result.ok) return { ok: false, message: `The site cannot be published: ${result.errors.map((error) => error.message).join(' ')}` };
     if (result.assets.length > 0) request.onStatus?.('Fetching images…');
     const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, request.assetFetcher));
@@ -163,11 +174,10 @@ export async function promoteDeploy(
   site: string,
   deployId: string,
   fetcher?: DeployFetcher,
+  account?: AccountHosting | null,
 ): Promise<{ ok: true; productionUrl: string } | { ok: false; message: string }> {
-  const url = normalizeHostUrl(settings.url);
-  if (url === null) return { ok: false, message: `Set the host's address first, e.g. ${DEFAULT_HOST_URL}.` };
   try {
-    const info = await setProduction({ url, ...(settings.token !== '' ? { token: settings.token } : {}) }, site, deployId, fetcher);
+    const info = await setProduction(await hostTarget(settings, account, site, 'production'), site, deployId, fetcher);
     return { ok: true, productionUrl: info.productionUrl };
   } catch (error) {
     return failure(error);

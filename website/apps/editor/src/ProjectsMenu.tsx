@@ -1,6 +1,6 @@
 /** The project switcher in the top bar, and the Projects dialog it opens. State lives in `projects-menu.ts`. */
 
-import { For, Show, type Accessor } from 'solid-js';
+import { For, Show, createComponent, type Accessor, type JSX } from 'solid-js';
 import { describeAge, type ProjectMeta } from './projects';
 import type { ProjectsMenu } from './projects-menu';
 
@@ -8,16 +8,22 @@ export function ProjectSwitcher(props: { menu: ProjectsMenu; project: Accessor<P
   return (
     <button
       class="project-switcher"
-      aria-label={`Projects (open: ${props.project().name})`}
+      aria-label={`Projects: ${props.project().name}`}
       title="Open, create, rename or delete projects"
       onClick={() => props.menu.show()}
     >
-      <span class="project-name">{props.project().name}</span><span aria-hidden="true">▾</span>
+      <span class="project-name">{props.project().name}</span>
     </button>
   );
 }
 
-export function ProjectsDialog(props: { menu: ProjectsMenu; project: Accessor<ProjectMeta>; persistent: boolean }) {
+/** What the account side (platform.tsx) adds to the dialog once loaded: each row's sync badge, and the account's projects. */
+export interface ProjectsExtras {
+  Badge(props: { meta: ProjectMeta }): JSX.Element;
+  RemoteSection(): JSX.Element;
+}
+
+export function ProjectsDialog(props: { menu: ProjectsMenu; project: Accessor<ProjectMeta>; persistent: boolean; extras?: ProjectsExtras | null }) {
   const menu = props.menu;
   return (
     <Show when={menu.isOpen()}>
@@ -43,6 +49,7 @@ export function ProjectsDialog(props: { menu: ProjectsMenu; project: Accessor<Pr
                     <div class="project-info">
                       <strong>{meta.name}</strong>
                       <small>{meta.id === props.project().id ? 'Open now · ' : ''}Edited {describeAge(meta.updatedAt)}</small>
+                      <Show when={props.extras}>{(extras) => createComponent(extras().Badge, { meta })}</Show>
                     </div>
                   }>
                     <input
@@ -75,6 +82,7 @@ export function ProjectsDialog(props: { menu: ProjectsMenu; project: Accessor<Pr
               )}
             </For>
           </ul>
+          <Show when={props.extras}>{(extras) => createComponent(extras().RemoteSection, {})}</Show>
         </div>
       </div>
     </Show>

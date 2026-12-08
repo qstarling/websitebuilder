@@ -3,7 +3,7 @@
  * moving among siblings, duplicating a subtree, and working out where a new element should go.
  */
 
-import { createUniqueId, type Node, type SiteDocument } from '@portfolio-blog/document';
+import { createUniqueId, type Node, type NodeAnimation, type SiteDocument } from '@portfolio-blog/document';
 import { LEAF_TYPES } from '@portfolio-blog/renderer';
 import { idInUse } from './editor-state';
 
@@ -89,8 +89,15 @@ export function cloneSubtree(doc: SiteDocument, rootId: string): { nodes: Node[]
     ...structuredClone(node),
     id: ids.get(node.id)!,
     parentId: node.id === rootId ? node.parentId : ids.get(node.parentId as string) ?? node.parentId,
+    ...(node.animations ? { animations: node.animations.map((play) => withCopiedSource(play, ids)) } : {}),
   }));
   return { nodes, rootId: ids.get(rootId)! };
+}
+
+/** A play started by a node inside the copied subtree is started by that node's copy; one started outside, unchanged. */
+function withCopiedSource(play: NodeAnimation, ids: ReadonlyMap<string, string>): NodeAnimation {
+  const source = play.triggerNodeId === undefined ? undefined : ids.get(play.triggerNodeId);
+  return source === undefined ? structuredClone(play) : { ...structuredClone(play), triggerNodeId: source };
 }
 
 /** Adds `nodes` (as from `cloneSubtree`) to the document as they are. */

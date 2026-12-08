@@ -1,0 +1,1 @@
+{"op": "sceneValidateLimits", "limits": {"minPolar": 90, "maxPolar": 10, "minAzimuth": -45, "maxAzimuth": 45}}

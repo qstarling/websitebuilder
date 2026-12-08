@@ -1,0 +1,174 @@
+{
+  "not-an-object.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "null-document.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "schema-version-8.json": {
+    "code": "unsupported-schema-version",
+    "paths": []
+  },
+  "schema-version-missing.json": {
+    "code": "unsupported-schema-version",
+    "paths": []
+  },
+  "schema-version-string.json": {
+    "code": "unsupported-schema-version",
+    "paths": []
+  },
+  "tokens-missing.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "tokens-null.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "pages-zero.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "nodes-empty-string.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "animations-false.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "pages-array-with-mismatched-index.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "key-id-mismatch.json": {
+    "code": "invalid-document",
+    "paths": [
+      "/pages/home/id",
+      "/nodes/title/id",
+      "/animations/fade-in/id",
+      "/scenes/chair-scene/id",
+      "/assets/chair-model/id"
+    ]
+  },
+  "key-id-mismatch-escaped-pointer.json": {
+    "code": "invalid-document",
+    "paths": [
+      "/nodes/a~1b~0c/id"
+    ]
+  },
+  "duplicate-content-ids.json": {
+    "code": "invalid-document",
+    "paths": [
+      "/content/posts/2/id",
+      "/content/projects/1/id",
+      "/content/projects/2/id"
+    ]
+  },
+  "unknown-node-type.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "asset-extra-property.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "pattern-whitespace-nel-is-not-space.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "pattern-path-data-letters.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "date-time-no-time-zone.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "date-time-two-separators.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "date-time-february-30.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "date-time-bad-leap-second.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "date-time-not-leap-year.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "uri-relative.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "uri-without-colon-or-slash.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "uri-kelvin-sign.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "uri-reference-space.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "color-var.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "color-mixed-separators.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "color-dotted-capital-i.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "color-five-arguments.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "content-not-object.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "iterations-fractional.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "scroll-without-link.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "scroll-link-on-hover.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "scroll-with-iterations.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "load-with-trigger-node.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "stagger-negative-step.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "scroll-page-with-range.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "trigger-unknown.json": {
+    "code": "invalid-document",
+    "paths": []
+  }
+}

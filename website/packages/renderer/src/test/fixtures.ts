@@ -26,7 +26,7 @@ export function node(id: string, type: Node['type'], parentId: string | null = '
 /** A document with one page, `home`, holding the given nodes. */
 export function makeDoc(nodes: Node[] = [], overrides: Partial<SiteDocument> = {}): SiteDocument {
   return {
-    schemaVersion: 6,
+    schemaVersion: 10,
     tokens,
     pages: { home: { id: 'home', route: '/', title: 'Home' } },
     nodes: Object.fromEntries(nodes.map((n) => [n.id, n])),

@@ -6,6 +6,7 @@
  * - **The deploy API**, at the API address (by default the bare `<domain>`, and always the loopback names):
  *
  *       GET  /healthz                                          liveness
+ *       GET  /metrics                                          Prometheus metrics (with the token, when one is set)
  *       GET  /v1/sites/{site}                                  the site's addresses and production deploy
  *       GET  /v1/sites/{site}/deploys                          its deploys, newest first
  *       POST /v1/sites/{site}/deploys                          start a deploy: { files: [{ path, sha256, size }], production? }
@@ -13,15 +14,29 @@
  *       POST /v1/sites/{site}/deploys/{id}/finish              finish it: serve its preview, and go live if asked
  *       POST /v1/sites/{site}/production                       make a finished deploy live: { deploy }
  *
- * Every API request needs the token (`Authorization: Bearer <token>`) when one is set, and every one that changes
- * something needs the header `X-PB-Deploy: 1`, which a form on another website cannot send. Browsers may call the
- * API only from the origins in `allowedOrigins` (the editor).
+ * Every API request needs a deploy token from pb-api (`Authorization: Bearer pbdt1.…`, checked with `deployKeys`) for
+ * its site and action, or the host's own token when one is set (the legacy single token, which reaches every site);
+ * and every one that changes something needs the header `X-PB-Deploy: 1`, which a form on another website cannot
+ * send. Browsers may call the API only from the origins in `allowedOrigins` (the editor).
+ *
+ *     Route                      Action a deploy token must allow
+ *     GET site, GET deploys      read
+ *     POST deploys               deploy, and promote when it is for production (checked once the body is read)
+ *     PUT files                  deploy
+ *     POST finish                deploy, and promote when the deploy is for production
+ *     POST production            promote
+ *
+ * Every answer carries an `X-Request-ID` (the client's, when it sent a plausible one), and is logged once, with it,
+ * as a structured entry. Entries never hold the token, other headers or query strings.
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { HOST_AUDIENCE, TOKEN_PREFIX, TokenError, authorizeClaims, verifyToken, type DeployAction, type TokenClaims } from './deploy-tokens.js';
+import type { KeySource } from './key-file.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { contentTypeFor, isFingerprinted } from './content-types.js';
+import { METRICS_CONTENT_TYPE, REQUEST_ID_HEADER, Registry, requestId } from './observe.js';
 import { PREVIEW_SEPARATOR, isDeployId, isSiteName } from './names.js';
 import { HostError, type DeployRecord, type HostStore, type SiteRecord } from './store.js';
 
@@ -39,13 +54,52 @@ export interface HostConfig {
   apiUrl?: string;
   /** Browser origins that may call the API (the editor's). `*` allows any. */
   allowedOrigins: readonly string[];
-  /** When set, every API request must carry it as `Authorization: Bearer <token>`. */
+  /**
+   * The legacy single token: when set, an API request carrying it as `Authorization: Bearer <token>` may do anything,
+   * on every site.
+   */
   token?: string;
+  /**
+   * pb-api's public keys, read at each request (they change in a rotation): when set, deploy tokens signed with them
+   * are accepted, for their site and actions.
+   */
+  deployKeys?: KeySource;
+  /** A token for `GET /metrics` alone, for a host with deploy keys and no legacy token. */
+  metricsToken?: string;
+  /** The clock, in milliseconds (tests move it). */
+  now?: () => number;
   /** Extra host names that serve a site's production deploy, e.g. `{ 'www.example.com': 'blog' }`. */
   customDomains?: Readonly<Record<string, string>>;
   /** Largest JSON body the API accepts (a deploy's file list), in bytes. */
   maxJsonBytes?: number;
-  log?: (line: string) => void;
+  /** Receives one entry per request answered, and one per deploy event or internal error. */
+  log?: (entry: LogEntry) => void;
+}
+
+/** A structured log entry: what happened (`msg`), and its details. */
+export interface LogEntry {
+  msg: string;
+  [key: string]: string | number | boolean;
+}
+
+/** What the access log and metrics need to know about a request, filled in as it is routed. */
+interface RequestInfo {
+  host: string;
+  /** The URL's path, without query or fragment. */
+  path: string;
+  /** A short, fixed name for what answered it, e.g. `GET /v1/sites/:site/deploys` or `site`: the metrics' label. */
+  route: string;
+  /** How an API request was authorised, and for a deploy token, its user and ID (never the token). */
+  auth?: Auth;
+}
+
+/** How an API request was authorised. */
+type Auth = { via: 'open' | 'legacy-token' } | { via: 'deploy-token'; claims: TokenClaims };
+
+/** The log fields that say who made a change: the method, and a deploy token's user and token ID. */
+function who(auth: Auth | undefined): Record<string, string> {
+  if (auth === undefined) return {};
+  return auth.via === 'deploy-token' ? { auth: auth.via, sub: auth.claims.sub, jti: auth.claims.jti } : { auth: auth.via };
 }
 
 /** How a request's host name maps onto the host. */
@@ -141,6 +195,19 @@ export function createHost(config: HostConfig): Host {
   const maxJsonBytes = config.maxJsonBytes ?? 8 << 20;
   const wildcardOrigin = config.allowedOrigins.includes('*');
   const log = config.log ?? (() => undefined);
+  const registry = new Registry();
+  const requests = registry.counter('pb_host_http_requests_total', 'HTTP requests answered, by route and status.', ['route', 'status']);
+  const latency = registry.histogram('pb_host_http_request_duration_seconds', 'Time to answer an HTTP request, by route.', ['route']);
+  const authFailures = registry.counter('pb_host_auth_failures_total', 'API requests refused for their credentials, by reason.', ['reason']);
+  const keys = config.deployKeys;
+  if (keys !== undefined) {
+    registry.sampled('pb_host_deploy_keys', 'Deploy keys in use (--deploy-keys).', 'gauge', () => keys.current().size);
+    registry.sampled('pb_host_deploy_keys_reload_failures_total', 'Reloads of the deploy key file that failed; the last keys stay in use.',
+      'counter', () => keys.reloadFailures?.() ?? 0);
+  }
+  const now = config.now ?? Date.now;
+  const legacyToken = config.token || undefined;
+  const metricsToken = config.metricsToken || undefined;
 
   const siteOrigin = (label: string) => `${sites.protocol}//${label}.${sites.host}`;
   const productionUrl = (site: string) => {
@@ -191,7 +258,63 @@ export function createHost(config: HostConfig): Host {
     return wildcardOrigin || config.allowedOrigins.some((allowed) => allowed.toLowerCase() === origin.toLowerCase());
   }
 
-  async function handleApi(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  function bearer(req: IncomingMessage): string {
+    const header = req.headers.authorization ?? '';
+    return header.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '';
+  }
+
+  /** Refuses an API request for its credentials, counting why. */
+  function refuse(reason: string, status: number, code: string, message: string): never {
+    authFailures.inc(reason);
+    throw new HostError(status, code, message);
+  }
+
+  /**
+   * Who the request is: a deploy token's holder (checked, but not yet for a site or action), the legacy token's, or
+   * anyone when the host has neither. Throws a 401 HostError otherwise.
+   */
+  function authenticate(req: IncomingMessage): Auth {
+    const given = bearer(req);
+    if (config.deployKeys !== undefined && given.startsWith(TOKEN_PREFIX)) {
+      try {
+        return { via: 'deploy-token', claims: verifyToken(given, config.deployKeys.current(), HOST_AUDIENCE, Math.floor(now() / 1000)) };
+      } catch (error) {
+        if (!(error instanceof TokenError)) throw error;
+        // A token of a key no longer listed (after a rotation, or a compromised key's removal) gets the answer of an
+        // expired one, so a client asks for a new token once instead of failing.
+        if (error.reason === 'expired' || error.reason === 'unknown-key') {
+          refuse(error.reason, 401, 'token-expired', 'The deploy token has expired; get a new one from the account server.');
+        }
+        refuse(error.reason, 401, 'token-invalid', 'The deploy token is not valid here.');
+      }
+    }
+    if (legacyToken !== undefined && sameToken(given, legacyToken)) return { via: 'legacy-token' };
+    if (legacyToken === undefined && config.deployKeys === undefined) return { via: 'open' };
+    return refuse(given === '' ? 'missing' : 'wrong-token', 401, 'unauthorized', 'The deploy token is missing or wrong.');
+  }
+
+  /** Checks that the request may do `action` on `site`: a deploy token must be for the site and allow it. */
+  function authorise(auth: Auth, site: string, action: DeployAction): void {
+    if (auth.via !== 'deploy-token') return;
+    try {
+      authorizeClaims(auth.claims, site, action);
+    } catch (error) {
+      if (!(error instanceof TokenError)) throw error;
+      if (error.reason === 'wrong-site') refuse('wrong-site', 403, 'wrong-site', `This deploy token is not for the site ${site}.`);
+      refuse(error.reason, 403, 'not-allowed', `This deploy token does not allow ${action === 'promote' ? 'changing production' : action === 'deploy' ? 'deploying' : 'reading'} on ${site}.`);
+    }
+  }
+
+  /** Whether the request may read the metrics: with the metrics token, the legacy token, or on an open host. */
+  function metricsAllowed(req: IncomingMessage): boolean {
+    const given = bearer(req);
+    if (metricsToken !== undefined && sameToken(given, metricsToken)) return true;
+    if (legacyToken !== undefined) return sameToken(given, legacyToken);
+    return config.deployKeys === undefined && metricsToken === undefined;
+  }
+
+  async function handleApi(req: IncomingMessage, res: ServerResponse, info: RequestInfo): Promise<void> {
+    const { path } = info;
     const origin = req.headers.origin;
     if (!wildcardOrigin) res.setHeader('Vary', 'Origin');
     if (origin !== undefined && originAllowed(origin)) {
@@ -206,7 +329,19 @@ export function createHost(config: HostConfig): Host {
       return;
     }
     if (path === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
+      info.route = 'GET /healthz';
       sendText(res, 200, 'ok\n', req.method === 'HEAD');
+      return;
+    }
+    if (path === '/metrics' && req.method === 'GET') {
+      info.route = 'GET /metrics';
+      if (!metricsAllowed(req)) {
+        sendError(res, 401, 'unauthorized', 'The metrics need the deploy token, or the metrics token.');
+        return;
+      }
+      const text = registry.text();
+      res.writeHead(200, { 'Content-Type': METRICS_CONTENT_TYPE, 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' });
+      res.end(text);
       return;
     }
     if (path === '/') {
@@ -222,14 +357,8 @@ export function createHost(config: HostConfig): Host {
       sendError(res, 403, 'forbidden-origin', `Requests from ${origin} are not allowed. Start pb-host with --allow-origin ${origin} to allow them.`);
       return;
     }
-    if (config.token !== undefined && config.token !== '') {
-      const auth = req.headers.authorization ?? '';
-      const given = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length).trim() : '';
-      if (!sameToken(given, config.token)) {
-        sendError(res, 401, 'unauthorized', 'The deploy token is missing or wrong.');
-        return;
-      }
-    }
+    const auth = authenticate(req);
+    info.auth = auth;
     const changes = req.method !== 'GET' && req.method !== 'HEAD';
     if (changes && req.headers[DEPLOY_HEADER.toLowerCase()] !== '1') {
       sendError(res, 403, 'missing-deploy-header', `Requests that change something need the header ${DEPLOY_HEADER}: 1.`);
@@ -248,27 +377,35 @@ export function createHost(config: HostConfig): Host {
     }
     const rest = segments.slice(2);
     const route = `${req.method} ${rest.map((segment, index) => (index === 1 || index === 3 ? ':' : segment)).join('/')}`;
+    // The same route with its parameters named, for the log and metrics: `POST /v1/sites/:site/deploys/:id/finish`.
+    const names = [':id', ':sha256'];
+    info.route = `${req.method} /v1/sites/:site${rest.map((segment, index) => `/${index === 1 || index === 3 ? names[(index - 1) / 2] : segment}`).join('')}`;
 
     switch (route) {
       case 'GET ': {
+        authorise(auth, site, 'read');
         sendJson(res, 200, await describeSite(await store.getSite(site)));
         return;
       }
       case 'GET deploys': {
+        authorise(auth, site, 'read');
         const live = (await store.getSite(site)).production;
         sendJson(res, 200, { deploys: (await store.listDeploys(site)).map((deploy) => describeDeploy(deploy, live)) });
         return;
       }
       case 'POST deploys': {
+        authorise(auth, site, 'deploy');
         const body = await readJsonBody(req, maxJsonBytes);
         const files = (body as { files?: unknown } | null)?.files;
         const production = (body as { production?: unknown } | null)?.production === true;
+        if (production) authorise(auth, site, 'promote');
         const { deploy, missing } = await store.createDeploy(site, files, production);
-        log(`deploy ${site}/${deploy.id} started: ${deploy.fileCount} files, ${missing.length} to upload${production ? ', for production' : ''}`);
+        log({ msg: 'deploy started', site, deploy: deploy.id, files: deploy.fileCount, missing: missing.length, production, ...who(auth) });
         sendJson(res, 201, { deploy: describeDeploy(deploy, (await store.getSite(site)).production), missing });
         return;
       }
       case 'PUT deploys/:/files/:': {
+        authorise(auth, site, 'deploy');
         const [, id, , hash] = rest as [string, string, string, string];
         const limit = store.limits.maxFileBytes;
         if (Number(req.headers['content-length'] ?? NaN) > limit) throw new HostError(413, 'file-too-large', `Files can be at most ${limit} bytes.`);
@@ -278,22 +415,28 @@ export function createHost(config: HostConfig): Host {
         return;
       }
       case 'POST deploys/:/finish': {
+        authorise(auth, site, 'deploy');
+        // Finishing a production deploy makes it live.
+        if ((await store.getDeploy(site, rest[1]!))?.production === true) authorise(auth, site, 'promote');
         const deploy = await store.finishDeploy(site, rest[1]!);
         const live = (await store.getSite(site)).production;
-        log(`deploy ${site}/${deploy.id} ready${deploy.id === live ? ' and live' : ''}`);
+        log({ msg: 'deploy ready', site, deploy: deploy.id, live: deploy.id === live, ...who(auth) });
         sendJson(res, 200, { deploy: describeDeploy(deploy, live) });
         return;
       }
       case 'POST production': {
+        authorise(auth, site, 'promote');
         const body = await readJsonBody(req, maxJsonBytes);
         const id = (body as { deploy?: unknown } | null)?.deploy;
         if (!isDeployId(id)) throw new HostError(400, 'bad-request', 'Name the deploy to make live: { "deploy": "<id>" }.');
         const record = await store.setProduction(site, id);
-        log(`site ${site} is now serving ${id}`);
+        log({ msg: 'production changed', site, deploy: id, ...who(auth) });
         sendJson(res, 200, await describeSite(record));
         return;
       }
       default:
+        // Not a route: any path could land here, so it gets no label of its own.
+        info.route = 'api';
         sendError(res, 404, 'not-found', 'There is nothing here.');
     }
   }
@@ -326,7 +469,7 @@ export function createHost(config: HostConfig): Host {
     }
     const stream = store.openBlob(file.sha256);
     stream.on('error', (error) => {
-      log(`cannot read ${deploy.site}/${deploy.id}/${path}: ${error.message}`);
+      log({ msg: 'cannot read a file', site: deploy.site, deploy: deploy.id, path, error: error.message });
       res.destroy(error);
     });
     stream.pipe(res);
@@ -373,26 +516,64 @@ export function createHost(config: HostConfig): Host {
     sendText(res, 404, 'Not found.\n', head);
   }
 
-  async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  async function route(req: IncomingMessage, res: ServerResponse, info: RequestInfo): Promise<void> {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    const url = req.url ?? '/';
-    const rawPath = url.split('?')[0]!.split('#')[0]!;
-    if (!rawPath.startsWith('/')) {
+    if (!info.path.startsWith('/')) {
       sendText(res, 400, 'Bad address.\n');
       return;
     }
-    const where = target(hostName(req.headers.host));
+    const where = target(info.host);
     if (where.kind === 'unknown') {
-      sendText(res, 421, `This server does not serve ${JSON.stringify(hostName(req.headers.host))}.\n`);
+      info.route = 'unknown-host';
+      sendText(res, 421, `This server does not serve ${JSON.stringify(info.host)}.\n`);
       return;
     }
-    if (where.kind === 'api') await handleApi(req, res, rawPath);
-    else await handleSite(req, res, where, rawPath);
+    if (where.kind === 'api') {
+      info.route = req.method === 'OPTIONS' ? 'preflight' : 'api';
+      await handleApi(req, res, info);
+    } else {
+      info.route = 'site';
+      await handleSite(req, res, where, info.path);
+    }
+  }
+
+  /**
+   * Gives the request an ID, echoed in X-Request-ID, and once it is answered (or the client has gone) logs it and
+   * counts it. The entry has the host name, method, route and path; never the query string or headers, where
+   * tokens travel.
+   */
+  function observe(req: IncomingMessage, res: ServerResponse): RequestInfo {
+    const start = process.hrtime.bigint();
+    const id = requestId(req.headers[REQUEST_ID_HEADER.toLowerCase()]);
+    res.setHeader(REQUEST_ID_HEADER, id);
+    const info: RequestInfo = {
+      host: hostName(req.headers.host),
+      path: (req.url ?? '/').split('?')[0]!.split('#')[0]!,
+      route: 'unmatched',
+    };
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      const seconds = Number(process.hrtime.bigint() - start) / 1e9;
+      // A client that left before the answer was sent: logged as nginx does, with 499.
+      const status = res.writableFinished ? res.statusCode : 499;
+      requests.inc(info.route, String(status));
+      latency.observe(seconds, info.route);
+      log({
+        msg: 'request', request_id: id, method: req.method ?? '', host: info.host, path: info.path.slice(0, 512),
+        route: info.route, status, duration_ms: Math.round(seconds * 1e6) / 1e3, ...who(info.auth),
+      });
+    };
+    res.once('finish', finish);
+    res.once('close', finish);
+    return info;
   }
 
   return {
     handle(req, res) {
-      route(req, res).catch((error: unknown) => {
+      const info = observe(req, res);
+      route(req, res, info).catch((error: unknown) => {
         if (res.headersSent) {
           res.destroy();
           return;
@@ -403,7 +584,7 @@ export function createHost(config: HostConfig): Host {
           sendError(res, error.status, error.code, error.message, error.details);
           return;
         }
-        log(`internal error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+        log({ msg: 'internal error', request_id: String(res.getHeader(REQUEST_ID_HEADER)), error: error instanceof Error ? (error.stack ?? error.message) : String(error) });
         sendError(res, 500, 'internal', 'Something went wrong on the host. Its log has the details.');
       });
     },

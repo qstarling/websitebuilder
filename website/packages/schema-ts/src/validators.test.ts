@@ -53,10 +53,67 @@ describe('SchemaValidator', () => {
 
   it('accepts every node type the editor model defines and rejects unknown ones', () => {
     const types = ['root', 'frame', 'section', 'container', 'text', 'heading', 'image', 'button', 'vector', 'model3d', 'component', 'interactive'];
+    // A model3d node must name its scene and label, which version 9 checks.
+    const properties = (type: string) => (type === 'model3d' ? { properties: { sceneId: 's', label: 'Model' } } : {});
     for (const type of types) {
-      expect(validator.validateDef({ id: 'n', type, parentId: null }, 'SiteDocument', 'Node'), type).toBe(true);
+      expect(validator.validateDef({ id: 'n', type, parentId: null, ...properties(type) }, 'SiteDocument', 'Node'), type).toBe(true);
     }
+    expect(validator.validateDef({ id: 'n', type: 'model3d', parentId: null }, 'SiteDocument', 'Node')).toBe(false);
     expect(validator.validateDef({ id: 'n', type: 'nope', parentId: null }, 'SiteDocument', 'Node')).toBe(false);
+  });
+
+  it('validates the timelines a node plays and what starts them', () => {
+    const node = (animations: unknown) => ({ id: 'n', type: 'text', parentId: null, animations });
+    const valid = (animations: unknown) => validator.validateDef(node(animations), 'SiteDocument', 'Node');
+    expect(valid([{ timelineId: 'fade-in', trigger: 'load' }])).toBe(true);
+    expect(valid([{ timelineId: 'a', trigger: 'hover', iterations: 3 }, { timelineId: 'b', trigger: 'in-view', iterations: 'infinite' }])).toBe(true);
+    expect(valid([{ timelineId: 'a', trigger: 'click', triggerNodeId: 'b', delay: 5 }])).toBe(true);
+    expect(valid([{ timelineId: 'a', trigger: 'press' }])).toBe(false);
+    expect(valid([{ trigger: 'load' }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 0 }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 1.5 }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', iterations: 'forever' }])).toBe(false);
+    expect(valid([{ timelineId: 'a', trigger: 'load', speed: 5 }])).toBe(false);
+    expect(valid({ timelineId: 'a', trigger: 'load' })).toBe(false);
+  });
+
+  describe('vector nodes', () => {
+    const vector = (properties: unknown, type = 'vector') => ({ id: 'v', type, parentId: null, properties });
+    const valid = (properties: unknown, type?: string) => validator.validateDef(vector(properties, type), 'SiteDocument', 'Node');
+    const shape = (extra: Record<string, unknown>) => ({ id: 's', type: 'rect', ...extra });
+
+    it('accepts a drawing with every shape field', () => {
+      expect(valid({
+        label: 'Logo',
+        viewBox: '0 0 200 100.5',
+        shapes: [
+          shape({ name: 'Back', x: 0, y: 0, width: 10, height: 5, rx: 1, ry: 1, rotation: 45, fill: '#fff', stroke: 'none', strokeWidth: 0 }),
+          { id: 'p', type: 'path', d: 'M0,0 L10 10 C1.5e1 .5.5 3 Z', fillRule: 'evenodd', strokeLinecap: 'round', strokeLinejoin: 'bevel' },
+        ],
+        extra: true,
+      })).toBe(true);
+    });
+
+    it.each([
+      ['a malformed viewBox', { viewBox: '0 0 <script>' }],
+      ['a viewBox with three numbers', { viewBox: '0 0 100' }],
+      ['a label that is not text', { label: 3 }],
+      ['shapes that are not a list', { shapes: {} }],
+      ['a shape with an unknown field', { shapes: [shape({ onclick: 'x' })] }],
+      ['a negative width', { shapes: [shape({ width: -1 })] }],
+      ['a negative stroke width', { shapes: [shape({ strokeWidth: -1 })] }],
+      ['an unknown fill rule', { shapes: [shape({ fillRule: 'winding' })] }],
+      ['an unknown line cap', { shapes: [shape({ strokeLinecap: 'flat' })] }],
+      ['an unknown line join', { shapes: [shape({ strokeLinejoin: 'arc' })] }],
+      ['path data with markup', { shapes: [{ id: 'p', type: 'path', d: 'M0 0"/><script>' }] }],
+      ['more than 2000 shapes', { shapes: Array.from({ length: 2001 }, (_, i) => shape({ id: `s${i}` })) }],
+    ])('rejects %s', (_label, properties) => {
+      expect(valid(properties)).toBe(false);
+    });
+
+    it('checks shapes only on vector nodes', () => {
+      expect(valid({ viewBox: 'anything', shapes: 'free-form' }, 'frame')).toBe(true);
+    });
   });
 
   it('validates 3D vectors as exactly three numbers', () => {
