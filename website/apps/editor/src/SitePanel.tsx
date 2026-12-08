@@ -5,7 +5,7 @@
  */
 
 import { For, Index, Show, type JSX } from 'solid-js';
-import { addNavItem, getSite, moveNavItem, removeNavItem, setSiteName, updateNavItem, type NavItem } from '@portfolio-blog/document';
+import { addNavItem, getSite, moveNavItem, removeNavItem, setSiteName, updateNavItem, type NavItem, type SiteDocument } from '@portfolio-blog/document';
 import type { ContentEditorApi } from './ContentEditor';
 import { componentName, listComponents } from './components';
 import {
@@ -87,12 +87,30 @@ function RegionFields(props: SitePanelProps & { region: SiteRegion; legend: stri
   );
 }
 
+/** A labelled text input whose typing edits the document (`edit` gives the edited document), with its field's error. */
+function TextField(props: { api: ContentEditorApi; label: string; field: string; value: string; edit(text: string): SiteDocument | null; name?: string; action?: string }): JSX.Element {
+  const { api } = props;
+  return (
+    <label>{props.label}
+      <input
+        name={props.name}
+        data-action={props.action}
+        value={props.value}
+        aria-invalid={api.isInvalid(props.field)}
+        onInput={(event) => api.editField(props.field, props.edit(event.currentTarget.value))}
+        onChange={(event) => api.revertIfInvalid(props.field, event.currentTarget, props.value)}
+      />
+      <api.FieldError field={props.field} />
+    </label>
+  );
+}
+
 /** One navigation link: its label, where it goes, and the buttons that move and remove it. */
 function NavRow(props: { api: ContentEditorApi; item: NavItem; index: number; count: number; focus(index: number, action: string): void }): JSX.Element {
   const { api } = props;
   const field = (name: string) => `site:nav:${props.index}:${name}`;
   const value = () => targetValue(props.item);
-  const edit = (name: 'label' | 'url', text: string) => api.editField(field(name), updateNavItem(api.document(), props.index, { [name]: text }));
+  const edit = (name: 'label' | 'url') => (text: string) => updateNavItem(api.document(), props.index, { [name]: text });
   const move = (to: number, action: string) => {
     if (to < 0 || to >= props.count) return;
     if (api.commit(moveNavItem(api.document(), props.index, to))) props.focus(to, action);
@@ -108,16 +126,7 @@ function NavRow(props: { api: ContentEditorApi; item: NavItem; index: number; co
   );
   return (
     <li class="site-nav-row">
-      <label>Label
-        <input
-          data-action="label"
-          value={props.item.label}
-          aria-invalid={api.isInvalid(field('label'))}
-          onInput={(event) => edit('label', event.currentTarget.value)}
-          onChange={(event) => api.revertIfInvalid(field('label'), event.currentTarget, props.item.label)}
-        />
-        <api.FieldError field={field('label')} />
-      </label>
+      <TextField api={api} label="Label" action="label" field={field('label')} value={props.item.label} edit={edit('label')} />
       <label>Links to
         <select value={value()} onChange={(event) => api.commit(updateNavItem(api.document(), props.index, targetFor(event.currentTarget.value, props.item)))}>
           <For each={targetOptions(api.document())}>{(option) => <option value={option.value}>{option.label}</option>}</For>
@@ -127,15 +136,7 @@ function NavRow(props: { api: ContentEditorApi; item: NavItem; index: number; co
         </select>
       </label>
       <Show when={value() === ADDRESS_OPTION}>
-        <label>Address
-          <input
-            value={props.item.url ?? ''}
-            aria-invalid={api.isInvalid(field('url'))}
-            onInput={(event) => edit('url', event.currentTarget.value)}
-            onChange={(event) => api.revertIfInvalid(field('url'), event.currentTarget, props.item.url ?? '')}
-          />
-          <api.FieldError field={field('url')} />
-        </label>
+        <TextField api={api} label="Address" field={field('url')} value={props.item.url ?? ''} edit={edit('url')} />
       </Show>
       <div class="site-nav-actions">
         {button('up', 'Move up', () => move(props.index - 1, 'up'), props.index === 0)}
@@ -173,16 +174,7 @@ export function SitePanel(props: SitePanelProps): JSX.Element {
     <div class="site-panel">
       <div class="property-section">
         <h3>Site</h3>
-        <label>Site name
-          <input
-            name="site-name"
-            value={site().name ?? ''}
-            aria-invalid={api.isInvalid('site:name')}
-            onInput={(event) => api.editField('site:name', setSiteName(api.document(), event.currentTarget.value))}
-            onChange={(event) => api.revertIfInvalid('site:name', event.currentTarget, site().name ?? '')}
-          />
-          <api.FieldError field="site:name" />
-        </label>
+        <TextField api={api} label="Site name" name="site-name" field="site:name" value={site().name ?? ''} edit={(text) => setSiteName(api.document(), text)} />
       </div>
       <div class="property-section">
         <RegionFields {...props} region="header" legend="Header">
