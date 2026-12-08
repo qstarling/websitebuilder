@@ -79,6 +79,31 @@ async function generateTypes(schemaDir: string, entryFile: string): Promise<stri
   });
 }
 
+/** Keywords that only annotate a schema: no validator reads them, so the runtime copy leaves them out. */
+const ANNOTATIONS = new Set(['description', 'title', '$comment', 'examples']);
+/** Keywords whose value is data (copied as is) rather than a schema. */
+const LITERALS = new Set(['const', 'enum', 'default']);
+/** Keywords whose value maps names (which may be `description` or `title`) to schemas. */
+const NAMED_SCHEMAS = new Set(['properties', '$defs', 'definitions', 'patternProperties']);
+
+/**
+ * `schema` without its annotations, for `schemas.ts`: the validators need only the rest, and the descriptions
+ * (about half the text) would otherwise ship in every bundle that validates. `types.ts` keeps them as JSDoc.
+ */
+export function forRuntime(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(forRuntime);
+  if (typeof schema !== 'object' || schema === null) return schema;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (ANNOTATIONS.has(key)) continue;
+    if (LITERALS.has(key)) out[key] = value;
+    else if (NAMED_SCHEMAS.has(key) && typeof value === 'object' && value !== null) {
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, forRuntime(inner)]));
+    } else out[key] = forRuntime(value);
+  }
+  return out;
+}
+
 function generateSchemasModule(schemas: Map<SchemaEntry, JsonSchema>): string {
   const document = [...schemas].find(([entry]) => entry.name === ENTRY_SCHEMA)?.[1];
   const version = (document?.properties as Record<string, { const?: unknown }> | undefined)
@@ -93,7 +118,7 @@ function generateSchemasModule(schemas: Map<SchemaEntry, JsonSchema>): string {
 
   for (const [entry, schema] of schemas) {
     const id = entry.name.charAt(0).toLowerCase() + entry.name.slice(1);
-    lines.push(`export const ${id}Schema = ${JSON.stringify(schema, null, 2)};`, '');
+    lines.push(`export const ${id}Schema = ${JSON.stringify(forRuntime(schema), null, 2)};`, '');
   }
 
   lines.push('/** Every schema, ready to register with a validator. Cross-file `$ref`s resolve by `$id`. */');

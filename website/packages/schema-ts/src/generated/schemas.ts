@@ -10,8 +10,6 @@ export const SCHEMA_VERSION = 11 as const;
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "site-document.schema.json",
-  "title": "SiteDocument",
-  "description": "The normalized, flat-map document model used across all toolchains. This is the single source of truth for state: the TypeScript types and the runtime validators are both generated from these files.",
   "type": "object",
   "required": [
     "schemaVersion",
@@ -25,43 +23,37 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 11,
-      "description": "Version of the site document format. Bump on structural changes and add a migration."
+      "const": 11
     },
     "tokens": {
       "$ref": "theme-tokens.schema.json"
     },
     "pages": {
       "type": "object",
-      "description": "Record of page-level metadata and routing information, keyed by page id.",
       "additionalProperties": {
         "$ref": "#/$defs/Page"
       }
     },
     "nodes": {
       "type": "object",
-      "description": "Flat map of all nodes. Parent-child relationships are tracked via IDs.",
       "additionalProperties": {
         "$ref": "#/$defs/Node"
       }
     },
     "animations": {
       "type": "object",
-      "description": "Timeline definitions for keyframe-based animations.",
       "additionalProperties": {
         "$ref": "#/$defs/Timeline"
       }
     },
     "scenes": {
       "type": "object",
-      "description": "3D scenes, keyed by id: a model with its camera, controls and hotspots. `model3d` nodes show them.",
       "additionalProperties": {
         "$ref": "#/$defs/Scene3D"
       }
     },
     "assets": {
       "type": "object",
-      "description": "Asset references (images, models, fonts, audio, video).",
       "additionalProperties": {
         "$ref": "#/$defs/AssetRef"
       }
@@ -76,7 +68,6 @@ export const siteDocumentSchema = {
   "$defs": {
     "Page": {
       "type": "object",
-      "description": "Page-level metadata and routing information.",
       "required": [
         "id",
         "route",
@@ -100,20 +91,17 @@ export const siteDocumentSchema = {
           "enum": [
             "site",
             "bare"
-          ],
-          "description": "`site` (the default) puts the site header and footer around the page; `bare` leaves them out, for a page with its own."
+          ]
         }
       }
     },
     "Site": {
       "type": "object",
       "additionalProperties": false,
-      "description": "What every page shares: the site's name, its navigation, and the header and footer put around every page, post, listing and tag page. Left out, pages have none.",
       "properties": {
         "name": {
           "type": "string",
-          "maxLength": 120,
-          "description": "The site's name, shown in the built-in header."
+          "maxLength": 120
         },
         "nav": {
           "type": "array",
@@ -133,7 +121,6 @@ export const siteDocumentSchema = {
     "SiteHeader": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Present: every page gets a header. Built-in (the name and the navigation) unless `component` names a component (a detached node) to show instead.",
       "properties": {
         "component": {
           "type": "string",
@@ -151,12 +138,10 @@ export const siteDocumentSchema = {
         },
         "text": {
           "type": "string",
-          "maxLength": 500,
-          "description": "The built-in footer's line, e.g. a copyright."
+          "maxLength": 500
         },
         "nav": {
-          "type": "boolean",
-          "description": "The built-in footer repeats the navigation. Default false."
+          "type": "boolean"
         }
       }
     },
@@ -174,8 +159,7 @@ export const siteDocumentSchema = {
         },
         "page": {
           "type": "string",
-          "minLength": 1,
-          "description": "Key of a page in `pages`."
+          "minLength": 1
         },
         "listing": {
           "enum": [
@@ -211,7 +195,6 @@ export const siteDocumentSchema = {
       ]
     },
     "NodeType": {
-      "description": "Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive). `nav` shows the site's navigation (`site.nav`).",
       "enum": [
         "root",
         "frame",
@@ -230,7 +213,6 @@ export const siteDocumentSchema = {
     },
     "LayoutRect": {
       "type": "object",
-      "description": "Responsive geometry for a node at a specific viewport breakpoint (mobile-first: base, sm, md, lg, xl).",
       "required": [
         "breakpoint",
         "x",
@@ -259,7 +241,6 @@ export const siteDocumentSchema = {
     },
     "FlowRule": {
       "type": "object",
-      "description": "How a flow container arranges its children from a breakpoint upwards (mobile-first, like `LayoutRect`). Children are placed one after another instead of at their rects' x/y; a child's rect still sets its size. Each rule replaces the previous one whole, and a field left out takes its default. Below the first rule's breakpoint the container uses the defaults: a column with no gap or padding.",
       "required": [
         "breakpoint",
         "direction"
@@ -273,18 +254,15 @@ export const siteDocumentSchema = {
           "enum": [
             "row",
             "column"
-          ],
-          "description": "Main axis: children side by side (`row`) or stacked (`column`)."
+          ]
         },
         "gap": {
           "type": "number",
-          "minimum": 0,
-          "description": "Space between children in px. Default 0."
+          "minimum": 0
         },
         "padding": {
           "type": "number",
-          "minimum": 0,
-          "description": "Space inside the container's edges in px. Default 0."
+          "minimum": 0
         },
         "align": {
           "enum": [
@@ -292,8 +270,7 @@ export const siteDocumentSchema = {
             "center",
             "end",
             "stretch"
-          ],
-          "description": "Cross-axis alignment. `stretch` (the default) fills the cross axis for children without a rect."
+          ]
         },
         "justify": {
           "enum": [
@@ -301,18 +278,15 @@ export const siteDocumentSchema = {
             "center",
             "end",
             "space-between"
-          ],
-          "description": "Main-axis distribution. Default `start`."
+          ]
         },
         "wrap": {
-          "type": "boolean",
-          "description": "Start a new line when children run out of room. Default false."
+          "type": "boolean"
         }
       }
     },
     "StyleRefs": {
       "type": "object",
-      "description": "Token references or raw CSS values applied to a node. Keys are CSS property names (or semantic names); values reference a design token (e.g. `primary`, `md`) or a literal (e.g. `16`, `#fff`).",
       "additionalProperties": {
         "type": [
           "string",
@@ -322,7 +296,6 @@ export const siteDocumentSchema = {
     },
     "StyleOverride": {
       "type": "object",
-      "description": "Style properties that apply to a node from a breakpoint upwards. See `Node.responsiveStyle`.",
       "required": [
         "breakpoint",
         "style"
@@ -339,7 +312,6 @@ export const siteDocumentSchema = {
     },
     "Node": {
       "type": "object",
-      "description": "Node in the flat-map document structure.",
       "required": [
         "id",
         "type",
@@ -357,23 +329,19 @@ export const siteDocumentSchema = {
           "type": [
             "string",
             "null"
-          ],
-          "description": "Reference to the parent page or node ID, or null for detached nodes."
+          ]
         },
         "order": {
-          "type": "number",
-          "description": "Sibling ordering within the parent."
+          "type": "number"
         },
         "layout": {
           "type": "array",
-          "description": "Responsive geometry keyed by breakpoint name.",
           "items": {
             "$ref": "#/$defs/LayoutRect"
           }
         },
         "flow": {
           "type": "array",
-          "description": "Makes the node a flow container: its children are laid out one after another by these rules, keyed by breakpoint. Ignored on leaf types (text, heading, image, button, vector, model3d).",
           "items": {
             "$ref": "#/$defs/FlowRule"
           }
@@ -383,19 +351,16 @@ export const siteDocumentSchema = {
         },
         "responsiveStyle": {
           "type": "array",
-          "description": "Style changes from a breakpoint upwards (mobile-first, like `layout`). `style` applies at every width; each entry adds to it, or overrides some of its properties, from its breakpoint up, and a wider entry overrides a narrower one property by property. Rects and flow rules still win over style at every width.",
           "items": {
             "$ref": "#/$defs/StyleOverride"
           }
         },
         "properties": {
           "type": "object",
-          "description": "Free-form, node-type-specific payload (text, label, shapes, hotspot config, etc.).",
           "additionalProperties": true
         },
         "animations": {
           "type": "array",
-          "description": "Timelines (from the document's `animations`) this node plays, and what starts each one. Later entries win where two animate the same property at once.",
           "items": {
             "$ref": "#/$defs/NodeAnimation"
           }
@@ -442,7 +407,6 @@ export const siteDocumentSchema = {
       }
     },
     "AnimationTrigger": {
-      "description": "What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), the node first scrolling into view (`in-view`, which needs the small motion script the publisher adds; without it the node shows without animating), the node or something inside it having focus (`focus`), the trigger button being pressed (`click`, a toggle that needs the motion script), or scrolling (`scroll`, whose progress follows the scroll position; see `scroll`).",
       "enum": [
         "load",
         "hover",
@@ -454,7 +418,6 @@ export const siteDocumentSchema = {
     },
     "NodeAnimation": {
       "type": "object",
-      "description": "A node playing one timeline. Nothing animates for visitors who ask for reduced motion.",
       "required": [
         "timelineId",
         "trigger"
@@ -462,14 +425,12 @@ export const siteDocumentSchema = {
       "additionalProperties": false,
       "properties": {
         "timelineId": {
-          "type": "string",
-          "description": "Key of the timeline in the document's `animations`."
+          "type": "string"
         },
         "trigger": {
           "$ref": "#/$defs/AnimationTrigger"
         },
         "iterations": {
-          "description": "How many times the timeline plays: a whole number, or `infinite`. Default 1.",
           "oneOf": [
             {
               "type": "integer",
@@ -484,13 +445,11 @@ export const siteDocumentSchema = {
         "delay": {
           "type": "number",
           "minimum": -600000,
-          "maximum": 600000,
-          "description": "Ms added to the timeline's delay for this play only, to build sequences. Default 0."
+          "maximum": 600000
         },
         "triggerNodeId": {
           "type": "string",
-          "minLength": 1,
-          "description": "The node whose hover, focus, click or in-view state starts this play. Default: this node. For `click` it must render as a `<button>` (a `button` node without a link, not inside a link block), which the renderer checks."
+          "minLength": 1
         },
         "stagger": {
           "$ref": "#/$defs/Stagger"
@@ -565,7 +524,6 @@ export const siteDocumentSchema = {
     },
     "Stagger": {
       "type": "object",
-      "description": "Plays the animation on each direct child of the node in turn instead of on the node itself: child i gets i x `step` ms of extra delay, counted from `from`.",
       "required": [
         "step"
       ],
@@ -574,21 +532,18 @@ export const siteDocumentSchema = {
         "step": {
           "type": "number",
           "minimum": 0,
-          "maximum": 10000,
-          "description": "Ms between one child starting and the next."
+          "maximum": 10000
         },
         "from": {
           "enum": [
             "first",
             "last",
             "center"
-          ],
-          "description": "Which child starts first. Default `first`."
+          ]
         }
       }
     },
     "ScrollSource": {
-      "description": "What a scroll-linked animation follows: the node crossing the viewport (`view`) or the whole page scrolling (`page`).",
       "enum": [
         "view",
         "page"
@@ -596,7 +551,6 @@ export const siteDocumentSchema = {
     },
     "ScrollLink": {
       "type": "object",
-      "description": "How a `scroll` animation follows scrolling. Where the browser cannot link animations to scrolling, the node shows still, except that a `view` link over `entry` plays once when the node scrolls into view.",
       "required": [
         "source"
       ],
@@ -611,20 +565,17 @@ export const siteDocumentSchema = {
             "contain",
             "entry",
             "exit"
-          ],
-          "description": "The part of the node's way across the viewport the animation spans (`view` only). Default `cover`."
+          ]
         },
         "start": {
           "type": "number",
           "minimum": 0,
-          "maximum": 100,
-          "description": "Where in the range the animation starts, in %. Default 0."
+          "maximum": 100
         },
         "end": {
           "type": "number",
           "minimum": 0,
-          "maximum": 100,
-          "description": "Where in the range it ends, in %; more than `start`. Default 100."
+          "maximum": 100
         }
       },
       "if": {
@@ -647,21 +598,17 @@ export const siteDocumentSchema = {
     },
     "VectorProperties": {
       "type": "object",
-      "description": "The `properties` of a `vector` node. Other keys are allowed, as on every node.",
       "additionalProperties": true,
       "properties": {
         "label": {
-          "type": "string",
-          "description": "Accessible name of the drawing (`aria-label`)."
+          "type": "string"
         },
         "viewBox": {
           "type": "string",
-          "pattern": "^-?\\d+(?:\\.\\d+)?(?:\\s+-?\\d+(?:\\.\\d+)?){3}$",
-          "description": "The SVG `viewBox`: min-x, min-y, width and height, separated by spaces. Default `0 0 100 100`."
+          "pattern": "^-?\\d+(?:\\.\\d+)?(?:\\s+-?\\d+(?:\\.\\d+)?){3}$"
         },
         "shapes": {
           "type": "array",
-          "description": "The drawing's shapes, back to front: later shapes are painted over earlier ones.",
           "maxItems": 2000,
           "items": {
             "$ref": "#/$defs/VectorShape"
@@ -680,7 +627,6 @@ export const siteDocumentSchema = {
     },
     "VectorShape": {
       "type": "object",
-      "description": "A primitive shape produced by the vector editor, in the units of its node's `viewBox`. Stored on a `vector` node via `properties.shapes`.",
       "required": [
         "id",
         "type"
@@ -694,17 +640,14 @@ export const siteDocumentSchema = {
           "$ref": "#/$defs/VectorShapeType"
         },
         "name": {
-          "type": "string",
-          "description": "Layer name shown in the editor. Not published."
+          "type": "string"
         },
         "d": {
           "type": "string",
-          "pattern": "^[MmLlHhVvCcSsQqTtAaZz0-9\\s,.+\\-eE]*$",
-          "description": "SVG path data for `path` shapes."
+          "pattern": "^[MmLlHhVvCcSsQqTtAaZz0-9\\s,.+\\-eE]*$"
         },
         "points": {
           "type": "array",
-          "description": "Vertex list for `line` / `polygon` shapes (and fallback for `path`).",
           "items": {
             "type": "array",
             "items": [
@@ -752,8 +695,7 @@ export const siteDocumentSchema = {
           "minimum": 0
         },
         "rotation": {
-          "type": "number",
-          "description": "Degrees clockwise about the centre of the unrotated shape. Only `rect` and `ellipse` shapes keep a rotation; the editor rotates the other shapes by moving their points, so it is ignored on them."
+          "type": "number"
         },
         "fill": {
           "type": "string"
@@ -769,24 +711,21 @@ export const siteDocumentSchema = {
           "enum": [
             "nonzero",
             "evenodd"
-          ],
-          "description": "How overlapping parts of a path are filled. Default `nonzero`."
+          ]
         },
         "strokeLinecap": {
           "enum": [
             "butt",
             "round",
             "square"
-          ],
-          "description": "Shape of open line ends. Default `butt`."
+          ]
         },
         "strokeLinejoin": {
           "enum": [
             "miter",
             "round",
             "bevel"
-          ],
-          "description": "Shape of corners. Default `miter`."
+          ]
         }
       }
     },
@@ -800,8 +739,7 @@ export const siteDocumentSchema = {
       ]
     },
     "EasingFunction": {
-      "type": "string",
-      "description": "Easing name or CSS easing expression, e.g. `linear`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(...)`."
+      "type": "string"
     },
     "Keyframe": {
       "type": "object",
@@ -813,12 +751,10 @@ export const siteDocumentSchema = {
       "properties": {
         "time": {
           "type": "number",
-          "minimum": 0,
-          "description": "Normalized time in the range 0..1, or a fraction of `duration`."
+          "minimum": 0
         },
         "properties": {
           "type": "object",
-          "description": "CSS-like property -> value map for the frame.",
           "additionalProperties": {
             "type": [
               "number",
@@ -830,7 +766,6 @@ export const siteDocumentSchema = {
     },
     "Timeline": {
       "type": "object",
-      "description": "Keyframe-based animation timeline.",
       "required": [
         "id",
         "type",
@@ -852,12 +787,10 @@ export const siteDocumentSchema = {
           }
         },
         "duration": {
-          "type": "number",
-          "description": "Duration in milliseconds."
+          "type": "number"
         },
         "delay": {
-          "type": "number",
-          "description": "Delay in milliseconds before the animation starts."
+          "type": "number"
         },
         "easing": {
           "$ref": "#/$defs/EasingFunction"
@@ -866,7 +799,6 @@ export const siteDocumentSchema = {
     },
     "Vec3": {
       "type": "array",
-      "description": "A point or direction: x, y and z, each within ±1,000,000.",
       "items": [
         {
           "type": "number",
@@ -889,7 +821,6 @@ export const siteDocumentSchema = {
     },
     "CameraSettings": {
       "type": "object",
-      "description": "The camera a scene starts with, orbiting `target` (default: the centre of the model). Without a `position` the viewer fits the model in view. The orbit always keeps +Y up, so `up` is not used.",
       "required": [
         "type"
       ],
@@ -904,8 +835,7 @@ export const siteDocumentSchema = {
         "fov": {
           "type": "number",
           "minimum": 1,
-          "maximum": 179,
-          "description": "Vertical field of view in degrees (perspective cameras). Default 45."
+          "maximum": 179
         },
         "position": {
           "$ref": "#/$defs/Vec3"
@@ -923,7 +853,6 @@ export const siteDocumentSchema = {
     },
     "CameraLimits": {
       "type": "object",
-      "description": "How far visitors can move the camera. Angles are degrees: the polar angle from straight above (0) to straight below (180), the azimuth around the vertical axis from the front (+Z, 0) toward +X. An azimuth range with min greater than max runs the other way, through ±180.",
       "required": [
         "minDistance",
         "maxDistance",
@@ -965,12 +894,10 @@ export const siteDocumentSchema = {
           "maximum": 180
         },
         "pan": {
-          "type": "boolean",
-          "description": "Whether visitors can move the point the camera orbits."
+          "type": "boolean"
         },
         "zoom": {
-          "type": "boolean",
-          "description": "Whether visitors can move the camera nearer or further."
+          "type": "boolean"
         }
       },
       "dependencies": {
@@ -984,7 +911,6 @@ export const siteDocumentSchema = {
     },
     "SceneControls": {
       "type": "object",
-      "description": "How a published scene behaves.",
       "required": [
         "autoRotate",
         "autoRotateSpeed",
@@ -994,33 +920,28 @@ export const siteDocumentSchema = {
       "additionalProperties": false,
       "properties": {
         "autoRotate": {
-          "type": "boolean",
-          "description": "Turn slowly until the visitor interacts. Never for visitors who ask for reduced motion; a pause button is always shown."
+          "type": "boolean"
         },
         "autoRotateSpeed": {
           "type": "number",
           "minimum": 0,
-          "maximum": 90,
-          "description": "Degrees per second."
+          "maximum": 90
         },
         "damping": {
           "type": "number",
           "minimum": 0,
-          "maximum": 1,
-          "description": "How long the camera keeps gliding after input: 0 stops at once."
+          "maximum": 1
         },
         "load": {
           "enum": [
             "visible",
             "interaction"
-          ],
-          "description": "`visible` loads the model as it nears the viewport; `interaction` waits for a \"View in 3D\" button."
+          ]
         }
       }
     },
     "SceneView": {
       "type": "object",
-      "description": "Where the camera goes: angles in degrees as in `CameraLimits`, and a distance from `target`.",
       "required": [
         "azimuth",
         "polar",
@@ -1050,7 +971,6 @@ export const siteDocumentSchema = {
       }
     },
     "SceneAction": {
-      "description": "What a key can do in a published scene.",
       "enum": [
         "orbitLeft",
         "orbitRight",
@@ -1067,7 +987,6 @@ export const siteDocumentSchema = {
       ]
     },
     "HotspotAction": {
-      "description": "What a `button` hotspot does: a closed set, so a published page never runs anything a document names. `dispatch` fires a `pb-scene-action` event on the page with this name.",
       "oneOf": [
         {
           "type": "object",
@@ -1142,7 +1061,6 @@ export const siteDocumentSchema = {
     },
     "Hotspot": {
       "type": "object",
-      "description": "A labelled point on a model, at `position` in the model's space (the default scene, after node transforms), optionally with the `normal` of the surface there, so it can fade when it faces away. In a published scene the hotspots are a list that works without JavaScript, in this order, which is also the tab order: a `link` is a link, an `info` hotspot shows its description, a `navigation` hotspot moves the camera to its `view`, and a `button` runs its `action`.",
       "required": [
         "id",
         "position",
@@ -1176,12 +1094,10 @@ export const siteDocumentSchema = {
         },
         "description": {
           "type": "string",
-          "maxLength": 1000,
-          "description": "Plain text. Shown by `info` hotspots."
+          "maxLength": 1000
         },
         "url": {
-          "type": "string",
-          "description": "A `link` hotspot's address; relative addresses are allowed, and unsafe ones are dropped when rendering."
+          "type": "string"
         },
         "view": {
           "$ref": "#/$defs/SceneView"
@@ -1233,7 +1149,6 @@ export const siteDocumentSchema = {
     },
     "DirectionalLight": {
       "type": "object",
-      "description": "Light from far away, like the sun: placed at `position` and shining along `direction` (toward `position + direction`), in the model's space.",
       "required": [
         "intensity",
         "position",
@@ -1256,7 +1171,6 @@ export const siteDocumentSchema = {
     },
     "PointLight": {
       "type": "object",
-      "description": "A bulb at `position` in the model's space, fading with the square of the distance. Intensity is in physical units (candela), so a model in centimetres may need a large one.",
       "required": [
         "id",
         "intensity",
@@ -1279,14 +1193,12 @@ export const siteDocumentSchema = {
     },
     "LightingSettings": {
       "type": "object",
-      "description": "The scene's own lights, which replace the viewer's default ones (a soft sky light and a sun). An empty object counts as none set, and keeps the defaults.",
       "additionalProperties": false,
       "properties": {
         "ambient": {
           "type": "number",
           "minimum": 0,
-          "maximum": 100,
-          "description": "Light from every direction. 0 or left out: none."
+          "maximum": 100
         },
         "directional": {
           "$ref": "#/$defs/DirectionalLight"
@@ -1302,7 +1214,6 @@ export const siteDocumentSchema = {
     },
     "Scene3D": {
       "type": "object",
-      "description": "A 3D scene: a model from the document's assets, how the camera starts and moves, and hotspots. A `model3d` node shows it. A scene with no model yet is published as its poster, label and hotspot list.",
       "required": [
         "id",
         "camera"
@@ -1313,17 +1224,14 @@ export const siteDocumentSchema = {
           "type": "string"
         },
         "modelAssetId": {
-          "type": "string",
-          "description": "Key of an asset of type `model` in the document's `assets`. Left out until a model is uploaded."
+          "type": "string"
         },
         "posterAssetId": {
-          "type": "string",
-          "description": "Key of an `image` asset shown before the model loads, and instead of it where it cannot load."
+          "type": "string"
         },
         "description": {
           "type": "string",
-          "maxLength": 1000,
-          "description": "Plain text shown under the scene."
+          "maxLength": 1000
         },
         "camera": {
           "$ref": "#/$defs/CameraSettings"
@@ -1343,7 +1251,6 @@ export const siteDocumentSchema = {
         },
         "keybindings": {
           "type": "object",
-          "description": "Maps a keyboard `event.code` to an action, on top of the defaults (arrows orbit, Shift and the arrows pan, plus and minus zoom, Home resets). Tab, Escape, Enter and Space, and keys with Ctrl, Meta or Alt, cannot be bound.",
           "propertyNames": {
             "pattern": "^(Key[A-Z]|Digit[0-9]|Arrow(Up|Down|Left|Right)|Equal|Minus|Numpad(Add|Subtract|[0-9])|Home|End|PageUp|PageDown|Bracket(Left|Right))$"
           },
@@ -1355,27 +1262,23 @@ export const siteDocumentSchema = {
     },
     "Model3DProperties": {
       "type": "object",
-      "description": "The `properties` of a `model3d` node. Other keys are allowed, as on every node.",
       "required": [
         "label"
       ],
       "additionalProperties": true,
       "properties": {
         "sceneId": {
-          "type": "string",
-          "description": "Key of the scene in the document's `scenes`. Left out until one is chosen; the node then shows only its label."
+          "type": "string"
         },
         "label": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 120,
-          "description": "Accessible name of the scene (`aria-label`)."
+          "maxLength": 120
         }
       }
     },
     "ModelInfo": {
       "type": "object",
-      "description": "A `model` asset the pipeline processed: one self-contained GLB, named by its content hash, and what is in it.",
       "required": [
         "file",
         "bytes",
@@ -1390,8 +1293,7 @@ export const siteDocumentSchema = {
       "properties": {
         "file": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]*\\.[0-9a-f]{12}\\.glb$",
-          "description": "The file's name in the pipeline's store, e.g. `chair.3f9a1c2b7d4e.glb`. Publishing with bundled assets copies it to `assets/<file>`."
+          "pattern": "^[a-z0-9][a-z0-9-]*\\.[0-9a-f]{12}\\.glb$"
         },
         "bytes": {
           "type": "integer",
@@ -1399,8 +1301,7 @@ export const siteDocumentSchema = {
         },
         "sha256": {
           "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "The file's full SHA-256; its first 12 hex digits are the hash in `file`."
+          "pattern": "^[0-9a-f]{64}$"
         },
         "triangles": {
           "type": "integer",
@@ -1416,7 +1317,6 @@ export const siteDocumentSchema = {
         },
         "bounds": {
           "type": "object",
-          "description": "The default scene's axis-aligned box, after node transforms.",
           "required": [
             "min",
             "max"
@@ -1435,14 +1335,12 @@ export const siteDocumentSchema = {
           "type": "array",
           "items": {
             "type": "string"
-          },
-          "description": "The glTF extensions the file uses (`extensionsUsed`)."
+          }
         }
       }
     },
     "AssetRef": {
       "type": "object",
-      "description": "Reference to an asset stored in the asset pipeline (website/services/asset-pipeline). An image the pipeline processed lists its responsive variants; the renderer turns those into a <picture> with a srcset per format.",
       "required": [
         "id",
         "type",
@@ -1464,29 +1362,24 @@ export const siteDocumentSchema = {
         },
         "url": {
           "type": "string",
-          "format": "uri-reference",
-          "description": "The default file: for a processed image, the JPEG or PNG fallback at its largest width. May be relative, like a model a version 8 document linked by path. Renderers still check every URL: an unsafe one (`javascript:`) is dropped when rendering, not here."
+          "format": "uri-reference"
         },
         "hash": {
-          "type": "string",
-          "description": "Content hash used for cache busting and asset identity. The pipeline writes `sha256:<hex>` of the uploaded file."
+          "type": "string"
         },
         "mimeType": {
           "type": "string"
         },
         "width": {
           "type": "integer",
-          "minimum": 1,
-          "description": "Width of the original image in px, upright."
+          "minimum": 1
         },
         "height": {
           "type": "integer",
-          "minimum": 1,
-          "description": "Height of the original image in px, upright."
+          "minimum": 1
         },
         "variants": {
           "type": "array",
-          "description": "Encoded copies of the image at several widths and formats. Every file is named by its content hash, so it never changes and can be cached forever.",
           "items": {
             "$ref": "#/$defs/AssetVariant"
           }
@@ -1502,7 +1395,6 @@ export const siteDocumentSchema = {
     },
     "AssetVariant": {
       "type": "object",
-      "description": "One encoded file of an asset: one format at one width.",
       "required": [
         "url",
         "file",
@@ -1514,13 +1406,11 @@ export const siteDocumentSchema = {
       "properties": {
         "url": {
           "type": "string",
-          "format": "uri",
-          "description": "Where the asset pipeline serves the file."
+          "format": "uri"
         },
         "file": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]*-[0-9]+w\\.[0-9a-f]{12}\\.(avif|webp|jpg|png)$",
-          "description": "The file's name in the pipeline's store, e.g. `hero-640w.3f9a1c2b7d4e.avif`. Publishing with bundled assets copies it to `assets/<file>`."
+          "pattern": "^[a-z0-9][a-z0-9-]*-[0-9]+w\\.[0-9a-f]{12}\\.(avif|webp|jpg|png)$"
         },
         "mimeType": {
           "enum": [
@@ -1540,13 +1430,11 @@ export const siteDocumentSchema = {
         },
         "bytes": {
           "type": "integer",
-          "minimum": 0,
-          "description": "Size of the file."
+          "minimum": 0
         },
         "sha256": {
           "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "The file's full SHA-256, as 64 lowercase hex digits; its first 12 are the hash in `file`. Publishing checks a bundled file against it. Documents from before the pipeline wrote it lack it, and only the 12 digits in the name are checked."
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     }
@@ -1556,8 +1444,6 @@ export const siteDocumentSchema = {
 export const themeTokensSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "theme-tokens.schema.json",
-  "title": "ThemeTokens",
-  "description": "Design tokens referencing color, spacing, typography, corner radius and shadow values. Nodes reference these rather than duplicating them.",
   "type": "object",
   "required": [
     "colors",
@@ -1589,7 +1475,6 @@ export const themeTokensSchema = {
     },
     "ColorMap": {
       "type": "object",
-      "description": "Named color palette with semantic names; additional custom colors are allowed. Every value is a CSS color: hex (#rgb, #rrggbb, #rrggbbaa), rgb()/rgba()/hsl()/hsla(), or a named color such as `transparent`. `color` is a custom format registered by the validator.",
       "required": [
         "primary",
         "secondary",
@@ -1636,7 +1521,6 @@ export const themeTokensSchema = {
     },
     "SpacingMap": {
       "type": "object",
-      "description": "Consistent spacing scale in pixels. Used for margins, padding, and gaps.",
       "required": [
         "xs",
         "sm",
@@ -1675,7 +1559,6 @@ export const themeTokensSchema = {
     },
     "RadiusMap": {
       "type": "object",
-      "description": "Corner radius scale in pixels, for `border-radius`. Optional: documents from before version 6 have none, and the renderer then writes no radius variables. `full` is meant for pills and circles.",
       "required": [
         "sm",
         "md",
@@ -1704,7 +1587,6 @@ export const themeTokensSchema = {
     },
     "ShadowMap": {
       "type": "object",
-      "description": "Shadow scale as CSS `box-shadow` values, such as `0 1px 2px rgba(0, 0, 0, 0.08)`. Optional, like `radii`. The renderer skips a value that is not safe CSS (no `url()`, semicolons or braces).",
       "required": [
         "sm",
         "md",
@@ -1730,7 +1612,6 @@ export const themeTokensSchema = {
     },
     "TypographySpec": {
       "type": "object",
-      "description": "Font families and sizing system.",
       "required": [
         "fontFamily",
         "fontSize",
@@ -1761,7 +1642,6 @@ export const themeTokensSchema = {
         },
         "fontSize": {
           "type": "object",
-          "description": "Font sizes in pixels.",
           "required": [
             "xs",
             "sm",
@@ -1847,8 +1727,6 @@ export const themeTokensSchema = {
 export const contentIndexSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "content.schema.json",
-  "title": "ContentIndex",
-  "description": "Blog posts and projects, stored in the document itself. Each item is published as its own page at its `route`, and each collection can also get a listing page.",
   "type": "object",
   "required": [
     "posts",
@@ -1858,14 +1736,12 @@ export const contentIndexSchema = {
   "properties": {
     "posts": {
       "type": "array",
-      "description": "Blog posts (articles, updates).",
       "items": {
         "$ref": "#/$defs/ContentItem"
       }
     },
     "projects": {
       "type": "array",
-      "description": "Project showcases and case studies.",
       "items": {
         "$ref": "#/$defs/ContentItem"
       }
@@ -1880,7 +1756,6 @@ export const contentIndexSchema = {
   "$defs": {
     "ContentItem": {
       "type": "object",
-      "description": "One post or project. Its `id` is unique within its collection.",
       "required": [
         "id",
         "route",
@@ -1891,44 +1766,37 @@ export const contentIndexSchema = {
       "properties": {
         "id": {
           "type": "string",
-          "minLength": 1,
-          "description": "Unique identifier for the content."
+          "minLength": 1
         },
         "route": {
           "type": "string",
-          "pattern": "^/",
-          "description": "URL path, e.g. '/blog/hello-world'."
+          "pattern": "^/"
         },
         "title": {
-          "type": "string",
-          "description": "Title shown in listings and as the page heading."
+          "type": "string"
         },
         "excerpt": {
           "type": [
             "string",
             "null"
-          ],
-          "description": "Brief description shown in listings and used as the page's meta description."
+          ]
         },
         "tags": {
           "type": "array",
           "items": {
             "type": "string"
-          },
-          "description": "Tag identifiers for filtering/categorization."
+          }
         },
         "publishedAt": {
           "type": [
             "string",
             "null"
           ],
-          "format": "date-time",
-          "description": "Publication timestamp. `null` or left out means the item is a draft: it is kept in the document but not published."
+          "format": "date-time"
         },
         "body": {
           "type": "string",
-          "maxLength": 200000,
-          "description": "The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses. At most 200,000 characters (about 30,000 words), so the editor's live preview stays fast."
+          "maxLength": 200000
         },
         "coverImage": {
           "$ref": "#/$defs/ContentImage"
@@ -1937,7 +1805,6 @@ export const contentIndexSchema = {
     },
     "ContentImage": {
       "type": "object",
-      "description": "An image shown at the top of the item's page and beside it in listings.",
       "required": [
         "url",
         "alt"
@@ -1947,18 +1814,15 @@ export const contentIndexSchema = {
         "url": {
           "type": "string",
           "format": "uri",
-          "pattern": "^https?://",
-          "description": "Absolute http(s) address of the image. Images are not copied into the published site."
+          "pattern": "^https?://"
         },
         "alt": {
-          "type": "string",
-          "description": "Text alternative for the image; empty for a purely decorative one."
+          "type": "string"
         }
       }
     },
     "ContentListing": {
       "type": "object",
-      "description": "A generated page listing a collection's published items, newest first. Left out, the collection gets no listing page.",
       "required": [
         "route",
         "title"
@@ -1967,16 +1831,13 @@ export const contentIndexSchema = {
       "properties": {
         "route": {
           "type": "string",
-          "pattern": "^/",
-          "description": "URL path, e.g. '/blog'."
+          "pattern": "^/"
         },
         "title": {
-          "type": "string",
-          "description": "Heading and title of the listing page."
+          "type": "string"
         },
         "description": {
-          "type": "string",
-          "description": "Shown under the heading and used as the page's meta description."
+          "type": "string"
         }
       }
     }
