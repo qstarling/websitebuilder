@@ -38,6 +38,7 @@ export {
   getContentItem,
   getContentItems,
   isPublished,
+  publishedTime,
   removeContentItem,
   setContentListing,
   slugify,
@@ -47,6 +48,24 @@ export {
   usedRoutes,
 } from './content.js';
 export type { ContentKind } from './content.js';
+export { isRecord, own } from './records.js';
+export { isLinkBlock } from './nodes.js';
+export {
+  addNavItem,
+  getSite,
+  getSiteReferenceIssues,
+  isSiteComponent,
+  moveNavItem,
+  navTargets,
+  removeNavItem,
+  setFooter,
+  setHeader,
+  setSiteName,
+  updateNavItem,
+  withoutPageInNav,
+  withoutSiteComponent,
+} from './site.js';
+export type { NavTarget, SiteReferenceIssue } from './site.js';
 export {
   DEFAULT_TIMELINE_DURATION,
   addTimeline,
@@ -103,6 +122,7 @@ export type {
   LightingSettings,
   Model3DProperties,
   ModelInfo,
+  NavItem,
   Node,
   NodeAnimation,
   NodeType,
@@ -116,7 +136,10 @@ export type {
   ScrollLink,
   ScrollSource,
   ShadowMap,
+  Site,
   SiteDocument,
+  SiteFooter,
+  SiteHeader,
   Stagger,
   SpacingMap,
   StyleRefs,
@@ -358,6 +381,7 @@ function checkDocument(data: unknown): { document: SiteDocument | null; issues: 
     scenes: document.scenes ?? {},
     assets: document.assets ?? {},
     ...(document.content === undefined ? {} : { content: document.content }),
+    ...(document.site === undefined ? {} : { site: document.site }),
   } as SiteDocument;
 
   // Report schema problems alongside the checks above, except ones that repeat them

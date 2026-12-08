@@ -15,6 +15,7 @@
  * rather than guessed at.
  */
 
+import { isRecord } from './records.js';
 import { v8ToV9 } from './scene-migration.js';
 import { validateNode, validateVectorShape } from './schema-validators.js';
 
@@ -115,6 +116,25 @@ function v9ToV10(doc: RawDocument): RawDocument {
   return { ...doc };
 }
 
+/**
+ * Version 11 adds the site's shared header, footer and navigation (`site`), the `nav` node type, and gives
+ * `Page.layout` its meaning: `site` or `bare`. Nothing ever read `Page.layout`, so dropping any other value changes
+ * no output. The bump makes an older editor refuse a document with `site` or a `nav` node, which it would otherwise
+ * drop or render as unknown.
+ */
+function v10ToV11(doc: RawDocument): RawDocument {
+  const pages = doc.pages;
+  if (!isRecord(pages)) return doc;
+  const migrated = Object.fromEntries(
+    Object.entries(pages).map(([id, page]) => {
+      if (!isRecord(page) || page.layout === undefined || page.layout === 'site' || page.layout === 'bare') return [id, page];
+      const { layout: _layout, ...rest } = page;
+      return [id, rest];
+    }),
+  );
+  return { ...doc, pages: migrated };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
@@ -124,11 +144,8 @@ export const MIGRATIONS: MigrationRegistry = {
   7: v7ToV8,
   8: v8ToV9,
   9: v9ToV10,
+  10: v10ToV11,
 };
-
-function isRecord(value: unknown): value is RawDocument {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /**
  * Upgrades `data` to `target`. Returns `null` when `data` is not an object, has

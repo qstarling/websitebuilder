@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 10,
+  "schemaVersion": 11,
   "tokens": {
     "colors": {
       "primary": "RGB(1 2 3 / 50%)",

@@ -5,7 +5,7 @@
  */
 
 /**
- * Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive).
+ * Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive). `nav` shows the site's navigation (`site.nav`).
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "NodeType".
@@ -22,7 +22,8 @@ export type NodeType =
   | "vector"
   | "model3d"
   | "component"
-  | "interactive";
+  | "interactive"
+  | "nav";
 /**
  * What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), the node first scrolling into view (`in-view`, which needs the small motion script the publisher adds; without it the node shows without animating), the node or something inside it having focus (`focus`), the trigger button being pressed (`click`, a toggle that needs the motion script), or scrolling (`scroll`, whose progress follows the scroll position; see `scroll`).
  *
@@ -103,6 +104,20 @@ export type SceneAction =
   | "toggleAutoRotate";
 /**
  * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "NavItem".
+ */
+export type NavItem = {
+  label: string;
+  /**
+   * Key of a page in `pages`.
+   */
+  page?: string;
+  listing?: "posts" | "projects";
+  url?: string;
+} & NavItem1;
+export type NavItem1 = {page: string} | {listing: "posts" | "projects"} | {url: string};
+/**
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "VectorShapeType".
  */
 export type VectorShapeType = "path" | "rect" | "ellipse" | "polygon" | "line";
@@ -114,7 +129,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 10;
+  schemaVersion: 11;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -147,6 +162,7 @@ export interface SiteDocument {
     [k: string]: AssetRef;
   };
   content?: ContentIndex;
+  site?: Site;
 }
 /**
  * Design tokens referencing color, spacing, typography, corner radius and shadow values. Nodes reference these rather than duplicating them.
@@ -310,7 +326,10 @@ export interface Page {
   route: string;
   title: string;
   description?: string;
-  layout?: string;
+  /**
+   * `site` (the default) puts the site header and footer around the page; `bare` leaves them out, for a page with its own.
+   */
+  layout?: "site" | "bare";
   [k: string]: unknown;
 }
 /**
@@ -884,6 +903,48 @@ export interface ContentListing {
    * Shown under the heading and used as the page's meta description.
    */
   description?: string;
+}
+/**
+ * What every page shares: the site's name, its navigation, and the header and footer put around every page, post, listing and tag page. Left out, pages have none.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "Site".
+ */
+export interface Site {
+  /**
+   * The site's name, shown in the built-in header.
+   */
+  name?: string;
+  /**
+   * @maxItems 30
+   */
+  nav?: NavItem[];
+  header?: SiteHeader;
+  footer?: SiteFooter;
+}
+/**
+ * Present: every page gets a header. Built-in (the name and the navigation) unless `component` names a component (a detached node) to show instead.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "SiteHeader".
+ */
+export interface SiteHeader {
+  component?: string;
+}
+/**
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "SiteFooter".
+ */
+export interface SiteFooter {
+  component?: string;
+  /**
+   * The built-in footer's line, e.g. a copyright.
+   */
+  text?: string;
+  /**
+   * The built-in footer repeats the navigation. Default false.
+   */
+  nav?: boolean;
 }
 /**
  * The `properties` of a `vector` node. Other keys are allowed, as on every node.

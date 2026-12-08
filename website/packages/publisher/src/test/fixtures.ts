@@ -18,7 +18,7 @@ export function node(id: string, type: Node['type'], parentId: string | null, ex
 /** A document whose pages are `{ id: route }`, e.g. `{ home: '/', about: '/about' }`. */
 export function makeDoc(routes: Record<string, unknown>, nodes: Node[] = []): SiteDocument {
   return {
-    schemaVersion: 10,
+    schemaVersion: 11,
     tokens,
     pages: Object.fromEntries(
       Object.entries(routes).map(([id, route]) => [id, { id, route: route as string, title: `Title of ${id}` }]),

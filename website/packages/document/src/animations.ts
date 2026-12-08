@@ -8,6 +8,7 @@
 
 import type { AnimationTrigger, AnimationType, Node, NodeAnimation, ScrollLink, SiteDocument, Stagger, Timeline } from '@portfolio-blog/schema-ts';
 import { createUniqueId } from './ids.js';
+import { isLinkBlock } from './nodes.js';
 import { pointer } from './pointer.js';
 import { getChildren } from './tree.js';
 
@@ -157,8 +158,6 @@ export function withTrigger(play: NodeAnimation, trigger: AnimationTrigger): Nod
 // =============================================================================
 
 const ownNode = (doc: SiteDocument, id: string): Node | undefined => (Object.hasOwn(doc.nodes, id) ? doc.nodes[id] : undefined);
-
-const isLinkBlock = (node: Node): boolean => node.type === 'interactive' && node.properties?.kind === 'link';
 
 /** Whether a node or page above `node` is a link block, so a button there is not a `<button>`. */
 function insideLinkBlock(doc: SiteDocument, node: Node): boolean {

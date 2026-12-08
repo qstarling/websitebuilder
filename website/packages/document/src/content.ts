@@ -49,16 +49,27 @@ export function getContentItem(doc: SiteDocument, kind: ContentKind, id: string)
   return getContentItems(doc, kind).find((item) => item.id === id);
 }
 
-/** True when the item has a publication time; items without one are drafts and are not published. */
-export function isPublished(item: Pick<ContentItem, 'publishedAt'>): boolean {
-  return typeof item.publishedAt === 'string' && item.publishedAt !== '';
+/** The publication time in ms, or null for a draft (no time, or a timestamp that does not parse). */
+export function publishedTime(item: Pick<ContentItem, 'publishedAt'>): number | null {
+  if (typeof item.publishedAt !== 'string' || item.publishedAt === '') return null;
+  const time = Date.parse(item.publishedAt);
+  return Number.isFinite(time) ? time : null;
+}
+
+/**
+ * True when the item has a publication time, and it is not after `now` (ms) when that is given.
+ * Items without one are drafts and are not published; items dated after `now` are scheduled.
+ */
+export function isPublished(item: Pick<ContentItem, 'publishedAt'>, now?: number): boolean {
+  const time = publishedTime(item);
+  return time !== null && (now === undefined || time <= now);
 }
 
 /**
  * A URL slug for `text`: lowercase ASCII letters and digits joined by `-`, at most 60
- * characters. Accents are dropped (`Café` → `cafe`). Text with nothing usable gives `untitled`.
+ * characters. Accents are dropped (`Café` → `cafe`). Text with nothing usable gives `fallback`.
  */
-export function slugify(text: string): string {
+export function slugify(text: string, fallback = 'untitled'): string {
   const slug = text
     .normalize('NFKD')
     .replace(/[̀-ͯ]/g, '')
@@ -68,7 +79,7 @@ export function slugify(text: string): string {
     .replace(/^-|-$/g, '')
     .slice(0, 60)
     .replace(/-$/, '');
-  return slug === '' ? 'untitled' : slug;
+  return slug === '' ? fallback : slug;
 }
 
 /**

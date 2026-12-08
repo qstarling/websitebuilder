@@ -5,7 +5,7 @@
  */
 
 /** Current document format version, taken from `schemaVersion.const` in the site document schema. */
-export const SCHEMA_VERSION = 10 as const;
+export const SCHEMA_VERSION = 11 as const;
 
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -25,7 +25,7 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 10,
+      "const": 11,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": {
@@ -68,6 +68,9 @@ export const siteDocumentSchema = {
     },
     "content": {
       "$ref": "content.schema.json"
+    },
+    "site": {
+      "$ref": "#/$defs/Site"
     }
   },
   "$defs": {
@@ -94,12 +97,121 @@ export const siteDocumentSchema = {
           "type": "string"
         },
         "layout": {
-          "type": "string"
+          "enum": [
+            "site",
+            "bare"
+          ],
+          "description": "`site` (the default) puts the site header and footer around the page; `bare` leaves them out, for a page with its own."
         }
       }
     },
+    "Site": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What every page shares: the site's name, its navigation, and the header and footer put around every page, post, listing and tag page. Left out, pages have none.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "The site's name, shown in the built-in header."
+        },
+        "nav": {
+          "type": "array",
+          "maxItems": 30,
+          "items": {
+            "$ref": "#/$defs/NavItem"
+          }
+        },
+        "header": {
+          "$ref": "#/$defs/SiteHeader"
+        },
+        "footer": {
+          "$ref": "#/$defs/SiteFooter"
+        }
+      }
+    },
+    "SiteHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Present: every page gets a header. Built-in (the name and the navigation) unless `component` names a component (a detached node) to show instead.",
+      "properties": {
+        "component": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "SiteFooter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "The built-in footer's line, e.g. a copyright."
+        },
+        "nav": {
+          "type": "boolean",
+          "description": "The built-in footer repeats the navigation. Default false."
+        }
+      }
+    },
+    "NavItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "label"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "page": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Key of a page in `pages`."
+        },
+        "listing": {
+          "enum": [
+            "posts",
+            "projects"
+          ]
+        },
+        "url": {
+          "type": "string",
+          "format": "uri-reference",
+          "maxLength": 2048
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "page"
+          ],
+          "tsType": "{ page: string }"
+        },
+        {
+          "required": [
+            "listing"
+          ],
+          "tsType": "{ listing: 'posts' | 'projects' }"
+        },
+        {
+          "required": [
+            "url"
+          ],
+          "tsType": "{ url: string }"
+        }
+      ]
+    },
     "NodeType": {
-      "description": "Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive).",
+      "description": "Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive). `nav` shows the site's navigation (`site.nav`).",
       "enum": [
         "root",
         "frame",
@@ -112,7 +224,8 @@ export const siteDocumentSchema = {
         "vector",
         "model3d",
         "component",
-        "interactive"
+        "interactive",
+        "nav"
       ]
     },
     "LayoutRect": {
