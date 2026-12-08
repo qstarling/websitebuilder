@@ -47,6 +47,8 @@ interface Drag {
  * component instance it is the outermost instance, since what is inside belongs to the component.
  */
 function canvasTarget(target: Element): string | null {
+  // The site header and footer are shown for context; they are edited from the Site tab.
+  if (target.closest('[data-pb-chrome]')) return null;
   let element = target.closest('[data-node-id]');
   let chosen = element;
   while (element) {
@@ -81,6 +83,8 @@ export interface CanvasDeps {
   /** The document as the canvas shows it (the page, or the component being edited), and the page id to render. */
   viewOf(doc: SiteDocument): SiteDocument;
   viewRoot: Accessor<string>;
+  /** The component being edited, shown without the site header and footer. */
+  editingComponent: Accessor<string | null>;
   selectedNodeId: Accessor<string | null>;
   setSelectedNodeId(id: string | null): void;
   selectedNode: Accessor<Node | null>;
@@ -100,7 +104,8 @@ export function createCanvas(deps: CanvasDeps) {
   // The canvas shows exactly what the shared renderer produces, in a sandboxed frame as wide as the
   // Desktop, Tablet or Mobile button says, so the page's breakpoints are measured against it.
   // Still: the canvas holds animations still, so it needs none of their CSS (the Animation panel previews one at a time).
-  const rendered = createMemo(() => renderPageStill(shownView(), deps.viewRoot()));
+  // The site header and footer show inert, out of the way of clicks, and not around a component being edited.
+  const rendered = createMemo(() => renderPageStill(shownView(), deps.viewRoot(), { chrome: deps.editingComponent() ? 'off' : 'inert' }));
 
   // The layout solver knows where every element is at the frame's width, from the document alone:
   // it drives dragging, snapping and the numbers in the Layout panel. Text sizes it cannot work out
@@ -216,7 +221,7 @@ export function createCanvas(deps: CanvasDeps) {
   });
   const selectionCss = createMemo(() => {
     const id = deps.selectedNodeId();
-    return id ? `[data-node-id="${CSS.escape(id)}"] { outline: 2px solid #ff5a36; outline-offset: 1px; }` : '';
+    return id ? `main[data-page-id] [data-node-id="${CSS.escape(id)}"] { outline: 2px solid #ff5a36; outline-offset: 1px; }` : '';
   });
 
   // One handler on the frame: a press selects the innermost node under it, or clears the selection
