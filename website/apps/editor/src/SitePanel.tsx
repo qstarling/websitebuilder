@@ -98,7 +98,10 @@ function NavRow(props: { api: ContentEditorApi; item: NavItem; index: number; co
     if (api.commit(moveNavItem(api.document(), props.index, to))) props.focus(to, action);
   };
   const remove = () => {
-    if (api.commit(removeNavItem(api.document(), props.index))) props.focus(props.index, 'label');
+    const label = props.item.label;
+    if (!api.commit(removeNavItem(api.document(), props.index))) return;
+    api.removed(`Link “${label}” removed`);
+    props.focus(props.index, 'label');
   };
   const button = (action: string, label: string, onClick: () => void, disabled = false) => (
     <button class="button small ghost" data-action={action} aria-label={`${label} “${props.item.label}”`} aria-disabled={disabled ? 'true' : undefined} onClick={onClick}>{label}</button>

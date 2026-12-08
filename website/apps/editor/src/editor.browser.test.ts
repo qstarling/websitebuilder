@@ -769,6 +769,13 @@ describe('editor: the site header, footer and navigation', () => {
     await page.keyboard.press('Enter');
     await expect.poll(() => rows().count()).toBe(0);
     expect(await focused()).toBe('Add link');
+
+    // As with every removal, a notice offers to undo it, which brings the link back.
+    const undo = page.getByRole('button', { name: 'Undo: Link “Link” removed' });
+    await undo.focus();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rows().count()).toBe(1);
+    expect(await rows().first().getByRole('textbox', { name: 'Label' }).inputValue()).toBe('Link');
   });
 
   it('leaves the header and footer off a bare page, and off a component being edited', async () => {
