@@ -52,8 +52,12 @@ export function getContentItem(doc: SiteDocument, kind: ContentKind, id: string)
 /** The publication time in ms, or null for a draft (no time, or a timestamp that does not parse). */
 export function publishedTime(item: Pick<ContentItem, 'publishedAt'>): number | null {
   if (typeof item.publishedAt !== 'string' || item.publishedAt === '') return null;
-  const time = Date.parse(item.publishedAt);
-  return Number.isFinite(time) ? time : null;
+  const value = item.publishedAt;
+  // Date.parse rejects the leap second the schema allows (`23:59:60`), so it is read as the second after `:59`.
+  // Seconds sit at index 17 in an RFC 3339 date-time.
+  const leap = value.slice(17, 19) === '60';
+  const time = Date.parse(leap ? `${value.slice(0, 17)}59${value.slice(19)}` : value);
+  return Number.isFinite(time) ? time + (leap ? 1000 : 0) : null;
 }
 
 /**

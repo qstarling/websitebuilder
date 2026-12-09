@@ -66,6 +66,12 @@ describe('scheduled items (L7)', () => {
     expect(collectTags(doc(), 'posts', NOW).map((entry) => entry.slug)).toEqual(['live']);
   });
 
+  it('publishes an item dated on a leap second', () => {
+    expect(isPublishedItem({ publishedAt: '1990-12-31T23:59:60Z' })).toBe(true);
+    expect(isPublishedItem({ publishedAt: '1990-12-31T23:59:60Z' }, Date.parse('1991-01-01T00:00:00Z'))).toBe(true);
+    expect(isPublishedItem({ publishedAt: '1990-12-31T23:59:60Z' }, Date.parse('1990-12-31T23:59:59Z'))).toBe(false);
+  });
+
   it('leaves items dated after `now` out of listings, tag pages and the tag index', () => {
     for (const now of [NOW, '2024-06-01T00:00:00Z']) {
       expect(renderContentListing(doc(), 'posts', { now }).html).not.toContain('/blog/later');

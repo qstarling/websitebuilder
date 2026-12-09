@@ -65,6 +65,14 @@ describe('isPublished', () => {
     expect(publishedTime({ publishedAt: '2024-06-01T00:00:00Z' })).toBe(NOW);
     expect(publishedTime({ publishedAt: 'nope' })).toBeNull();
   });
+
+  it('reads a leap second as the second after :59', () => {
+    const next = Date.parse('1991-01-01T00:00:00Z');
+    expect(publishedTime({ publishedAt: '1990-12-31T23:59:60Z' })).toBe(next);
+    expect(publishedTime({ publishedAt: '1990-12-31T15:59:60-08:00' })).toBe(next);
+    expect(publishedTime({ publishedAt: '1990-12-31T23:59:60.5Z' })).toBe(next + 500);
+    expect(isPublished({ publishedAt: '1990-12-31T23:59:60Z' })).toBe(true);
+  });
 });
 
 describe('addContentItem', () => {
