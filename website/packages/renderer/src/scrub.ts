@@ -6,7 +6,8 @@
 
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import { animationShorthand, iterationCount, keyframesCss, keyframesName, timelineCss } from './animation.js';
-import { buildTokenIndex, isRecord } from './css.js';
+import { isRecord } from '@portfolio-blog/document/helpers';
+import { buildTokenIndex } from './css.js';
 import { nodeSelector } from './escape.js';
 import { playDelay, scrollSpan, staggerOffsets } from './motion.js';
 import { indexChildren } from './render.js';

@@ -4,7 +4,8 @@
  */
 
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
-import { buildTokenIndex, isRecord, type TokenIndex } from './css.js';
+import { isRecord } from '@portfolio-blog/document/helpers';
+import { buildTokenIndex, type TokenIndex } from './css.js';
 import { MotionSheet } from './motion.js';
 import { MAX_RENDERED_NODES, indexChildren, renderRun, walkPage, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';

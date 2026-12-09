@@ -49,5 +49,5 @@ export function makeStarterDocument(): SiteDocument {
       style: { fontFamily: 'serif', fontSize: 34, fontWeight: 400 } },
   ];
   for (const node of nodes) document.nodes[node.id] = node;
-  return document;
+  return { ...document, site: { name: 'Studio Sample', nav: [{ label: 'Home', page: 'home' }], header: {}, footer: { text: '© Studio Sample' } } };
 }

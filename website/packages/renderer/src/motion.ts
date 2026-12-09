@@ -26,9 +26,10 @@
 
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { animationShorthand, iterationCount, keyframesCss, keyframesName, MAX_ANIMATION_TIME, timelineCss, type TimelineCss, type Warn } from './animation.js';
-import { formatNumber, isRecord, type TokenIndex } from './css.js';
+import { isLinkBlock, isRecord } from '@portfolio-blog/document/helpers';
+import { formatNumber, type TokenIndex } from './css.js';
 import { nodeSelector } from './escape.js';
-import { LEAF_TYPES, isLinkBlock } from './nodes.js';
+import { LEAF_TYPES } from './nodes.js';
 import type { RenderWarning } from './types.js';
 
 type Trigger = 'load' | 'hover' | 'in-view' | 'focus' | 'click' | 'scroll';

@@ -75,6 +75,8 @@ export interface InspectorApi {
   deleteSelectedNode(): void;
   /** Shows the Theme panel in place of the properties. */
   openTheme(): void;
+  /** Shows the Site panel (the header, footer and navigation links) in place of the properties. */
+  openSite(): void;
   vector: VectorEditor;
   scene: SceneHost;
 }
@@ -104,6 +106,10 @@ export function PageProperties(props: { api: InspectorApi }) {
             onChange={(event) => api.fields.revertIfInvalid(field('route'), event.currentTarget, api.activePage()?.route ?? '')}
           />
           <FieldError field={field('route')} />
+        </label>
+        <label class="checkbox">
+          <input type="checkbox" checked={api.activePage()?.layout !== 'bare'} onChange={(event) => api.edits.setPageChrome(event.currentTarget.checked)} />
+          Show the site header and footer on this page
         </label>
       </div>
       <div class="property-section">
@@ -194,6 +200,13 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
           </div>
         )}
       </Show>
+      <Show when={node().type === 'nav'}>
+        <div class="property-section">
+          <h3>Navigation</h3>
+          <p class="layout-note">Shows the site's navigation links.</p>
+          <button class="button small" onClick={api.openSite}>Edit links</button>
+        </div>
+      </Show>
       <Show when={node().type === 'interactive'}>
         <div class="property-section">
           <h3>Behaviour</h3>
@@ -247,9 +260,9 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       <OnDemandPanel component={animationPanel} props={{ api: api.contentApi, get node() { return node(); } }} what="animation tools" />
       <div class="property-section">
         <h3>Content</h3>
-        {/* Keyed by property name (a string compares by value), so typing re-renders the value
-            but keeps the same input, and focus, in place. */}
-        <For each={editablePropertyKeys(node().properties).filter((key) => !HIDDEN_PROPERTIES.has(`${node().type}.${key}`))} fallback={<p class="layout-note">No text properties to edit.</p>}>
+        {/* Keyed by property name (a string compares by value), so typing re-renders the value but keeps the same
+            input, and focus, in place. A navigation's label (its name for screen readers) is offered before it has one. */}
+        <For each={editablePropertyKeys(node().type === 'nav' ? { label: '', ...node().properties } : node().properties).filter((key) => !HIDDEN_PROPERTIES.has(`${node().type}.${key}`))} fallback={<p class="layout-note">No text properties to edit.</p>}>
           {(key) => {
             const field = () => propertyField(node().id, key);
             const saved = () => String(node().properties?.[key] ?? '');
