@@ -234,6 +234,18 @@ describe('the nav node', () => {
     expect(renderPage(doc([ABOUT], nodes), 'about').html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Main"><ul class="pb-nav-list"><li><a href="/about" aria-current="page">About</a></li></ul></nav>');
   });
 
+  it('is named "Footer" by default in the footer, and keeps a label of its own', () => {
+    const nodes = [node('bar', 'container', null), node('menu', 'nav', 'bar'), node('inst', 'component', 'about', { properties: { component: 'bar' } })];
+    const { html } = renderPage(doc([ABOUT], nodes), 'about');
+    const footed = renderPage(siteDoc({ nav: [ABOUT], header: { component: 'bar' }, footer: { component: 'bar' } }, nodes), 'about').html;
+    expect(between(footed, '<header', '</header>')).toContain('aria-label="Main"');
+    expect(between(footed, '<main', '</main>')).toContain('aria-label="Main"');
+    expect(between(footed, '<footer', '</footer>')).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Footer">');
+    expect(html).not.toContain('aria-label="Footer"');
+    const labelled = nodes.map((n) => (n.id === 'menu' ? { ...n, properties: { label: 'More' } } : n));
+    expect(between(renderPage(siteDoc({ nav: [ABOUT], footer: { component: 'bar' } }, labelled), 'about').html, '<footer', '</footer>')).toContain('aria-label="More"');
+  });
+
   it('is empty, with a warning, while the navigation has no links', () => {
     const result = renderPage(doc([], [node('menu', 'nav', 'home')]), 'home');
     expect(result.html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Main"></nav>');

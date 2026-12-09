@@ -37,6 +37,8 @@ export interface NodeContext {
   current?: Current;
   /** Set when a `nav` node renders, so the navigation's CSS is added. */
   navs?: { found: boolean };
+  /** What a `nav` node without a label of its own is called: "Footer" in the site footer, "Main" elsewhere. */
+  navLabel?: string;
 }
 
 /** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
@@ -239,18 +241,15 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   }
 }
 
-/** What a `nav` node is called for assistive technology when it has no label of its own. */
-const NAV_NODE_LABEL = 'Main';
-
 /**
- * A `nav` node: the site's navigation, labelled for assistive technology (`properties.label`, default "Main", so it is
- * told apart from the header's "Site" navigation).
+ * A `nav` node: the site's navigation, labelled for assistive technology (`properties.label`, default
+ * `ctx.navLabel` or "Main", so it is told apart from the header's "Site" navigation).
  */
 function renderNav(node: Node, common: Record<string, string | undefined>, ctx: NodeContext): string {
   if (ctx.navs) ctx.navs.found = true;
   const links = navLinks(ctx, node.id);
   const label = isRecord(node.properties) ? str(node.properties.label) : undefined;
-  const attributes = { ...common, 'aria-label': label || NAV_NODE_LABEL };
+  const attributes = { ...common, 'aria-label': label || (ctx.navLabel ?? 'Main') };
   if (links.length > 0) return tag('nav', attributes, tag('ul', { class: 'pb-nav-list' }, navItems(links)));
   ctx.warn({ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: node.id, site: true });
   return tag('nav', attributes);

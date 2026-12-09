@@ -22,8 +22,8 @@ export interface ChromeContext extends NavContext {
   /** The selector the page's CSS is scoped to (`RenderOptions.rootSelector`). */
   root: string;
   chrome: ChromeMode;
-  /** Renders a component (a detached node) in place; null when there is no component by that id. */
-  component(id: string): { html: string; animated: boolean } | null;
+  /** Renders a component (a detached node) in `region`; null when there is no component by that id. */
+  component(id: string, region: Region): { html: string; animated: boolean } | null;
 }
 
 export interface Chrome {
@@ -37,9 +37,9 @@ export interface Chrome {
 
 const NONE: Chrome = { before: '', after: '', skip: false };
 
-const SKIP_LINK = '<a class="pb-skip" href="#pb-main">Skip to content</a>';
+export type Region = 'header' | 'footer';
 
-type Region = 'header' | 'footer';
+const SKIP_LINK = '<a class="pb-skip" href="#pb-main">Skip to content</a>';
 
 /** The site's navigation as a `<nav>` named `label`, or nothing without links. */
 function siteNav(links: readonly NavLink[], label: string): string {
@@ -62,7 +62,7 @@ function builtInFooter(footer: Record<string, unknown>, links: () => NavLink[]):
 }
 
 function componentRegion(region: Region, id: string, ctx: ChromeContext): string {
-  const rendered = ctx.component(id);
+  const rendered = ctx.component(id, region);
   if (rendered === null) {
     ctx.warn({
       code: 'missing-component',

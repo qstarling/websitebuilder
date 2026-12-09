@@ -8,7 +8,7 @@ import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, t
 import { LEAF_TYPES, renderElement, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
 import { sceneCss } from './scene.js';
-import { chromeCss, renderChrome, type Chrome, type ChromeMode } from './chrome.js';
+import { chromeCss, renderChrome, type Chrome, type ChromeMode, type Region } from './chrome.js';
 import type { Current } from './site-nav.js';
 import { resolveStyles } from './style.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
@@ -495,9 +495,11 @@ export function siteChrome(doc: SiteDocument, chromeSetup: ChromeSetup): Chrome 
   const run = newRun(doc, setup, null);
   if (setup.sheet) run.sheet = setup.sheet;
   if (setup.styledComponents) run.styledComponents = setup.styledComponents;
-  const component = (id: string) => {
+  const component = (id: string, region: Region) => {
     const node = detachedNode(doc, id);
-    return node ? { html: renderInstanceOf(id, node, 0, run), animated: hasPlays(doc, setup.children, node) } : null;
+    // A nav in the footer is not a second "Main" navigation.
+    const inRegion = region === 'footer' ? { ...run, navLabel: 'Footer' } : run;
+    return node ? { html: renderInstanceOf(id, node, 0, inRegion), animated: hasPlays(doc, setup.children, node) } : null;
   };
   const chrome = renderChrome({ ...setup, doc, component }, setup.layout);
   const styled = chrome.before !== '' || chrome.after !== '' || run.navs!.found || setup.pageNavs === true;
