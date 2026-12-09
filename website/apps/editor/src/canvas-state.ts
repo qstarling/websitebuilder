@@ -127,6 +127,7 @@ export function createCanvas(deps: CanvasDeps) {
   const [measured, setMeasured] = createSignal<Sizes>({}, { equals: sameSizes });
   const [guides, setGuides] = createSignal<Guide[]>([]);
   const [selectedBox, setSelectedBox] = createSignal<Rect | null>(null);
+  const [pageOffset, setPageOffset] = createSignal<Point>({ x: 0, y: 0 }, { equals: (a, b) => a.x === b.x && a.y === b.y });
   const pageElement = () => canvasDoc()?.querySelector<HTMLElement>('main[data-page-id]') ?? null;
   const nodeElement = (id: string) => pageElement()?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`) ?? null;
   /** The element a node's rect is relative to: its parent's, or the page. */
@@ -171,6 +172,20 @@ export function createCanvas(deps: CanvasDeps) {
     // The frame has no padding or border, so its client width is the viewport width its media queries see.
     setFrameWidth(previewEl.clientWidth);
     setPageWidth(pageElement()?.getBoundingClientRect().width ?? previewEl.clientWidth);
+    readPageOffset();
+  }
+
+  /**
+   * Where the page's corner is in the frame's overlay host, which also holds the site header above
+   * it: overlays drawn in page coordinates are moved by this much.
+   */
+  function readPageOffset() {
+    const main = pageElement();
+    const host = main?.closest('.page-content');
+    if (!main || !host) return setPageOffset({ x: 0, y: 0 });
+    const page = main.getBoundingClientRect();
+    const corner = host.getBoundingClientRect();
+    setPageOffset({ x: page.x - corner.x, y: page.y - corner.y });
   }
   onMount(() => {
     readWidths();
@@ -362,6 +377,8 @@ export function createCanvas(deps: CanvasDeps) {
     solverStatus: (): SolverStatus => (solver.loading ? 'loading' : solver() ? 'ready' : 'failed'),
     guides,
     selectedBox,
+    /** Where the page's corner is in the frame, below the site header: the overlays are drawn from it. */
+    pageOffset,
     selectionCss,
     frameWidth,
     breakpoint,
