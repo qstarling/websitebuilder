@@ -18,7 +18,7 @@
     "@portfolio-blog/scene-runtime": "workspace:*",
     "@portfolio-blog/schema-ts": "workspace:*",
     "@simplewebauthn/browser": "14.0.0",
-    "solid-js": "^1.9.4"
+    "solid-js": "^2.0.4"
   },
   "devDependencies": {
     "@bcoe/v8-coverage": "1.0.2",
