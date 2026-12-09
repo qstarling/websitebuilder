@@ -164,6 +164,19 @@ describe('content validation', () => {
     expect(getContentItemErrors({ id: 'a', route: '/a', title: 'A' })[0]?.message).toContain('body');
   });
 
+  it('takes a cover from the assets or an address, exactly one, and a boolean decorative flag (v12)', () => {
+    const paths = (coverImage: unknown) => getContentItemErrors({ ...item, coverImage }).map((issue) => issue.path);
+    expect(paths({ assetId: 'img-0123456789abcdef', alt: 'A fern' })).toEqual([]);
+    expect(paths({ assetId: 'a.b_c~d-e', alt: '', decorative: true })).toEqual([]);
+    expect(paths({ url: 'https://x.test/a.png', alt: '', decorative: false })).toEqual([]);
+    expect(paths({ url: 'https://x.test/a.png', assetId: 'img-1', alt: '' })).toContain('/coverImage');
+    expect(paths({ alt: 'Nothing to show' })).toContain('/coverImage');
+    for (const assetId of ['', 'img 1', 'img/1', 'img)1', 'x'.repeat(129)]) expect(paths({ assetId, alt: '' }), assetId).not.toEqual([]);
+    expect(paths({ assetId: 'x'.repeat(128), alt: '' })).toEqual([]);
+    expect(paths({ assetId: 'img-1', alt: '', decorative: 'yes' })).toContain('/coverImage/decorative');
+    expect(paths({ assetId: 'img-1' })).not.toEqual([]);
+  });
+
   it('limits a body to 200,000 characters, so the live preview stays fast (M3)', () => {
     expect(getContentItemErrors({ ...item, body: 'a'.repeat(200_000) })).toEqual([]);
     expect(getContentItemErrors({ ...item, body: 'a'.repeat(200_001) }).map((issue) => issue.path)).toEqual(['/body']);

@@ -263,7 +263,7 @@ describe('version 10 to 11', () => {
   it('drops a page layout other than site or bare, which nothing ever read, and keeps the rest', () => {
     const migrated = migrateDocument(v10({ wide: 'wide', odd: 3, bare: 'bare', site: 'site', none: undefined }));
     expect(migrated?.pages).toEqual(v10({ wide: undefined, odd: undefined, bare: 'bare', site: 'site', none: undefined }).pages);
-    expect(migrated?.schemaVersion).toBe(11);
+    expect(migrated?.schemaVersion).toBe(SCHEMA_VERSION);
   });
 
   it('drops a top-level site, an unknown key at version 10 that loading dropped, whatever it holds', () => {
@@ -280,11 +280,45 @@ describe('version 10 to 11', () => {
     expect(runMigrations({ schemaVersion: 10, pages: 'none', site: 'junk' }, 11)).toEqual({ schemaVersion: 11, pages: 'none' });
   });
 
-  it('runs a version 3 document through the whole chain to 11', () => {
-    expect(migrateDocument(v10({ home: 'wide' }, 3))?.schemaVersion).toBe(11);
+});
+
+describe('version 11 to 12', () => {
+  const v11 = (pages: Record<string, Record<string, unknown>>, version = 11) => ({
+    ...createEmptyDocument(),
+    schemaVersion: version,
+    pages: Object.fromEntries(Object.entries(pages).map(([id, extra]) => [id, { id, route: `/${id}`, title: id, ...extra }])),
   });
 
-  it('refuses version 12', () => {
-    expect(migrateDocument(v10({}, 12))).toBeNull();
+  it('keeps a version 11 document with a site, covers and asset images as it is, but for the version', () => {
+    const doc = {
+      ...v11({ home: { layout: 'bare', description: 'Hi' } }),
+      site: { name: 'Fern', nav: [{ label: 'Home', page: 'home' }], header: {} },
+      content: {
+        posts: [{ id: 'p', route: '/blog/p', title: 'P', body: '![A fern](asset:img-1)', coverImage: { url: 'https://example.com/a.jpg', alt: '' } }],
+        projects: [],
+      },
+    };
+    const { schemaVersion: _version, ...rest } = doc;
+    expect(migrateDocument(doc)).toEqual({ ...rest, schemaVersion: 12 });
+  });
+
+  it('drops a page image, an extra field nothing read at version 11, whatever it holds', () => {
+    const migrated = migrateDocument(v11({ a: { image: 'img-1' }, b: { image: 3 }, c: {} }));
+    expect(migrated?.pages).toEqual(v11({ a: {}, b: {}, c: {} }).pages);
+    // A version 12 document keeps its own.
+    const v12 = v11({ a: { image: 'img-1' } }, 12);
+    expect(runMigrations(v12, 12)).toEqual(v12);
+  });
+
+  it('leaves a document without a pages map to the validator', () => {
+    expect(runMigrations({ schemaVersion: 11, pages: 'none' }, 12)).toEqual({ schemaVersion: 12, pages: 'none' });
+  });
+
+  it('runs a version 3 document through the whole chain to 12', () => {
+    expect(migrateDocument(v11({ home: { layout: 'wide', image: 'x' } }, 3))).toEqual(v11({ home: {} }, 12));
+  });
+
+  it('refuses version 13', () => {
+    expect(migrateDocument(v11({}, 13))).toBeNull();
   });
 });

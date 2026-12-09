@@ -198,5 +198,17 @@
   "nav-url-not-uri-reference.json": {
     "code": "invalid-document",
     "paths": []
+  },
+  "cover-url-and-asset.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "cover-no-source.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "cover-asset-id-pattern.json": {
+    "code": "invalid-document",
+    "paths": []
   }
 }

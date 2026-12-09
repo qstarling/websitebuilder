@@ -11,6 +11,7 @@ import {
   removeNavItem,
   setFooter,
   setHeader,
+  setSiteField,
   setSiteName,
   updateNavItem,
   validateDocument,
@@ -127,6 +128,16 @@ describe('header and footer components', () => {
   });
 });
 
+describe('setSiteField', () => {
+  it('sets and removes the description, share image and icon, leaving no empty site', () => {
+    const set = setSiteField(setSiteField(setSiteField(doc(), 'description', 'Ferns'), 'image', 'img-1'), 'favicon', 'img-2');
+    expect(getSite(set)).toEqual({ description: 'Ferns', image: 'img-1', favicon: 'img-2' });
+    expect(validateDocument(set)).toBe(true);
+    const cleared = setSiteField(setSiteField(setSiteField(set, 'description', ''), 'image', undefined), 'favicon', undefined);
+    expect(cleared).not.toHaveProperty('site');
+  });
+});
+
 describe('getSiteReferenceIssues', () => {
   it('finds links to missing pages and listings, and missing or placed components', () => {
     let broken = withNav(HOME, { label: 'Gone', page: 'gone' }, BLOG, { label: 'Proto', page: '__proto__' });
@@ -144,6 +155,33 @@ describe('getSiteReferenceIssues', () => {
     const withNode: SiteDocument = { ...doc(), nodes: { ...doc().nodes, menu: { id: 'menu', type: 'nav', parentId: 'home' } } };
     expect(getSiteReferenceIssues(withNode)).toEqual([{ kind: 'empty-nav', nodeId: 'menu' }]);
     expect(getSiteReferenceIssues(addNavItem(withNode, HOME))).toEqual([]);
+  });
+
+  it('finds a share image or icon that is missing or not an image, and an icon that is not square or under 32 px', () => {
+    const image = (id: string, width?: number, height?: number) => ({ id, type: 'image' as const, url: `https://cdn.example/${id}.png`, width, height });
+    const assets = {
+      wide: image('wide', 64, 32),
+      tiny: image('tiny', 16, 16),
+      model: { id: 'model', type: 'model' as const, url: 'https://cdn.example/m.glb' },
+      fine: image('fine', 512, 512),
+      unsized: image('unsized'),
+    };
+    const issues = (site: { image?: string; favicon?: string }) =>
+      getSiteReferenceIssues(setSiteField(setSiteField({ ...doc(), assets }, 'image', site.image), 'favicon', site.favicon));
+    expect(issues({ image: 'gone', favicon: 'model' })).toEqual([
+      { kind: 'missing-image', field: 'image', assetId: 'gone' },
+      { kind: 'not-an-image', field: 'favicon', assetId: 'model' },
+    ]);
+    expect(issues({ image: 'model', favicon: 'gone' })).toEqual([
+      { kind: 'not-an-image', field: 'image', assetId: 'model' },
+      { kind: 'missing-image', field: 'favicon', assetId: 'gone' },
+    ]);
+    expect(issues({ favicon: 'wide' })).toEqual([{ kind: 'favicon-size', width: 64, height: 32 }]);
+    expect(issues({ favicon: 'tiny' })).toEqual([{ kind: 'favicon-size', width: 16, height: 16 }]);
+    // A share image may have any shape; an icon of unknown size is not second-guessed.
+    expect(issues({ image: 'wide', favicon: 'fine' })).toEqual([]);
+    expect(issues({ favicon: 'unsized' })).toEqual([]);
+    expect(issues({ favicon: '__proto__' })).toEqual([{ kind: 'missing-image', field: 'favicon', assetId: '__proto__' }]);
   });
 
   it('finds nothing in a sound site', () => {

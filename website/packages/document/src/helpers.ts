@@ -5,6 +5,7 @@
  * outside the editor too, so they import from here, which never reaches it (a test checks the import graph).
  */
 
+export * from './assets.js';
 export * from './content.js';
 export * from './ids.js';
 export * from './nodes.js';

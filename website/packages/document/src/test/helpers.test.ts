@@ -30,11 +30,11 @@ function importGraph(): { files: Set<string>; packages: Set<string> } {
 describe('@portfolio-blog/document/helpers', () => {
   it('never loads the schema validator, the migrations or ajv', () => {
     const { files, packages } = importGraph();
-    expect([...files].sort()).toEqual(['content.ts', 'helpers.ts', 'ids.ts', 'nodes.ts', 'records.ts', 'site-edits.ts', 'site.ts']);
+    expect([...files].sort()).toEqual(['assets.ts', 'content.ts', 'helpers.ts', 'ids.ts', 'nodes.ts', 'records.ts', 'site-edits.ts', 'site.ts']);
     expect([...packages]).toEqual([]);
   });
 
   it('exports the pure helpers', () => {
-    expect(Object.keys(helpers)).toEqual(expect.arrayContaining(['isRecord', 'own', 'isLinkBlock', 'slugify', 'isPublished', 'getSite', 'createUniqueId']));
+    expect(Object.keys(helpers)).toEqual(expect.arrayContaining(['isRecord', 'own', 'isLinkBlock', 'slugify', 'isPublished', 'getSite', 'createUniqueId', 'referencedAssetIds']));
   });
 });

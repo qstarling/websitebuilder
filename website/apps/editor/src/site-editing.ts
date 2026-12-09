@@ -6,6 +6,7 @@
 
 import {
   LISTING_FIELD,
+  MIN_FAVICON_SIZE,
   addNavItem,
   addNodeToParent,
   createUniqueId,
@@ -85,6 +86,8 @@ export function addAllPages(doc: SiteDocument): SiteDocument {
   return unlinkedPages(doc).reduce((next, target) => addNavItem(next, { label: labelFor(doc, target), ...target } as NavItem), doc);
 }
 
+const IMAGE_FIELD = { image: 'share image', favicon: 'icon' } as const;
+
 function issueNote(issue: SiteReferenceIssue): string {
   switch (issue.kind) {
     case 'missing-page':
@@ -95,6 +98,12 @@ function issueNote(issue: SiteReferenceIssue): string {
       return `The ${issue.region}’s component was deleted, so the site has no ${issue.region}. Pick another component, or show the built-in ${issue.region}.`;
     case 'empty-nav':
       return 'A navigation element has no links to show yet. Add some below.';
+    case 'missing-image':
+      return `The ${IMAGE_FIELD[issue.field]} is no longer in this site, so pages have none. Choose another image.`;
+    case 'not-an-image':
+      return `The ${IMAGE_FIELD[issue.field]} is not an image, so pages have none. Choose an image.`;
+    case 'favicon-size':
+      return `The icon is ${issue.width}×${issue.height} px; browsers show a square one of at least ${MIN_FAVICON_SIZE}×${MIN_FAVICON_SIZE} px best.`;
   }
 }
 

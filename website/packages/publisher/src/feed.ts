@@ -84,9 +84,9 @@ export function rssFeed(options: {
     if (typeof item.excerpt === 'string' && item.excerpt !== '') parts.push(`    <description>${text(item.excerpt)}</description>`);
     const tags = Array.isArray(item.tags) ? (item.tags as unknown[]).filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '') : [];
     for (const tag of new Set(tags.map((value) => value.trim()))) parts.push(`    <category>${text(tag)}</category>`);
-    const cover = item.coverImage;
-    const coverUrl = cover && typeof cover.url === 'string' ? sanitizeUrl(cover.url) : null;
-    const coverFile = coverUrl !== null && /^https?:\/\//i.test(coverUrl) ? sized.get(cover!.url) : undefined;
+    const address = item.coverImage?.url;
+    const coverUrl = typeof address === 'string' ? sanitizeUrl(address) : null;
+    const coverFile = coverUrl !== null && /^https?:\/\//i.test(coverUrl) ? sized.get(address!) : undefined;
     if (coverFile !== undefined) {
       parts.push(`    <enclosure url="${xml(coverUrl!)}" length="${coverFile.bytes}" type="${xml(coverFile.mimeType)}"/>`);
     }

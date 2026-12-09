@@ -1,6 +1,6 @@
 import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 import { describe, expect, it } from 'vitest';
-import { clearImage, describeAsset, hasBundlableAssets, normalizeServerUrl, placeAsset, thumbnailUrl, uploadImage, uploadModel } from './assets.js';
+import { clearImage, describeAsset, hasBundlableAssets, normalizeServerUrl, placeAsset, pruneAsset, thumbnailUrl, uploadImage, uploadModel } from './assets.js';
 
 const asset: AssetRef = {
   id: 'img-0123456789abcdef',
@@ -150,6 +150,22 @@ describe('placing and clearing images', () => {
     doc = clearImage(doc, 'b');
     expect(doc.assets).toEqual({});
     expect(hasBundlableAssets(doc)).toBe(false);
+  });
+
+  it('keeps an asset a cover, a body or the site still uses when the element is cleared', () => {
+    const placed = placeAsset(docWithImages('a'), 'a', asset);
+    const post = (fields: object) => ({ id: 'p', route: '/blog/p', title: 'P', body: '', ...fields });
+    const users: SiteDocument[] = [
+      { ...placed, content: { posts: [post({ coverImage: { assetId: asset.id, alt: '' } })], projects: [] } },
+      { ...placed, content: { posts: [post({ body: `![A](asset:${asset.id})`, publishedAt: null })], projects: [] } },
+      { ...placed, site: { favicon: asset.id } },
+    ];
+    for (const doc of users) {
+      expect(clearImage(doc, 'a').assets[asset.id]).toEqual(asset);
+      expect(hasBundlableAssets({ ...clearImage(doc, 'a') })).toBe(true);
+    }
+    expect(pruneAsset(placed, asset.id)).toBe(placed);
+    expect(pruneAsset(placed, 'unknown')).toBe(placed);
   });
 
   it('leaves the document alone for an unknown element', () => {

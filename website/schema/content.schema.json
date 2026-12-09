@@ -40,25 +40,35 @@
         "body": {
           "type": "string",
           "maxLength": 200000,
-          "description": "The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses. At most 200,000 characters (about 30,000 words), so the editor's live preview stays fast."
+          "description": "The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. An image is `asset:<id>` (an image in the document's `assets`, e.g. `![A fern](asset:img-0123456789abcdef)`) or an absolute http(s) address. At most 200,000 characters (about 30,000 words), so the editor's live preview stays fast."
         },
         "coverImage": { "$ref": "#/$defs/ContentImage" }
       }
     },
     "ContentImage": {
       "type": "object",
-      "description": "An image shown at the top of the item's page and beside it in listings.",
-      "required": ["url", "alt"],
+      "description": "An image from the site's assets (`assetId`, copied into the site with its responsive variants) or an absolute http(s) address (`url`, not copied). It is shown at the top of the item's page and beside it in listings.",
+      "required": ["alt"],
       "additionalProperties": false,
       "properties": {
         "url": {
           "type": "string",
           "format": "uri",
           "pattern": "^https?://",
-          "description": "Absolute http(s) address of the image. Images are not copied into the published site."
+          "description": "Absolute http(s) address of the image. Images at an address are not copied into the published site."
         },
-        "alt": { "type": "string", "description": "Text alternative for the image; empty for a purely decorative one." }
-      }
+        "assetId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._~-]{1,128}$",
+          "description": "Id of an image in the document's `assets`."
+        },
+        "alt": { "type": "string", "description": "Text alternative for the image; empty for a purely decorative one." },
+        "decorative": { "type": "boolean", "description": "The image is decorative: it gets an empty alt and no missing-alt warning." }
+      },
+      "oneOf": [
+        { "required": ["url"], "tsType": "{ url: string }" },
+        { "required": ["assetId"], "tsType": "{ assetId: string }" }
+      ]
     },
     "ContentListing": {
       "type": "object",

@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 11,
+      "const": 12,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": { "$ref": "theme-tokens.schema.json" },
@@ -51,6 +51,7 @@
         "route": { "type": "string" },
         "title": { "type": "string" },
         "description": { "type": "string" },
+        "image": { "type": "string", "minLength": 1, "description": "The asset id of the page's share image (`og:image`); left out, the site's is used." },
         "layout": {
           "enum": ["site", "bare"],
           "description": "`site` (the default) puts the site header and footer around the page; `bare` leaves them out, for a page with its own."
@@ -64,6 +65,9 @@
       "description": "What every page shares: the site's name, its navigation, and the header and footer put around every page, post, listing and tag page. Left out, pages have none.",
       "properties": {
         "name": { "type": "string", "maxLength": 120, "description": "The site's name, shown in the built-in header." },
+        "description": { "type": "string", "maxLength": 300, "description": "The meta and share description of pages that have none of their own." },
+        "image": { "type": "string", "minLength": 1, "description": "The asset id of the default share image (`og:image`)." },
+        "favicon": { "type": "string", "minLength": 1, "description": "The asset id of the site's icon, an image asset." },
         "nav": { "type": "array", "maxItems": 30, "items": { "$ref": "#/$defs/NavItem" } },
         "header": { "$ref": "#/$defs/SiteHeader" },
         "footer": { "$ref": "#/$defs/SiteFooter" }
