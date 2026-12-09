@@ -22,7 +22,16 @@ const UNORDERED: f64 = 9_007_199_254_740_991.0;
 /// `LEAF_TYPES` in `packages/renderer/src/nodes.ts` (a test below checks). A `component` node
 /// is an instance whose content is the component it names, which the solver cannot see, so it is
 /// sized from the canvas like text; so is a `nav` node, whose links are the site's navigation.
-pub const LEAF_TYPES: [&str; 8] = ["text", "heading", "image", "button", "vector", "model3d", "component", "nav"];
+pub const LEAF_TYPES: [&str; 8] = [
+    "text",
+    "heading",
+    "image",
+    "button",
+    "vector",
+    "model3d",
+    "component",
+    "nav",
+];
 
 pub const DEFAULT_BREAKPOINTS: [(&str, f64); 5] = [
     ("base", 0.0),
