@@ -15,6 +15,7 @@ import { componentName, instanceTarget, instancesOf, isComponent } from './compo
 import type { CommitCheck, ContentEditorApi } from './ContentEditor';
 import { editablePropertyKeys } from './editor-state';
 import type { FieldErrorState } from './field-errors';
+import { ImageField } from './image-picking';
 import { HIDDEN_PROPERTIES, kindLabel, layoutUnavailableNote, propertyField, typeIcon, type InspectorEdits } from './inspector-state';
 import { PanelBoundary } from './crash';
 import { OnDemandPanel, onDemand } from './on-demand';
@@ -107,6 +108,26 @@ export function PageProperties(props: { api: InspectorApi }) {
           />
           <FieldError field={field('route')} />
         </label>
+        <label>Description <small>For search results and link previews; the site's description when empty</small>
+          <textarea
+            name="page-description"
+            rows={3}
+            value={api.activePage()?.description ?? ''}
+            aria-invalid={api.fields.isInvalid(field('description'))}
+            onInput={(event) => api.edits.updatePage('description', event.currentTarget.value)}
+            onChange={(event) => api.fields.revertIfInvalid(field('description'), event.currentTarget, api.activePage()?.description ?? '')}
+          />
+          <FieldError field={field('description')} />
+        </label>
+        <ImageField
+          legend="Share image"
+          name="page-image"
+          document={api.document}
+          assets={api.assets}
+          value={api.activePage()?.image}
+          note="Shown when a link to this page is shared; the site's share image when there is none. At least 1200 pixels wide works best."
+          onChange={(asset) => api.edits.setPageImage(asset)}
+        />
         <label class="checkbox">
           <input type="checkbox" checked={api.activePage()?.layout !== 'bare'} onChange={(event) => api.edits.setPageChrome(event.currentTarget.checked)} />
           Show the site header and footer on this page
@@ -246,7 +267,7 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
       </PanelBoundary>
       <Show when={node().type === 'image'}>
         <PanelBoundary name="image panel">
-          <AssetPanel assets={api.assets} node={node()} document={api.document} />
+          <AssetPanel assets={api.assets} node={node()} document={api.document} setDecorative={(decorative) => edits.setNodeProperties({ decorative })} />
         </PanelBoundary>
       </Show>
       <Show when={node().type === 'vector'}>

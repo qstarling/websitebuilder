@@ -850,8 +850,10 @@ describe('editor: the site header, footer and navigation', () => {
     await page.getByRole('button', { name: '+ navigation' }).click();
     await expect.poll(() => canvas().locator('main nav.pb-nav a').allTextContents()).toEqual(['Home']);
     expect(await page.locator('.right-panel').getByText("Shows the site's navigation links.").count()).toBe(1);
-    await contentInput('label').fill('Main');
+    // Named "Main" until it is given a name of its own, apart from the header's "Site".
     await expect.poll(() => canvas().locator('main nav.pb-nav').getAttribute('aria-label')).toBe('Main');
+    await contentInput('label').fill('Sections');
+    await expect.poll(() => canvas().locator('main nav.pb-nav').getAttribute('aria-label')).toBe('Sections');
     await page.getByRole('button', { name: 'Edit links' }).click();
     expect(await page.getByRole('tab', { name: 'Site' }).getAttribute('aria-selected')).toBe('true');
   });
@@ -992,42 +994,11 @@ describe('editor: posts', () => {
   });
 
   it('uploads an image to the asset server, shows it responsively, and bundles it into the download', async () => {
-    const { createHash } = await import('node:crypto');
-    const server = 'http://127.0.0.1:8787';
-    const bytes = new Map<string, Buffer>();
-    const variants = [];
-    for (const [width, ext, type] of [[320, 'avif', 'image/avif'], [320, 'jpg', 'image/jpeg'], [640, 'jpg', 'image/jpeg']] as const) {
-      const content = Buffer.from(`pixels ${width} ${ext}`);
-      const file = `photo-${width}w.${createHash('sha256').update(content).digest('hex').slice(0, 12)}.${ext}`;
-      bytes.set(file, content);
-      variants.push({ url: `${server}/files/${file}`, file, mimeType: type, width, height: width / 2, bytes: content.length });
-    }
-    const ref = {
-      id: 'img-00112233aabbccdd', type: 'image', url: variants[2]!.url, hash: 'sha256:00', mimeType: 'image/jpeg',
-      width: 640, height: 320, variants, metadata: { originalName: 'photo.jpg' },
-    };
-    let uploads = 0;
-    // Stands in for `pb-assets serve`.
-    await page.route(`${server}/**`, async (route) => {
-      const request = route.request();
-      const headers = { 'Access-Control-Allow-Origin': '*' };
-      if (request.method() === 'POST' && request.url().endsWith('/v1/assets')) {
-        uploads += 1;
-        expect(request.postDataBuffer()?.includes('filename="photo.jpg"')).toBe(true);
-        expect(request.headers()['x-pb-upload']).toBe('1');
-        await route.fulfill({ status: 201, headers, contentType: 'application/json', body: JSON.stringify(ref) });
-        return;
-      }
-      const name = request.url().split('/files/')[1] ?? '';
-      const content = bytes.get(name);
-      if (content) await route.fulfill({ status: 200, headers, contentType: 'application/octet-stream', body: content });
-      else await route.fulfill({ status: 404, headers, body: 'not found' });
-    });
-
+    const { bytes, variants, uploads } = await stubAssetServer();
     await page.getByRole('button', { name: '+ image' }).click();
     await page.locator('input[name="image-file"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') });
     await expect.poll(() => page.getByTestId('image-asset').textContent()).toBe('photo.jpg · 640×320 · 3 files');
-    expect(uploads).toBe(1);
+    expect(uploads()).toBe(1);
     const picture = canvas().locator('picture');
     expect(await picture.locator('source[type="image/avif"]').getAttribute('srcset')).toBe(`${variants[0]!.url} 320w`);
     expect(await picture.locator('img').getAttribute('srcset')).toBe(`${variants[1]!.url} 320w, ${variants[2]!.url} 640w`);
@@ -1058,6 +1029,72 @@ describe('editor: posts', () => {
     // Without bundling, pages link to the asset server and the dialog warns that it is local.
     await page.locator('.modal [name="bundle-images"]').uncheck();
     await expect.poll(() => page.getByTestId('publish-warnings').textContent()).toContain('is served from this computer');
+  });
+
+  it('inserts an uploaded image at the caret from the keyboard, and one Undo takes back the text and the image', async () => {
+    const { ref } = await stubAssetServer();
+    await newPost();
+    const body = page.locator('#content-body');
+    await body.fill('Before after');
+    await body.focus();
+    await body.evaluate((textarea: HTMLTextAreaElement) => textarea.setSelectionRange(7, 7));
+    // Shift+Tab from the text reaches "Insert image…", above it.
+    await page.keyboard.press('Shift+Tab');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Insert image…');
+    await page.keyboard.press('Enter');
+    const picker = page.getByRole('dialog', { name: 'Insert image' });
+    await picker.getByRole('group', { name: 'Images in this site' }).waitFor();
+    // No images yet, so focus starts on the upload.
+    expect(await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.name)).toBe('image-file');
+    await picker.locator('input[name="image-file"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') });
+    await expect.poll(() => picker.getByRole('radio', { name: /photo\.jpg/ }).isChecked()).toBe(true);
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.name)).toBe('image-alt');
+    await page.keyboard.type('A [small] photo');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => picker.count()).toBe(0);
+
+    const inserted = `![A \\[small\\] photo](asset:${ref.id})`;
+    expect(await body.inputValue()).toBe(`Before ${inserted}after`);
+    // Focus is back in the text, just after the image.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('content-body');
+    expect(await body.evaluate((textarea: HTMLTextAreaElement) => textarea.selectionStart)).toBe(7 + inserted.length);
+    await expect.poll(() => preview().locator('.pb-body picture img').getAttribute('alt')).toBe('A [small] photo');
+    expect(await page.getByTestId('body-alt-notes').count()).toBe(0);
+
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect.poll(() => body.inputValue()).toBe('Before after');
+    await expect.poll(() => preview().locator('.pb-body picture').count()).toBe(0);
+    // The image went with the text: the picker has none to offer.
+    await page.getByRole('button', { name: 'Insert image…' }).click();
+    await picker.getByText('No images yet: upload one.').waitFor();
+  });
+
+  it('says when the image server cannot be reached, and still inserts an image already in the site', async () => {
+    await page.route('http://127.0.0.1:8787/**', (route) => route.abort('connectionrefused'));
+    const doc = createEmptyDocument();
+    doc.pages.home = { id: 'home', route: '/', title: 'Home' };
+    doc.assets.fern = { id: 'fern', type: 'image', url: 'http://127.0.0.1:8787/files/fern.png', mimeType: 'image/png', width: 800, height: 600, metadata: { originalName: 'fern.png' } };
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const importer = page.getByRole('dialog', { name: 'Import document' });
+    await importer.locator('textarea').fill(JSON.stringify(doc));
+    await importer.getByRole('button', { name: 'Import as new project' }).click();
+    await newPost();
+    await page.getByRole('button', { name: 'Insert image…' }).click();
+    const picker = page.getByRole('dialog', { name: 'Insert image' });
+    // The image in the site is offered (named, though its thumbnail cannot load) and has focus.
+    await picker.getByRole('group', { name: 'Images in this site' }).waitFor();
+    await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.value)).toBe('fern');
+    await picker.locator('input[name="image-file"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') });
+    await expect.poll(() => picker.getByRole('alert').textContent()).toBe(
+      'The image server at http://127.0.0.1:8787 could not be reached. Start pb-assets, sign in to use your account’s, or pick an image already in this site.',
+    );
+    await picker.getByRole('radio', { name: /fern\.png/ }).check();
+    await picker.getByRole('textbox', { name: 'Alt text' }).fill('A fern');
+    await picker.getByRole('button', { name: 'Insert' }).click();
+    await expect.poll(() => page.locator('#content-body').inputValue()).toBe('![A fern](asset:fern)');
+    // An image without variants is a plain <img>.
+    await expect.poll(() => preview().locator('.pb-body img').getAttribute('alt')).toBe('A fern');
   });
 
   it('deploys a preview to the host, then makes it live', async () => {
@@ -1117,6 +1154,44 @@ describe('editor: posts', () => {
 });
 
 /** Another tab on the same storage as `page`, open on the same project. */
+/**
+ * Stands in for `pb-assets serve` on its default address: an upload of photo.jpg gives a 640×320 image with three
+ * variants, whose files it serves.
+ */
+async function stubAssetServer() {
+  const { createHash } = await import('node:crypto');
+  const server = 'http://127.0.0.1:8787';
+  const bytes = new Map<string, Buffer>();
+  const variants = [];
+  for (const [width, ext, type] of [[320, 'avif', 'image/avif'], [320, 'jpg', 'image/jpeg'], [640, 'jpg', 'image/jpeg']] as const) {
+    const content = Buffer.from(`pixels ${width} ${ext}`);
+    const file = `photo-${width}w.${createHash('sha256').update(content).digest('hex').slice(0, 12)}.${ext}`;
+    bytes.set(file, content);
+    variants.push({ url: `${server}/files/${file}`, file, mimeType: type, width, height: width / 2, bytes: content.length });
+  }
+  const ref = {
+    id: 'img-00112233aabbccdd', type: 'image', url: variants[2]!.url, hash: 'sha256:00', mimeType: 'image/jpeg',
+    width: 640, height: 320, variants, metadata: { originalName: 'photo.jpg' },
+  };
+  let uploads = 0;
+  await page.route(`${server}/**`, async (route) => {
+    const request = route.request();
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    if (request.method() === 'POST' && request.url().endsWith('/v1/assets')) {
+      uploads += 1;
+      expect(request.postDataBuffer()?.includes('filename="photo.jpg"')).toBe(true);
+      expect(request.headers()['x-pb-upload']).toBe('1');
+      await route.fulfill({ status: 201, headers, contentType: 'application/json', body: JSON.stringify(ref) });
+      return;
+    }
+    const name = request.url().split('/files/')[1] ?? '';
+    const content = bytes.get(name);
+    if (content) await route.fulfill({ status: 200, headers, contentType: 'application/octet-stream', body: content });
+    else await route.fulfill({ status: 404, headers, body: 'not found' });
+  });
+  return { server, bytes, variants, ref, uploads: () => uploads };
+}
+
 async function openSecondTab(): Promise<Page> {
   const other = await page.context().newPage();
   await other.goto(url);

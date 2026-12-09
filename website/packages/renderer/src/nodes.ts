@@ -5,7 +5,7 @@
 
 import { isRecord, own } from '@portfolio-blog/document/helpers';
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
-import { pictureSources, type PictureSources } from './assets.js';
+import { MISSING_ALT, pictureHtml, pictureSources, type PictureSources } from './assets.js';
 import { formatNumber, isSafeCssValue } from './css.js';
 import { escapeHtml, sanitizeUrl, tag, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
@@ -239,12 +239,18 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   }
 }
 
-/** A `nav` node: the site's navigation, labelled for assistive technology (`properties.label`, default "Site"). */
+/** What a `nav` node is called for assistive technology when it has no label of its own. */
+const NAV_NODE_LABEL = 'Main';
+
+/**
+ * A `nav` node: the site's navigation, labelled for assistive technology (`properties.label`, default "Main", so it is
+ * told apart from the header's "Site" navigation).
+ */
 function renderNav(node: Node, common: Record<string, string | undefined>, ctx: NodeContext): string {
   if (ctx.navs) ctx.navs.found = true;
   const links = navLinks(ctx, node.id);
   const label = isRecord(node.properties) ? str(node.properties.label) : undefined;
-  const attributes = { ...common, 'aria-label': label || 'Site' };
+  const attributes = { ...common, 'aria-label': label || NAV_NODE_LABEL };
   if (links.length > 0) return tag('nav', attributes, tag('ul', { class: 'pb-nav-list' }, navItems(links)));
   ctx.warn({ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: node.id, site: true });
   return tag('nav', attributes);
@@ -316,25 +322,14 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
     }
 
     case 'image': {
-      const alt = str(props.alt) ?? '';
+      // A decorative image is skipped by screen readers whatever its alt says.
+      const decorative = props.decorative === true;
+      const alt = decorative ? '' : (str(props.alt) ?? '');
       const picture = imageSource(node, props, ctx);
       if (picture === undefined) return tag('div', { ...common, 'data-empty': '', role: 'img', 'aria-label': alt });
+      if (!decorative && alt.trim() === '') ctx.warn({ code: 'missing-alt', message: MISSING_ALT, nodeId: node.id });
       const sizes = picture.srcset !== undefined || picture.sources.length > 0 ? imageSizes(rects) : undefined;
-      const img = tag('img', {
-        ...common,
-        src: picture.src,
-        srcset: picture.srcset,
-        sizes: picture.srcset === undefined ? undefined : sizes,
-        width: picture.width === undefined ? undefined : String(picture.width),
-        height: picture.height === undefined ? undefined : String(picture.height),
-        alt,
-        loading: 'lazy',
-        decoding: 'async',
-      });
-      if (picture.sources.length === 0) return img;
-      // `display: contents` keeps the <img> itself the laid-out box, so the wrapper changes nothing about layout.
-      const sources = picture.sources.map((source) => tag('source', { type: source.type, srcset: source.srcset, sizes }));
-      return tag('picture', { class: 'pb-picture' }, sources.join('') + img);
+      return pictureHtml(picture, { ...common, alt }, sizes);
     }
 
     case 'button': {

@@ -714,8 +714,8 @@ describe('renderPage: basePath', () => {
         node('cdn', 'button', 'home', { properties: { label: 'CDN', href: '//cdn.example.com/a' } }),
         node('relative', 'button', 'home', { properties: { label: 'Rel', href: 'contact' } }),
         node('anchor', 'button', 'home', { properties: { label: 'Top', href: '#top' } }),
-        node('photo', 'image', 'home', { properties: { src: '/img/photo.jpg', alt: '' } }),
-        node('hero', 'image', 'home', { properties: { assetId: 'hero-img', alt: '' } }),
+        node('photo', 'image', 'home', { properties: { src: '/img/photo.jpg', alt: 'A photo' } }),
+        node('hero', 'image', 'home', { properties: { assetId: 'hero-img', alt: 'Hero' } }),
         node('robot', 'model3d', 'home', { properties: { sceneId: 'robot' } }),
       ],
       {

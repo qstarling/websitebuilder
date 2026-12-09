@@ -221,22 +221,22 @@ describe('the nav node', () => {
   const doc = (nav: NavItem[], nodes: Node[]) => siteDoc({ nav }, nodes);
 
   it('shows the site navigation in a page, labelled', () => {
-    const result = renderPage(doc([HOME, ABOUT], [node('menu', 'nav', 'home', { properties: { label: 'Main' } })]), 'home');
+    const result = renderPage(doc([HOME, ABOUT], [node('menu', 'nav', 'home', { properties: { label: 'Sections' } })]), 'home');
     expect(result.html).toBe(
-      '<main data-page-id="home" class="pb-page"><nav data-node-id="menu" class="pb-node pb-nav" aria-label="Main"><ul class="pb-nav-list">'
+      '<main data-page-id="home" class="pb-page"><nav data-node-id="menu" class="pb-node pb-nav" aria-label="Sections"><ul class="pb-nav-list">'
       + '<li><a href="/" aria-current="page">Home</a></li><li><a href="/about">About</a></li></ul></nav></main>',
     );
     expect(result.css).toContain(':where(.pb-site-nav, .pb-nav) ul { display: flex;');
   });
 
-  it('shows it in a component, named "Site" by default', () => {
+  it('shows it in a component, named "Main" by default, apart from the header\'s "Site"', () => {
     const nodes = [node('bar', 'container', null), node('menu', 'nav', 'bar'), node('inst', 'component', 'about', { properties: { component: 'bar' } })];
-    expect(renderPage(doc([ABOUT], nodes), 'about').html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"><ul class="pb-nav-list"><li><a href="/about" aria-current="page">About</a></li></ul></nav>');
+    expect(renderPage(doc([ABOUT], nodes), 'about').html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Main"><ul class="pb-nav-list"><li><a href="/about" aria-current="page">About</a></li></ul></nav>');
   });
 
   it('is empty, with a warning, while the navigation has no links', () => {
     const result = renderPage(doc([], [node('menu', 'nav', 'home')]), 'home');
-    expect(result.html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"></nav>');
+    expect(result.html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Main"></nav>');
     expect(result.warnings).toEqual([{ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: 'menu', site: true }]);
   });
 });

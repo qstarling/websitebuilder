@@ -31,7 +31,8 @@ export function normalizeServerUrl(value: string): string | null {
   return trimmed;
 }
 
-export type UploadResult = { ok: true; asset: AssetRef } | { ok: false; message: string };
+/** An upload's asset, or why there is none; `unreachable` when the server could not be reached at all. */
+export type UploadResult = { ok: true; asset: AssetRef } | { ok: false; message: string; unreachable?: true };
 
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -87,7 +88,7 @@ async function uploadAsset(settings: AssetServerSettings, file: Blob, name: stri
       headers: { [UPLOAD_HEADER]: '1', ...(settings.token === '' ? {} : { Authorization: `Bearer ${settings.token}` }) },
     });
   } catch {
-    return { ok: false, message: `Could not reach the asset server at ${base}. Is it running? Start it with "pb-assets serve".` };
+    return { ok: false, unreachable: true, message: `Could not reach the asset server at ${base}. Is it running? Start it with "pb-assets serve".` };
   }
   let body: unknown;
   try {

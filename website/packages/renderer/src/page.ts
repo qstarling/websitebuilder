@@ -8,6 +8,7 @@ import { isRecord } from '@portfolio-blog/document/helpers';
 import { buildTokenIndex, type TokenIndex } from './css.js';
 import { MotionSheet } from './motion.js';
 import { MAX_RENDERED_NODES, indexChildren, renderRun, walkPage, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
+import { documentMeta } from './head.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
 /**
@@ -57,7 +58,8 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
 
 /**
  * Renders a page as a complete, standalone HTML document: what a static publisher writes to disk.
- * Uses the page's `title` and `description`, and the viewport meta that makes breakpoints meaningful on phones.
+ * Uses the page's `title` and `description` (see `head.ts` for the site's name, description, icon and share
+ * metadata), and the viewport meta that makes breakpoints meaningful on phones.
  */
 export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: HtmlDocumentOptions = {}): RenderResult {
   const { lang = 'en', feed, motionScript, sceneBootScript, ...renderOptions } = options;
@@ -65,10 +67,10 @@ export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: H
   if (result.html === '') return result;
 
   const page = doc.pages[pageId];
+  const subject = { title: typeof page?.title === 'string' ? page.title : '', description: page?.description, type: 'website' as const, image: page?.image };
   return wrapHtmlDocument(result, {
     lang,
-    title: typeof page?.title === 'string' ? page.title : '',
-    description: typeof page?.description === 'string' ? page.description : '',
+    ...documentMeta(doc, subject, options),
     feed,
     script: result.motionScript ? motionScript : undefined,
     moduleScript: result.scenes ? sceneBootScript : undefined,

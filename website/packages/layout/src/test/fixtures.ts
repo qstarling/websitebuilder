@@ -111,7 +111,7 @@ export const PARITY_PAGES: Record<string, SiteDocument> = {
       properties: { text: 'A longer run of text that has to wrap once the row runs out of room for it, at least on the narrower widths.' },
     }),
     node('sf-heading', 'heading', 'static-flow', { order: 2, properties: { text: 'Heading', level: 3 } }),
-    node('sf-image', 'image', 'static-flow', { order: 3, layout: [rect('base', 0, 0, 64, 48)], properties: { src: '/pixel.png', alt: '' } }),
+    node('sf-image', 'image', 'static-flow', { order: 3, layout: [rect('base', 0, 0, 64, 48)], properties: { src: '/pixel.png', alt: 'A pixel' } }),
     node('after', 'container', 'home', { order: 3 }),
     node('after-kid', 'container', 'after', { layout: [rect('md', 20, 0, 30, 30)] }),
   ]),

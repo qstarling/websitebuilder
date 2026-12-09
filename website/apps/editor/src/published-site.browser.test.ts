@@ -5,8 +5,8 @@
  * runs on every engine: Chromium by default, or the one PB_BROWSER names (`firefox`, `webkit`), as CI's browser
  * matrix runs it. Without the browser every test fails, saying how to install it, unless SKIP_BROWSER=1 is set.
  */
-import { addContentItem, type SiteDocument } from '@portfolio-blog/document';
-import { publishSite } from '@portfolio-blog/publisher';
+import { addContentItem, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { publishSite, type PublishResult } from '@portfolio-blog/publisher';
 import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { makeStarterDocument } from './starter-documents';
@@ -67,15 +67,43 @@ const published = publishSite(siteDocument(), { now: '2025-01-01T00:00:00Z' });
 /** Each open page's uncaught errors and console errors, a CSP violation among them. */
 const problems = new WeakMap<Page, string[]>();
 
+/** A 1×1 PNG: every image file of the site with images below is served as it. */
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+
+/** An image in the asset pipeline, with PNG variants 64 and 640 px wide. */
+const fern: AssetRef = {
+  id: 'img-fern',
+  type: 'image',
+  url: 'https://assets.example/files/fern-640w.0123456789ab.png',
+  mimeType: 'image/png',
+  width: 640,
+  height: 640,
+  variants: [64, 640].map((width) => {
+    const file = `fern-${width}w.0123456789ab.png`;
+    return { url: `https://assets.example/files/${file}`, file, mimeType: 'image/png', width, height: width, bytes: PNG.length };
+  }),
+};
+
+/** The same site with the image in its first post and as its icon, published with its images bundled. */
+const withImages = (() => {
+  const doc = siteDocument();
+  const posts = doc.content!.posts!.map((post) => ({ ...post, body: 'A fern: ![A fern](asset:img-fern)' }));
+  return publishSite(
+    { ...doc, assets: { ...doc.assets, [fern.id]: fern }, content: { ...doc.content!, posts }, site: { ...doc.site, favicon: fern.id } },
+    { now: '2025-01-01T00:00:00Z', bundleAssets: true },
+  );
+})();
+
 /** Opens `path` of the published site in a new context with `options`, every file served under a strict script policy. */
-async function openPublished(path: string, options: BrowserContextOptions = {}): Promise<Page> {
+async function openPublished(path: string, options: BrowserContextOptions = {}, result: PublishResult = published): Promise<Page> {
   const site = await (await browser!.newContext(options)).newPage();
   const seen: string[] = [];
   problems.set(site, seen);
   site.on('pageerror', (error) => seen.push(error.message));
   site.on('console', (message) => { if (message.type() === 'error') seen.push(message.text()); });
   const headers = { 'content-security-policy': "script-src 'self'" };
-  for (const file of published.files) {
+  for (const asset of result.assets) await site.route(`${ORIGIN}/${asset.path}`, (request) => request.fulfill({ body: PNG, contentType: asset.mimeType }));
+  for (const file of result.files) {
     const route = `${ORIGIN}/${file.path.replace(/(^|\/)index\.html$/, '$1')}`;
     const contentType = file.path.endsWith('.html') ? 'text/html' : file.path.endsWith('.js') ? 'text/javascript' : undefined;
     await site.route(route, (request) => request.fulfill({ body: typeof file.content === 'string' ? file.content : Buffer.from(file.content), headers, ...(contentType ? { contentType } : {}) }));
@@ -136,6 +164,21 @@ describe(`the published site header and footer (${engine})`, () => {
       expect(await site.locator('footer nav[aria-label="Footer"] a').count(), path).toBe(3);
       await close(site);
     }
+  });
+
+  it('shows a post’s bundled image, and the site’s icon', async () => {
+    expect(withImages.errors).toEqual([]);
+    expect(withImages.warnings).toEqual([]);
+    const site = await openPublished('/blog/first-post/', {}, withImages);
+    const image = site.locator('.pb-body img');
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0);
+    expect(await image.getAttribute('alt')).toBe('A fern');
+    expect(await image.evaluate((img: HTMLImageElement) => new URL(img.currentSrc).pathname)).toMatch(/^\/assets\/fern-\d+w\.0123456789ab\.png$/);
+    const icon = await site.locator('link[rel="icon"]').getAttribute('href');
+    expect(icon).toBe('/assets/fern-64w.0123456789ab.png');
+    // Fetched from the page, which the site's routes answer.
+    expect(await site.evaluate(async (href) => (await fetch(href)).status, icon!)).toBe(200);
+    await close(site);
   });
 
   it('fits a 320 px wide screen without scrolling sideways', async () => {

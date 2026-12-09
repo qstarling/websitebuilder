@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addContentItem, createEmptyDocument, setContentListing, updateContentItem, type SiteDocument } from '@portfolio-blog/document';
-import { dateInputValue, isAbsoluteHttpUrl, parseTags, routeForTitle, withDate } from './content-editing';
+import { addContentItem, createEmptyDocument, setContentListing, setSiteField, updateContentItem, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { dateInputValue, insertAtCaret, isAbsoluteHttpUrl, markdownImage, parseTags, routeForTitle, swapAsset, withAsset, withDate } from './content-editing';
 
 const home = (): SiteDocument => ({ ...createEmptyDocument(), pages: { home: { id: 'home', route: '/', title: 'Home' } } });
 
@@ -59,5 +59,43 @@ describe('isAbsoluteHttpUrl', () => {
     ['data:image/png;base64,xx', false],
   ])('%s -> %s', (url, expected) => {
     expect(isAbsoluteHttpUrl(url)).toBe(expected);
+  });
+});
+
+describe('inserting an image', () => {
+  it('puts the text at the caret, or in place of the selection, with the caret after it', () => {
+    expect(insertAtCaret('world', 0, 0, 'hello ')).toEqual({ text: 'hello world', caret: 6 });
+    expect(insertAtCaret('ab', 1, 1, 'X')).toEqual({ text: 'aXb', caret: 2 });
+    expect(insertAtCaret('a long b', 2, 6, 'X')).toEqual({ text: 'a X b', caret: 3 });
+    // A selection made backwards, or past the end, still lands in the text.
+    expect(insertAtCaret('a long b', 6, 2, 'X')).toEqual({ text: 'a X b', caret: 3 });
+    expect(insertAtCaret('ab', 9, 9, 'X')).toEqual({ text: 'abX', caret: 3 });
+  });
+
+  it('writes an asset image, its alt text escaped', () => {
+    expect(markdownImage('A fern', 'img-fern')).toBe('![A fern](asset:img-fern)');
+    expect(markdownImage('[x] \\ y]', 'img-a')).toBe('![\\[x\\] \\\\ y\\]](asset:img-a)');
+  });
+});
+
+describe('assets of an edit', () => {
+  const image = (id: string): AssetRef => ({ id, type: 'image', url: `https://x.test/${id}.png`, width: 64, height: 64 });
+
+  it('adds an asset, replacing one with the same id', () => {
+    const doc = withAsset(home(), image('a'));
+    expect(doc.assets).toEqual({ a: image('a') });
+    const moved = { ...image('a'), url: 'https://x.test/moved.png' };
+    expect(withAsset(doc, moved).assets).toEqual({ a: moved });
+  });
+
+  it('swaps the old asset for the new one, keeping the old one while something else uses it', () => {
+    const withIcon = swapAsset(setSiteField(home(), 'favicon', 'a'), image('a'), undefined);
+    const swapped = swapAsset(setSiteField(withIcon, 'favicon', 'b'), image('b'), 'a');
+    expect(Object.keys(swapped.assets)).toEqual(['b']);
+    // The share image still uses "a", so changing the icon keeps it.
+    const shared = setSiteField(withIcon, 'image', 'a');
+    expect(Object.keys(swapAsset(setSiteField(shared, 'favicon', 'b'), image('b'), 'a').assets).sort()).toEqual(['a', 'b']);
+    // Choosing the same image again keeps it.
+    expect(swapAsset(withIcon, image('a'), 'a').assets).toEqual({ a: image('a') });
   });
 });

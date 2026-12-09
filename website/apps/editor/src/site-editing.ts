@@ -31,8 +31,11 @@ import { breakpointList } from './layout-editing';
 /** The "Links to" option for an address of the user's own. */
 export const ADDRESS_OPTION = 'url';
 
-/** The address a link starts with when "Another address…" is picked. */
-const NEW_ADDRESS = 'https://';
+/** The address a link starts with when "Another address…" is picked: empty, with a placeholder, until one is typed. */
+const NEW_ADDRESS = '';
+
+/** The Address field's placeholder. */
+export const ADDRESS_PLACEHOLDER = 'https://… or /page';
 
 /** A select option's value for a target: `page:<id>`, `listing:<kind>`, or {@link ADDRESS_OPTION}. */
 export function targetValue(target: Partial<Record<'page' | 'listing' | 'url', string>>): string {

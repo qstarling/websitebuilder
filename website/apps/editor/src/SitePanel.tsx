@@ -5,11 +5,26 @@
  */
 
 import { For, Index, Show, type JSX } from 'solid-js';
-import { addNavItem, getSite, moveNavItem, removeNavItem, setSiteName, updateNavItem, type NavItem, type SiteDocument } from '@portfolio-blog/document';
+import {
+  MIN_FAVICON_SIZE,
+  addNavItem,
+  getSite,
+  moveNavItem,
+  removeNavItem,
+  setSiteField,
+  setSiteName,
+  updateNavItem,
+  type AssetRef,
+  type NavItem,
+  type SiteDocument,
+} from '@portfolio-blog/document';
 import type { ContentEditorApi } from './ContentEditor';
 import { componentName, listComponents } from './components';
+import { swapAsset } from './content-editing';
+import { ImageField } from './image-picking';
 import {
   ADDRESS_OPTION,
+  ADDRESS_PLACEHOLDER,
   addAllPages,
   createHeaderComponent,
   editFooter,
@@ -88,7 +103,7 @@ function RegionFields(props: SitePanelProps & { region: SiteRegion; legend: stri
 }
 
 /** A labelled text input whose typing edits the document (`edit` gives the edited document), with its field's error. */
-function TextField(props: { api: ContentEditorApi; label: string; field: string; value: string; edit(text: string): SiteDocument | null; name?: string; action?: string }): JSX.Element {
+function TextField(props: { api: ContentEditorApi; label: string; field: string; value: string; edit(text: string): SiteDocument | null; name?: string; action?: string; placeholder?: string }): JSX.Element {
   const { api } = props;
   return (
     <label>{props.label}
@@ -96,6 +111,7 @@ function TextField(props: { api: ContentEditorApi; label: string; field: string;
         name={props.name}
         data-action={props.action}
         value={props.value}
+        placeholder={props.placeholder}
         aria-invalid={api.isInvalid(props.field)}
         onInput={(event) => api.editField(props.field, props.edit(event.currentTarget.value))}
         onChange={(event) => api.revertIfInvalid(props.field, event.currentTarget, props.value)}
@@ -136,7 +152,7 @@ function NavRow(props: { api: ContentEditorApi; item: NavItem; index: number; co
         </select>
       </label>
       <Show when={value() === ADDRESS_OPTION}>
-        <TextField api={api} label="Address" field={field('url')} value={props.item.url ?? ''} edit={edit('url')} />
+        <TextField api={api} label="Address" field={field('url')} value={props.item.url ?? ''} placeholder={ADDRESS_PLACEHOLDER} edit={edit('url')} />
       </Show>
       <div class="site-nav-actions">
         {button('up', 'Move up', () => move(props.index - 1, 'up'), props.index === 0)}
@@ -165,6 +181,11 @@ export function SitePanel(props: SitePanelProps): JSX.Element {
     if (api.commit(addNavItem(api.document(), newNavItem(api.document())))) focus(nav().length - 1, 'label');
   }
 
+  /** Sets the share image or icon to `asset` (or removes it), removing the old image if nothing else uses it. */
+  function setImage(field: 'image' | 'favicon', asset: AssetRef | undefined) {
+    api.commit(swapAsset(setSiteField(api.document(), field, asset?.id), asset, site()[field]));
+  }
+
   function makeHeader() {
     const made = createHeaderComponent(api.document());
     api.commit(withRegionComponent(made.document, 'header', made.id));
@@ -175,6 +196,35 @@ export function SitePanel(props: SitePanelProps): JSX.Element {
       <div class="property-section">
         <h3>Site</h3>
         <TextField api={api} label="Site name" name="site-name" field="site:name" value={site().name ?? ''} edit={(text) => setSiteName(api.document(), text)} />
+        <label>Description <small>For search results and link previews, on pages without their own</small>
+          <textarea
+            name="site-description"
+            rows={3}
+            value={site().description ?? ''}
+            aria-invalid={api.isInvalid('site:description')}
+            onInput={(event) => api.editField('site:description', setSiteField(api.document(), 'description', event.currentTarget.value.trim() === '' ? undefined : event.currentTarget.value))}
+            onChange={(event) => api.revertIfInvalid('site:description', event.currentTarget, site().description ?? '')}
+          />
+          <api.FieldError field="site:description" />
+        </label>
+        <ImageField
+          legend="Share image"
+          name="site-image"
+          document={api.document}
+          assets={api.assets}
+          value={site().image}
+          note="Shown when a link to the site is shared. At least 1200 pixels wide works best."
+          onChange={(asset) => setImage('image', asset)}
+        />
+        <ImageField
+          legend="Favicon"
+          name="site-favicon"
+          document={api.document}
+          assets={api.assets}
+          value={site().favicon}
+          note={`The icon browsers show in tabs: a square image of at least ${MIN_FAVICON_SIZE}×${MIN_FAVICON_SIZE} pixels (180×180 for phones).`}
+          onChange={(asset) => setImage('favicon', asset)}
+        />
       </div>
       <div class="property-section">
         <RegionFields {...props} region="header" legend="Header">

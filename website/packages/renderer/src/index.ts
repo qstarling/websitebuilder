@@ -23,20 +23,18 @@ export {
   formatDate,
   publishedItems,
   renderContentItem,
-  renderContentItemDocument,
   renderContentListing,
-  renderContentListingDocument,
   renderTagIndex,
-  renderTagIndexDocument,
   renderTagPage,
-  renderTagPageDocument,
   tagIndexRoute,
   tagRoute,
   tagSlug,
 } from './content.js';
+export { renderContentItemDocument, renderContentListingDocument, renderTagIndexDocument, renderTagPageDocument } from './content-document.js';
 export type { ContentKind, ContentTag } from './content.js';
 export { getListing } from './routes.js';
-export { renderMarkdown } from './markdown.js';
+export { markdownAssetIdsResolved, renderMarkdown } from './markdown.js';
+export { absoluteVariantUrl, shareVariant } from './head.js';
 export {
   ANIMATABLE_PROPERTIES,
   DEFAULT_ANIMATION_DURATION,

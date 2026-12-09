@@ -1,0 +1,23 @@
+/* The image picker (ImagePicker.tsx), loaded with it. Its frame is ModalDialog's, whose look account.css has only once
+   the account side has loaded, so the picker sets its own. */
+.image-picker { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; overflow: auto; }
+.image-picker::backdrop { background: rgba(22, 22, 20, .35); backdrop-filter: blur(4px); }
+.image-picker .account-modal-body { padding: 16px 18px 18px; font-size: 12px; }
+.image-picker form { display: grid; gap: 12px; }
+.image-picker label { display: grid; gap: 4px; font-weight: 600; }
+.image-picker input:not([type]), .image-picker input[name="image-alt"] {
+  height: 32px; padding: 0 9px; border: 1px solid #d9d9d2; border-radius: 6px; background: white; font: inherit; font-weight: 400;
+}
+.image-picker label.checkbox { display: flex; align-items: center; gap: 8px; font-weight: 400; }
+.image-picker .modal-actions { padding: 0; }
+.image-picker .layout-note, .image-picker .field-error { margin: 0; }
+.image-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-height: 300px; margin: 0; padding: 10px; overflow: auto; border: 1px solid #e0e0d9; border-radius: 7px; }
+.image-choices legend { padding: 0 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+.image-choice { position: relative; display: grid; gap: 4px; padding: 6px; border: 1px solid #e0e0d9; border-radius: 6px; font-weight: 400 !important; font-size: 11px; overflow-wrap: anywhere; cursor: pointer; }
+.image-choice:has(input:checked) { border-color: #171717; box-shadow: 0 0 0 1px #171717; }
+.image-choice:focus-within { outline: 2px solid #ff5a36; outline-offset: 2px; }
+.image-choice input { position: absolute; top: 8px; left: 8px; margin: 0; }
+.image-choice img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; background: #ece8df; }
+.image-picker label.upload-button { position: relative; display: inline-flex; justify-self: start; align-items: center; height: 28px; cursor: pointer; }
+.image-picker label.upload-button input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.image-picker label.upload-button:focus-within { outline: 2px solid #ff5a36; outline-offset: 2px; }

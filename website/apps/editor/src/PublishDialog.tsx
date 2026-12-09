@@ -4,7 +4,7 @@ import { For, Show, untrack, type Accessor, type JSX } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { isSiteName, normalizeHostUrl } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
-import type { PublishState } from './publish-state';
+import { groupAltWarnings, type PublishState } from './publish-state';
 
 /** Scrolls a message that just appeared into view, since the dialog's body scrolls. */
 const revealSoon = (element: HTMLElement) => queueMicrotask(() => element.scrollIntoView?.({ block: 'nearest' }));
@@ -51,6 +51,7 @@ function LegacyHost(props: { state: PublishState }): JSX.Element {
 
 export function PublishDialog(props: { publish: PublishState; document: Accessor<SiteDocument> }) {
   const state = props.publish;
+  const warnings = () => groupAltWarnings(props.document(), state.report()?.warnings ?? []);
   return (
     <Show when={state.report()}>
       {(report) => (
@@ -136,10 +137,19 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                 </details>
               </Show>
               <Show when={state.downloadError()}>{(message) => <p class="import-error" role="alert" data-testid="download-error">{message()}</p>}</Show>
-              <Show when={report().warnings.length > 0}>
+              <Show when={warnings().others.length > 0}>
                 <ul class="issues warnings" data-testid="publish-warnings">
-                  <For each={report().warnings}>{(issue) => <li>{issue.message}</li>}</For>
+                  <For each={warnings().others}>{(issue) => <li>{issue.message}</li>}</For>
                 </ul>
+              </Show>
+              <Show when={warnings().missingAlt > 0}>
+                <details class="issues warnings alt-warnings" data-testid="publish-alt-warnings">
+                  <summary>{warnings().missingAlt === 1 ? '1 image has' : `${warnings().missingAlt} images have`} no alt text</summary>
+                  <p class="publish-note">Screen readers have nothing to say for them. Describe each one, or mark it decorative, in:</p>
+                  <ul>
+                    <For each={warnings().places}>{(place) => <li>{place}</li>}</For>
+                  </ul>
+                </details>
               </Show>
             </div>
             <div class="modal-actions">

@@ -49,8 +49,8 @@ describe('the "Links to" select', () => {
       expect(targetFor(targetValue(target), { label: 'X', url: '/x' })).toEqual(target);
     }
     // Another address keeps the link's own address, or starts one.
-    expect(targetFor(ADDRESS_OPTION)).toEqual({ url: 'https://' });
-    expect(targetFor('listing:nonsense')).toEqual({ url: 'https://' });
+    expect(targetFor(ADDRESS_OPTION)).toEqual({ url: '' });
+    expect(targetFor('listing:nonsense')).toEqual({ url: '' });
   });
 });
 
@@ -64,7 +64,7 @@ describe('adding links', () => {
     expect(addAllPages(doc)).toBe(doc);
     expect(newNavItem(doc)).toEqual({ label: 'Journal', listing: 'posts' });
     const { postsListing: _listing, ...content } = doc.content!;
-    expect(newNavItem({ ...doc, content })).toEqual({ label: 'Link', url: 'https://' });
+    expect(newNavItem({ ...doc, content })).toEqual({ label: 'Link', url: '' });
   });
 });
 

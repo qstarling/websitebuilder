@@ -7,27 +7,36 @@
 import { For, Show, createMemo, type JSX } from 'solid-js';
 import {
   CONTENT_DEFAULTS,
+  getAsset,
   getContent,
   getContentItem,
   isPublished,
   setContentListing,
   updateContentItem,
+  type ContentImage,
   type ContentItem,
   type ContentKind,
   type ContentListing,
   type SiteDocument,
 } from '@portfolio-blog/document';
-import { renderContentItem, renderContentListing, tagIndexRoute } from '@portfolio-blog/renderer';
+import { renderContentItem, renderContentListing, tagIndexRoute, type RenderWarning } from '@portfolio-blog/renderer';
 import {
   dateInputValue,
   formatTags,
+  insertAtCaret,
   isAbsoluteHttpUrl,
   itemSummary,
+  markdownImage,
   parseTags,
   routeForTitle,
+  swapAsset,
+  withAsset,
   withDate,
 } from './content-editing';
+import { ChooseImage, CurrentImage } from './image-picking';
+import type { ImageChoice } from './ImagePicker';
 import { PreviewFrame, isElement } from './PreviewFrame';
+import type { AssetState } from './asset-state';
 
 const PREVIEW_OPTIONS = { chrome: 'inert' } as const;
 
@@ -47,6 +56,8 @@ export type CommitCheck =
 
 export interface ContentEditorApi {
   document(): SiteDocument;
+  /** Uploads to the asset server, for the image picker. */
+  assets: AssetState;
   /** Commits an edit typed into `field`; `null` rejects it with `rejection` shown beside the field. */
   editField(field: string, next: SiteDocument | null, check?: CommitCheck, rejection?: string): boolean;
   commit(next: SiteDocument, check?: CommitCheck): boolean;
@@ -144,7 +155,18 @@ export function ContentWorkspace(props: {
       : renderContentItem(props.api.document(), props.selection.kind, props.selection.id, PREVIEW_OPTIONS),
   );
   let previewDoc: Document | null = null;
+  let textarea: HTMLTextAreaElement | undefined;
+  /** The selection in the text when the image picker opened, and the caret after an image it inserted. */
+  let selection = { start: 0, end: 0 };
+  let insertedAt: number | null = null;
   const bodyField = () => `content:${props.selection.kind}:${props.selection.id}:body`;
+  // The body's images without alt text are listed under it, so the preview's own list leaves them out.
+  const isBodyAlt = (warning: RenderWarning) => warning.code === 'missing-alt' && warning.body === true;
+  const otherWarnings = () => rendered().warnings.filter((warning) => !isBodyAlt(warning));
+  const altNotes = () => {
+    const named = `"${item()?.title}": `;
+    return rendered().warnings.filter(isBodyAlt).map(({ message }) => (message.startsWith(named) ? message.slice(named.length) : message));
+  };
 
   function editBody(value: string) {
     const current = item();
@@ -155,6 +177,23 @@ export function ContentWorkspace(props: {
     });
   }
 
+  /** Puts the chosen image where the caret was, as `![alt](asset:id)`: the asset and the text in one Undo step. */
+  function insertImage(choice: ImageChoice) {
+    const current = item();
+    if (!current) return;
+    const { text, caret } = insertAtCaret(current.body, selection.start, selection.end, markdownImage(choice.alt, choice.asset.id));
+    const next = updateContentItem(withAsset(props.api.document(), choice.asset), props.selection.kind, current.id, { body: text });
+    if (props.api.commit(next)) insertedAt = caret;
+  }
+
+  /** After an insert, the text gets focus with the caret after the image; otherwise focus goes back to the button. */
+  function focusAfterInsert(): HTMLElement | undefined {
+    if (insertedAt === null || !textarea) return undefined;
+    textarea.setSelectionRange(insertedAt, insertedAt);
+    insertedAt = null;
+    return textarea;
+  }
+
   return (
     <section class="workspace">
       <div class="canvas-toolbar">{props.toolbar}</div>
@@ -162,15 +201,38 @@ export function ContentWorkspace(props: {
         <Show when={item()}>
           {(current) => (
             <div class="writing-pane">
-              <label for="content-body">Text <small>Markdown: # heading, **bold**, *italic*, [link](https://…), ![image](https://…), - list, &gt; quote</small></label>
+              <div class="writing-tools">
+                <label for="content-body">Text <small>Markdown: # heading, **bold**, *italic*, [link](https://…), - list, &gt; quote</small></label>
+                <ChooseImage
+                  label="Insert image…"
+                  name="insert-image"
+                  title="Insert image"
+                  action="Insert"
+                  alt="body"
+                  document={props.api.document}
+                  assets={props.api.assets}
+                  onOpen={() => {
+                    selection = { start: textarea?.selectionStart ?? current().body.length, end: textarea?.selectionEnd ?? current().body.length };
+                    insertedAt = null;
+                  }}
+                  onPick={insertImage}
+                  returnFocus={focusAfterInsert}
+                />
+              </div>
               <textarea
                 id="content-body"
                 name="body"
+                ref={textarea}
                 spellcheck
                 value={current().body}
                 placeholder={`Write your ${NOUN[props.selection.kind].one} here…`}
                 onInput={(event) => editBody(event.currentTarget.value)}
               />
+              <Show when={altNotes().length > 0}>
+                <ul class="alt-notes" aria-label="Images without alt text" data-testid="body-alt-notes">
+                  <For each={altNotes()}>{(note) => <li>{note}</li>}</For>
+                </ul>
+              </Show>
             </div>
           )}
         </Show>
@@ -194,9 +256,9 @@ export function ContentWorkspace(props: {
               </div>
             </Show>
           </article>
-          <Show when={rendered().warnings.length > 0}>
+          <Show when={otherWarnings().length > 0}>
             <ul class="preview-warnings" data-testid="content-warnings">
-              <For each={rendered().warnings}>{(warning) => <li>{warning.message}</li>}</For>
+              <For each={otherWarnings()}>{(warning) => <li>{warning.message}</li>}</For>
             </ul>
           </Show>
         </div>
@@ -258,14 +320,44 @@ function ItemProperties(props: { api: ContentEditorApi; kind: ContentKind; id: s
     edit('date', publishedAt === null ? null : { publishedAt }, 'Not saved: pick a date.');
   }
 
-  function editCover(url: string, alt: string) {
+  const cover = () => item()?.coverImage;
+  const coverAsset = () => {
+    const id = cover()?.assetId;
+    return id === undefined ? undefined : getAsset(api.document(), id);
+  };
+  const coverAltMissing = () => cover() !== undefined && cover()!.decorative !== true && cover()!.alt.trim() === '';
+
+  /** Sets the cover (or with `undefined` removes it), adding `asset` and removing the old cover's if nothing else uses it. */
+  function setCover(next: ContentImage | undefined, asset?: ImageChoice['asset']) {
+    const updated = updateContentItem(api.document(), props.kind, props.id, { coverImage: next });
+    api.commit(swapAsset(updated, asset, cover()?.assetId), check());
+  }
+
+  /** The cover at an address typed in, keeping its alt text; an empty address removes an address's cover. */
+  function editCoverUrl(url: string) {
     const trimmed = url.trim();
+    const current = cover();
     if (trimmed === '') {
-      edit('cover', { coverImage: undefined });
+      // Clearing the address removes an address's cover; a chosen image stays.
+      const next = current?.url === undefined ? api.document() : updateContentItem(api.document(), props.kind, props.id, { coverImage: undefined });
+      api.editField(field('cover'), next, check());
       return;
     }
-    edit('cover', isAbsoluteHttpUrl(trimmed) ? { coverImage: { url: trimmed, alt } } : null,
-      'Not saved: use a full address starting with https://. Images are not copied into the site.');
+    if (!isAbsoluteHttpUrl(trimmed)) {
+      edit('cover', null, 'Not saved: use a full address starting with https://, or choose an image.');
+      return;
+    }
+    const { assetId: _assetId, url: _url, ...rest } = current ?? { alt: '' };
+    const next = updateContentItem(api.document(), props.kind, props.id, { coverImage: { ...rest, url: trimmed } });
+    api.editField(field('cover'), swapAsset(next, undefined, current?.assetId), check());
+  }
+
+  /** Changes the cover's alt text or whether it is decorative. */
+  function editCoverText(patch: { alt?: string; decorative?: boolean }) {
+    const current = cover();
+    if (!current) return;
+    const { decorative: _decorative, ...rest } = { ...current, ...patch };
+    edit('cover', { coverImage: { ...rest, ...((patch.decorative ?? current.decorative) === true ? { decorative: true } : {}) } as ContentImage });
   }
 
   return (
@@ -341,27 +433,55 @@ function ItemProperties(props: { api: ContentEditorApi; kind: ContentKind; id: s
               </label>
             </Show>
           </div>
-          <div class="property-section">
+          <div class="property-section image-section">
             <h3>Cover image</h3>
-            <label>Image address
+            <Show when={coverAsset()}>{(asset) => <CurrentImage asset={asset()} />}</Show>
+            <ChooseImage
+              label="Choose image…"
+              name="cover-choose"
+              title="Cover image"
+              action="Use image"
+              alt="cover"
+              document={api.document}
+              assets={api.assets}
+              current={cover()?.assetId}
+              onPick={(choice) => setCover({ assetId: choice.asset.id, alt: choice.alt, ...(choice.decorative ? { decorative: true } : {}) }, choice.asset)}
+            />{' '}
+            <Show when={cover()}>
+              <button type="button" class="button small ghost" name="cover-remove" onClick={() => setCover(undefined)}>Remove cover</button>
+            </Show>
+            <label>Or use an address
               <input
                 name="cover-url"
-                value={current().coverImage?.url ?? ''}
+                value={cover()?.url ?? ''}
                 placeholder="https://…"
                 aria-invalid={api.isInvalid(field('cover'))}
-                onInput={(event) => editCover(event.currentTarget.value, current().coverImage?.alt ?? '')}
-                onChange={(event) => api.revertIfInvalid(field('cover'), event.currentTarget, current().coverImage?.url ?? '')}
+                onInput={(event) => editCoverUrl(event.currentTarget.value)}
+                onChange={(event) => api.revertIfInvalid(field('cover'), event.currentTarget, cover()?.url ?? '')}
               />
             </label>
             <label>Alt text
               <input
                 name="cover-alt"
-                value={current().coverImage?.alt ?? ''}
-                disabled={!current().coverImage}
+                value={cover()?.alt ?? ''}
+                disabled={!cover() || cover()?.decorative === true}
                 placeholder="What the image shows"
-                onInput={(event) => editCover(current().coverImage?.url ?? '', event.currentTarget.value)}
+                onInput={(event) => editCoverText({ alt: event.currentTarget.value })}
               />
             </label>
+            <label class="checkbox">
+              <input
+                type="checkbox"
+                name="cover-decorative"
+                checked={cover()?.decorative === true}
+                disabled={!cover()}
+                onChange={(event) => editCoverText({ decorative: event.currentTarget.checked })}
+              />
+              Decorative image (screen readers skip it)
+            </label>
+            <Show when={coverAltMissing()}>
+              <p class="layout-note" role="note">This cover has no alt text: describe it, or mark it decorative.</p>
+            </Show>
             <FieldError field={field('cover')} />
           </div>
           <button class="button danger" onClick={() => props.onDelete()}>Delete {noun()}</button>

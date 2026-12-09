@@ -529,6 +529,13 @@ export interface HtmlDocumentOptions extends RenderOptions {
    * scene load it as a module script (deferred, so it runs once the page is parsed); other pages do not.
    */
   sceneBootScript?: string;
+  /**
+   * The site's absolute address: its origin and base path, without a trailing slash, e.g. `https://example.com/blog`.
+   * With `canonical`, pages get a canonical link, Open Graph and a Twitter card, whose addresses must be absolute.
+   */
+  siteUrl?: string;
+  /** This page's absolute address, as in the sitemap, e.g. `https://example.com/blog/about`. */
+  canonical?: string;
 }
 
 /** Puts a rendered fragment and its CSS into a complete HTML document with a title and meta description. */
@@ -541,6 +548,8 @@ export function wrapHtmlDocument(
     feed?: FeedLink | undefined;
     script?: string | undefined;
     moduleScript?: string | undefined;
+    /** Lines to add after the description, each starting with a newline (see `head.ts`). Not escaped here. */
+    head?: string;
   },
 ): RenderResult {
   const description = typeof meta.description === 'string' && meta.description !== ''
@@ -558,7 +567,7 @@ export function wrapHtmlDocument(
   const html =
     `<!doctype html>\n<html lang="${escapeHtml(meta.lang)}">\n<head>\n<meta charset="utf-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +
-    `<title>${escapeHtml(meta.title)}</title>${description}${feed}${script}\n` +
+    `<title>${escapeHtml(meta.title)}</title>${description}${meta.head ?? ''}${feed}${script}\n` +
     `<style>\n${result.css}\n</style>\n</head>\n<body>\n${result.html}\n</body>\n</html>\n`;
   return { ...result, html };
 }

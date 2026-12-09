@@ -274,9 +274,12 @@ export default function App() {
     return false;
   }
 
+  const assets = createAssetState({ storage, document, selectedNode: sel.selectedNode, tryCommit, setStatus, account });
+
   /** What the Posts and Projects panels (and the Style and Theme panels) use to read and change the document. */
   const contentApi: ContentEditorApi = {
     document,
+    assets,
     editField,
     commit: (next, check) => commit(next, { check }),
     revertIfInvalid: fields.revertIfInvalid,
@@ -299,7 +302,7 @@ export default function App() {
       editField,
     }),
     contentApi,
-    assets: createAssetState({ storage, document, selectedNode: sel.selectedNode, tryCommit, setStatus, account }),
+    assets,
     commit,
     activePage,
     activePageId: sel.activePageId,
