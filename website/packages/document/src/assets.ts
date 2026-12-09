@@ -10,8 +10,11 @@ import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import { CONTENT_KINDS } from './content.js';
 import { isRecord } from './records.js';
 
-/** An address on this computer (`localhost`, `127.x.x.x`, `[::1]`, `0.0.0.0`), which visitors of a site cannot reach. */
-export const LOCAL_HOST = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)/i;
+/**
+ * An address on this computer (`localhost` and its subdomains, with or without the final dot, `127.x.x.x`, `[::1]`,
+ * `0.0.0.0`, also after a user name), which visitors of a site cannot reach.
+ */
+export const LOCAL_HOST = /^https?:\/\/(?:[^/?#@]*@)?(?:(?:[a-z0-9-]+\.)*localhost\.?|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)/i;
 
 /** What an asset id may be in an `asset:` image or a cover's `assetId` (the schema's `ContentImage.assetId`). */
 export const ASSET_ID = /^[A-Za-z0-9._~-]{1,128}$/;
