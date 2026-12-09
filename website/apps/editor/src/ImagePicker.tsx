@@ -111,7 +111,9 @@ export function ImagePicker(props: ImagePickerProps): JSX.Element {
             type="file"
             name="image-file"
             accept={ACCEPTED_IMAGE_TYPES}
-            disabled={uploading()}
+            // Not `disabled`: that would drop focus from it to the page while the image uploads.
+            aria-disabled={uploading()}
+            onClick={(event) => { if (uploading()) event.preventDefault(); }}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = '';

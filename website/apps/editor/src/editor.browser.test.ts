@@ -1046,8 +1046,18 @@ describe('editor: posts', () => {
     await picker.getByRole('group', { name: 'Images in this site' }).waitFor();
     // No images yet, so focus starts on the upload.
     expect(await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.name)).toBe('image-file');
+    // A slow upload, during which focus stays where it was.
+    let answer = () => {};
+    await page.route('**/v1/assets', async (route) => {
+      await new Promise<void>((resolve) => { answer = resolve; });
+      await route.fallback();
+    });
     await picker.locator('input[name="image-file"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') });
+    await picker.getByText('Optimizing…').waitFor();
+    expect(await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.name)).toBe('image-file');
+    answer();
     await expect.poll(() => picker.getByRole('radio', { name: /photo\.jpg/ }).isChecked()).toBe(true);
+    expect(await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.name)).toBe('image-file');
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.name)).toBe('image-alt');
     await page.keyboard.type('A [small] photo');
