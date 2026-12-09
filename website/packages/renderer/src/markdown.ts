@@ -12,6 +12,7 @@
  * into the site when assets are bundled), or an absolute http(s) address, which is not copied.
  */
 
+import { ASSET_ID } from '@portfolio-blog/document/helpers';
 import { COLUMN_IMAGE_SIZES, pictureHtml, type PictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { RenderWarning } from './types.js';
@@ -45,8 +46,6 @@ const NUMBERED = /^( {0,3})(\d{1,9})([.)])[ \t]+(.*)$/;
 const BLANK = /^\s*$/;
 
 const ABSOLUTE_HTTP = /^https?:\/\/[^\s]+$/i;
-/** An image of the document's assets; the id as `ContentImage.assetId` allows. */
-const ASSET_IMAGE = /^asset:([A-Za-z0-9._~-]{1,128})$/;
 
 const PUNCTUATION = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 
@@ -459,8 +458,8 @@ function image(url: string, alt: string, title: string | null, ctx: BodyContext)
   const trimmed = url.trim();
   // Only space after the id is let go: `< asset:x>` is not an asset image, as document's `markdownAssetIds` agrees,
   // which decides what is bundled and what an editor keeps.
-  const asset = ASSET_IMAGE.exec(url.trimEnd());
-  const html = asset ? assetImage(asset[1]!, alt, title, ctx) : urlImage(trimmed, alt, title, ctx);
+  const id = url.trimEnd().match(/^asset:(.*)$/s)?.[1];
+  const html = id !== undefined && ASSET_ID.test(id) ? assetImage(id, alt, title, ctx) : urlImage(trimmed, alt, title, ctx);
   if (html !== '' && alt.trim() === '') {
     ctx.warn({ code: 'missing-alt', message: `Image ${ctx.images} (${trimmed.slice(0, 80)}) has no alt text; describe it.`, body: true });
   }

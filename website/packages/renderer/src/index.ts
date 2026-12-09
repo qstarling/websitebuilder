@@ -33,8 +33,8 @@ export {
 export { renderContentItemDocument, renderContentListingDocument, renderTagIndexDocument, renderTagPageDocument } from './content-document.js';
 export type { ContentKind, ContentTag } from './content.js';
 export { getListing } from './routes.js';
-export { markdownAssetIdsResolved, renderMarkdown } from './markdown.js';
-export { absoluteVariantUrl, shareVariant } from './head.js';
+export { renderMarkdown } from './markdown.js';
+export { shareFile, shareVariant } from './head.js';
 export {
   ANIMATABLE_PROPERTIES,
   DEFAULT_ANIMATION_DURATION,

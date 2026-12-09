@@ -145,8 +145,8 @@ describe('the share lines', () => {
 });
 
 describe('the share image', () => {
-  const ogImage = (doc: SiteDocument, options: HtmlDocumentOptions = at('/')) =>
-    /og:image" content="([^"]*)"/.exec(renderHtmlDocument(doc, 'home', options).html)?.[1];
+  const ogImageOf = (html: string) => /og:image" content="([^"]*)"/.exec(html)?.[1];
+  const ogImage = (doc: SiteDocument, options: HtmlDocumentOptions = at('/')) => ogImageOf(renderHtmlDocument(doc, 'home', options).html);
 
   it('is the narrowest JPEG or PNG at least 1200 px wide, else the widest, and never AVIF or WebP', () => {
     expect(shareVariant(hero)?.width).toBe(1280);
@@ -164,7 +164,7 @@ describe('the share image', () => {
       pages: { home: { id: 'home', route: '/', title: 'Home', image: 'other' }, bare: { id: 'bare', route: '/bare', title: 'Bare' } },
     });
     expect(ogImage(doc)).toBe(`${BASE}/other-1200w.0123456789ab.png`);
-    expect(/og:image" content="([^"]*)"/.exec(renderHtmlDocument(doc, 'bare', at('/bare')).html)?.[1]).toBe(`${BASE}/hero-1280w.0123456789ab.jpg`);
+    expect(ogImageOf(renderHtmlDocument(doc, 'bare', at('/bare')).html)).toBe(`${BASE}/hero-1280w.0123456789ab.jpg`);
     const withUrlCover = { ...post, coverImage: { url: 'https://images.example.com/c.jpg', alt: 'C', decorative: true } };
     const article = renderContentItemDocument(siteDoc({ image: 'hero' }, { content: { posts: [withUrlCover], projects: [] } }), 'posts', 'ferns', at('/f')).html;
     expect(article).toContain('<meta property="og:image" content="https://images.example.com/c.jpg">');
@@ -173,7 +173,7 @@ describe('the share image', () => {
     // A cover on this computer is passed over for the site's image.
     const localCover = { ...post, coverImage: { url: 'http://localhost:8080/c.jpg', alt: 'C' } };
     const localArticle = renderContentItemDocument(siteDoc({ image: 'hero' }, { content: { posts: [localCover], projects: [] } }), 'posts', 'ferns', at('/f')).html;
-    expect(/og:image" content="([^"]*)"/.exec(localArticle)?.[1]).toBe(`${BASE}/hero-1280w.0123456789ab.jpg`);
+    expect(ogImageOf(localArticle)).toBe(`${BASE}/hero-1280w.0123456789ab.jpg`);
   });
 
   it('is the bundled copy, the public pipeline file, or none for a file on this computer', () => {

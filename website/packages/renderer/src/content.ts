@@ -8,7 +8,7 @@
 import { isPublished, isRecord, publishedTime, type ContentKind } from '@portfolio-blog/document/helpers';
 import type { ContentItem, ContentListing, SiteDocument } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex } from './css.js';
-import { COLUMN_IMAGE_SIZES, assetPicture, pictureHtml } from './assets.js';
+import { COLUMN_IMAGE_SIZES, assetPicture, pictureHtml, type PictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, tag } from './escape.js';
 import { renderMarkdown } from './markdown.js';
 import { buildBreakpoints } from './layout.js';
@@ -159,28 +159,21 @@ interface ImageContext {
   warn: (warning: RenderWarning) => void;
 }
 
-/** A cover from the assets, as a `<picture>`, or nothing with a warning. */
-function assetCover(doc: SiteDocument, item: ContentItem, id: string, attributes: Record<string, string>, ctx: ImageContext): string {
-  const picture = assetPicture(doc, id, ctx.basePath, ctx.assetPath);
-  if (picture === 'missing') {
-    ctx.warn({ code: 'missing-asset', message: `The cover image of "${item.title}" was left out: the site has no asset "${id}".` });
-    return '';
+/** What a cover shows: an asset's sources, or the address alone; nothing, with a warning, when it cannot be shown. */
+function coverPicture(doc: SiteDocument, item: ContentItem, cover: Record<string, unknown>, ctx: ImageContext): PictureSources | undefined {
+  const leftOut = (code: RenderWarning['code'], why: string) => {
+    ctx.warn({ code, message: `The cover image of "${item.title}" was left out: ${why}` });
+    return undefined;
+  };
+  const id = cover.assetId;
+  if (typeof id === 'string') {
+    const picture = assetPicture(doc, id, ctx.basePath, ctx.assetPath);
+    if (picture === 'missing') return leftOut('missing-asset', `the site has no asset "${id}".`);
+    return picture === 'not-image' ? leftOut('invalid-url', `asset "${id}" is not an image.`) : picture;
   }
-  if (picture === 'not-image') {
-    ctx.warn({ code: 'invalid-url', message: `The cover image of "${item.title}" was left out: asset "${id}" is not an image.` });
-    return '';
-  }
-  return pictureHtml(picture, attributes, COLUMN_IMAGE_SIZES);
-}
-
-/** A cover at an address, as an `<img>`, or nothing with a warning. */
-function urlCover(item: ContentItem, url: unknown, attributes: Record<string, string>, ctx: ImageContext): string {
-  const address = typeof url === 'string' ? url.trim() : '';
-  if (!/^https?:\/\//i.test(address) || sanitizeUrl(address) === null) {
-    ctx.warn({ code: 'invalid-url', message: `The cover image of "${item.title}" was left out: it must be an absolute http(s) address.` });
-    return '';
-  }
-  return tag('img', { class: attributes.class, src: address, alt: attributes.alt, loading: 'lazy', decoding: 'async' });
+  const address = typeof cover.url === 'string' ? cover.url.trim() : '';
+  if (!/^https?:\/\//i.test(address) || sanitizeUrl(address) === null) return leftOut('invalid-url', 'it must be an absolute http(s) address.');
+  return { src: address, sources: [] };
 }
 
 /**
@@ -192,12 +185,12 @@ function coverImage(doc: SiteDocument, item: ContentItem, className: string, ctx
   if (!isRecord(cover)) return '';
   const decorative = cover.decorative === true;
   const alt = !decorative && typeof cover.alt === 'string' ? cover.alt : '';
-  const attributes = { class: className, alt };
-  const html = typeof cover.assetId === 'string' ? assetCover(doc, item, cover.assetId, attributes, ctx) : urlCover(item, cover.url, attributes, ctx);
-  if (html !== '' && checkAlt && !decorative && alt.trim() === '') {
+  const picture = coverPicture(doc, item, cover, ctx);
+  if (picture === undefined) return '';
+  if (checkAlt && !decorative && alt.trim() === '') {
     ctx.warn({ code: 'missing-alt', message: `The cover image of "${item.title}" has no alt text; describe it, or mark it decorative.` });
   }
-  return html;
+  return pictureHtml(picture, { class: className, alt }, COLUMN_IMAGE_SIZES);
 }
 
 /**

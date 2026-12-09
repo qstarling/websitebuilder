@@ -5,7 +5,7 @@
 
 import { isRecord, own } from '@portfolio-blog/document/helpers';
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
-import { MISSING_ALT, pictureHtml, pictureSources, type PictureSources } from './assets.js';
+import { pictureHtml, pictureSources, type PictureSources } from './assets.js';
 import { formatNumber, isSafeCssValue } from './css.js';
 import { escapeHtml, sanitizeUrl, tag, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
@@ -326,7 +326,7 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
       const alt = decorative ? '' : (str(props.alt) ?? '');
       const picture = imageSource(node, props, ctx);
       if (picture === undefined) return tag('div', { ...common, 'data-empty': '', role: 'img', 'aria-label': alt });
-      if (!decorative && alt.trim() === '') ctx.warn({ code: 'missing-alt', message: MISSING_ALT, nodeId: node.id });
+      if (!decorative && alt.trim() === '') ctx.warn({ code: 'missing-alt', message: 'Image has no alt text; describe it, or mark it decorative.', nodeId: node.id });
       const sizes = picture.srcset !== undefined || picture.sources.length > 0 ? imageSizes(rects) : undefined;
       return pictureHtml(picture, { ...common, alt }, sizes);
     }

@@ -1,6 +1,6 @@
 import { isRecord, own } from '@portfolio-blog/document/helpers';
 import type { ContentItem, ContentListing, SiteDocument } from '@portfolio-blog/schema-ts';
-import { absoluteVariantUrl, escapeHtml, sanitizeUrl, shareVariant } from '@portfolio-blog/renderer';
+import { escapeHtml, sanitizeUrl, shareFile } from '@portfolio-blog/renderer';
 
 /** Where the feed is written, at the root of the site. */
 export const FEED_PATH = 'feed.xml';
@@ -58,7 +58,7 @@ function enclosureFiles(assets: SiteDocument['assets'] | undefined): Map<string,
 }
 
 /**
- * The cover of `item` as an enclosure. An asset's is the JPEG or PNG file a link preview shows (see `shareVariant`), at
+ * The cover of `item` as an enclosure. An asset's is the JPEG or PNG file a link preview shows (see `shareFile`), at
  * its bundled or public address; an address's is found in `sized`. None when the size of the file is not known.
  */
 function coverEnclosure(item: ContentItem, sized: Map<string, EnclosureFile>, files: { siteBase: string; assets?: SiteDocument['assets']; assetPath?: string }): Enclosure | undefined {
@@ -66,9 +66,9 @@ function coverEnclosure(item: ContentItem, sized: Map<string, EnclosureFile>, fi
   if (!isRecord(cover)) return undefined;
   if (typeof cover.assetId === 'string') {
     const asset = isRecord(files.assets) ? own(files.assets, cover.assetId) : undefined;
-    const variant = isRecord(asset) && asset.type === 'image' ? shareVariant(asset) : undefined;
-    const url = variant === undefined ? undefined : absoluteVariantUrl(variant, files.siteBase, files.assetPath);
-    return url === undefined || variant?.bytes === undefined ? undefined : { url, bytes: variant.bytes, mimeType: variant.mimeType };
+    const file = isRecord(asset) && asset.type === 'image' ? shareFile(asset, files.siteBase, files.assetPath) : undefined;
+    const bytes = file?.variant.bytes;
+    return bytes === undefined ? undefined : { url: file!.url, bytes, mimeType: file!.variant.mimeType };
   }
   const address = cover.url;
   const url = typeof address === 'string' ? sanitizeUrl(address) : null;

@@ -43,9 +43,6 @@ export interface PictureSources {
 /** The `sizes` of a post's cover and body images: the content column (44rem less its padding), or the viewport. */
 export const COLUMN_IMAGE_SIZES = '(min-width: 704px) 656px, 100vw';
 
-/** The `missing-alt` warning for an image element or a cover, which can be marked decorative instead. */
-export const MISSING_ALT = 'Image has no alt text; describe it, or mark it decorative.';
-
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
 const isSize = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;

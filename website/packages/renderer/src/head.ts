@@ -88,13 +88,16 @@ export function shareVariant(asset: AssetRef): ImageVariant | undefined {
 }
 
 /**
- * The absolute address of `variant` on a site at `siteUrl`: its bundled copy under `assetPath`, or else the asset
- * pipeline's address when it is public. None for a file only this computer serves.
+ * The file a link preview shows of `asset` (its {@link shareVariant}) and its absolute address on a site at `siteUrl`:
+ * its bundled copy under `assetPath`, or else the asset pipeline's address when it is public. None without such a
+ * file, or for one only this computer serves.
  */
-export function absoluteVariantUrl(variant: ImageVariant, siteUrl: string, assetPath: string | undefined): string | undefined {
-  if (assetPath !== undefined && variant.file !== undefined) return `${siteUrl}${assetPath}/${variant.file}`;
+export function shareFile(asset: AssetRef, siteUrl: string, assetPath: string | undefined): { url: string; variant: ImageVariant } | undefined {
+  const variant = shareVariant(asset);
+  if (variant === undefined) return undefined;
+  if (assetPath !== undefined && variant.file !== undefined) return { url: `${siteUrl}${assetPath}/${variant.file}`, variant };
   const url = sanitizeUrl(variant.url);
-  return url !== null && /^https?:\/\//i.test(url) && !LOCAL_HOST.test(url) ? url : undefined;
+  return url !== null && /^https?:\/\//i.test(url) && !LOCAL_HOST.test(url) ? { url, variant } : undefined;
 }
 
 /** The share image: an absolute address, with its size and text alternative when known. */
@@ -106,9 +109,8 @@ interface ShareImage {
 }
 
 function assetShareImage(asset: AssetRef | undefined, siteUrl: string, assetPath: string | undefined, alt: string): ShareImage | undefined {
-  const variant = asset === undefined ? undefined : shareVariant(asset);
-  const url = variant === undefined ? undefined : absoluteVariantUrl(variant, siteUrl, assetPath);
-  return url === undefined ? undefined : { url, width: variant!.width, height: variant!.height, alt };
+  const file = asset === undefined ? undefined : shareFile(asset, siteUrl, assetPath);
+  return file === undefined ? undefined : { url: file.url, width: file.variant.width, height: file.variant.height, alt };
 }
 
 /** The first of the cover, the page's image and the site's image that can be shown (D10). */
@@ -166,7 +168,7 @@ function shareLines(doc: SiteDocument, subject: HeadSubject, canonical: string, 
  * them), the canonical link, Open Graph, `article:published_time` for a post or project, and the Twitter card. Every
  * value is escaped.
  */
-export function headExtras(doc: SiteDocument, subject: HeadSubject, options: HtmlDocumentOptions): string {
+function headExtras(doc: SiteDocument, subject: HeadSubject, options: HtmlDocumentOptions): string {
   const { basePath, assetPath } = checkOptions(options);
   const icons = iconLinks(doc, basePath, assetPath);
   const siteUrl = sanitizeUrl(options.siteUrl);
