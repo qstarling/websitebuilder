@@ -1,4 +1,4 @@
-import type { ContentItem, NavItem, Node, Site, SiteDocument } from '@portfolio-blog/schema-ts';
+import type { ContentItem, NavItem, Node, Site, SiteDocument, Timeline } from '@portfolio-blog/schema-ts';
 import { describe, expect, it } from 'vitest';
 import {
   MAX_RENDERED_NODES,
@@ -195,6 +195,49 @@ describe('a component as the header or footer', () => {
     ]);
     expect(result.css).not.toContain('@keyframes');
     expect(result.html).not.toContain('data-pb-in-view');
+  });
+
+  it('keeps the page\'s animations to main, so its copy of a component the page animates is not held still', () => {
+    const fade: Timeline = { id: 'fade', type: 'fade', keyframes: [{ time: 0, properties: { opacity: 0 } }, { time: 1, properties: { opacity: 1 } }] };
+    const card = [
+      logo(),
+      node('mark', 'heading', 'logo', {
+        properties: { text: 'S', level: 2 },
+        animations: [
+          { timelineId: 'fade', trigger: 'in-view' },
+          { timelineId: 'fade', trigger: 'hover', triggerNodeId: 'btn' },
+          { timelineId: 'fade', trigger: 'scroll', scroll: { source: 'view', range: 'entry' } },
+        ],
+      }),
+      node('btn', 'button', 'logo', { order: 1, properties: { text: 'Go' } }),
+      node('inst', 'component', 'home', { properties: { component: 'logo' } }),
+      node('note', 'text', 'home', { order: 1, properties: { text: 'x' }, animations: [{ timelineId: 'fade', trigger: 'load' }, { timelineId: 'fade', trigger: 'hover', triggerNodeId: 'inst' }] }),
+    ];
+    const doc = siteDoc({ header: { component: 'logo' } }, card);
+    doc.animations = { fade };
+    const result = renderPage(doc, 'home');
+    // Only the page's copy is marked for the script; the header's has the same ids but plays nothing.
+    expect(count(result.html, 'data-pb-in-view')).toBe(1);
+    expect(between(result.html, '<main', '</main>')).toContain('data-pb-in-view');
+    const main = 'main[data-page-id="home"]';
+    const rules = result.css.slice(result.css.indexOf('@media screen and (prefers-reduced-motion')).split('\n').filter((line) => line.includes('{ --pb-') || line.includes('{ animation'));
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) expect(rule).toContain(`${main} [data-node-id=`);
+    expect(result.css).toContain(`  ${main} [data-node-id="note"] { --pb-m1: none; animation: pb-anim-fade 600ms ease 0ms 1 both, var(--pb-m1); }`);
+    expect(result.css).toContain(`  .pb-in-view-ready ${main} [data-node-id="mark"] { --pb-m0: pb-anim-fade 600ms ease 0ms 1 both paused; }`);
+    expect(result.css).toContain(`  .pb-in-view-ready ${main} [data-node-id="mark"].pb-in-view { --pb-m0: pb-anim-fade 600ms ease 0ms 1 both; }`);
+    expect(result.css).toContain(`    ${main} [data-node-id="logo"]:has([data-node-id="btn"]:hover) [data-node-id="mark"] { --pb-m1:`);
+    expect(result.css).toContain(`    :root:has(${main} [data-node-id="inst"]:hover) ${main} [data-node-id="note"] { --pb-m1:`);
+    expect(result.css).toContain(`    ${main} [data-node-id="mark"] { --pb-m2: pb-anim-fade_n3 600ms ease 0ms 1 both; animation-timeline: auto, auto, view();`);
+
+    // Without a header or footer (no site, or a bare page) the rules are as they were, unscoped.
+    for (const [site, page] of [[undefined, 'home'], [{ header: { component: 'logo' } }, 'landing']] as const) {
+      const plain = siteDoc(site, card.map((each) => (each.parentId === 'home' ? { ...each, parentId: page } : each)));
+      plain.animations = { fade };
+      const css = renderPage(plain, page).css;
+      expect(css).not.toContain('main[');
+      expect(css).toContain('  .pb-in-view-ready [data-node-id="mark"] { --pb-m0: pb-anim-fade 600ms ease 0ms 1 both paused; }');
+    }
   });
 
   it('has a node budget of its own', () => {

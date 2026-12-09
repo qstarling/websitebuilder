@@ -406,7 +406,9 @@ export function renderRun(doc: SiteDocument, pageId: string, options: RenderOpti
   const chrome = siteChrome(doc, { ...base, ...shared, chrome: options.chrome ?? 'on', layout: page.layout });
   const main = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
   const scenes = run.scenes!.found || chrome.scenes;
-  const css = [baseCss(setup.root, tokens, setup.mode), chrome.css, scenes ? sceneCss(`:where(${setup.root})`) : '', run.sheet.toCss(setup.mode), motion?.toCss()]
+  // With a header or footer, the page's plays are kept to <main>: the copies of a component there do not play.
+  const motionCss = motion?.toCss(chrome.before === '' && chrome.after === '' ? undefined : `main${selector}`);
+  const css = [baseCss(setup.root, tokens, setup.mode), chrome.css, scenes ? sceneCss(`:where(${setup.root})`) : '', run.sheet.toCss(setup.mode), motionCss]
     .filter(Boolean)
     .join('\n');
   return {
