@@ -178,6 +178,18 @@ describe('a component as the header or footer', () => {
     }
   });
 
+  it('gives its warnings as the site\'s when the page shows it too, and the page gives its own', () => {
+    const doc = siteDoc({ header: { component: 'logo' } }, [logo(), node('gone', 'component', 'logo', { properties: { component: 'missing' } })]);
+    const message = 'Component "missing" does not exist; the instance is empty.';
+    const site = { code: 'missing-component', message, nodeId: 'gone', site: true };
+    expect(renderPage(doc, 'home').warnings).toEqual([site]);
+    doc.nodes.inst = node('inst', 'component', 'home', { properties: { component: 'logo' } });
+    const both = renderPage(doc, 'home');
+    expect(both.warnings).toEqual([{ code: 'missing-component', message, nodeId: 'gone' }, site]);
+    // Its CSS is still written once.
+    expect(count(both.css, '[data-node-id="logo"] {')).toBe(1);
+  });
+
   it('stops at a component that contains itself', () => {
     const doc = siteDoc({ header: { component: 'logo' } }, [logo(), node('self', 'component', 'logo', { properties: { component: 'logo' } })]);
     expect(codes(renderPage(doc, 'home'))).toEqual(['cycle']);

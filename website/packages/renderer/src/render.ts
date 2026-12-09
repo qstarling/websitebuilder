@@ -69,6 +69,11 @@ interface Run extends NodeContext {
   visited: Set<string>;
   /** Components already rendered once: their CSS is in the sheet, so later instances add none. */
   styledComponents: Set<string>;
+  /**
+   * Components already rendered once in this run, whose warnings are given: later instances repeat none. Apart from
+   * `styledComponents`, which the site header and footer share with the page, so the site's warnings are its own.
+   */
+  warnedComponents: Set<string>;
   /** The components being rendered, outermost first, to stop one that contains itself. */
   expanding: readonly string[];
   /** Shared by the whole render, component instances included. */
@@ -177,11 +182,13 @@ function renderInstanceOf(id: string, component: Node, depth: number, run: Run, 
   if (!spend(run.budget, id)) return '';
   const first = !run.styledComponents.has(id);
   run.styledComponents.add(id);
+  const warned = run.warnedComponents.has(id);
+  run.warnedComponents.add(id);
   const inner: Run = {
     ...run,
     // A repeat adds no CSS and repeats no warnings: both were produced by the first instance.
     sheet: first ? run.sheet : DISCARD,
-    warn: first ? run.warn : () => {},
+    warn: warned ? () => {} : run.warn,
     visited: new Set([id]),
     expanding: [...run.expanding, id],
   };
@@ -451,6 +458,7 @@ function newRun(doc: SiteDocument, setup: RunSetup, motion: MotionSheet | null):
     current: setup.current,
     visited: new Set(),
     styledComponents: new Set(),
+    warnedComponents: new Set(),
     expanding: [],
     budget: { left: MAX_RENDERED_NODES, warned: false, warn: setup.warn },
   };
