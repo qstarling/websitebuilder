@@ -445,6 +445,7 @@ function ItemProperties(props: { api: ContentEditorApi; kind: ContentKind; id: s
               document={api.document}
               assets={api.assets}
               current={cover()?.assetId}
+              currentAlt={cover()}
               onPick={(choice) => setCover({ assetId: choice.asset.id, alt: choice.alt, ...(choice.decorative ? { decorative: true } : {}) }, choice.asset)}
             />{' '}
             <Show when={cover()}>

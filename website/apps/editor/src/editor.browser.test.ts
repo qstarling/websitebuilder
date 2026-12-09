@@ -1107,6 +1107,39 @@ describe('editor: posts', () => {
     await expect.poll(() => preview().locator('.pb-body img').getAttribute('alt')).toBe('A fern');
   });
 
+  it('reopens the cover picker on the cover, with its alt text or Decorative', async () => {
+    const doc = createEmptyDocument();
+    doc.pages.home = { id: 'home', route: '/', title: 'Home' };
+    doc.assets.fern = { id: 'fern', type: 'image', url: 'http://127.0.0.1:8787/files/fern.png', mimeType: 'image/png', width: 800, height: 600, metadata: { originalName: 'fern.png' } };
+    doc.assets.moss = { id: 'moss', type: 'image', url: 'http://127.0.0.1:8787/files/moss.png', mimeType: 'image/png', width: 800, height: 600, metadata: { originalName: 'moss.png' } };
+    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    const importer = page.getByRole('dialog', { name: 'Import document' });
+    await importer.locator('textarea').fill(JSON.stringify(doc));
+    await importer.getByRole('button', { name: 'Import as new project' }).click();
+    await newPost();
+    const picker = page.getByRole('dialog', { name: 'Cover image' });
+    const reopen = async () => {
+      await page.getByRole('button', { name: 'Choose image…' }).click();
+      await picker.getByRole('group', { name: 'Images in this site' }).waitFor();
+    };
+    await reopen();
+    await picker.getByRole('radio', { name: /moss\.png/ }).check();
+    await picker.getByRole('textbox', { name: 'Alt text' }).fill('Moss on a stone');
+    await picker.getByRole('button', { name: 'Use image' }).click();
+    await expect.poll(() => field('cover-alt').inputValue()).toBe('Moss on a stone');
+
+    await reopen();
+    expect(await picker.getByRole('radio', { name: /moss\.png/ }).isChecked()).toBe(true);
+    expect(await picker.getByRole('textbox', { name: 'Alt text' }).inputValue()).toBe('Moss on a stone');
+    expect(await picker.getByRole('checkbox', { name: /Decorative/ }).isChecked()).toBe(false);
+    await picker.getByRole('button', { name: 'Cancel' }).click();
+
+    await field('cover-decorative').check();
+    await reopen();
+    expect(await picker.getByRole('checkbox', { name: /Decorative/ }).isChecked()).toBe(true);
+    expect(await picker.getByRole('textbox', { name: 'Alt text' }).isDisabled()).toBe(true);
+  });
+
   it('deploys a preview to the host, then makes it live', async () => {
     const { createServer: createHttpServer, request } = await import('node:http');
     const { mkdtemp, rm } = await import('node:fs/promises');

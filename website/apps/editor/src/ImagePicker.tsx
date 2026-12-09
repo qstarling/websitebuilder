@@ -33,6 +33,8 @@ export interface ImagePickerProps {
   alt: 'body' | 'cover' | 'none';
   /** The image chosen now, if any. */
   current?: string | undefined;
+  /** The alt text and whether the image is decorative, to start from (a cover's, kept when its image changes). */
+  currentAlt?: { alt: string; decorative?: boolean } | undefined;
   /** A note under the images, e.g. what size an icon should be. */
   note?: string;
   onPick(choice: ImageChoice): void;
@@ -44,8 +46,8 @@ export interface ImagePickerProps {
 export function ImagePicker(props: ImagePickerProps): JSX.Element {
   const [uploaded, setUploaded] = createSignal<AssetRef[]>([]);
   const [selected, setSelected] = createSignal(props.current ?? '');
-  const [alt, setAlt] = createSignal('');
-  const [decorative, setDecorative] = createSignal(false);
+  const [alt, setAlt] = createSignal(props.currentAlt?.alt ?? '');
+  const [decorative, setDecorative] = createSignal(props.currentAlt?.decorative === true);
   const [uploading, setUploading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
