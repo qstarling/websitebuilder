@@ -247,14 +247,44 @@ describe('version 9 to 10: sequences, cross-node triggers, focus, click and scro
 
   it('keeps a version 9 document with load, hover and in-view plays as it is, but for the version', () => {
     const { schemaVersion: _version, ...rest } = v9();
-    expect(migrateDocument(v9())).toEqual({ ...rest, schemaVersion: 10 });
+    expect(migrateDocument(v9())).toEqual({ ...rest, schemaVersion: SCHEMA_VERSION });
+  });
+});
+
+describe('version 10 to 11', () => {
+  const v10 = (layouts: Record<string, unknown>, version = 10) => ({
+    ...createEmptyDocument(),
+    schemaVersion: version,
+    pages: Object.fromEntries(
+      Object.entries(layouts).map(([id, layout]) => [id, { id, route: `/${id}`, title: id, ...(layout === undefined ? {} : { layout }) }]),
+    ),
   });
 
-  it('runs a version 3 document through the whole chain to 10', () => {
-    expect(migrateDocument(v9(3))?.schemaVersion).toBe(10);
+  it('drops a page layout other than site or bare, which nothing ever read, and keeps the rest', () => {
+    const migrated = migrateDocument(v10({ wide: 'wide', odd: 3, bare: 'bare', site: 'site', none: undefined }));
+    expect(migrated?.pages).toEqual(v10({ wide: undefined, odd: undefined, bare: 'bare', site: 'site', none: undefined }).pages);
+    expect(migrated?.schemaVersion).toBe(11);
   });
 
-  it('refuses version 11', () => {
-    expect(migrateDocument(v9(11))).toBeNull();
+  it('drops a top-level site, an unknown key at version 10 that loading dropped, whatever it holds', () => {
+    for (const site of [{ name: 'X', header: {}, nav: [{ label: 'Home', page: 'home' }] }, 'junk']) {
+      const migrated = migrateDocument({ ...v10({ home: undefined }), site });
+      expect(migrated).not.toBeNull();
+      expect(migrated).not.toHaveProperty('site');
+    }
+    // A version 11 document keeps its own.
+    expect(runMigrations({ schemaVersion: 11, site: { name: 'X' } }, 11)).toEqual({ schemaVersion: 11, site: { name: 'X' } });
+  });
+
+  it('leaves a document without a pages map to the validator', () => {
+    expect(runMigrations({ schemaVersion: 10, pages: 'none', site: 'junk' }, 11)).toEqual({ schemaVersion: 11, pages: 'none' });
+  });
+
+  it('runs a version 3 document through the whole chain to 11', () => {
+    expect(migrateDocument(v10({ home: 'wide' }, 3))?.schemaVersion).toBe(11);
+  });
+
+  it('refuses version 12', () => {
+    expect(migrateDocument(v10({}, 12))).toBeNull();
   });
 });
