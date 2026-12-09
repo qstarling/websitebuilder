@@ -52,11 +52,19 @@ export function targetFor(value: string, item?: NavItem): NavTarget {
   return { url: item?.url ?? NEW_ADDRESS };
 }
 
-/** What a new link to `target` is called: the page's title, or the listing's. */
+/** The most characters a link's label has (the schema's `NavItem.label`). */
+const MAX_LABEL = 80;
+
+/**
+ * What a new link to `target` is called: the page's title, or the listing's, cut to {@link MAX_LABEL} characters
+ * (whole characters, as the schema counts them, so an emoji is never split) so the link is valid.
+ */
 function labelFor(doc: SiteDocument, target: NavTarget): string {
-  if ('page' in target) return doc.pages[target.page]?.title || 'Page';
-  if ('listing' in target) return getContent(doc)[LISTING_FIELD[target.listing]]?.title || 'Listing';
-  return 'Link';
+  const title = 'page' in target ? doc.pages[target.page]?.title || 'Page'
+    : 'listing' in target ? getContent(doc)[LISTING_FIELD[target.listing]]?.title || 'Listing'
+    : 'Link';
+  const characters = Array.from(title);
+  return characters.length <= MAX_LABEL ? title : characters.slice(0, MAX_LABEL).join('');
 }
 
 const linked = (doc: SiteDocument) => new Set((getSite(doc).nav ?? []).map((item) => targetValue(item)));
