@@ -369,6 +369,21 @@ describe('vector editor', () => {
     expect(points?.split(' ')).toHaveLength(7);
   });
 
+  it('draws the overlay and the size badge on the vector, below a site header', async () => {
+    const doc = vectorDocument();
+    doc.site = { name: 'Studio', nav: [{ label: 'Home', page: 'home' }], header: {} };
+    await openVectorDocument(doc);
+    const header = (await canvas().locator('header[data-pb-chrome]').boundingBox())!;
+    expect(header.height).toBeGreaterThan(20);
+    await editVector();
+    const logo = (await canvas().locator('[data-node-id="logo"]').boundingBox())!;
+    const drawn = (await overlay().boundingBox())!;
+    for (const key of ['x', 'y', 'width', 'height'] as const) expect(drawn[key]).toBeCloseTo(logo[key], 0);
+    const badge = (await canvas().locator('.frame-badge').boundingBox())!;
+    expect(badge.x).toBeCloseTo(logo.x, 0);
+    expect(badge.y).toBeCloseTo(logo.y + logo.height + 6, 0);
+  });
+
   it('keeps a 45° rotation after a reload', async () => {
     await openVectorDocument();
     await editVector();

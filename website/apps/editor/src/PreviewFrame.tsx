@@ -49,7 +49,7 @@ export interface PreviewFrameProps {
   hidden?: boolean;
   /** Called with the frame's document once it is ready, and with null when it goes away. */
   onDocument?(doc: Document | null): void;
-  /** Drawn over the page inside the frame, positioned against the page's top-left corner. */
+  /** Drawn over the page inside the frame, positioned against the top-left corner of what it renders (with any site header). */
   children?: JSX.Element;
 }
 

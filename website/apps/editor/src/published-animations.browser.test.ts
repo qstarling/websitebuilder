@@ -5,6 +5,7 @@
  * PB_BROWSER names (`firefox`, `webkit`), as CI's browser matrix runs it. Without the browser every test fails,
  * saying how to install it, unless SKIP_BROWSER=1 is set.
  */
+import type { SiteDocument } from '@portfolio-blog/document';
 import { MOTION_SCRIPT, renderHtmlDocument } from '@portfolio-blog/renderer';
 import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -44,14 +45,14 @@ beforeEach((context) => {
 /** Each open page's uncaught errors and console errors, a CSP violation among them. */
 const problems = new WeakMap<Page, string[]>();
 
-/** Opens the published `animatedPage()` in a new context with `options`, served under a strict script policy. */
-async function openPublished(options: BrowserContextOptions = {}): Promise<Page> {
+/** Opens the published `doc` (`animatedPage()`) in a new context with `options`, served under a strict script policy. */
+async function openPublished(options: BrowserContextOptions = {}, doc: SiteDocument = animatedPage()): Promise<Page> {
   const site = await (await browser!.newContext(options)).newPage();
   const seen: string[] = [];
   problems.set(site, seen);
   site.on('pageerror', (error) => seen.push(error.message));
   site.on('console', (message) => { if (message.type() === 'error') seen.push(message.text()); });
-  const html = renderHtmlDocument(animatedPage(), 'home', { motionScript: '/motion.js' }).html;
+  const html = renderHtmlDocument(doc, 'home', { motionScript: '/motion.js' }).html;
   // No inline script may run: the motion script works as a same-origin file.
   const headers = { 'content-security-policy': "script-src 'self'" };
   await site.route(`${ORIGIN}/animated/`, (route) => route.fulfill({ body: html, contentType: 'text/html', headers }));
@@ -128,6 +129,38 @@ describe(`published animations (${engine})`, () => {
     const left = await playing();
     expect(left.loadKept).toBe(true);
     expect(left.loadTime).toBeGreaterThanOrEqual(hovered.loadTime);
+    await close(site);
+  });
+
+  it('leaves the site header\'s copy of a component still, while the page\'s copy and the rest of the page play', async () => {
+    // A component with a heading that fades in when in view, shown in the header and again below the first spacer.
+    const doc = animatedPage();
+    doc.nodes.badge = { id: 'badge', type: 'container', parentId: null };
+    doc.nodes.badgeText = { id: 'badgeText', type: 'heading', parentId: 'badge', order: 0, properties: { text: 'Badge' }, animations: [{ timelineId: 'fade', trigger: 'in-view' }] };
+    doc.nodes.badgeBelow = { id: 'badgeBelow', type: 'component', parentId: 'home', order: 2.5, properties: { component: 'badge' } };
+    doc.site = { header: { component: 'badge' } };
+    const site = await openPublished({}, doc);
+    const inHeader = site.locator('header [data-node-id="badgeText"]');
+    const inPage = site.locator('main [data-node-id="badgeText"]');
+    await expect.poll(() => markedReady(site)).toBe(true);
+    await frames(site, 2);
+    // The header's copy is shown as it is, never held at the first keyframe; the page's waits to be scrolled to.
+    expect(await inHeader.evaluate((el) => [getComputedStyle(el).opacity, el.getAnimations().length])).toEqual(['1', 0]);
+    expect(await inPage.evaluate((el) => getComputedStyle(el).opacity)).toBe('0');
+    // The page's other plays are unchanged: on load, on hovering another node, and in view.
+    await finished(site, 'top');
+    expect(await style(site, 'top', 'opacity')).toBe('1');
+    await node(site, 'source').hover();
+    await expect.poll(() => animationCount(site, 'target')).toBe(1);
+    expect(await style(site, 'below', 'opacity')).toBe('0');
+    await scrollIn(site, 'below');
+    await finished(site, 'below');
+    expect(await style(site, 'below', 'opacity')).toBe('1');
+    await inPage.scrollIntoViewIfNeeded();
+    await expect.poll(() => inPage.getAttribute('class')).toContain('pb-in-view');
+    await inPage.evaluate((el) => Promise.all(el.getAnimations().map((animation) => animation.finished)));
+    expect(await inPage.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+    expect(await inHeader.evaluate((el) => el.getAnimations().length)).toBe(0);
     await close(site);
   });
 
