@@ -36,6 +36,18 @@ describe('publishing the site header and footer', () => {
     expect(html(result, 'index.html')).toContain('src="/assets/logo-64w.0123456789ab.png"');
   });
 
+  it('bundles the images of the component a header component\'s root is an instance of', () => {
+    const doc = siteDoc({ home: undefined });
+    doc.nodes.alias = node('alias', 'component', null, { properties: { component: 'brand' } });
+    doc.site = { ...doc.site, header: { component: 'alias' } };
+    const result = publishSite(doc, { bundleAssets: true });
+    expect(html(result, 'index.html')).toContain('src="/assets/logo-64w.0123456789ab.png"');
+    expect(result.assets.map((asset) => asset.path)).toEqual(['assets/logo-64w.0123456789ab.png']);
+    // One that is an instance of itself is entered once.
+    doc.nodes.loop = node('loop', 'component', null, { properties: { component: 'loop' } });
+    expect(publishSite({ ...doc, site: { ...doc.site, header: { component: 'loop' } } }, { bundleAssets: true }).assets).toEqual([]);
+  });
+
   it('does not bundle them when every page is bare and there is no content', () => {
     expect(publishSite(siteDoc({ home: 'bare', about: 'bare' }), { bundleAssets: true }).assets).toEqual([]);
     expect(publishSite(siteDoc({ home: 'bare' }, true), { bundleAssets: true }).assets).toHaveLength(1);
