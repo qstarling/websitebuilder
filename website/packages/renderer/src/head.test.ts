@@ -170,6 +170,10 @@ describe('the share image', () => {
     expect(article).toContain('<meta property="og:image" content="https://images.example.com/c.jpg">');
     expect(article).not.toContain('og:image:width');
     expect(article).not.toContain('og:image:alt');
+    // A cover on this computer is passed over for the site's image.
+    const localCover = { ...post, coverImage: { url: 'http://localhost:8080/c.jpg', alt: 'C' } };
+    const localArticle = renderContentItemDocument(siteDoc({ image: 'hero' }, { content: { posts: [localCover], projects: [] } }), 'posts', 'ferns', at('/f')).html;
+    expect(/og:image" content="([^"]*)"/.exec(localArticle)?.[1]).toBe(`${BASE}/hero-1280w.0123456789ab.jpg`);
   });
 
   it('is the bundled copy, the public pipeline file, or none for a file on this computer', () => {

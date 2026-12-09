@@ -116,8 +116,9 @@ function shareImage(doc: SiteDocument, subject: HeadSubject, siteUrl: string, as
   const cover = isRecord(subject.cover) ? subject.cover : undefined;
   const coverAlt = cover !== undefined && cover.decorative !== true ? text(cover.alt) : '';
   const coverUrl = cover === undefined || cover.assetId !== undefined ? null : sanitizeUrl(cover.url);
+  // A cover at an address on this computer is no share image, like a pipeline file there.
   const fromCover = coverUrl !== null && /^https?:\/\//i.test(coverUrl)
-    ? { url: coverUrl, alt: coverAlt }
+    ? (LOCAL_HOST.test(coverUrl) ? undefined : { url: coverUrl, alt: coverAlt })
     : assetShareImage(imageAsset(doc, cover?.assetId), siteUrl, assetPath, coverAlt);
   return fromCover
     ?? assetShareImage(imageAsset(doc, subject.image), siteUrl, assetPath, '')
