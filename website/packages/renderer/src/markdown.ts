@@ -457,7 +457,9 @@ function urlImage(url: string, alt: string, title: string | null, ctx: BodyConte
 function image(url: string, alt: string, title: string | null, ctx: BodyContext): string {
   ctx.images += 1;
   const trimmed = url.trim();
-  const asset = ASSET_IMAGE.exec(trimmed);
+  // Only space after the id is let go: `< asset:x>` is not an asset image, as document's `markdownAssetIds` agrees,
+  // which decides what is bundled and what an editor keeps.
+  const asset = ASSET_IMAGE.exec(url.trimEnd());
   const html = asset ? assetImage(asset[1]!, alt, title, ctx) : urlImage(trimmed, alt, title, ctx);
   if (html !== '' && alt.trim() === '') {
     ctx.warn({ code: 'missing-alt', message: `Image ${ctx.images} (${trimmed.slice(0, 80)}) has no alt text; describe it.`, body: true });

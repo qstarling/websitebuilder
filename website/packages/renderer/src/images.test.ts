@@ -83,6 +83,11 @@ describe('asset: images in Markdown', () => {
       expect(md(body).html, body).not.toContain('picture');
     }
     expect(md('![A](<asset:img fern>)').warnings.map((warning) => warning.code)).toEqual(['invalid-url']);
+    // Space before the id, which only `<…>` can hold, is not let go either: document's markdownAssetIds would miss it.
+    for (const body of ['![A](< asset:img-fern>)', '![A](<\tasset:img-fern>)', '![A](<\u00a0asset:img-fern>)']) {
+      expect(md(body).html, body).not.toContain('picture');
+    }
+    expect(md('![A](<asset:img-fern >)').html).toContain('picture');
   });
 
   it('escape the alt text and title', () => {
@@ -107,6 +112,7 @@ const FRAGMENTS = [
   '`![h](asset:img-6)`', '```\n![i](asset:img-7)\n```\n', '[j](asset:img-8)', '![k](asset:img 9)', '![l](asset:img-10 "t")',
   '![', '](asset:img-11)', '\\', '`', '[', ']', '(', ')', '!', '\n\n', '\n', '> ', '- ', '1. ', '# ', '*', '**', '_', ' ', 'text',
   'asset:img-12', '<', '>', '"', '![m](https://example.com/a.png)', '![n]( asset:img-13 )', '![o](asset:img-14\n"title")',
+  '![p](< asset:img-15>)', '![q](<asset:img-16 >)',
 ];
 
 /** A deterministic pseudo-random body of `length` fragments. */
