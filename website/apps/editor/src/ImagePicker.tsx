@@ -12,6 +12,7 @@ import { For, Show, createSignal, type Accessor, type JSX } from 'solid-js';
 import type { AssetRef, SiteDocument } from '@portfolio-blog/document';
 import type { AssetState } from './asset-state';
 import { ACCEPTED_IMAGE_TYPES, describeAsset, imageAssets, thumbnailUrl, uploadImage } from './assets.js';
+import { uploadFailure } from './upload-failure.js';
 import { ModalDialog } from './ModalDialog';
 import './image-picker.css';
 
@@ -40,12 +41,6 @@ export interface ImagePickerProps {
   returnFocus?: () => HTMLElement | undefined;
 }
 
-/** Why an upload failed: the server's own words, or, when it could not be reached, what else there is to do. */
-function uploadFailure(result: { message: string; unreachable?: true }, url: string): string {
-  if (!result.unreachable) return result.message;
-  return `The image server at ${url} could not be reached. Start pb-assets, sign in to use your account’s, or pick an image already in this site.`;
-}
-
 export function ImagePicker(props: ImagePickerProps): JSX.Element {
   const [uploaded, setUploaded] = createSignal<AssetRef[]>([]);
   const [selected, setSelected] = createSignal(props.current ?? '');
@@ -71,7 +66,7 @@ export function ImagePicker(props: ImagePickerProps): JSX.Element {
         return uploadImage(target, file, file.name);
       });
       if (!result.ok) {
-        setError(uploadFailure(result, server));
+        setError(uploadFailure(result, server, props.assets.viaAccount()));
         return;
       }
       setUploaded((list) => [...list.filter((asset) => asset.id !== result.asset.id), result.asset]);
