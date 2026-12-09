@@ -91,7 +91,7 @@ export function navLinks(ctx: NavContext, nodeId?: string): NavLink[] {
   });
 }
 
-/** The `<li>` of each link. */
-export function navItems(links: readonly NavLink[]): string {
-  return links.map((link) => tag('li', {}, tag('a', { href: link.href, 'aria-current': link.current }, escapeHtml(link.label)))).join('');
+/** The `<li>` of each link; with `plain`, each label as text, not a link (for a navigation inside a link block). */
+export function navItems(links: readonly NavLink[], plain = false): string {
+  return links.map((link) => tag('li', {}, plain ? tag('span', {}, escapeHtml(link.label)) : tag('a', { href: link.href, 'aria-current': link.current }, escapeHtml(link.label)))).join('');
 }

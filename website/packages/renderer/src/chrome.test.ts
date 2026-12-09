@@ -277,6 +277,16 @@ describe('the nav node', () => {
     expect(renderPage(doc([ABOUT], nodes), 'about').html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"><ul class="pb-nav-list"><li><a href="/about" aria-current="page">About</a></li></ul></nav>');
   });
 
+  it('shows its links as text inside a link block, with a warning', () => {
+    const nodes = [node('card', 'interactive', 'home', { properties: { kind: 'link', href: '/about' } }), node('menu', 'nav', 'card')];
+    const result = renderPage(doc([HOME, ABOUT], nodes), 'home');
+    expect(result.html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"><ul class="pb-nav-list"><li><span>Home</span></li><li><span>About</span></li></ul></nav>');
+    expect(count(result.html, '<a ')).toBe(1);
+    expect(result.warnings).toEqual([
+      { code: 'nested-link', message: 'A navigation inside a link block cannot have links of its own; they were rendered as text.', nodeId: 'menu' },
+    ]);
+  });
+
   it('is empty, with a warning, while the navigation has no links', () => {
     const result = renderPage(doc([], [node('menu', 'nav', 'home')]), 'home');
     expect(result.html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"></nav>');
