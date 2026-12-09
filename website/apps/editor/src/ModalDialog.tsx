@@ -1,7 +1,8 @@
 /**
  * The account dialogs' frame: a native `<dialog>` opened with showModal, so the rest of the editor is inert while it
  * is open. Tab and Shift+Tab wrap round its controls, Escape (the dialog's cancel event) closes it, and focus goes
- * back to what opened it (or where `returnFocus` says). Mounting it opens it; the caller closes it by unmounting it, through `onClose`.
+ * back to what opened it (or where `returnFocus` says). Mounting it opens it; the caller closes it by unmounting it,
+ * through `onClose`.
  */
 
 import { createUniqueId, onCleanup, onMount, type JSX } from 'solid-js';

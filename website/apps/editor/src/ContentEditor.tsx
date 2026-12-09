@@ -325,7 +325,10 @@ function ItemProperties(props: { api: ContentEditorApi; kind: ContentKind; id: s
     const id = cover()?.assetId;
     return id === undefined ? undefined : getAsset(api.document(), id);
   };
-  const coverAltMissing = () => cover() !== undefined && cover()!.decorative !== true && cover()!.alt.trim() === '';
+  const coverAltMissing = () => {
+    const current = cover();
+    return current !== undefined && current.decorative !== true && current.alt.trim() === '';
+  };
 
   /** Sets the cover (or with `undefined` removes it), adding `asset` and removing the old cover's if nothing else uses it. */
   function setCover(next: ContentImage | undefined, asset?: ImageChoice['asset']) {
@@ -356,8 +359,9 @@ function ItemProperties(props: { api: ContentEditorApi; kind: ContentKind; id: s
   function editCoverText(patch: { alt?: string; decorative?: boolean }) {
     const current = cover();
     if (!current) return;
-    const { decorative: _decorative, ...rest } = { ...current, ...patch };
-    edit('cover', { coverImage: { ...rest, ...((patch.decorative ?? current.decorative) === true ? { decorative: true } : {}) } as ContentImage });
+    const next = { ...current, ...patch };
+    if (next.decorative !== true) delete next.decorative;
+    edit('cover', { coverImage: next });
   }
 
   return (

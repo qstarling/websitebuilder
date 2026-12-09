@@ -695,11 +695,6 @@ describe('editor: the site header, footer and navigation', () => {
     await importAsNewProject(doc);
     await canvas().locator('[data-node-id="hello"]').waitFor();
   }
-  async function importAsNewProject(doc: object) {
-    await page.getByRole('button', { name: 'Import', exact: true }).click();
-    await page.locator('.modal textarea').fill(JSON.stringify(doc));
-    await page.getByRole('button', { name: 'Import as new project' }).click();
-  }
   const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent ?? null);
   const rows = () => page.getByRole('list', { name: 'Navigation links' }).getByRole('listitem');
   const header = () => canvas().locator('header[data-pb-chrome][inert]');
@@ -1082,13 +1077,7 @@ describe('editor: posts', () => {
 
   it('says when the image server cannot be reached, and still inserts an image already in the site', async () => {
     await page.route('http://127.0.0.1:8787/**', (route) => route.abort('connectionrefused'));
-    const doc = createEmptyDocument();
-    doc.pages.home = { id: 'home', route: '/', title: 'Home' };
-    doc.assets.fern = { id: 'fern', type: 'image', url: 'http://127.0.0.1:8787/files/fern.png', mimeType: 'image/png', width: 800, height: 600, metadata: { originalName: 'fern.png' } };
-    await page.getByRole('button', { name: 'Import', exact: true }).click();
-    const importer = page.getByRole('dialog', { name: 'Import document' });
-    await importer.locator('textarea').fill(JSON.stringify(doc));
-    await importer.getByRole('button', { name: 'Import as new project' }).click();
+    await importWithImages('fern');
     await newPost();
     await page.getByRole('button', { name: 'Insert image…' }).click();
     const picker = page.getByRole('dialog', { name: 'Insert image' });
@@ -1108,14 +1097,7 @@ describe('editor: posts', () => {
   });
 
   it('reopens the cover picker on the cover, with its alt text or Decorative', async () => {
-    const doc = createEmptyDocument();
-    doc.pages.home = { id: 'home', route: '/', title: 'Home' };
-    doc.assets.fern = { id: 'fern', type: 'image', url: 'http://127.0.0.1:8787/files/fern.png', mimeType: 'image/png', width: 800, height: 600, metadata: { originalName: 'fern.png' } };
-    doc.assets.moss = { id: 'moss', type: 'image', url: 'http://127.0.0.1:8787/files/moss.png', mimeType: 'image/png', width: 800, height: 600, metadata: { originalName: 'moss.png' } };
-    await page.getByRole('button', { name: 'Import', exact: true }).click();
-    const importer = page.getByRole('dialog', { name: 'Import document' });
-    await importer.locator('textarea').fill(JSON.stringify(doc));
-    await importer.getByRole('button', { name: 'Import as new project' }).click();
+    await importWithImages('fern', 'moss');
     await newPost();
     const picker = page.getByRole('dialog', { name: 'Cover image' });
     const reopen = async () => {
@@ -1196,7 +1178,22 @@ describe('editor: posts', () => {
   });
 });
 
-/** Another tab on the same storage as `page`, open on the same project. */
+async function importAsNewProject(doc: object) {
+  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await page.locator('.modal textarea').fill(JSON.stringify(doc));
+  await page.getByRole('button', { name: 'Import as new project' }).click();
+}
+
+/** Opens a new project with one page and, already in the site, an image without variants for each of `names`. */
+async function importWithImages(...names: string[]) {
+  const doc = createEmptyDocument();
+  doc.pages.home = { id: 'home', route: '/', title: 'Home' };
+  for (const name of names) {
+    doc.assets[name] = { id: name, type: 'image', url: `http://127.0.0.1:8787/files/${name}.png`, mimeType: 'image/png', width: 800, height: 600, metadata: { originalName: `${name}.png` } };
+  }
+  await importAsNewProject(doc);
+}
+
 /**
  * Stands in for `pb-assets serve` on its default address: an upload of photo.jpg gives a 640×320 image with three
  * variants, whose files it serves.
@@ -1232,9 +1229,10 @@ async function stubAssetServer() {
     if (content) await route.fulfill({ status: 200, headers, contentType: 'application/octet-stream', body: content });
     else await route.fulfill({ status: 404, headers, body: 'not found' });
   });
-  return { server, bytes, variants, ref, uploads: () => uploads };
+  return { bytes, variants, ref, uploads: () => uploads };
 }
 
+/** Another tab on the same storage as `page`, open on the same project. */
 async function openSecondTab(): Promise<Page> {
   const other = await page.context().newPage();
   await other.goto(url);
