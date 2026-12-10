@@ -167,6 +167,18 @@ export function createCanvas(deps: CanvasDeps) {
     return { x: event.clientX - (page?.x ?? 0), y: event.clientY - (page?.y ?? 0) };
   }
 
+  /**
+   * Whether a pointer event is over the site header or footer. They are inert, so presses on them land
+   * on what is under them: this goes by where the pointer is, not by the event's target.
+   */
+  function onChrome(event: PointerEvent): boolean {
+    for (const region of canvasDoc()?.querySelectorAll('[data-pb-chrome]') ?? []) {
+      const box = region.getBoundingClientRect();
+      if (event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom) return true;
+    }
+    return false;
+  }
+
   function readWidths() {
     if (!previewEl) return;
     // The frame has no padding or border, so its client width is the viewport width its media queries see.
@@ -248,7 +260,8 @@ export function createCanvas(deps: CanvasDeps) {
     if (event.button !== 0 || !isElement(event.target)) return;
     // The vector overlay handles its own presses.
     if (event.target.closest('.vector-overlay')) return;
-    if (deps.vector?.pagePress(pointOnPage(event), event)) {
+    // A drawing tool draws nothing from the site header or footer: a press there is an ordinary one.
+    if (!onChrome(event) && deps.vector?.pagePress(pointOnPage(event), event)) {
       event.preventDefault();
       (event.currentTarget as Element).setPointerCapture(event.pointerId);
       return;

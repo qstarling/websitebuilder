@@ -384,6 +384,35 @@ describe('vector editor', () => {
     expect(badge.y).toBeCloseTo(logo.y + logo.height + 6, 0);
   });
 
+  it('draws nothing from a drag in the site header, and draws from a drag on the page below it', async () => {
+    const doc = vectorDocument();
+    doc.site = { name: 'Studio', nav: [{ label: 'Home', page: 'home' }], header: {} };
+    await openVectorDocument(doc);
+    const vectors = () => canvas().locator('svg.pb-vector').count();
+    expect(await vectors()).toBe(1);
+    const header = (await canvas().locator('header[data-pb-chrome]').boundingBox())!;
+    await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+    // Playwright's mouse waits forever on a drag the canvas leaves to the browser, so this one is sent as the
+    // pointer events the frame gets: the header is inert, so they go to what is under it.
+    const frame = (await page.locator('iframe[title="Page canvas"]').boundingBox())!;
+    const under = canvas().locator('.page-html');
+    const send = (type: string, x: number, y: number) =>
+      under.dispatchEvent(type, { bubbles: true, button: 0, buttons: 1, pointerId: 1, isPrimary: true, clientX: header.x - frame.x + x, clientY: header.y - frame.y + y });
+    await send('pointerdown', 300, 4);
+    await send('pointermove', 360, 10);
+    await send('pointermove', 420, header.height - 4);
+    await send('pointerup', 420, header.height - 4);
+    expect(await vectors()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
+
+    const main = (await canvas().locator('main[data-page-id]').boundingBox())!;
+    await drag({ x: main.x + 300, y: main.y + 40 }, { x: main.x + 420, y: main.y + 120 });
+    await expect.poll(vectors).toBe(2);
+    const drawn = (await canvas().locator('svg.pb-vector').nth(1).boundingBox())!;
+    expect(drawn.x).toBeCloseTo(main.x + 300, 0);
+    expect(drawn.y).toBeCloseTo(main.y + 40, 0);
+  });
+
   it('keeps a 45° rotation after a reload', async () => {
     await openVectorDocument();
     await editVector();
