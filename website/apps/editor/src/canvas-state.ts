@@ -47,6 +47,8 @@ interface Drag {
  * component instance it is the outermost instance, since what is inside belongs to the component.
  */
 function canvasTarget(target: Element): string | null {
+  // The site header and footer are shown for context; they are edited from the Site tab.
+  if (target.closest('[data-pb-chrome]')) return null;
   let element = target.closest('[data-node-id]');
   let chosen = element;
   while (element) {
@@ -81,6 +83,8 @@ export interface CanvasDeps {
   /** The document as the canvas shows it (the page, or the component being edited), and the page id to render. */
   viewOf(doc: SiteDocument): SiteDocument;
   viewRoot: Accessor<string>;
+  /** The component being edited, shown without the site header and footer. */
+  editingComponent: Accessor<string | null>;
   selectedNodeId: Accessor<string | null>;
   setSelectedNodeId(id: string | null): void;
   selectedNode: Accessor<Node | null>;
@@ -100,7 +104,8 @@ export function createCanvas(deps: CanvasDeps) {
   // The canvas shows exactly what the shared renderer produces, in a sandboxed frame as wide as the
   // Desktop, Tablet or Mobile button says, so the page's breakpoints are measured against it.
   // Still: the canvas holds animations still, so it needs none of their CSS (the Animation panel previews one at a time).
-  const rendered = createMemo(() => renderPageStill(shownView(), deps.viewRoot()));
+  // The site header and footer show inert, out of the way of clicks, and not around a component being edited.
+  const rendered = createMemo(() => renderPageStill(shownView(), deps.viewRoot(), { chrome: deps.editingComponent() ? 'off' : 'inert' }));
 
   // The layout solver knows where every element is at the frame's width, from the document alone:
   // it drives dragging, snapping and the numbers in the Layout panel. Text sizes it cannot work out
@@ -122,6 +127,7 @@ export function createCanvas(deps: CanvasDeps) {
   const [measured, setMeasured] = createSignal<Sizes>({}, { equals: sameSizes });
   const [guides, setGuides] = createSignal<Guide[]>([]);
   const [selectedBox, setSelectedBox] = createSignal<Rect | null>(null);
+  const [pageOffset, setPageOffset] = createSignal<Point>({ x: 0, y: 0 }, { equals: (a, b) => a.x === b.x && a.y === b.y });
   const pageElement = () => canvasDoc()?.querySelector<HTMLElement>('main[data-page-id]') ?? null;
   const nodeElement = (id: string) => pageElement()?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`) ?? null;
   /** The element a node's rect is relative to: its parent's, or the page. */
@@ -161,17 +167,60 @@ export function createCanvas(deps: CanvasDeps) {
     return { x: event.clientX - (page?.x ?? 0), y: event.clientY - (page?.y ?? 0) };
   }
 
+  /**
+   * Whether a pointer event is over the site header or footer. They are inert, so presses on them land
+   * on what is under them: this goes by where the pointer is, not by the event's target.
+   */
+  function onChrome(event: PointerEvent): boolean {
+    for (const region of canvasDoc()?.querySelectorAll('[data-pb-chrome]') ?? []) {
+      const box = region.getBoundingClientRect();
+      if (event.clientX >= box.left && event.clientX < box.right && event.clientY >= box.top && event.clientY < box.bottom) return true;
+    }
+    return false;
+  }
+
   function readWidths() {
     if (!previewEl) return;
     // The frame has no padding or border, so its client width is the viewport width its media queries see.
     setFrameWidth(previewEl.clientWidth);
     setPageWidth(pageElement()?.getBoundingClientRect().width ?? previewEl.clientWidth);
+    readPageOffset();
+  }
+
+  /**
+   * Where the page's corner is in the frame's overlay host, which also holds the site header above
+   * it: overlays drawn in page coordinates are moved by this much.
+   */
+  function readPageOffset() {
+    const main = pageElement();
+    const host = main?.closest('.page-content');
+    if (!main || !host) return setPageOffset({ x: 0, y: 0 });
+    const page = main.getBoundingClientRect();
+    const corner = host.getBoundingClientRect();
+    setPageOffset({ x: page.x - corner.x, y: page.y - corner.y });
   }
   onMount(() => {
     readWidths();
     const observer = new ResizeObserver(readWidths);
     if (previewEl) observer.observe(previewEl);
     onCleanup(() => observer.disconnect());
+  });
+  // The site header can change height without the frame changing size (an image in it without set
+  // dimensions loading, say), which moves the page: the header, footer and page are watched for it,
+  // border box and all, anew each time the frame shows a new render.
+  createEffect(() => {
+    rendered();
+    const doc = canvasDoc();
+    if (!doc) return;
+    const observer = new ResizeObserver(readPageOffset);
+    // After the frame has put the render in, which it does in an effect of its own.
+    const frame = requestAnimationFrame(() => {
+      for (const element of doc.querySelectorAll('[data-pb-chrome], main[data-page-id]')) observer.observe(element, { box: 'border-box' });
+    });
+    onCleanup(() => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    });
   });
 
   const layout = createMemo<PageLayout | null>(() => {
@@ -216,7 +265,7 @@ export function createCanvas(deps: CanvasDeps) {
   });
   const selectionCss = createMemo(() => {
     const id = deps.selectedNodeId();
-    return id ? `[data-node-id="${CSS.escape(id)}"] { outline: 2px solid #ff5a36; outline-offset: 1px; }` : '';
+    return id ? `main[data-page-id] [data-node-id="${CSS.escape(id)}"] { outline: 2px solid #ff5a36; outline-offset: 1px; }` : '';
   });
 
   // One handler on the frame: a press selects the innermost node under it, or clears the selection
@@ -228,7 +277,8 @@ export function createCanvas(deps: CanvasDeps) {
     if (event.button !== 0 || !isElement(event.target)) return;
     // The vector overlay handles its own presses.
     if (event.target.closest('.vector-overlay')) return;
-    if (deps.vector?.pagePress(pointOnPage(event), event)) {
+    // A drawing tool draws nothing from the site header or footer: a press there is an ordinary one.
+    if (!onChrome(event) && deps.vector?.pagePress(pointOnPage(event), event)) {
       event.preventDefault();
       (event.currentTarget as Element).setPointerCapture(event.pointerId);
       return;
@@ -357,6 +407,8 @@ export function createCanvas(deps: CanvasDeps) {
     solverStatus: (): SolverStatus => (solver.loading ? 'loading' : solver() ? 'ready' : 'failed'),
     guides,
     selectedBox,
+    /** Where the page's corner is in the frame, below the site header: the overlays are drawn from it. */
+    pageOffset,
     selectionCss,
     frameWidth,
     breakpoint,

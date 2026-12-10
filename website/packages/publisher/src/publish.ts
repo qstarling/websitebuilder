@@ -1,3 +1,4 @@
+import { isPublished, isRecord } from '@portfolio-blog/document/helpers';
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
   MOTION_SCRIPT,
@@ -5,7 +6,6 @@ import {
   collectTags,
   escapeHtml,
   getListing,
-  isPublishedItem,
   normalizeBasePath,
   publishedItems,
   renderContentItemDocument,
@@ -18,6 +18,7 @@ import {
   type ContentKind,
   type HtmlDocumentOptions,
   type RenderResult,
+  type RenderWarning,
 } from '@portfolio-blog/renderer';
 import { FEED_PATH, rssFeed, type FeedEntry } from './feed.js';
 import { findPathConflicts, routeToPath } from './routes.js';
@@ -25,10 +26,6 @@ import { modelFile, readSceneRuntime, sceneAssetIds, type SceneRuntime } from '.
 import type { PublishIssue, PublishOptions, PublishResult, PublishedAsset, PublishedFile, PublishedPage } from './types.js';
 
 const HTML = 'text/html; charset=utf-8';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** `https://host[/path]`, no credentials, query or fragment. Returns the origin and the path, or null. */
 function parseSiteUrl(value: string): { origin: string; path: string } | null {
@@ -83,15 +80,10 @@ export const ASSETS_DIR = 'assets';
  */
 export const MOTION_SCRIPT_PATH = `${ASSETS_DIR}/motion.348b4f064360.js`;
 
-/**
- * Assets the published pages show, sorted by id: images on image nodes, and the models and posters of the scenes
- * `model3d` nodes show, in the pages' node trees and the trees of the components their instances show. Assets only
- * shown by detached nodes or unused components are not published.
- */
-function usedAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<SiteDocument['assets']>[string][] {
-  if (!isRecord(doc)) return [];
-  const assets = isRecord(doc.assets) ? doc.assets : {};
-  const nodes = isRecord(doc.nodes) ? doc.nodes : {};
+type AssetRefs = NonNullable<SiteDocument['assets']>[string][];
+
+/** Each node's children, by parent id. */
+function childrenByParent(nodes: Record<string, unknown>): Map<string, Record<string, unknown>[]> {
   const children = new Map<string, Record<string, unknown>[]>();
   for (const node of Object.values(nodes)) {
     if (!isRecord(node) || typeof node.parentId !== 'string') continue;
@@ -99,36 +91,66 @@ function usedAssets(doc: SiteDocument, pageIds: readonly string[]): NonNullable<
     siblings.push(node);
     children.set(node.parentId, siblings);
   }
+  return children;
+}
+
+/**
+ * Assets the published pages show, sorted by id: images on image nodes, and the models and posters of the scenes
+ * `model3d` nodes show, in the pages' node trees, the trees of the components their instances show, and the
+ * `components` the site header and footer show. Assets only shown by detached nodes or unused components are not
+ * published.
+ */
+function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: readonly string[]): AssetRefs {
+  if (!isRecord(doc)) return [];
+  const assets = isRecord(doc.assets) ? doc.assets : {};
+  const nodes = isRecord(doc.nodes) ? doc.nodes : {};
+  const children = childrenByParent(nodes);
   const ids = new Set<string>();
   const seen = new Set<string>();
   const queue = [...pageIds];
+  const visit = (node: Record<string, unknown>) => {
+    const props = isRecord(node.properties) ? node.properties : {};
+    if (node.type === 'image' && typeof props.assetId === 'string' && Object.hasOwn(assets, props.assetId)) ids.add(props.assetId);
+    for (const id of sceneAssetIds(doc, node)) if (Object.hasOwn(assets, id)) ids.add(id);
+  };
+  // A component renders in place, so its root node counts too, then its subtree.
+  const enterComponent = (id: unknown) => {
+    const component = typeof id === 'string' && Object.hasOwn(nodes, id) ? nodes[id] : undefined;
+    if (!isRecord(component) || component.parentId !== null) return;
+    visit(component);
+    queue.push(id as string);
+  };
+  components.forEach(enterComponent);
   while (queue.length > 0) {
     const parent = queue.pop()!;
     if (seen.has(parent)) continue;
     seen.add(parent);
+    // A component whose root is itself an instance (the header showing `brand`, an alias of `logo`) shows that one.
+    const root = Object.hasOwn(nodes, parent) ? nodes[parent] : undefined;
+    if (isRecord(root) && root.parentId === null && root.type === 'component' && isRecord(root.properties)) enterComponent(root.properties.component);
     for (const node of children.get(parent) ?? []) {
       if (typeof node.id !== 'string') continue;
       queue.push(node.id);
-      const props = isRecord(node.properties) ? node.properties : {};
-      if (node.type === 'image' && typeof props.assetId === 'string' && Object.hasOwn(assets, props.assetId)) ids.add(props.assetId);
-      for (const id of sceneAssetIds(doc, node)) if (Object.hasOwn(assets, id)) ids.add(id);
-      if (node.type === 'component' && typeof props.component === 'string' && Object.hasOwn(nodes, props.component)) {
-        const component = nodes[props.component];
-        // The component node itself renders in place, so it counts too, then its subtree.
-        if (isRecord(component) && component.parentId === null) {
-          const cprops = isRecord(component.properties) ? component.properties : {};
-          if (component.type === 'image' && typeof cprops.assetId === 'string' && Object.hasOwn(assets, cprops.assetId)) ids.add(cprops.assetId);
-          for (const id of sceneAssetIds(doc, component)) if (Object.hasOwn(assets, id)) ids.add(id);
-          queue.push(props.component);
-        }
-      }
+      visit(node);
+      if (node.type === 'component' && isRecord(node.properties)) enterComponent(node.properties.component);
     }
   }
-  return [...ids].sort().map((id) => assets[id]!).filter(isRecord) as NonNullable<SiteDocument['assets']>[string][];
+  return [...ids].sort().map((id) => assets[id]!).filter(isRecord) as AssetRefs;
+}
+
+/**
+ * The components the site header and footer show, when some published page has them: any post, project, listing or
+ * tag page, or a page whose layout is not `bare`.
+ */
+function chromeComponents(doc: SiteDocument, pages: readonly PublishedPage[]): string[] {
+  const site = isRecord(doc?.site) ? doc.site : {};
+  const bare = (page: PublishedPage) => page.kind === 'page' && (doc.pages as Record<string, { layout?: unknown }>)[page.pageId!]?.layout === 'bare';
+  if (pages.every(bare)) return [];
+  return [site.header, site.footer].flatMap((region) => (isRecord(region) && typeof region.component === 'string' ? [region.component] : []));
 }
 
 /** The files to bundle for `assets`, once each, sorted by path: image variants, and models' GLBs. */
-function bundledAssets(assets: readonly NonNullable<SiteDocument['assets']>[string][]): PublishedAsset[] {
+function bundledAssets(assets: AssetRefs): PublishedAsset[] {
   const byPath = new Map<string, PublishedAsset>();
   for (const asset of assets) {
     const model = modelFile(asset);
@@ -155,6 +177,25 @@ function bundledAssets(assets: readonly NonNullable<SiteDocument['assets']>[stri
 }
 
 const LOCAL_HOST = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)/i;
+
+/**
+ * Adds a page's render warnings to `warnings`, with the page or post they came from. A warning about the site's
+ * header, footer or navigation (`site`) is the same on every page, so it is added once, about no page.
+ */
+function warningReporter(warnings: PublishIssue[]) {
+  const seen = new Set<string>();
+  return {
+    report({ site, ...warning }: RenderWarning, about: Pick<PublishIssue, 'pageId' | 'contentId' | 'collection'>): void {
+      if (!site) {
+        warnings.push({ ...warning, ...about });
+        return;
+      }
+      const key = JSON.stringify([warning.code, warning.message, warning.nodeId]);
+      if (!seen.has(key)) warnings.push(warning);
+      seen.add(key);
+    },
+  };
+}
 
 /**
  * Turns a document into the files of a static site: one `index.html` per page (CSS inlined, no JavaScript but the
@@ -242,7 +283,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     const items = doc && isRecord(doc) ? publishedItems(doc, collection, now) : [];
     if (doc && isRecord(doc)) {
       const kind = collection === 'posts' ? 'Post' : 'Project';
-      const scheduled = publishedItems(doc, collection).filter((item) => !isPublishedItem(item, now));
+      const scheduled = publishedItems(doc, collection).filter((item) => !isPublished(item, now));
       for (const item of scheduled.reverse()) {
         warnings.push({
           code: 'scheduled',
@@ -342,7 +383,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
   }
 
-  const usedAssetRefs = usedAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])));
+  const usedAssetRefs = usedAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])), chromeComponents(doc, pages));
   const assets = options.bundleAssets === true ? bundledAssets(usedAssetRefs) : [];
   let sceneRuntime: SceneRuntime | undefined;
   if (options.sceneRuntime !== undefined) {
@@ -415,6 +456,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
   };
   let needsMotionScript = false;
   const scenePages: string[] = [];
+  const siteWarnings = warningReporter(warnings);
   for (const page of pages) {
     let rendered: RenderResult;
     if (page.kind === 'page') {
@@ -432,9 +474,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
       page.kind === 'page'
         ? { pageId: page.pageId! }
         : { collection: page.collection!, ...(page.contentId === undefined ? {} : { contentId: page.contentId }) };
-    for (const warning of rendered.warnings) {
-      warnings.push({ ...warning, ...about });
-    }
+    for (const warning of rendered.warnings) siteWarnings.report(warning, about);
     if (rendered.motionScript) needsMotionScript = true;
     if (rendered.scenes) scenePages.push(page.route);
     files.push({ path: page.path, content: rendered.html, contentType: HTML });

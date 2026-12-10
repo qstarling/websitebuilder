@@ -1,4 +1,4 @@
-import { createEmptyDocument, serializeDocument, type SiteDocument } from '@portfolio-blog/document';
+import { createEmptyDocument, serializeDocument, slugify, type SiteDocument } from '@portfolio-blog/document';
 import { describe, expect, it } from 'vitest';
 import {
   INDEX_KEY,
@@ -11,7 +11,6 @@ import {
   describeAge,
   memoryStorage,
   openInitialProject,
-  slugify,
   uniqueName,
   type RemoteLink,
 } from './projects';
@@ -240,9 +239,9 @@ describe('helpers', () => {
   });
 
   it('slugs file names', () => {
-    expect(slugify('My Site!')).toBe('my-site');
-    expect(slugify('Café déjà vu')).toBe('cafe-deja-vu');
-    expect(slugify('***')).toBe('project');
+    expect(slugify('My Site!', 'project')).toBe('my-site');
+    expect(slugify('Café déjà vu', 'project')).toBe('cafe-deja-vu');
+    expect(slugify('***', 'project')).toBe('project');
   });
 
   it('describes ages', () => {

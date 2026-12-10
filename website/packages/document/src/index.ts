@@ -50,9 +50,10 @@ export {
 export type { ContentKind } from './content.js';
 export { isRecord, own } from './records.js';
 export { isLinkBlock } from './nodes.js';
+export { getSite, withoutPageInNav, withoutSiteComponent } from './site.js';
+export type { NavTarget } from './site.js';
 export {
   addNavItem,
-  getSite,
   getSiteReferenceIssues,
   isSiteComponent,
   moveNavItem,
@@ -62,10 +63,8 @@ export {
   setHeader,
   setSiteName,
   updateNavItem,
-  withoutPageInNav,
-  withoutSiteComponent,
-} from './site.js';
-export type { NavTarget, SiteReferenceIssue } from './site.js';
+} from './site-edits.js';
+export type { SiteReferenceIssue } from './site-edits.js';
 export {
   DEFAULT_TIMELINE_DURATION,
   addTimeline,

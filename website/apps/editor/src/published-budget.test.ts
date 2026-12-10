@@ -51,10 +51,12 @@ describe('published page budgets', () => {
   });
 });
 
-// Measured when set: the home page 3,471 bytes (1,264 gzipped) with 2,519 of CSS.
-const BUDGET = { htmlBytes: 4_400, htmlGzip: 1_600, cssBytes: 3_200 };
+// Measured when set: the home page 3,471 bytes (1,264 gzipped) with 2,519 of CSS. Raised in W7a by what the sample's
+// site header and footer measured (2,126 bytes, 601 gzipped, 1,661 of CSS), for a home page of 5,597 (1,865) with 4,180.
+const BUDGET = { htmlBytes: 6_600, htmlGzip: 2_250, cssBytes: 4_900 };
 // The animated test page plays every kind of trigger, stagger and source, so it has a budget of its own. Measured
-// when set (W3a): 8,167 bytes (1,700 gzipped) with 6,333 of CSS.
-const ANIMATED_BUDGET = { htmlBytes: 10_200, htmlGzip: 2_100, cssBytes: 7_900 };
+// when set (W3a): 8,167 bytes (1,700 gzipped) with 6,333 of CSS; raised in W7a by the header and footer as above, for
+// 10,457 (2,336) with 7,994.
+const ANIMATED_BUDGET = { htmlBytes: 12_300, htmlGzip: 2_750, cssBytes: 9_600 };
 // The motion script measured 1,182 bytes; the renderer's own test caps it at 1,500.
 const SCRIPT_BYTES = 1_500;

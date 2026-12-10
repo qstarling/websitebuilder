@@ -26,9 +26,10 @@
 
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { animationShorthand, iterationCount, keyframesCss, keyframesName, MAX_ANIMATION_TIME, timelineCss, type TimelineCss, type Warn } from './animation.js';
-import { formatNumber, isRecord, type TokenIndex } from './css.js';
+import { isLinkBlock, isRecord } from '@portfolio-blog/document/helpers';
+import { formatNumber, type TokenIndex } from './css.js';
 import { nodeSelector } from './escape.js';
-import { LEAF_TYPES, isLinkBlock } from './nodes.js';
+import { LEAF_TYPES } from './nodes.js';
 import type { RenderWarning } from './types.js';
 
 type Trigger = 'load' | 'hover' | 'in-view' | 'focus' | 'click' | 'scroll';
@@ -274,14 +275,19 @@ export class MotionSheet {
     target[kind].push(entry);
   }
 
-  /** The keyframes, then the rules, grouped in their blocks. Empty when nothing on the page animates. */
-  toCss(): string {
+  /**
+   * The keyframes, then the rules, grouped in their blocks. Empty when nothing on the page animates. `page`, the
+   * selector of the page's `<main>`, puts every element and source under it: the site header and footer show copies
+   * of components with the same node ids, which do not play, and must not be held at a first keyframe either.
+   */
+  toCss(page?: string): string {
     if (this.targets.size === 0) return '';
     const keyframes = new Map<string, string>();
     const blocks: string[][] = BLOCKS.map(() => []);
+    const under = page === undefined ? '' : `${page} `;
     for (const [id, target] of this.targets) {
       const slots = this.slots([...target.inherited, ...target.own], keyframes);
-      writeSlots(nodeSelector(id), slots, blocks, keyframes);
+      writeSlots(nodeSelector(id), under, slots, blocks, keyframes);
     }
     return [...keyframes.values(), ...blocks.flatMap((rules, i) => (rules.length === 0 ? [] : [blockCss(BLOCKS[i]!, rules)]))].join('\n');
   }
@@ -344,43 +350,47 @@ function blockCss(block: (typeof BLOCKS)[number], rules: readonly string[]): str
 /**
  * `state` on a play's source, as a selector for its target `x`: on the target itself, on an ancestor (a descendant
  * selector), or on any other node (`:has()`, on `:root`, or on the root of the component both are in, so that each
- * instance plays its own copy). `ready` puts the whole selector under the in-view script's mark.
+ * instance plays its own copy). `ready` puts the whole selector under the in-view script's mark, and `under` (the
+ * page's selector and a space, or nothing) puts the source and the target in the page.
  */
-function when(x: string, entry: Entry, state: string, ready = false): string {
+function when(x: string, under: string, entry: Entry, state: string, ready = false): string {
   if (entry.relation === 'other') {
-    const anchor = entry.scope === undefined ? (ready ? '.pb-in-view-ready' : ':root') : `${ready ? '.pb-in-view-ready ' : ''}${entry.scope}`;
-    return `${anchor}:has(${entry.source}${state})${entry.scope === x ? '' : ` ${x}`}`;
+    if (entry.scope === undefined) return `${ready ? '.pb-in-view-ready' : ':root'}:has(${under}${entry.source}${state}) ${under}${x}`;
+    return `${ready ? '.pb-in-view-ready ' : ''}${under}${entry.scope}:has(${entry.source}${state})${entry.scope === x ? '' : ` ${x}`}`;
   }
-  return `${ready ? '.pb-in-view-ready ' : ''}${entry.relation === 'self' ? `${x}${state}` : `${entry.source}${state} ${x}`}`;
+  return `${ready ? '.pb-in-view-ready ' : ''}${under}${entry.relation === 'self' ? `${x}${state}` : `${entry.source}${state} ${x}`}`;
 }
 
-/** Writes one element's rules: just its `animation` list when every play is on load, its slots otherwise. */
-function writeSlots(x: string, slots: readonly Slot[], blocks: string[][], keyframes: Map<string, string>): void {
+/**
+ * Writes one element's rules: just its `animation` list when every play is on load, its slots otherwise. `under` is
+ * the page's selector and a space, or nothing (see `toCss`).
+ */
+function writeSlots(x: string, under: string, slots: readonly Slot[], blocks: string[][], keyframes: Map<string, string>): void {
   const play = (slot: Slot) => animationShorthand(slot.name, slot.entry.css, slot.entry.iterations, slot.entry.extraDelay);
   const stateful = slots.filter((slot) => slot.entry.trigger !== 'load');
   const list = slots.map((slot) => (slot.entry.trigger === 'load' ? play(slot) : `var(${slot.property})`)).join(', ');
-  blocks[Block.Main]!.push(`${x} { ${[...stateful.map((slot) => `${slot.property}: none`), `animation: ${list}`].join('; ')}; }`);
+  blocks[Block.Main]!.push(`${under}${x} { ${[...stateful.map((slot) => `${slot.property}: none`), `animation: ${list}`].join('; ')}; }`);
   for (const slot of stateful) {
     const { entry, property } = slot;
     const has = entry.relation === 'other' ? Block.Has : Block.Main;
     const rule = (block: number, selector: string, value: string) => blocks[block]!.push(`${selector} { ${property}: ${value}; }`);
-    if (entry.trigger === 'hover') rule(has + Block.Hover, when(x, entry, ':hover'), play(slot));
-    if (entry.trigger === 'focus') rule(has, when(x, entry, ':focus-within'), play(slot));
+    if (entry.trigger === 'hover') rule(has + Block.Hover, when(x, under, entry, ':hover'), play(slot));
+    if (entry.trigger === 'focus') rule(has, when(x, under, entry, ':focus-within'), play(slot));
     if (entry.trigger === 'in-view') {
-      rule(has, `.pb-in-view-ready ${x}`, `${play(slot)} paused`);
-      rule(has, when(x, entry, '.pb-in-view', true), play(slot));
+      rule(has, `.pb-in-view-ready ${under}${x}`, `${play(slot)} paused`);
+      rule(has, when(x, under, entry, '.pb-in-view', true), play(slot));
     }
     if (entry.trigger === 'click') {
-      rule(has, when(x, entry, '[aria-pressed="true"]'), play(slot));
+      rule(has, when(x, under, entry, '[aria-pressed="true"]'), play(slot));
       // Infinite plays have no way back: released, they stop.
       if (entry.iterations !== 'infinite') {
         const reverse = `${slot.name}_r`;
         if (!keyframes.has(reverse)) keyframes.set(reverse, keyframesCss(reverse, entry.css));
-        rule(has, when(x, entry, '[data-pb-toggled][aria-pressed="false"]'), animationShorthand(reverse, entry.css, entry.iterations, entry.extraDelay, 'reverse'));
+        rule(has, when(x, under, entry, '[data-pb-toggled][aria-pressed="false"]'), animationShorthand(reverse, entry.css, entry.iterations, entry.extraDelay, 'reverse'));
       }
     }
   }
-  writeScroll(x, slots, blocks);
+  writeScroll(under + x, slots, blocks);
 }
 
 /**

@@ -9,6 +9,7 @@
  * property (`opacity: red`; see css-values.ts).
  */
 
+import { isRecord } from '@portfolio-blog/document/helpers';
 import type { ThemeTokens } from '@portfolio-blog/schema-ts';
 import { cssValueProblem } from './css-values.js';
 import type { RenderWarning } from './types.js';
@@ -141,10 +142,6 @@ export function isSafeCssValue(value: string): boolean {
   if (value.includes('/*') || value.includes('*/')) return false;
   if (BLOCKED_FUNCTION.test(value)) return false;
   return isBalanced(value);
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

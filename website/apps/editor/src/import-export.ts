@@ -4,9 +4,8 @@
  */
 
 import { createSignal, type Accessor } from 'solid-js';
-import { getDocumentErrors, parseDocument, serializeDocument, type SiteDocument, type ValidationIssue } from '@portfolio-blog/document';
+import { getDocumentErrors, parseDocument, serializeDocument, slugify, type SiteDocument, type ValidationIssue } from '@portfolio-blog/document';
 import { describeIssues, hasContent } from './editor-state';
-import { slugify } from './projects';
 
 /** Hands `blob` to the browser as a download. */
 export function downloadBlob(blob: Blob, filename: string) {
@@ -22,7 +21,7 @@ export function downloadBlob(blob: Blob, filename: string) {
 /** Downloads `doc` as `<project name>.json`. */
 export function exportDocument(doc: SiteDocument, projectName: string) {
   const json = serializeDocument(doc);
-  if (json) downloadBlob(new Blob([json], { type: 'application/json' }), `${slugify(projectName)}.json`);
+  if (json) downloadBlob(new Blob([json], { type: 'application/json' }), `${slugify(projectName, 'project')}.json`);
 }
 
 /** Why pasted text is not an importable document, in a sentence. */
