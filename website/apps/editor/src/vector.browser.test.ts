@@ -413,6 +413,35 @@ describe('vector editor', () => {
     expect(drawn.y).toBeCloseTo(main.y + 40, 0);
   });
 
+  it('keeps the overlay on the vector when the site header changes height, also after an edit', async () => {
+    const doc = vectorDocument();
+    doc.site = { name: 'Studio', nav: [{ label: 'Home', page: 'home' }], header: {} };
+    await openVectorDocument(doc);
+    await editVector();
+    const logo = canvas().locator('[data-node-id="logo"]');
+    const header = canvas().locator('header[data-pb-chrome]');
+    /** Gives the header more height, as an image in it without set dimensions does when it loads, and checks the overlay follows the vector down. */
+    async function growHeader(by: number) {
+      const before = (await logo.boundingBox())!;
+      await header.evaluate((element: HTMLElement, padding) => { element.style.paddingTop = `${padding}px`; }, by);
+      await expect.poll(async () => (await logo.boundingBox())!.y).toBeCloseTo(before.y + by, 0);
+      const moved = (await logo.boundingBox())!;
+      await expect.poll(async () => (await overlay().boundingBox())!.y).toBeCloseTo(moved.y, 0);
+      const drawn = (await overlay().boundingBox())!;
+      for (const key of ['x', 'y', 'width', 'height'] as const) expect(drawn[key]).toBeCloseTo(moved[key], 0);
+    }
+    await growHeader(80);
+
+    // An edit renders the page again, header and all: the new header is watched in its turn.
+    await header.evaluate((element) => element.setAttribute('data-test-old', ''));
+    const box = await at(40, 30);
+    await page.mouse.click(box.x, box.y);
+    await page.locator('input[name="shape-rotation"]').fill('45');
+    await page.locator('input[name="shape-rotation"]').press('Enter');
+    await expect.poll(() => canvas().locator('header[data-test-old]').count()).toBe(0);
+    await growHeader(40);
+  });
+
   it('keeps a 45° rotation after a reload', async () => {
     await openVectorDocument();
     await editVector();

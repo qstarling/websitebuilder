@@ -205,6 +205,23 @@ export function createCanvas(deps: CanvasDeps) {
     if (previewEl) observer.observe(previewEl);
     onCleanup(() => observer.disconnect());
   });
+  // The site header can change height without the frame changing size (an image in it without set
+  // dimensions loading, say), which moves the page: the header, footer and page are watched for it,
+  // border box and all, anew each time the frame shows a new render.
+  createEffect(() => {
+    rendered();
+    const doc = canvasDoc();
+    if (!doc) return;
+    const observer = new ResizeObserver(readPageOffset);
+    // After the frame has put the render in, which it does in an effect of its own.
+    const frame = requestAnimationFrame(() => {
+      for (const element of doc.querySelectorAll('[data-pb-chrome], main[data-page-id]')) observer.observe(element, { box: 'border-box' });
+    });
+    onCleanup(() => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    });
+  });
 
   const layout = createMemo<PageLayout | null>(() => {
     const instance = solver();
