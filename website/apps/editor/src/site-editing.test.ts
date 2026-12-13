@@ -153,6 +153,20 @@ describe('the Site tab’s notes', () => {
     ]);
     expect(siteNotes({ ...doc, site: {} })).toEqual(['A navigation element has no links to show yet. Add some below.']);
   });
+
+  it('notes a share image or icon that is gone, not an image, or an icon of the wrong size', () => {
+    const assets = {
+      wide: { id: 'wide', type: 'image' as const, url: 'https://x.test/w.png', width: 64, height: 16 },
+      model: { id: 'model', type: 'model' as const, url: 'https://x.test/m.glb' },
+    };
+    expect(siteNotes({ ...sampleSite(), assets, site: { image: 'gone', favicon: 'model' } })).toEqual([
+      'The share image is no longer in this site, so pages have none. Choose another image.',
+      'The icon is not an image, so pages have none. Choose an image.',
+    ]);
+    expect(siteNotes({ ...sampleSite(), assets, site: { favicon: 'wide' } })).toEqual([
+      'The icon is 64×16 px; browsers show a square one of at least 32×32 px best.',
+    ]);
+  });
 });
 
 describe('deleting a page', () => {

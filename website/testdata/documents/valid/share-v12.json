@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 12,
+  "tokens": {
+    "colors": {
+      "primary": "#3b82f6",
+      "secondary": "#8b5cf6",
+      "background": "transparent",
+      "surface": "#ffffff"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, Cambria, serif",
+        "mono": "JetBrains Mono, SF Mono, monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    },
+    "radii": {
+      "sm": 4,
+      "md": 8,
+      "lg": 16,
+      "full": 9999
+    },
+    "shadows": {
+      "sm": "0 1px 2px rgba(0, 0, 0, 0.08)",
+      "md": "0 4px 12px rgba(0, 0, 0, 0.12)",
+      "lg": "0 12px 32px rgba(0, 0, 0, 0.16)"
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Home",
+      "description": "A small studio.",
+      "image": "img-0123456789abcdef"
+    }
+  },
+  "nodes": {},
+  "animations": {},
+  "scenes": {},
+  "assets": {
+    "img-0123456789abcdef": {
+      "id": "img-0123456789abcdef",
+      "type": "image",
+      "url": "https://assets.example.com/files/fern-1600w.0123456789ab.jpg",
+      "mimeType": "image/jpeg",
+      "width": 1600,
+      "height": 900,
+      "variants": [
+        {
+          "url": "https://assets.example.com/files/fern-640w.aaaaaaaaaaaa.avif",
+          "file": "fern-640w.aaaaaaaaaaaa.avif",
+          "mimeType": "image/avif",
+          "width": 640,
+          "height": 360,
+          "bytes": 12800
+        },
+        {
+          "url": "https://assets.example.com/files/fern-640w.bbbbbbbbbbbb.jpg",
+          "file": "fern-640w.bbbbbbbbbbbb.jpg",
+          "mimeType": "image/jpeg",
+          "width": 640,
+          "height": 360,
+          "bytes": 12800
+        },
+        {
+          "url": "https://assets.example.com/files/fern-1600w.0123456789ab.jpg",
+          "file": "fern-1600w.0123456789ab.jpg",
+          "mimeType": "image/jpeg",
+          "width": 1600,
+          "height": 900,
+          "bytes": 32000
+        }
+      ],
+      "metadata": {
+        "originalName": "fern.jpg"
+      }
+    },
+    "img-fedcba9876543210": {
+      "id": "img-fedcba9876543210",
+      "type": "image",
+      "url": "https://assets.example.com/files/icon-256w.fedcba987654.png",
+      "mimeType": "image/png",
+      "width": 256,
+      "height": 256,
+      "variants": [
+        {
+          "url": "https://assets.example.com/files/icon-64w.cccccccccccc.png",
+          "file": "icon-64w.cccccccccccc.png",
+          "mimeType": "image/png",
+          "width": 64,
+          "height": 64,
+          "bytes": 1280
+        },
+        {
+          "url": "https://assets.example.com/files/icon-256w.fedcba987654.png",
+          "file": "icon-256w.fedcba987654.png",
+          "mimeType": "image/png",
+          "width": 256,
+          "height": 256,
+          "bytes": 5120
+        }
+      ]
+    }
+  },
+  "content": {
+    "posts": [
+      {
+        "id": "ferns",
+        "route": "/blog/ferns",
+        "title": "Ferns",
+        "publishedAt": "2026-05-01T09:00:00Z",
+        "body": "Fronds unroll slowly.\n\n![A fern frond unrolling](asset:img-0123456789abcdef)\n",
+        "coverImage": {
+          "assetId": "img-0123456789abcdef",
+          "alt": "",
+          "decorative": true
+        }
+      }
+    ],
+    "projects": [
+      {
+        "id": "garden",
+        "route": "/projects/garden",
+        "title": "Garden",
+        "body": "",
+        "coverImage": {
+          "url": "https://images.example.com/garden.jpg",
+          "alt": "A walled garden"
+        }
+      }
+    ],
+    "postsListing": {
+      "route": "/blog",
+      "title": "Blog"
+    }
+  },
+  "site": {
+    "name": "Studio",
+    "description": "Ferns, mosses and other green things.",
+    "image": "img-0123456789abcdef",
+    "favicon": "img-fedcba9876543210"
+  }
+}

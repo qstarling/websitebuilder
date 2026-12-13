@@ -5,7 +5,7 @@
  */
 
 /** Current document format version, taken from `schemaVersion.const` in the site document schema. */
-export const SCHEMA_VERSION = 11 as const;
+export const SCHEMA_VERSION = 12 as const;
 
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -23,7 +23,7 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 11
+      "const": 12
     },
     "tokens": {
       "$ref": "theme-tokens.schema.json"
@@ -87,6 +87,10 @@ export const siteDocumentSchema = {
         "description": {
           "type": "string"
         },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
         "layout": {
           "enum": [
             "site",
@@ -102,6 +106,18 @@ export const siteDocumentSchema = {
         "name": {
           "type": "string",
           "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "favicon": {
+          "type": "string",
+          "minLength": 1
         },
         "nav": {
           "type": "array",
@@ -1806,7 +1822,6 @@ export const contentIndexSchema = {
     "ContentImage": {
       "type": "object",
       "required": [
-        "url",
         "alt"
       ],
       "additionalProperties": false,
@@ -1816,10 +1831,31 @@ export const contentIndexSchema = {
           "format": "uri",
           "pattern": "^https?://"
         },
+        "assetId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._~-]{1,128}$"
+        },
         "alt": {
           "type": "string"
+        },
+        "decorative": {
+          "type": "boolean"
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "url"
+          ],
+          "tsType": "{ url: string }"
+        },
+        {
+          "required": [
+            "assetId"
+          ],
+          "tsType": "{ assetId: string }"
+        }
+      ]
     },
     "ContentListing": {
       "type": "object",

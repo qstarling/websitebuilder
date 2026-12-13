@@ -103,6 +103,30 @@ export type SceneAction =
   | "reset"
   | "toggleAutoRotate";
 /**
+ * An image from the site's assets (`assetId`, copied into the site with its responsive variants) or an absolute http(s) address (`url`, not copied). It is shown at the top of the item's page and beside it in listings.
+ *
+ * This interface was referenced by `ContentIndex`'s JSON-Schema
+ * via the `definition` "ContentImage".
+ */
+export type ContentImage = {
+  /**
+   * Absolute http(s) address of the image. Images at an address are not copied into the published site.
+   */
+  url?: string;
+  /**
+   * Id of an image in the document's `assets`.
+   */
+  assetId?: string;
+  /**
+   * Text alternative for the image; empty for a purely decorative one.
+   */
+  alt: string;
+  /**
+   * The image is decorative: it gets an empty alt and no missing-alt warning.
+   */
+  decorative?: boolean;
+} & ({url: string} | {assetId: string});
+/**
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "NavItem".
  */
@@ -129,7 +153,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 11;
+  schemaVersion: 12;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -326,6 +350,10 @@ export interface Page {
   route: string;
   title: string;
   description?: string;
+  /**
+   * The asset id of the page's share image (`og:image`); left out, the site's is used.
+   */
+  image?: string;
   /**
    * `site` (the default) puts the site header and footer around the page; `bare` leaves them out, for a page with its own.
    */
@@ -863,26 +891,10 @@ export interface ContentItem {
    */
   publishedAt?: string | null;
   /**
-   * The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. Image URLs must be absolute http(s) addresses. At most 200,000 characters (about 30,000 words), so the editor's live preview stays fast.
+   * The text, in Markdown: headings, paragraphs, emphasis, links, images, lists, quotes, code and rules. Raw HTML is shown as text, not interpreted. An image is `asset:<id>` (an image in the document's `assets`, e.g. `![A fern](asset:img-0123456789abcdef)`) or an absolute http(s) address. At most 200,000 characters (about 30,000 words), so the editor's live preview stays fast.
    */
   body: string;
   coverImage?: ContentImage;
-}
-/**
- * An image shown at the top of the item's page and beside it in listings.
- *
- * This interface was referenced by `ContentIndex`'s JSON-Schema
- * via the `definition` "ContentImage".
- */
-export interface ContentImage {
-  /**
-   * Absolute http(s) address of the image. Images are not copied into the published site.
-   */
-  url: string;
-  /**
-   * Text alternative for the image; empty for a purely decorative one.
-   */
-  alt: string;
 }
 /**
  * A generated page listing a collection's published items, newest first. Left out, the collection gets no listing page.
@@ -915,6 +927,18 @@ export interface Site {
    * The site's name, shown in the built-in header.
    */
   name?: string;
+  /**
+   * The meta and share description of pages that have none of their own.
+   */
+  description?: string;
+  /**
+   * The asset id of the default share image (`og:image`).
+   */
+  image?: string;
+  /**
+   * The asset id of the site's icon, an image asset.
+   */
+  favicon?: string;
   /**
    * @maxItems 30
    */

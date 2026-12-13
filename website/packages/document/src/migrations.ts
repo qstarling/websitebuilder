@@ -137,6 +137,28 @@ function v10ToV11(raw: RawDocument): RawDocument {
   return { ...doc, pages: migrated };
 }
 
+/**
+ * Version 12 lets a post or project use an image from the document's assets: as its cover (`ContentImage.assetId`,
+ * and `decorative`) and in its body (`![alt](asset:<id>)`). It adds the site's description, share image and icon
+ * (`site.description`, `site.image`, `site.favicon`) and a page's share image (`Page.image`). No version 11 cover or
+ * site has the new fields: both refused unknown ones. A page allowed any extra field, so an `image` there, which
+ * nothing read, is dropped: it must not start naming a share image, nor make the document invalid. A version 11 body
+ * that already held `![…](asset:…)` showed nothing for it (it was dropped with a warning) and now shows the image;
+ * that is the only change in output. The bump makes an older editor refuse a document that uses the new fields.
+ */
+function v11ToV12(doc: RawDocument): RawDocument {
+  const pages = doc.pages;
+  if (!isRecord(pages)) return doc;
+  const migrated = Object.fromEntries(
+    Object.entries(pages).map(([id, page]) => {
+      if (!isRecord(page) || !Object.hasOwn(page, 'image')) return [id, page];
+      const { image: _image, ...rest } = page;
+      return [id, rest];
+    }),
+  );
+  return { ...doc, pages: migrated };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
@@ -147,6 +169,7 @@ export const MIGRATIONS: MigrationRegistry = {
   8: v8ToV9,
   9: v9ToV10,
   10: v10ToV11,
+  11: v11ToV12,
 };
 
 /**

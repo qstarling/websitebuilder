@@ -3,7 +3,7 @@
  * and its checks of what they point to. Pure, like `site.ts`, whose rule they keep: nothing empty is left in `site`.
  */
 
-import type { NavItem, Node, SiteDocument, SiteFooter, SiteHeader } from '@portfolio-blog/schema-ts';
+import type { AssetRef, NavItem, Node, SiteDocument, SiteFooter, SiteHeader } from '@portfolio-blog/schema-ts';
 import { CONTENT_KINDS, LISTING_FIELD, getContent, type ContentKind } from './content.js';
 import { own } from './records.js';
 import { getSite, withSite, type NavTarget } from './site.js';
@@ -12,6 +12,11 @@ const TARGET_KEYS = ['page', 'listing', 'url'] as const;
 
 export function setSiteName(doc: SiteDocument, name: string): SiteDocument {
   return withSite(doc, { ...getSite(doc), name });
+}
+
+/** Sets the site's description, share image or icon (an asset id); empty or `undefined` removes it. */
+export function setSiteField(doc: SiteDocument, field: 'description' | 'image' | 'favicon', value: string | undefined): SiteDocument {
+  return withSite(doc, { ...getSite(doc), [field]: value });
 }
 
 /** Sets the header (`{}` for the built-in one), or with `undefined` removes it. */
@@ -86,7 +91,28 @@ export type SiteReferenceIssue =
   | { kind: 'missing-page'; index: number; label: string }
   | { kind: 'missing-listing'; index: number; label: string }
   | { kind: 'missing-component'; region: 'header' | 'footer'; component: string }
-  | { kind: 'empty-nav'; nodeId: string };
+  | { kind: 'empty-nav'; nodeId: string }
+  | { kind: 'missing-image'; field: 'image' | 'favicon'; assetId: string }
+  | { kind: 'not-an-image'; field: 'image' | 'favicon'; assetId: string }
+  | { kind: 'favicon-size'; width: number; height: number };
+
+/** The smallest icon browsers show crisply, in pixels. */
+export const MIN_FAVICON_SIZE = 32;
+
+/** A share image or icon that is missing or not an image, and an icon that is not square or under 32 px. */
+function imageIssues(doc: SiteDocument): SiteReferenceIssue[] {
+  const site = getSite(doc);
+  return (['image', 'favicon'] as const).flatMap((field): SiteReferenceIssue[] => {
+    const assetId = site[field];
+    if (assetId === undefined) return [];
+    const asset: AssetRef | undefined = own(doc.assets, assetId);
+    if (asset === undefined) return [{ kind: 'missing-image', field, assetId }];
+    if (asset.type !== 'image') return [{ kind: 'not-an-image', field, assetId }];
+    const { width, height } = asset;
+    if (field !== 'favicon' || width === undefined || height === undefined) return [];
+    return width === height && width >= MIN_FAVICON_SIZE ? [] : [{ kind: 'favicon-size', width, height }];
+  });
+}
 
 function navIssues(doc: SiteDocument, nav: readonly NavItem[]): SiteReferenceIssue[] {
   const available = new Set<string>(listings(doc));
@@ -97,7 +123,10 @@ function navIssues(doc: SiteDocument, nav: readonly NavItem[]): SiteReferenceIss
   });
 }
 
-/** Links to a missing page or listing, a header or footer component that is missing or not detached, and `nav` nodes with an empty navigation. */
+/**
+ * Links to a missing page or listing, a header or footer component that is missing or not detached, `nav` nodes with
+ * an empty navigation, and a share image or icon that is missing, not an image, or (the icon) not square or too small.
+ */
 export function getSiteReferenceIssues(doc: SiteDocument): SiteReferenceIssue[] {
   const site = getSite(doc);
   const nav = site.nav ?? [];
@@ -106,5 +135,6 @@ export function getSiteReferenceIssues(doc: SiteDocument): SiteReferenceIssue[] 
     return component === undefined || isSiteComponent(doc, component) ? [] : [{ kind: 'missing-component', region, component }];
   });
   const navNodes = nav.length > 0 ? [] : Object.values(doc.nodes).filter((node: Node) => node.type === 'nav');
-  return [...navIssues(doc, nav), ...components, ...navNodes.map((node): SiteReferenceIssue => ({ kind: 'empty-nav', nodeId: node.id }))];
+  const emptyNavs = navNodes.map((node): SiteReferenceIssue => ({ kind: 'empty-nav', nodeId: node.id }));
+  return [...navIssues(doc, nav), ...components, ...emptyNavs, ...imageIssues(doc)];
 }

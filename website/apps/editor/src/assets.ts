@@ -3,7 +3,7 @@
  * reference it returns into the document.
  */
 
-import { getAsset, getScene, isRecord, trimTrailingSlashes, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { getAsset, isRecord, referencedAssetIds, trimTrailingSlashes, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 
 /** Where `pb-assets serve` listens by default. */
 export const DEFAULT_ASSET_SERVER = 'http://127.0.0.1:8787';
@@ -127,21 +127,23 @@ export function placeAsset(doc: SiteDocument, nodeId: string, asset: AssetRef): 
   };
 }
 
-/** The document with image node `nodeId` showing nothing, and any asset no other node shows removed. */
+/** The document with image node `nodeId` showing nothing, and its asset removed if nothing else uses it. */
 export function clearImage(doc: SiteDocument, nodeId: string): SiteDocument {
   const node = doc.nodes[nodeId];
   if (!node) return doc;
   const { assetId, ...properties } = node.properties ?? {};
-  const nodes = { ...doc.nodes, [nodeId]: { ...node, properties: { ...properties, src: '' } } };
-  return { ...doc, nodes, assets: typeof assetId === 'string' ? pruneAssets(doc.assets, nodes, assetId) : doc.assets };
+  const next = { ...doc, nodes: { ...doc.nodes, [nodeId]: { ...node, properties: { ...properties, src: '' } } } };
+  return typeof assetId === 'string' ? pruneAsset(next, assetId) : next;
 }
 
-/** `assets` without `id`, unless a node in `nodes` still shows it. */
-function pruneAssets(assets: SiteDocument['assets'], nodes: SiteDocument['nodes'], id: string): SiteDocument['assets'] {
-  const stillUsed = Object.values(nodes).some((node) => node.properties?.assetId === id);
-  if (stillUsed || !Object.hasOwn(assets, id)) return assets;
-  const { [id]: _removed, ...rest } = assets;
-  return rest;
+/**
+ * `doc` without asset `id`, unless something still uses it: a node, a scene, a cover or body (a draft's too), a page's
+ * or the site's share image, or the site's icon.
+ */
+export function pruneAsset(doc: SiteDocument, id: string): SiteDocument {
+  if (!Object.hasOwn(doc.assets, id) || referencedAssetIds(doc).has(id)) return doc;
+  const { [id]: _removed, ...assets } = doc.assets;
+  return { ...doc, assets };
 }
 
 /** The image assets in the document, newest upload last (insertion order), for picking one again. */
@@ -164,17 +166,13 @@ export function thumbnailUrl(asset: AssetRef): string {
 }
 
 /**
- * Whether publishing should offer to bundle images and models: some image node shows an asset that has variants, or
- * some 3D element shows a scene whose model the pipeline processed or whose poster has variants.
+ * Whether publishing should offer to bundle images and models: something in the document uses an image that has
+ * variants or a model the pipeline processed (an image node, a scene, a cover, a body, or a page's or the site's share
+ * image or icon).
  */
 export function hasBundlableAssets(doc: SiteDocument): boolean {
-  const asset = (id: unknown) => (typeof id === 'string' ? getAsset(doc, id) : undefined);
-  const hasVariants = (id: unknown) => (asset(id)?.variants?.length ?? 0) > 0;
-  return Object.values(doc.nodes).some((node) => {
-    if (node.type === 'image') return hasVariants(node.properties?.assetId);
-    if (node.type !== 'model3d') return false;
-    const sceneId = node.properties?.sceneId;
-    const scene = typeof sceneId === 'string' ? getScene(doc, sceneId) : undefined;
-    return scene !== undefined && (asset(scene.modelAssetId)?.model !== undefined || hasVariants(scene.posterAssetId));
+  return [...referencedAssetIds(doc)].some((id) => {
+    const asset = getAsset(doc, id);
+    return asset !== undefined && ((asset.variants?.length ?? 0) > 0 || asset.model !== undefined);
   });
 }
