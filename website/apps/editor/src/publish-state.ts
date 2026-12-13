@@ -5,7 +5,7 @@
  */
 
 import { createSignal, type Accessor } from 'solid-js';
-import type { SiteDocument } from '@portfolio-blog/document';
+import { slugify, type SiteDocument } from '@portfolio-blog/document';
 import type { DeployInfo, Fetcher, PublishResult } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
@@ -19,7 +19,7 @@ import {
   type HostSettings,
 } from './hosting.js';
 import { downloadBlob } from './import-export';
-import { slugify, type StorageLike } from './projects';
+import type { StorageLike } from './projects';
 import { SITE_URL_KEY_PREFIX } from './publish-keys';
 import type { AccountHosting, AccountSite } from './account-hosting';
 
@@ -158,7 +158,7 @@ export function createPublishState(deps: PublishDeps) {
         return;
       }
       const zip = createZip([...result.files, ...images.files], { folder: 'site' });
-      downloadBlob(new Blob([new Uint8Array(zip)], { type: 'application/zip' }), `${slugify(deps.project().name)}-site.zip`);
+      downloadBlob(new Blob([new Uint8Array(zip)], { type: 'application/zip' }), `${slugify(deps.project().name, 'project')}-site.zip`);
     } finally {
       setDownloading(false);
     }

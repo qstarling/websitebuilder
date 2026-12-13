@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { isPublished } from '@portfolio-blog/document/helpers';
 import type { ContentItem } from '@portfolio-blog/schema-ts';
 import {
   collectTags,
   formatDate,
-  isPublishedItem,
   publishedItems,
   renderContentItem,
   renderContentItemDocument,
@@ -61,15 +61,16 @@ describe('scheduled items (L7)', () => {
   it('counts every dated item as published unless a time is given', () => {
     expect(publishedItems(doc(), 'posts').map((item) => item.id)).toEqual(['later', 'now']);
     expect(publishedItems(doc(), 'posts', NOW).map((item) => item.id)).toEqual(['now']);
-    expect(isPublishedItem({ publishedAt: '2024-06-02T00:00:00Z' }, NOW)).toBe(false);
-    expect(isPublishedItem({ publishedAt: '2024-06-01T00:00:00Z' }, NOW)).toBe(true);
+    expect(isPublished({ publishedAt: '2024-06-02T00:00:00Z' }, NOW)).toBe(false);
+    expect(isPublished({ publishedAt: '2024-06-01T00:00:00Z' }, NOW)).toBe(true);
     expect(collectTags(doc(), 'posts', NOW).map((entry) => entry.slug)).toEqual(['live']);
   });
 
   it('publishes an item dated on a leap second', () => {
-    expect(isPublishedItem({ publishedAt: '1990-12-31T23:59:60Z' })).toBe(true);
-    expect(isPublishedItem({ publishedAt: '1990-12-31T23:59:60Z' }, Date.parse('1991-01-01T00:00:00Z'))).toBe(true);
-    expect(isPublishedItem({ publishedAt: '1990-12-31T23:59:60Z' }, Date.parse('1990-12-31T23:59:59Z'))).toBe(false);
+    const leap = blog([post('leap', { publishedAt: '1990-12-31T23:59:60Z' })]);
+    expect(publishedItems(leap, 'posts').map((item) => item.id)).toEqual(['leap']);
+    expect(publishedItems(leap, 'posts', Date.parse('1991-01-01T00:00:00Z')).map((item) => item.id)).toEqual(['leap']);
+    expect(publishedItems(leap, 'posts', Date.parse('1990-12-31T23:59:59Z'))).toEqual([]);
   });
 
   it('leaves items dated after `now` out of listings, tag pages and the tag index', () => {

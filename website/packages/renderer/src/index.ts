@@ -21,8 +21,6 @@ export { animationWarnings, renderHtmlDocument, renderPage } from './page.js';
 export {
   collectTags,
   formatDate,
-  getListing,
-  isPublishedItem,
   publishedItems,
   renderContentItem,
   renderContentItemDocument,
@@ -37,6 +35,7 @@ export {
   tagSlug,
 } from './content.js';
 export type { ContentKind, ContentTag } from './content.js';
+export { getListing } from './routes.js';
 export { renderMarkdown } from './markdown.js';
 export {
   ANIMATABLE_PROPERTIES,
@@ -58,7 +57,7 @@ export type { ImageVariant, PictureSources } from './assets.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
 export { styleValueProblem, tokenValueProblem } from './style.js';
 export { TOKEN_CATEGORIES, tokenCategoryFor, tokenGroup, type TokenCategory } from './css.js';
-export { INTERACTIVE_KINDS, LEAF_TYPES, isLinkBlock, type InteractiveKind } from './nodes.js';
-export { escapeHtml, normalizeBasePath, sanitizeUrl, trimTrailingSlashes, withBasePath } from './escape.js';
+export { INTERACTIVE_KINDS, LEAF_TYPES, type InteractiveKind } from './nodes.js';
+export { escapeHtml, normalizeBasePath, sanitizeUrl, withBasePath } from './escape.js';
 export type { RenderOptions, RenderResult, RenderWarning, RenderWarningCode } from './types.js';
 export type { SceneData, SceneHotspotAction, SceneHotspotData, SceneLighting, SceneVec3, SceneView } from './scene-data.js';

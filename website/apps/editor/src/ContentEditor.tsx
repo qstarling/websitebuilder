@@ -29,6 +29,8 @@ import {
 } from './content-editing';
 import { PreviewFrame, isElement } from './PreviewFrame';
 
+const PREVIEW_OPTIONS = { chrome: 'inert' } as const;
+
 /** What is open in the workspace: one item, or (`id: null`) the collection's listing page. */
 export interface ContentSelection {
   kind: ContentKind;
@@ -134,11 +136,12 @@ export function ContentWorkspace(props: {
   const item = createMemo(() =>
     props.selection.id === null ? undefined : getContentItem(props.api.document(), props.selection.kind, props.selection.id),
   );
-  // Rendered as for the published site: the preview frame is its viewport, so its breakpoints are media queries.
+  // Rendered as for the published site: the preview frame is its viewport, so its breakpoints are media queries. The
+  // site header and footer show inert, as on the page canvas.
   const rendered = createMemo(() =>
     props.selection.id === null
-      ? renderContentListing(props.api.document(), props.selection.kind)
-      : renderContentItem(props.api.document(), props.selection.kind, props.selection.id),
+      ? renderContentListing(props.api.document(), props.selection.kind, PREVIEW_OPTIONS)
+      : renderContentItem(props.api.document(), props.selection.kind, props.selection.id, PREVIEW_OPTIONS),
   );
   let previewDoc: Document | null = null;
   const bodyField = () => `content:${props.selection.kind}:${props.selection.id}:body`;

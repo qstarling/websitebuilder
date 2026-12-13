@@ -2,7 +2,7 @@
  * The production build in a real browser: the layout solver, split out of the first chunk, loads
  * on its own after the editor starts, and the Layout section says so when it cannot; the vector
  * geometry loads only for a vector, and the editor carries on without it; the first chunk stays under its budget, and
- * three.js (with the scene module) loads only when a scene's 3D view opens.
+ * three.js (with the scene module) loads only when a scene's 3D view opens, and the Site tab's panel only when the tab does.
  * editor.browser.test.ts drives the dev server, which serves every module on its own and so cannot
  * catch a broken chunk. Like that test, it needs Chromium, or SKIP_BROWSER=1 to skip.
  *
@@ -112,6 +112,17 @@ describe('editor build', () => {
     await page.context().close();
   });
 
+  it('fetches the Site tab\'s panel when the tab opens', async (context) => {
+    if (!browser) return context.skip();
+    const { page, scripts, errors } = await openEditor();
+    expect(scripts.some((path) => path.startsWith('/assets/SitePanel-'))).toBe(false);
+    await page.getByRole('tab', { name: 'Site' }).click();
+    await page.getByRole('textbox', { name: 'Site name' }).waitFor();
+    expect(scripts.some((path) => path.startsWith('/assets/SitePanel-'))).toBe(true);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
   it('says so in the Layout section when the solver cannot load', async (context) => {
     if (!browser) return context.skip();
     const { page } = await openEditor({ blockSolver: true });
@@ -135,7 +146,7 @@ describe('editor build', () => {
     await page.context().close();
   });
 
-  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code and the Timeline dock in chunks of their own', async (context) => {
+  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code, the Timeline dock and the Site tab in chunks of their own', async (context) => {
     if (!browser) return context.skip();
     const html = await readFile(join(outDir, 'index.html'), 'utf8');
     const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
@@ -153,6 +164,9 @@ describe('editor build', () => {
     const dock = chunks.find((name) => /^TimelineDock-.*\.js$/.test(name));
     expect(dock).toBeDefined();
     expect(startup.has(dock!)).toBe(false);
+    const site = chunks.find((name) => /^SitePanel-.*\.js$/.test(name));
+    expect(site).toBeDefined();
+    expect(startup.has(site!)).toBe(false);
     // Not loaded at start: three.js, the publishing engine (publishSite's errors name this code), the publish
     // dialog (its deploy buttons), the account side, and the motion code (the canvas renders still, with
     // renderPageStill: the Animation panel's chunk brings the rest).
@@ -161,7 +175,9 @@ describe('editor build', () => {
       const code = await readFile(join(outDir, 'assets', chunk), 'utf8');
       // The Timeline dock and its model (its keyboard help, its sliders' words, its cue names) load with the dock.
       const timeline = ['timeline-help-keys', 'Stagger step of', 'Scrolling: page'];
-      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline]) expect(code).not.toContain(absent);
+      // The Site tab's panel loads when the tab opens.
+      const site = ['Repeat the navigation', 'Make a custom header'];
+      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site]) expect(code).not.toContain(absent);
     }
     // It is still built, in a chunk loaded later (shared by the Animation panel and publishing).
     const scripts = await Promise.all(chunks.filter((name) => name.endsWith('.js')).map((chunk) => readFile(join(outDir, 'assets', chunk), 'utf8')));

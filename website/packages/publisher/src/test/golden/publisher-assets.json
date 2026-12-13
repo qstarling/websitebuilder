@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 10,
+  "tokens": {
+    "colors": {
+      "primary": "#ff5a36",
+      "secondary": "#8b5cf6",
+      "background": "#f4f1ea",
+      "surface": "#fffdf8",
+      "textPrimary": "#171717"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, serif",
+        "mono": "monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Title of home"
+    },
+    "other": {
+      "id": "other",
+      "route": "/other",
+      "title": "Title of other"
+    }
+  },
+  "nodes": {
+    "img0": {
+      "id": "img0",
+      "type": "image",
+      "parentId": "home",
+      "properties": {
+        "assetId": "img-hero",
+        "alt": "Hero"
+      }
+    },
+    "inst": {
+      "id": "inst",
+      "type": "component",
+      "parentId": "other",
+      "properties": {
+        "component": "card"
+      }
+    },
+    "card": {
+      "id": "card",
+      "type": "container",
+      "parentId": null,
+      "properties": {
+        "label": "Card"
+      }
+    },
+    "cardImg": {
+      "id": "cardImg",
+      "type": "image",
+      "parentId": "card",
+      "properties": {
+        "assetId": "img-logo",
+        "alt": ""
+      }
+    },
+    "unused": {
+      "id": "unused",
+      "type": "container",
+      "parentId": null,
+      "properties": {
+        "label": "Unused"
+      }
+    },
+    "unusedImg": {
+      "id": "unusedImg",
+      "type": "image",
+      "parentId": "unused",
+      "properties": {
+        "assetId": "img-unused",
+        "alt": ""
+      }
+    }
+  },
+  "animations": {},
+  "scenes": {},
+  "assets": {
+    "img-hero": {
+      "id": "img-hero",
+      "type": "image",
+      "url": "http://127.0.0.1:8787/files/hero-640w.b0123456789a.jpg",
+      "mimeType": "image/jpeg",
+      "width": 640,
+      "height": 320,
+      "variants": [
+        {
+          "url": "http://127.0.0.1:8787/files/hero-320w.a0123456789c.avif",
+          "file": "hero-320w.a0123456789c.avif",
+          "mimeType": "image/avif",
+          "width": 320,
+          "height": 160
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/hero-640w.b0123456789c.avif",
+          "file": "hero-640w.b0123456789c.avif",
+          "mimeType": "image/avif",
+          "width": 640,
+          "height": 320
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/hero-320w.a0123456789a.jpg",
+          "file": "hero-320w.a0123456789a.jpg",
+          "mimeType": "image/jpeg",
+          "width": 320,
+          "height": 160
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/hero-640w.b0123456789a.jpg",
+          "file": "hero-640w.b0123456789a.jpg",
+          "mimeType": "image/jpeg",
+          "width": 640,
+          "height": 320
+        }
+      ]
+    },
+    "img-logo": {
+      "id": "img-logo",
+      "type": "image",
+      "url": "http://127.0.0.1:8787/files/logo-640w.b0123456789a.jpg",
+      "mimeType": "image/jpeg",
+      "width": 640,
+      "height": 320,
+      "variants": [
+        {
+          "url": "http://127.0.0.1:8787/files/logo-320w.a0123456789c.avif",
+          "file": "logo-320w.a0123456789c.avif",
+          "mimeType": "image/avif",
+          "width": 320,
+          "height": 160
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/logo-640w.b0123456789c.avif",
+          "file": "logo-640w.b0123456789c.avif",
+          "mimeType": "image/avif",
+          "width": 640,
+          "height": 320
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/logo-320w.a0123456789a.jpg",
+          "file": "logo-320w.a0123456789a.jpg",
+          "mimeType": "image/jpeg",
+          "width": 320,
+          "height": 160
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/logo-640w.b0123456789a.jpg",
+          "file": "logo-640w.b0123456789a.jpg",
+          "mimeType": "image/jpeg",
+          "width": 640,
+          "height": 320
+        }
+      ]
+    },
+    "img-unused": {
+      "id": "img-unused",
+      "type": "image",
+      "url": "http://127.0.0.1:8787/files/unused-640w.b0123456789a.jpg",
+      "mimeType": "image/jpeg",
+      "width": 640,
+      "height": 320,
+      "variants": [
+        {
+          "url": "http://127.0.0.1:8787/files/unused-320w.a0123456789c.avif",
+          "file": "unused-320w.a0123456789c.avif",
+          "mimeType": "image/avif",
+          "width": 320,
+          "height": 160
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/unused-640w.b0123456789c.avif",
+          "file": "unused-640w.b0123456789c.avif",
+          "mimeType": "image/avif",
+          "width": 640,
+          "height": 320
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/unused-320w.a0123456789a.jpg",
+          "file": "unused-320w.a0123456789a.jpg",
+          "mimeType": "image/jpeg",
+          "width": 320,
+          "height": 160
+        },
+        {
+          "url": "http://127.0.0.1:8787/files/unused-640w.b0123456789a.jpg",
+          "file": "unused-640w.b0123456789a.jpg",
+          "mimeType": "image/jpeg",
+          "width": 640,
+          "height": 320
+        }
+      ]
+    }
+  }
+}

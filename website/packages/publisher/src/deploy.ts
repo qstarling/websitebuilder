@@ -9,7 +9,7 @@
  * Like the rest of this package it uses only `fetch` and Web Crypto, so it runs in browsers and in Node.
  */
 
-import { trimTrailingSlashes } from '@portfolio-blog/renderer';
+import { isRecord, trimTrailingSlashes } from '@portfolio-blog/document/helpers';
 import type { SiteFile } from './types.js';
 
 /** Sent with every request that changes something; the host refuses such requests without it. */
@@ -127,8 +127,6 @@ function toBytes(content: string | Uint8Array): Uint8Array {
   if (runtime.TextEncoder === undefined) throw new DeployError('TextEncoder is not available');
   return new runtime.TextEncoder().encode(content);
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** What the host's 401 and 403 answers mean, for the codes whose own message would not say what to do. */
 function refusal(base: string, status: number, code: string | undefined, message: string | undefined): DeployError {

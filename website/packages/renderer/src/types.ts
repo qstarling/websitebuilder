@@ -26,6 +26,11 @@ export interface RenderWarning {
   code: RenderWarningCode;
   message: string;
   nodeId?: string;
+  /**
+   * Set when the warning is about the site's shared header, footer or navigation (`SiteDocument.site`), which every
+   * page shows alike, so a site publisher reports it once rather than for each page.
+   */
+  site?: true;
 }
 
 export interface RenderOptions {
@@ -74,10 +79,21 @@ export interface RenderOptions {
    * data for the viewer. Left out, as in the editor's previews, they render with an empty one.
    */
   sceneWasm?: string;
+  /**
+   * The site header and footer (`SiteDocument.site`) around the page:
+   * - `on` (default): as published, with a skip link to `<main>` before the header;
+   * - `inert`: each region gets the `inert` attribute and `data-pb-chrome`, so clicks and focus pass it by, and there
+   *   is no skip link (the editor's canvas and previews);
+   * - `off`: none.
+   */
+  chrome?: 'on' | 'inert' | 'off';
 }
 
 export interface RenderResult {
-  /** The page as an HTML fragment (a single `<main>` element). Safe to assign to `innerHTML`. */
+  /**
+   * The page's `<main>`, with the site header before it and the footer after it when the document has them. Safe to
+   * assign to `innerHTML`.
+   */
   html: string;
   /** Everything the fragment needs: token variables, base rules, per-node and per-breakpoint rules. */
   css: string;

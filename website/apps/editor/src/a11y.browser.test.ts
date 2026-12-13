@@ -160,6 +160,17 @@ describe('accessibility (axe)', () => {
     await expectAccessible(page);
   });
 
+  it('the Site tab, with a custom footer and a note about a link that goes nowhere', async () => {
+    const doc = makeStarterDocument();
+    doc.nodes.card = { id: 'card', type: 'container', parentId: null, properties: { label: 'Footer card' } };
+    doc.site = { name: 'Studio', nav: [{ label: 'Home', page: 'home' }, { label: 'Gone', page: 'gone' }], header: {}, footer: { component: 'card' } };
+    await importDocument(doc);
+    await page.getByRole('tab', { name: 'Site' }).click();
+    await page.getByText('“Gone” no longer exists; this link is left out.').waitFor();
+    expect(await page.getByRole('combobox', { name: 'Component' }).inputValue()).toBe('card');
+    await expectAccessible(page);
+  });
+
   it('the vector panel', async () => {
     await page.getByRole('button', { name: '+ vector' }).click();
     await page.locator('.vector-panel').waitFor();
@@ -206,6 +217,9 @@ describe('accessibility (axe)', () => {
     const result = publishSite(makeStarterDocument());
     expect(result.errors).toEqual([]);
     const html = result.files.find((file) => file.path === 'index.html')!.content as string;
+    // With the sample's site header (its skip link and navigation) and footer.
+    expect(html).toContain('<a class="pb-skip" href="#pb-main">');
+    expect(html).toContain('<footer class="pb-site-footer"');
     const site = await page.context().newPage();
     await site.route('http://published.test/', (route) => route.fulfill({ body: html, contentType: 'text/html' }));
     await site.goto('http://published.test/');

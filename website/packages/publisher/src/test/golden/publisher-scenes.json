@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 10,
+  "tokens": {
+    "colors": {
+      "primary": "#ff5a36",
+      "secondary": "#8b5cf6",
+      "background": "#f4f1ea",
+      "surface": "#fffdf8",
+      "textPrimary": "#171717"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, serif",
+        "mono": "monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Title of home"
+    },
+    "about": {
+      "id": "about",
+      "route": "/about",
+      "title": "Title of about"
+    }
+  },
+  "nodes": {
+    "m": {
+      "id": "m",
+      "type": "model3d",
+      "parentId": "home",
+      "properties": {
+        "sceneId": "s",
+        "label": "Chair"
+      }
+    }
+  },
+  "animations": {},
+  "scenes": {
+    "s": {
+      "id": "s",
+      "modelAssetId": "chair",
+      "posterAssetId": "poster",
+      "camera": {
+        "type": "perspective"
+      }
+    }
+  },
+  "assets": {
+    "chair": {
+      "id": "chair",
+      "type": "model",
+      "url": "https://assets.example.com/files/chair.97ff8a35544d.glb",
+      "model": {
+        "file": "chair.97ff8a35544d.glb",
+        "bytes": 7,
+        "sha256": "97ff8a35544dcf40ad84047074439dd6aa3a0be469ea578a1b1c017d939ec61c",
+        "triangles": 12,
+        "vertices": 24,
+        "textures": 0,
+        "bounds": {
+          "min": [
+            -1,
+            -1,
+            -1
+          ],
+          "max": [
+            1,
+            1,
+            1
+          ]
+        },
+        "extensions": []
+      }
+    },
+    "poster": {
+      "id": "poster",
+      "type": "image",
+      "url": "https://assets.example.com/files/chair.jpg",
+      "variants": [
+        {
+          "url": "https://assets.example.com/files/chair-640w.0123456789ab.jpg",
+          "file": "chair-640w.0123456789ab.jpg",
+          "mimeType": "image/jpeg",
+          "width": 640,
+          "height": 480
+        }
+      ]
+    }
+  }
+}

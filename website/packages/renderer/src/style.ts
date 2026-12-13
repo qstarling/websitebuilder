@@ -4,6 +4,7 @@
  * wider entry override a narrower one property by property, so nothing is merged here.
  */
 
+import { isRecord } from '@portfolio-blog/document/helpers';
 import type { Node, ThemeTokens } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex, resolveDeclaration, tokenDeclaration, type TokenCategory, type TokenIndex } from './css.js';
 import type { RenderWarning } from './types.js';
@@ -12,10 +13,6 @@ export interface ResolvedStyle {
   /** Minimum width in px from which the declarations apply (0 = always). */
   minWidth: number;
   declarations: string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function declarationsOf(style: Record<string, unknown>, tokens: TokenIndex, nodeId: string, warn: (warning: RenderWarning) => void): string[] {

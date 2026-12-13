@@ -14,6 +14,7 @@ html { touch-action: none; }
 .pb-component [data-node-id]:hover { outline: none !important; }
 .pb-component:hover { outline: 1px dashed rgba(124, 77, 196, .7) !important; outline-offset: 1px; }
 .pb-component [data-node-id] { cursor: default; }
+.page-overlay { position: absolute; pointer-events: none; }
 .layout-overlay { position: absolute; inset: 0; pointer-events: none; }
 .snap-guide { position: absolute; background: #ff3b8d; }
 .snap-guide.x { width: 1px; transform: translateX(-0.5px); }

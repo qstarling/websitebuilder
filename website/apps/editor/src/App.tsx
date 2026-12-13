@@ -49,6 +49,12 @@ const CONFLICT_MESSAGES: Record<SaveConflict, string> = {
 
 /** The theme editor, fetched the first time the Theme tab opens. */
 const themeEditor = onDemand(() => import('./ThemeEditor').then((module) => module.ThemeEditor), 'The theme editor');
+/** The right panel's tabs, each named by its id: the selection's properties, the theme, and the site's header, footer and links. */
+const RIGHT_TABS = ['properties', 'theme', 'site'] as const;
+type RightTab = (typeof RIGHT_TABS)[number];
+
+/** The Site tab, fetched the first time it opens. */
+const sitePanel = onDemand(() => import('./SitePanel').then((module) => module.SitePanel), 'The site settings');
 /** The Timeline dock, fetched the first time it opens. */
 const timelineDock = onDemand(() => import('./TimelineDock').then((module) => module.TimelineDock), 'The motion timeline');
 
@@ -59,8 +65,8 @@ export default function App() {
   const [project, setProject] = createSignal<ProjectMeta>(initial.meta);
   const [status, setStatus] = createSignal('All changes saved');
   const [previewWidth, setPreviewWidth] = createSignal<PreviewWidth>('desktop');
-  /** Which panel the right side shows: the selection's properties, or the theme. */
-  const [rightPanel, setRightPanel] = createSignal<'properties' | 'theme'>('properties');
+  /** Which panel the right side shows: the selection's properties, the theme, or the site's header, footer and links. */
+  const [rightPanel, setRightPanel] = createSignal<RightTab>('properties');
   const fields = createFieldErrors();
   /** Whether a 3D element's view (a dialog of the scene panel's own) is open. */
   const [sceneDialogOpen, setSceneDialogOpen] = createSignal(false);
@@ -180,6 +186,7 @@ export default function App() {
     document,
     viewOf: sel.viewOf,
     viewRoot: sel.viewRoot,
+    editingComponent: sel.editingComponent,
     selectedNodeId: sel.selectedNodeId,
     setSelectedNodeId: sel.setSelectedNodeId,
     selectedNode: sel.selectedNode,
@@ -313,6 +320,7 @@ export default function App() {
     detachSelected: actions.detachSelected,
     deleteSelectedNode: actions.deleteSelectedNode,
     openTheme: () => setRightPanel('theme'),
+    openSite: () => setRightPanel('site'),
     vector,
     scene: { tryCommit, setStatus, dialogChanged: setSceneDialogOpen, undo: doc.undo, redo: doc.redo },
   };
@@ -413,12 +421,22 @@ export default function App() {
 
       <aside class="right-panel">
         <div class="panel-heading panel-tabs" role="tablist" aria-label="Right panel">
-          <button role="tab" id="tab-properties" aria-selected={rightPanel() === 'properties'} aria-controls="panel-properties" classList={{ active: rightPanel() === 'properties' }} onClick={() => setRightPanel('properties')}>Properties</button>
-          <button role="tab" id="tab-theme" aria-selected={rightPanel() === 'theme'} aria-controls="panel-theme" classList={{ active: rightPanel() === 'theme' }} onClick={() => setRightPanel('theme')}>Theme</button>
+          <For each={RIGHT_TABS}>
+            {(tab) => (
+              <button role="tab" id={`tab-${tab}`} aria-selected={rightPanel() === tab} aria-controls={`panel-${tab}`} classList={{ active: rightPanel() === tab }} onClick={() => setRightPanel(tab)}>
+                {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              </button>
+            )}
+          </For>
         </div>
         <Show when={rightPanel() === 'theme'}>
           <div id="panel-theme" role="tabpanel" aria-labelledby="tab-theme">
             <OnDemandPanel component={themeEditor} props={{ api: contentApi }} what="theme editor" />
+          </div>
+        </Show>
+        <Show when={rightPanel() === 'site'}>
+          <div id="panel-site" role="tabpanel" aria-labelledby="tab-site">
+            <OnDemandPanel component={sitePanel} props={{ api: contentApi, editComponent: sel.editComponent }} what="site settings" />
           </div>
         </Show>
         <div id="panel-properties" role="tabpanel" aria-labelledby="tab-properties" hidden={rightPanel() !== 'properties'}>

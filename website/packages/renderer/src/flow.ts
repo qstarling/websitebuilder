@@ -7,6 +7,7 @@
  * produce the same boxes the browser does for this CSS, so change the two together.
  */
 
+import { isRecord } from '@portfolio-blog/document/helpers';
 import { formatNumber } from './css.js';
 import type { ResolvedRect } from './layout.js';
 import type { RenderWarning } from './types.js';
@@ -40,10 +41,6 @@ export const DEFAULT_FLOW: Readonly<ResolvedFlow> = {
 const DIRECTIONS: readonly string[] = ['row', 'column'];
 const ALIGNS: readonly string[] = ['start', 'center', 'end', 'stretch'];
 const JUSTIFIES: readonly string[] = ['start', 'center', 'end', 'space-between'];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Reads one rule, or says what is wrong with it. Checks fields in the same order as the solver. */
 function parseRule(entry: Record<string, unknown>, minWidth: number): ResolvedFlow | string {

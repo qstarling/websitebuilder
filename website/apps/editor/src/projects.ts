@@ -102,12 +102,6 @@ export function uniqueName(name: string, taken: readonly string[]): string {
   }
 }
 
-/** A file name for an export: `My Site!` → `my-site`. */
-export function slugify(name: string): string {
-  const slug = name.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-  return slug === '' ? 'project' : slug.slice(0, 60);
-}
-
 /** "just now", "5 minutes ago", "3 days ago", or a date for anything older than a month. */
 export function describeAge(then: number, now = Date.now()): string {
   const seconds = Math.max(0, Math.round((now - then) / 1000));

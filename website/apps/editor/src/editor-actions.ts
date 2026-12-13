@@ -12,6 +12,7 @@ import {
   getContentItem,
   removeContentItem,
   removeNodeWithDescendants,
+  withoutPageInNav,
   type ContentKind,
   type NodeType,
   type Page,
@@ -46,6 +47,8 @@ export const ADDABLE: { type: NodeType; label: string; properties: Record<string
   { type: 'vector', label: 'vector', properties: { label: 'Vector', viewBox: '0 0 100 100', shapes: [] } },
   // Shows no scene until one is picked or started in its panel, or a model is uploaded there, which makes one.
   { type: 'model3d', label: '3D model', properties: { label: '3D model' } },
+  // Shows the site's navigation (the Site tab's links); its label names it for screen readers.
+  { type: 'nav', label: 'navigation', properties: {} },
 ];
 
 export interface EditorActionDeps {
@@ -100,14 +103,15 @@ export function createEditorActions(deps: EditorActionDeps) {
       if (Object.keys(document().pages).length === 1) return;
       const id = sel.activePageId();
       const title = document().pages[id]?.title ?? id;
-      // The page's id is the parent id of its top-level nodes, so this removes everything on it.
-      const next = removeNodeWithDescendants(document(), id);
+      // The page's id is the parent id of its top-level nodes, so this removes everything on it, and its links go too.
+      const next = withoutPageInNav(removeNodeWithDescendants(document(), id), id);
+      const linked = next.site?.nav !== document().site?.nav;
       const pages = { ...next.pages };
       delete pages[id];
       if (!commit({ ...next, pages })) return;
       sel.setActivePageId(Object.keys(pages)[0] ?? '');
       select(null);
-      deps.removed(`Page “${title}” deleted`);
+      deps.removed(`Page “${title}” deleted${linked ? ' (and its navigation link)' : ''}`);
     },
 
     addNode(type: NodeType, properties: Record<string, unknown>) {

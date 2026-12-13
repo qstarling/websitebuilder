@@ -7,7 +7,8 @@
  */
 
 import type { SiteDocument, ThemeTokens, Timeline } from '@portfolio-blog/schema-ts';
-import { buildTokenIndex, formatNumber, isRecord, resolveDeclaration, toKebab, type DeclarationResult, type TokenIndex } from './css.js';
+import { isRecord } from '@portfolio-blog/document/helpers';
+import { buildTokenIndex, formatNumber, resolveDeclaration, toKebab, type DeclarationResult, type TokenIndex } from './css.js';
 import { nodeSelector } from './escape.js';
 import type { RenderWarning } from './types.js';
 

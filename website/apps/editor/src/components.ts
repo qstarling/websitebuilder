@@ -4,7 +4,7 @@
  * draws each instance as the component, so editing the component changes every instance.
  */
 
-import { addNodeToParent, createUniqueId, removeNodeWithDescendants, type Node, type SiteDocument } from '@portfolio-blog/document';
+import { addNodeToParent, createUniqueId, removeNodeWithDescendants, withoutSiteComponent, type Node, type SiteDocument } from '@portfolio-blog/document';
 import { MAX_RENDERED_NODES, pagesOverNodeBudget, renderedNodeCount } from '@portfolio-blog/renderer';
 import { idInUse } from './editor-state';
 import { cloneSubtree, insertChild, siblingIndex, subtree, withNodes } from './tree-editing';
@@ -136,9 +136,12 @@ export function detachInstance(doc: SiteDocument, instanceId: string): { documen
   return { document: insertChild(withCopy, instance.parentId, withCopy.nodes[copy.rootId]!, index), id: copy.rootId };
 }
 
-/** Removes a component and its content. Instances of it are left in place (they render empty). */
+/**
+ * Removes a component and its content. Instances of it are left in place (they render empty); a site header or footer
+ * that showed it goes back to the built-in one.
+ */
 export function deleteComponent(doc: SiteDocument, componentId: string): SiteDocument {
-  return removeNodeWithDescendants(doc, componentId);
+  return withoutSiteComponent(removeNodeWithDescendants(doc, componentId), componentId);
 }
 
 /**

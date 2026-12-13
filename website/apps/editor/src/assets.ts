@@ -3,7 +3,7 @@
  * reference it returns into the document.
  */
 
-import { getAsset, getScene, trimTrailingSlashes, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { getAsset, getScene, isRecord, trimTrailingSlashes, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 
 /** Where `pb-assets serve` listens by default. */
 export const DEFAULT_ASSET_SERVER = 'http://127.0.0.1:8787';
@@ -34,10 +34,6 @@ export function normalizeServerUrl(value: string): string | null {
 export type UploadResult = { ok: true; asset: AssetRef } | { ok: false; message: string };
 
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** Whether the server's answer looks like an AssetRef of `type`, so nothing odd lands in the document. */
 function isAssetOfType(value: unknown, type: 'image' | 'model'): value is AssetRef {

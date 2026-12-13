@@ -1,0 +1,156 @@
+{
+  "schemaVersion": 10,
+  "tokens": {
+    "colors": {
+      "primary": "#ff5a36",
+      "secondary": "#8b5cf6",
+      "background": "#f4f1ea",
+      "surface": "#fffdf8",
+      "textPrimary": "#171717"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, serif",
+        "mono": "monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Home"
+    },
+    "about": {
+      "id": "about",
+      "route": "/about",
+      "title": "About",
+      "layout": "wide"
+    }
+  },
+  "nodes": {
+    "intro": {
+      "id": "intro",
+      "type": "text",
+      "parentId": "home",
+      "properties": {
+        "text": "Welcome"
+      }
+    }
+  },
+  "animations": {},
+  "scenes": {},
+  "assets": {},
+  "content": {
+    "posts": [
+      {
+        "id": "hello",
+        "route": "/blog/hello",
+        "title": "Hello, world",
+        "excerpt": "The first post.",
+        "tags": [
+          "News",
+          "TypeScript"
+        ],
+        "publishedAt": "2024-01-02T09:00:00Z",
+        "body": "# Hello\n\nSome *text* with a [link](/about) and an image:\n\n![A cat](https://images.example.com/cat.jpg \"Cat\")\n\n- one\n- two\n\n```ts\nconst x = 1;\n```\n",
+        "coverImage": {
+          "url": "https://images.example.com/cover-hello.jpg",
+          "alt": "A sunrise"
+        }
+      },
+      {
+        "id": "second",
+        "route": "/blog/second",
+        "title": "Second <post> & more",
+        "excerpt": null,
+        "tags": [
+          "typescript",
+          "Design"
+        ],
+        "publishedAt": "2024-03-04T10:00:00+02:00",
+        "body": "> A quote\n\n![](https://images.example.com/decor.png)\n\n1. a\n2. b\n\n---\n\nEnd."
+      },
+      {
+        "id": "draft",
+        "route": "/blog/draft",
+        "title": "Draft",
+        "publishedAt": null,
+        "tags": [
+          "Secret"
+        ],
+        "body": "Not yet."
+      },
+      {
+        "id": "future",
+        "route": "/blog/future",
+        "title": "Future",
+        "publishedAt": "2031-01-01T00:00:00Z",
+        "tags": [
+          "News"
+        ],
+        "body": "Later."
+      }
+    ],
+    "projects": [
+      {
+        "id": "brand",
+        "route": "/work/brand",
+        "title": "Brand",
+        "excerpt": "A brand.",
+        "tags": [
+          "Identity"
+        ],
+        "publishedAt": "2023-06-01T00:00:00Z",
+        "body": "Project **body**.",
+        "coverImage": {
+          "url": "https://images.example.com/brand.png",
+          "alt": ""
+        }
+      },
+      {
+        "id": "app",
+        "route": "/work/app",
+        "title": "App",
+        "tags": [],
+        "publishedAt": "2023-07-01T00:00:00Z",
+        "body": "An app."
+      }
+    ],
+    "postsListing": {
+      "route": "/blog",
+      "title": "Blog",
+      "description": "Notes and news."
+    },
+    "projectsListing": {
+      "route": "/work",
+      "title": "Work"
+    }
+  }
+}

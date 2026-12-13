@@ -107,9 +107,9 @@ jobs:
         run: test ! -f coverage/coverage-summary.json || node scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
 
   # What visitors' browsers run, on the engines besides Chromium (which the verify job covers): published 3D
-  # scenes and published animations. A headless engine without WebGL2 on the runner skips the live-scene tests,
-  # with a notice in the log, and still runs the fallbacks (no WebGL2, a strict CSP, no JavaScript); see
-  # packages/scene-runtime/src/viewer.browser.test.ts.
+  # scenes, published animations, and the published site header, footer and navigation. A headless engine without
+  # WebGL2 on the runner skips the live-scene tests, with a notice in the log, and still runs the fallbacks (no
+  # WebGL2, a strict CSP, no JavaScript); see packages/scene-runtime/src/viewer.browser.test.ts.
   browser-matrix:
     name: browsers (${{ matrix.browser }})
     runs-on: ubuntu-latest
@@ -151,7 +151,7 @@ jobs:
           key: browser-matrix
 
       - name: Build what the tests import
-        run: pnpm exec turbo run build --filter=@portfolio-blog/scene-runtime --filter=@portfolio-blog/renderer --filter=@portfolio-blog/document
+        run: pnpm exec turbo run build --filter=@portfolio-blog/scene-runtime --filter=@portfolio-blog/renderer --filter=@portfolio-blog/document --filter=@portfolio-blog/publisher
 
       - name: ${{ matrix.browser }}
         uses: ./.github/actions/playwright-browser
@@ -164,6 +164,9 @@ jobs:
 
       - name: Published animations
         run: pnpm --filter @portfolio-blog/editor exec vitest run src/published-animations.browser.test.ts
+
+      - name: Published site header, footer and navigation
+        run: pnpm --filter @portfolio-blog/editor exec vitest run src/published-site.browser.test.ts
 
   asset-pipeline:
     runs-on: ubuntu-latest

@@ -30,27 +30,30 @@ export function CanvasView(props: { canvas: CanvasState; vector: VectorEditor; p
         hidden={!props.hasPage}
         onDocument={canvas.setCanvasDoc}
       >
-        <div class="layout-overlay" aria-hidden="true">
-          <For each={canvas.guides()}>
-            {(guide) => (
-              <div
-                class={`snap-guide ${guide.axis}`}
-                style={guide.axis === 'x'
-                  ? { left: `${guide.at}px`, top: `${guide.from}px`, height: `${guide.to - guide.from}px` }
-                  : { top: `${guide.at}px`, left: `${guide.from}px`, width: `${guide.to - guide.from}px` }}
-              />
-            )}
-          </For>
-          <Show when={canvas.selectedBox()}>
-            {(box) => (
-              <div class="frame-badge" style={{ left: `${box().x}px`, top: `${box().y + box().height + 6}px` }}>
-                {px(box().width)} × {px(box().height)}
-              </div>
-            )}
-          </Show>
+        {/* Guides, the badge and the vector overlay are in page coordinates: drawn from the page's corner, below the site header. */}
+        <div class="page-overlay" style={{ left: `${canvas.pageOffset().x}px`, top: `${canvas.pageOffset().y}px` }}>
+          <div class="layout-overlay" aria-hidden="true">
+            <For each={canvas.guides()}>
+              {(guide) => (
+                <div
+                  class={`snap-guide ${guide.axis}`}
+                  style={guide.axis === 'x'
+                    ? { left: `${guide.at}px`, top: `${guide.from}px`, height: `${guide.to - guide.from}px` }
+                    : { top: `${guide.at}px`, left: `${guide.from}px`, width: `${guide.to - guide.from}px` }}
+                />
+              )}
+            </For>
+            <Show when={canvas.selectedBox()}>
+              {(box) => (
+                <div class="frame-badge" style={{ left: `${box().x}px`, top: `${box().y + box().height + 6}px` }}>
+                  {px(box().width)} × {px(box().height)}
+                </div>
+              )}
+            </Show>
+          </div>
+          {/* Not under the aria-hidden layer: its anchors and handles are controls. */}
+          <VectorOverlay vector={props.vector} box={canvas.selectedBox()} />
         </div>
-        {/* Not under the aria-hidden layer: its anchors and handles are controls. */}
-        <VectorOverlay vector={props.vector} box={canvas.selectedBox()} />
       </PreviewFrame>
       <Show when={!props.hasPage}>
         <div class="empty-copy">Create a page to begin.</div>

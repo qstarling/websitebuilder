@@ -3,6 +3,7 @@
  * at several widths, in AVIF, WebP and a JPEG or PNG fallback. Here they become the sources of a `<picture>`.
  */
 
+import { isRecord } from '@portfolio-blog/document/helpers';
 import type { AssetRef } from '@portfolio-blog/schema-ts';
 import { sanitizeUrl, withBasePath } from './escape.js';
 
@@ -35,10 +36,6 @@ export interface PictureSources {
   width?: number;
   height?: number;
   sources: { type: string; srcset: string }[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;

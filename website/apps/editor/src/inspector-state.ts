@@ -33,6 +33,7 @@ export function typeIcon(node: Node): string {
     case 'component': return '◇';
     case 'vector': return '✎';
     case 'model3d': return '◈';
+    case 'nav': return '☰';
     case 'interactive': return node.properties?.kind === 'disclosure' ? '▸' : '↗';
     default: return '□';
   }
@@ -47,7 +48,7 @@ export function layerName(doc: SiteDocument, node: Node): string {
     const value = props[key];
     if (typeof value === 'string' && value.trim() !== '') return value;
   }
-  return node.type;
+  return node.type === 'nav' ? 'Navigation' : node.type;
 }
 
 /**
@@ -70,6 +71,7 @@ export function vectorUnavailableNote(status: VectorStatus): string {
 export function kindLabel(node: Node): string {
   if (node.type === 'component') return 'Component instance';
   if (node.type === 'model3d') return '3D model';
+  if (node.type === 'nav') return 'Navigation';
   if (node.type === 'interactive') return node.properties?.kind === 'disclosure' ? 'Disclosure' : 'Link block';
   return node.type;
 }
@@ -109,6 +111,14 @@ export function createInspectorEdits(deps: InspectorEditDeps) {
       ...document(),
       pages: { ...document().pages, [page.id]: { ...page, [field]: value } },
     });
+  }
+
+  /** Shows the site header and footer on the active page, or makes it bare. */
+  function setPageChrome(shown: boolean) {
+    const page = deps.activePage();
+    if (!page) return;
+    const { layout: _layout, ...rest } = page;
+    deps.commit({ ...document(), pages: { ...document().pages, [page.id]: shown ? rest : { ...rest, layout: 'bare' } } });
   }
 
   function renameComponent(id: string, name: string) {
@@ -174,5 +184,5 @@ export function createInspectorEdits(deps: InspectorEditDeps) {
     };
   }
 
-  return { updatePage, renameComponent, setNodeProperties, updateNodeProperty, rectEdit, flowEdit, editFlow, numberChange };
+  return { updatePage, setPageChrome, renameComponent, setNodeProperties, updateNodeProperty, rectEdit, flowEdit, editFlow, numberChange };
 }
