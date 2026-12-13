@@ -140,7 +140,7 @@ describe('the share lines', () => {
     expect(html).toContain('<meta property="og:title" content="Fish &amp; &quot;chips&quot; &lt;b&gt;">');
     expect(html).toContain('<meta property="og:site_name" content="A &quot;quoted&quot; &lt;site&gt;">');
     expect(html).toContain(`<link rel="canonical" href="${SITE}/&quot;&gt;&lt;script&gt;">`);
-    expect(html).not.toMatch(/<script|<b>/);
+    expect(html).not.toMatch(/<script|<b>/i);
   });
 });
 
