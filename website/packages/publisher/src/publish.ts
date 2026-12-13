@@ -125,6 +125,9 @@ function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: r
     const parent = queue.pop()!;
     if (seen.has(parent)) continue;
     seen.add(parent);
+    // A component whose root is itself an instance (the header showing `brand`, an alias of `logo`) shows that one.
+    const root = Object.hasOwn(nodes, parent) ? nodes[parent] : undefined;
+    if (isRecord(root) && root.parentId === null && root.type === 'component' && isRecord(root.properties)) enterComponent(root.properties.component);
     for (const node of children.get(parent) ?? []) {
       if (typeof node.id !== 'string') continue;
       queue.push(node.id);

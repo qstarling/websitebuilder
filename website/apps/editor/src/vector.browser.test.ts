@@ -369,6 +369,79 @@ describe('vector editor', () => {
     expect(points?.split(' ')).toHaveLength(7);
   });
 
+  it('draws the overlay and the size badge on the vector, below a site header', async () => {
+    const doc = vectorDocument();
+    doc.site = { name: 'Studio', nav: [{ label: 'Home', page: 'home' }], header: {} };
+    await openVectorDocument(doc);
+    const header = (await canvas().locator('header[data-pb-chrome]').boundingBox())!;
+    expect(header.height).toBeGreaterThan(20);
+    await editVector();
+    const logo = (await canvas().locator('[data-node-id="logo"]').boundingBox())!;
+    const drawn = (await overlay().boundingBox())!;
+    for (const key of ['x', 'y', 'width', 'height'] as const) expect(drawn[key]).toBeCloseTo(logo[key], 0);
+    const badge = (await canvas().locator('.frame-badge').boundingBox())!;
+    expect(badge.x).toBeCloseTo(logo.x, 0);
+    expect(badge.y).toBeCloseTo(logo.y + logo.height + 6, 0);
+  });
+
+  it('draws nothing from a drag in the site header, and draws from a drag on the page below it', async () => {
+    const doc = vectorDocument();
+    doc.site = { name: 'Studio', nav: [{ label: 'Home', page: 'home' }], header: {} };
+    await openVectorDocument(doc);
+    const vectors = () => canvas().locator('svg.pb-vector').count();
+    expect(await vectors()).toBe(1);
+    const header = (await canvas().locator('header[data-pb-chrome]').boundingBox())!;
+    await page.getByRole('button', { name: 'Rectangle', exact: true }).click();
+    // Playwright's mouse waits forever on a drag the canvas leaves to the browser, so this one is sent as the
+    // pointer events the frame gets: the header is inert, so they go to what is under it.
+    const frame = (await page.locator('iframe[title="Page canvas"]').boundingBox())!;
+    const under = canvas().locator('.page-html');
+    const send = (type: string, x: number, y: number) =>
+      under.dispatchEvent(type, { bubbles: true, button: 0, buttons: 1, pointerId: 1, isPrimary: true, clientX: header.x - frame.x + x, clientY: header.y - frame.y + y });
+    await send('pointerdown', 300, 4);
+    await send('pointermove', 360, 10);
+    await send('pointermove', 420, header.height - 4);
+    await send('pointerup', 420, header.height - 4);
+    expect(await vectors()).toBe(1);
+    expect(await page.getByRole('button', { name: 'Undo', exact: true }).isDisabled()).toBe(true);
+
+    const main = (await canvas().locator('main[data-page-id]').boundingBox())!;
+    await drag({ x: main.x + 300, y: main.y + 40 }, { x: main.x + 420, y: main.y + 120 });
+    await expect.poll(vectors).toBe(2);
+    const drawn = (await canvas().locator('svg.pb-vector').nth(1).boundingBox())!;
+    expect(drawn.x).toBeCloseTo(main.x + 300, 0);
+    expect(drawn.y).toBeCloseTo(main.y + 40, 0);
+  });
+
+  it('keeps the overlay on the vector when the site header changes height, also after an edit', async () => {
+    const doc = vectorDocument();
+    doc.site = { name: 'Studio', nav: [{ label: 'Home', page: 'home' }], header: {} };
+    await openVectorDocument(doc);
+    await editVector();
+    const logo = canvas().locator('[data-node-id="logo"]');
+    const header = canvas().locator('header[data-pb-chrome]');
+    /** Gives the header more height, as an image in it without set dimensions does when it loads, and checks the overlay follows the vector down. */
+    async function growHeader(by: number) {
+      const before = (await logo.boundingBox())!;
+      await header.evaluate((element: HTMLElement, padding) => { element.style.paddingTop = `${padding}px`; }, by);
+      await expect.poll(async () => (await logo.boundingBox())!.y).toBeCloseTo(before.y + by, 0);
+      const moved = (await logo.boundingBox())!;
+      await expect.poll(async () => (await overlay().boundingBox())!.y).toBeCloseTo(moved.y, 0);
+      const drawn = (await overlay().boundingBox())!;
+      for (const key of ['x', 'y', 'width', 'height'] as const) expect(drawn[key]).toBeCloseTo(moved[key], 0);
+    }
+    await growHeader(80);
+
+    // An edit renders the page again, header and all: the new header is watched in its turn.
+    await header.evaluate((element) => element.setAttribute('data-test-old', ''));
+    const box = await at(40, 30);
+    await page.mouse.click(box.x, box.y);
+    await page.locator('input[name="shape-rotation"]').fill('45');
+    await page.locator('input[name="shape-rotation"]').press('Enter');
+    await expect.poll(() => canvas().locator('header[data-test-old]').count()).toBe(0);
+    await growHeader(40);
+  });
+
   it('keeps a 45° rotation after a reload', async () => {
     await openVectorDocument();
     await editVector();

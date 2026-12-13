@@ -245,7 +245,11 @@ function renderNav(node: Node, common: Record<string, string | undefined>, ctx: 
   const links = navLinks(ctx, node.id);
   const label = isRecord(node.properties) ? str(node.properties.label) : undefined;
   const attributes = { ...common, 'aria-label': label || 'Site' };
-  if (links.length > 0) return tag('nav', attributes, tag('ul', { class: 'pb-nav-list' }, navItems(links)));
+  // Inside a link block its links would be links in a link, which browsers pull apart: they show as text.
+  if (links.length > 0 && ctx.insideLink) {
+    ctx.warn({ code: 'nested-link', message: 'A navigation inside a link block cannot have links of its own; they were rendered as text.', nodeId: node.id });
+  }
+  if (links.length > 0) return tag('nav', attributes, tag('ul', { class: 'pb-nav-list' }, navItems(links, ctx.insideLink === true)));
   ctx.warn({ code: 'invalid-node', message: 'The navigation has no links yet.', nodeId: node.id, site: true });
   return tag('nav', attributes);
 }

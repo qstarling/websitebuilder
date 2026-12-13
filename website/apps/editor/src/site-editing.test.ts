@@ -66,6 +66,22 @@ describe('adding links', () => {
     const { postsListing: _listing, ...content } = doc.content!;
     expect(newNavItem({ ...doc, content })).toEqual({ label: 'Link', url: 'https://' });
   });
+
+  it('cuts a title longer than a label may be to its first 80 characters, never half of one, so the link is added', () => {
+    const emoji = `${'a'.repeat(79)}😀${'b'.repeat(20)}`;
+    const doc = sampleSite();
+    doc.pages = {
+      ...doc.pages,
+      about: { id: 'about', route: '/about', title: emoji },
+      long: { id: 'long', route: '/long', title: 'c'.repeat(81) },
+      exact: { id: 'exact', route: '/exact', title: 'd'.repeat(80) },
+    };
+    // The emoji is two UTF-16 units: kept whole as the 80th character.
+    expect(newNavItem(doc)).toEqual({ label: `${'a'.repeat(79)}😀`, page: 'about' });
+    const added = addAllPages(doc);
+    expect(added.site?.nav?.map((item) => item.label)).toEqual(['Home', `${'a'.repeat(79)}😀`, 'c'.repeat(80), 'd'.repeat(80)]);
+    expect(getDocumentErrors(added)).toEqual([]);
+  });
 });
 
 describe('the header and footer', () => {

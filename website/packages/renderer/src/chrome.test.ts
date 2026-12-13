@@ -1,4 +1,4 @@
-import type { ContentItem, NavItem, Node, Site, SiteDocument } from '@portfolio-blog/schema-ts';
+import type { ContentItem, NavItem, Node, Site, SiteDocument, Timeline } from '@portfolio-blog/schema-ts';
 import { describe, expect, it } from 'vitest';
 import {
   MAX_RENDERED_NODES,
@@ -178,6 +178,18 @@ describe('a component as the header or footer', () => {
     }
   });
 
+  it('gives its warnings as the site\'s when the page shows it too, and the page gives its own', () => {
+    const doc = siteDoc({ header: { component: 'logo' } }, [logo(), node('gone', 'component', 'logo', { properties: { component: 'missing' } })]);
+    const message = 'Component "missing" does not exist; the instance is empty.';
+    const site = { code: 'missing-component', message, nodeId: 'gone', site: true };
+    expect(renderPage(doc, 'home').warnings).toEqual([site]);
+    doc.nodes.inst = node('inst', 'component', 'home', { properties: { component: 'logo' } });
+    const both = renderPage(doc, 'home');
+    expect(both.warnings).toEqual([{ code: 'missing-component', message, nodeId: 'gone' }, site]);
+    // Its CSS is still written once.
+    expect(count(both.css, '[data-node-id="logo"] {')).toBe(1);
+  });
+
   it('stops at a component that contains itself', () => {
     const doc = siteDoc({ header: { component: 'logo' } }, [logo(), node('self', 'component', 'logo', { properties: { component: 'logo' } })]);
     expect(codes(renderPage(doc, 'home'))).toEqual(['cycle']);
@@ -195,6 +207,49 @@ describe('a component as the header or footer', () => {
     ]);
     expect(result.css).not.toContain('@keyframes');
     expect(result.html).not.toContain('data-pb-in-view');
+  });
+
+  it('keeps the page\'s animations to main, so its copy of a component the page animates is not held still', () => {
+    const fade: Timeline = { id: 'fade', type: 'fade', keyframes: [{ time: 0, properties: { opacity: 0 } }, { time: 1, properties: { opacity: 1 } }] };
+    const card = [
+      logo(),
+      node('mark', 'heading', 'logo', {
+        properties: { text: 'S', level: 2 },
+        animations: [
+          { timelineId: 'fade', trigger: 'in-view' },
+          { timelineId: 'fade', trigger: 'hover', triggerNodeId: 'btn' },
+          { timelineId: 'fade', trigger: 'scroll', scroll: { source: 'view', range: 'entry' } },
+        ],
+      }),
+      node('btn', 'button', 'logo', { order: 1, properties: { text: 'Go' } }),
+      node('inst', 'component', 'home', { properties: { component: 'logo' } }),
+      node('note', 'text', 'home', { order: 1, properties: { text: 'x' }, animations: [{ timelineId: 'fade', trigger: 'load' }, { timelineId: 'fade', trigger: 'hover', triggerNodeId: 'inst' }] }),
+    ];
+    const doc = siteDoc({ header: { component: 'logo' } }, card);
+    doc.animations = { fade };
+    const result = renderPage(doc, 'home');
+    // Only the page's copy is marked for the script; the header's has the same ids but plays nothing.
+    expect(count(result.html, 'data-pb-in-view')).toBe(1);
+    expect(between(result.html, '<main', '</main>')).toContain('data-pb-in-view');
+    const main = 'main[data-page-id="home"]';
+    const rules = result.css.slice(result.css.indexOf('@media screen and (prefers-reduced-motion')).split('\n').filter((line) => line.includes('{ --pb-') || line.includes('{ animation'));
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) expect(rule).toContain(`${main} [data-node-id=`);
+    expect(result.css).toContain(`  ${main} [data-node-id="note"] { --pb-m1: none; animation: pb-anim-fade 600ms ease 0ms 1 both, var(--pb-m1); }`);
+    expect(result.css).toContain(`  .pb-in-view-ready ${main} [data-node-id="mark"] { --pb-m0: pb-anim-fade 600ms ease 0ms 1 both paused; }`);
+    expect(result.css).toContain(`  .pb-in-view-ready ${main} [data-node-id="mark"].pb-in-view { --pb-m0: pb-anim-fade 600ms ease 0ms 1 both; }`);
+    expect(result.css).toContain(`    ${main} [data-node-id="logo"]:has([data-node-id="btn"]:hover) [data-node-id="mark"] { --pb-m1:`);
+    expect(result.css).toContain(`    :root:has(${main} [data-node-id="inst"]:hover) ${main} [data-node-id="note"] { --pb-m1:`);
+    expect(result.css).toContain(`    ${main} [data-node-id="mark"] { --pb-m2: pb-anim-fade_n3 600ms ease 0ms 1 both; animation-timeline: auto, auto, view();`);
+
+    // Without a header or footer (no site, or a bare page) the rules are as they were, unscoped.
+    for (const [site, page] of [[undefined, 'home'], [{ header: { component: 'logo' } }, 'landing']] as const) {
+      const plain = siteDoc(site, card.map((each) => (each.parentId === 'home' ? { ...each, parentId: page } : each)));
+      plain.animations = { fade };
+      const css = renderPage(plain, page).css;
+      expect(css).not.toContain('main[');
+      expect(css).toContain('  .pb-in-view-ready [data-node-id="mark"] { --pb-m0: pb-anim-fade 600ms ease 0ms 1 both paused; }');
+    }
   });
 
   it('has a node budget of its own', () => {
@@ -232,6 +287,16 @@ describe('the nav node', () => {
   it('shows it in a component, named "Site" by default', () => {
     const nodes = [node('bar', 'container', null), node('menu', 'nav', 'bar'), node('inst', 'component', 'about', { properties: { component: 'bar' } })];
     expect(renderPage(doc([ABOUT], nodes), 'about').html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"><ul class="pb-nav-list"><li><a href="/about" aria-current="page">About</a></li></ul></nav>');
+  });
+
+  it('shows its links as text inside a link block, with a warning', () => {
+    const nodes = [node('card', 'interactive', 'home', { properties: { kind: 'link', href: '/about' } }), node('menu', 'nav', 'card')];
+    const result = renderPage(doc([HOME, ABOUT], nodes), 'home');
+    expect(result.html).toContain('<nav data-node-id="menu" class="pb-node pb-nav" aria-label="Site"><ul class="pb-nav-list"><li><span>Home</span></li><li><span>About</span></li></ul></nav>');
+    expect(count(result.html, '<a ')).toBe(1);
+    expect(result.warnings).toEqual([
+      { code: 'nested-link', message: 'A navigation inside a link block cannot have links of its own; they were rendered as text.', nodeId: 'menu' },
+    ]);
   });
 
   it('is empty, with a warning, while the navigation has no links', () => {
