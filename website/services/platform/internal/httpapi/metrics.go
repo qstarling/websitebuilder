@@ -24,6 +24,9 @@ type metrics struct {
 	// revisionsPruned and projectsPurged count what retention removed.
 	revisionsPruned *observe.CounterVec
 	projectsPurged  *observe.CounterVec
+	// domainChecks counts TXT checks of domain claims, by outcome.
+	domainChecks  *observe.CounterVec
+	domainsLapsed *observe.CounterVec
 }
 
 func newMetrics(s *Server) *metrics {
@@ -44,6 +47,9 @@ func newMetrics(s *Server) *metrics {
 			"audience"),
 		revisionsPruned: r.NewCounterVec("pb_api_revisions_pruned_total", "Revisions whose documents retention pruned."),
 		projectsPurged:  r.NewCounterVec("pb_api_projects_purged_total", "Deleted projects retention purged."),
+		domainChecks: r.NewCounterVec("pb_api_domain_checks_total", "TXT checks of custom domains, by result (ok, failing, unavailable).",
+			"result"),
+		domainsLapsed: r.NewCounterVec("pb_api_domains_lapsed_total", "Verified custom domains whose TXT record was gone too long."),
 	}
 	r.NewGaugeFunc("pb_api_db_open_connections", "Open database connections.",
 		func() float64 { return float64(s.store.OpenConnections()) })
@@ -56,18 +62,29 @@ func newMetrics(s *Server) *metrics {
 // serveMetrics needs PB_API_METRICS_TOKEN as a bearer token. Without one
 // configured, there are no metrics to scrape: 404.
 func (s *Server) serveMetrics(w http.ResponseWriter, r *http.Request, _ *request) {
-	if s.cfg.MetricsToken == "" {
-		writeError(w, http.StatusNotFound, "not-found", "Metrics are off: set PB_API_METRICS_TOKEN.")
-		return
-	}
-	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.MetricsToken)) != 1 {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="pb-api metrics"`)
-		writeError(w, http.StatusUnauthorized, "unauthenticated", "The metrics need the metrics token.")
+	if !bearerAllowed(w, r, s.cfg.MetricsToken, "pb-api metrics", "Metrics are off: set PB_API_METRICS_TOKEN.",
+		"The metrics need the metrics token.") {
 		return
 	}
 	w.Header().Set("Content-Type", observe.ContentType)
 	s.metrics.registry.WriteText(w)
+}
+
+// bearerAllowed checks a request for a token configured in the environment:
+// 404 (saying off) when none is, and 401 (saying need) unless the request
+// bears it. The token is compared in constant time.
+func bearerAllowed(w http.ResponseWriter, r *http.Request, token, realm, off, need string) bool {
+	if token == "" {
+		writeError(w, http.StatusNotFound, "not-found", off)
+		return false
+	}
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="`+realm+`"`)
+		writeError(w, http.StatusUnauthorized, "unauthenticated", need)
+		return false
+	}
+	return true
 }
 
 func (s *Server) healthz(w http.ResponseWriter, _ *http.Request, _ *request) {

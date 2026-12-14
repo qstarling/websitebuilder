@@ -125,6 +125,18 @@ func viewRevision(r store.Revision) revisionView {
 	}
 }
 
+// notModified sets the ETag tag and, when If-None-Match names it, answers 304.
+func notModified(w http.ResponseWriter, r *http.Request, tag string) bool {
+	w.Header().Set("ETag", tag)
+	for part := range strings.SplitSeq(r.Header.Get("If-None-Match"), ",") {
+		if p := strings.TrimSpace(part); p == tag || p == "W/"+tag || p == "*" {
+			w.WriteHeader(http.StatusNotModified)
+			return true
+		}
+	}
+	return false
+}
+
 // serveDocument sends a revision's document as stored, with the revision as
 // its ETag, or 304 when the client has it.
 func (s *Server) serveDocument(w http.ResponseWriter, r *http.Request, rev store.Revision) {
@@ -132,15 +144,8 @@ func (s *Server) serveDocument(w http.ResponseWriter, r *http.Request, rev store
 		s.failTx(w, r, errPruned)
 		return
 	}
-	tag := etag(rev.ID)
-	w.Header().Set("ETag", tag)
-	if inm := r.Header.Get("If-None-Match"); inm != "" {
-		for part := range strings.SplitSeq(inm, ",") {
-			if p := strings.TrimSpace(part); p == tag || p == "W/"+tag || p == "*" {
-				w.WriteHeader(http.StatusNotModified)
-				return
-			}
-		}
+	if notModified(w, r, etag(rev.ID)) {
+		return
 	}
 	blob, err := s.store.GetBlob(r.Context(), rev.ProjectID, rev.BlobSHA256)
 	if err == nil && blob.PrunedAt != nil {

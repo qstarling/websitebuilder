@@ -21,6 +21,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth/softauthn"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/storetest"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
@@ -78,6 +79,7 @@ type harness struct {
 	store storetest.TestStore
 	clock *testClock
 	logs  *syncBuffer
+	dns   *fakeDNS
 	// clients counts the clients made, each given its own IP.
 	clients int
 	// secrets are every token, cookie and code the tests have seen, which
@@ -137,7 +139,13 @@ func newHarness(t testing.TB, st storetest.TestStore, edit func(*Config)) *harne
 	if err != nil {
 		t.Fatal(err)
 	}
+	dns := &fakeDNS{records: map[string][]string{}}
 	cfg := Config{
+		Resolver: dns, HostToken: testHostToken, DomainTarget: DomainTarget{CNAME: "sites.example-host.net"},
+		DomainPolicy: &domains.Policy{
+			PlatformHosts: []string{"builder.example.com", "example-sites.net", "deploy.example-sites.net", "assets.example.com"},
+			EditorHost:    "builder.example.com",
+		},
 		Signer: testSigner, HostURL: testHostURL, AssetsURL: testAssetsURL,
 		Store: st, Validator: validator, Passkeys: passkeys, Secret: bytes.Repeat([]byte{7}, 32),
 		PublicURL: testOrigin, AllowedOrigins: []string{testOrigin}, CookieSecure: true, Signup: config.SignupOpen,
@@ -151,8 +159,9 @@ func newHarness(t testing.TB, st storetest.TestStore, edit func(*Config)) *harne
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, srv: srv, store: st, clock: clock, logs: logs, secrets: map[string]bool{}}
+	h := &harness{t: t, srv: srv, store: st, clock: clock, logs: logs, dns: dns, secrets: map[string]bool{}}
 	h.noteSecret(cfg.MetricsToken)
+	h.noteSecret(cfg.HostToken)
 	h.noteSecret(hex.EncodeToString(cfg.Secret))
 	h.noteSecret(base64.StdEncoding.EncodeToString(cfg.Secret))
 	return h

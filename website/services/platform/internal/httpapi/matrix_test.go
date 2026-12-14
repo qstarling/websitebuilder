@@ -124,6 +124,7 @@ func newMatrixFixture(t *testing.T, open func(testing.TB) storetest.TestStore) *
 		f.tokens[actor] = view.ID
 	}
 
+	expect(t, alice.do("POST", api+"/sites/shared/domains", map[string]any{"domain": "www.example.org"}), http.StatusCreated, "")
 	_, login := h.cliLogin("laptop")
 	f.userCode = login.UserCode
 	return f
@@ -315,6 +316,15 @@ func matrix() map[string]row {
 		"PUT /api/v1/sites/{site}/members/{username}": {call: with(api+"/sites/shared/members/dave", map[string]any{"role": "editor"}),
 			want: ownerOfSite, fresh: true},
 		"DELETE /api/v1/sites/{site}/members/{username}": {call: get(api + "/sites/shared/members/bob"), want: ownerOfSite, fresh: true},
+		"GET /api/v1/sites/{site}/domains":               {call: get(api + "/sites/shared/domains"), want: memberOfSite},
+		"POST /api/v1/sites/{site}/domains": {call: with(api+"/sites/shared/domains", map[string]any{"domain": "new.example.org"}),
+			want: ownerOfSite},
+		"POST /api/v1/sites/{site}/domains/{domain}/verify": {call: with(api+"/sites/shared/domains/www.example.org/verify", map[string]any{}),
+			want: ownerOfSite},
+		"DELETE /api/v1/sites/{site}/domains/{domain}": {call: get(api + "/sites/shared/domains/www.example.org"), want: ownerOfSite, fresh: true},
+		"GET /api/v1/host/domains": {call: func(*matrixFixture, string) call {
+			return call{path: api + "/host/domains", header: []string{"Authorization", "Bearer " + testHostToken}}
+		}, want: everyone},
 
 		"GET /api/v1/projects": {call: get(api + "/projects"), want: readProjectS},
 		"POST /api/v1/projects": {call: func(f *matrixFixture, _ string) call {

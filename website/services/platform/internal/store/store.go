@@ -396,6 +396,8 @@ type Queries interface {
 	// ListSiteDomains lists a site's domains, oldest first.
 	ListSiteDomains(ctx context.Context, siteID string) ([]SiteDomain, error)
 	GetSiteDomain(ctx context.Context, siteID, domain string) (SiteDomain, error)
+	// GetVerifiedSiteDomain returns the verified claim of a domain, whichever site's it is.
+	GetVerifiedSiteDomain(ctx context.Context, domain string) (SiteDomain, error)
 	CountSiteDomains(ctx context.Context, siteID string) (int64, error)
 	DeleteSiteDomain(ctx context.Context, siteID, domain string) error
 	// SetSiteDomainChecked records a check at `at`, unless the last one was

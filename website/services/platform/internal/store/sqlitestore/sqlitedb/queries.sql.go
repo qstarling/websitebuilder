@@ -1348,6 +1348,29 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 	return i, err
 }
 
+const getVerifiedSiteDomain = `-- name: GetVerifiedSiteDomain :one
+SELECT id, site_id, domain, token, created_by, created_at, verified_at, checked_at, failing_since, lapsed_at, problem FROM site_domains WHERE domain = ? AND verified_at IS NOT NULL
+`
+
+func (q *Queries) GetVerifiedSiteDomain(ctx context.Context, domain string) (SiteDomain, error) {
+	row := q.db.QueryRowContext(ctx, getVerifiedSiteDomain, domain)
+	var i SiteDomain
+	err := row.Scan(
+		&i.ID,
+		&i.SiteID,
+		&i.Domain,
+		&i.Token,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.CheckedAt,
+		&i.FailingSince,
+		&i.LapsedAt,
+		&i.Problem,
+	)
+	return i, err
+}
+
 const lapseSiteDomain = `-- name: LapseSiteDomain :execrows
 UPDATE site_domains SET verified_at = NULL, lapsed_at = ?1 WHERE id = ?2 AND verified_at IS NOT NULL
 `

@@ -75,6 +75,7 @@ or repeated bucket stops pb-api at startup. The limits are per node (see Deploy)
 | `cli-login` | 10/h | client address | starting `pb login` |
 | `cli-poll` | 60/m | client address | `pb login` waiting for approval |
 | `cli-code` | 30/h | client address, and user | looking up and approving a `pb login` code |
+| `domain` | 30/h | user | adding custom domains and checking their TXT records |
 
 Why the defaults are what they are:
 
@@ -124,7 +125,7 @@ pg_dump -Fc --no-owner -f /var/backups/pb-api/$(date +%F).dump "$PB_API_DATABASE
   nothing but a retried request.
 - The signing key (`PB_API_SIGNING_KEY_FILE`). If it is lost, do not look for a copy: rotate to a new key as after a
   compromise (see Rotate). Deploys pause until pb-host and pb-assets have the new public key.
-- `PB_API_METRICS_TOKEN`, which can simply be replaced.
+- `PB_API_METRICS_TOKEN` and `PB_API_HOST_TOKEN`, which can simply be replaced.
 
 pb-api's backups do not include pb-host's sites or pb-assets' files; back up their folders too.
 
@@ -221,6 +222,9 @@ change again. Other clients of the session API must do the same.
 **`PB_API_METRICS_TOKEN`.** Set the new token in pb-api and in the scraper's configuration, then restart pb-api.
 Scrapes fail with 401 between the two changes.
 
+**`PB_API_HOST_TOKEN`.** The same, with pb-host's copy: until both have the new token pb-host keeps serving its last
+map, and new or removed domains wait.
+
 ## Retention
 
 Revisions are never deleted or changed: the history keeps every one. What retention removes is the *document* of an
@@ -252,6 +256,24 @@ database: only a backup taken before the prune still has it.
 Pruning does not shrink a SQLite file: the pages it frees are reused by later writes. `pb-api backup` (`VACUUM INTO`)
 writes a compacted copy, which `pb-api restore` can put in its place.
 
+## Custom domains
+
+Owners add domains to their sites in the editor and prove them with a TXT record (see the README's [Custom
+domains](README.md#custom-domains)). To turn them on:
+
+- set `-sites-url` (the refusal rules need it);
+- set `PB_API_HOST_TOKEN` to a random secret (`openssl rand -hex 32`), and give pb-host the same token to read the
+  map at `GET /api/v1/host/domains` (see Rotate);
+- set `-domain-cname` and/or `-domain-address` to what owners should point their domains at;
+- optionally `-dns-resolver host:port`: a resolver with a short negative-cache TTL lets a record that was just added
+  be found sooner. Otherwise a check made before the record existed can be cached as missing for up to the zone's SOA
+  minimum TTL.
+
+`serve` rechecks up to 50 verified domains every 5 minutes, each about once a day, 4 at a time. A domain whose record
+has been missing for 72 hours lapses: pb-api logs a warning (`custom domain lapsed`) and writes an audit event
+`domain-lapse`, and pb-host drops it from the map on its next poll. Several nodes may recheck at once; each recheck
+claims its domain first, so none is checked twice. Pending claims older than 7 days are deleted by the same sweep.
+
 ## Monitor
 
 Each service answers `GET /healthz` (the process is up) and `GET /metrics` (Prometheus text, with its token).
@@ -259,7 +281,7 @@ pb-api also answers `GET /readyz`, which is 200 only while the database answers:
 
 | Service | Metrics |
 | --- | --- |
-| pb-api | `pb_api_http_requests_total{route,status}`, `pb_api_http_request_duration_seconds{route}`, `pb_api_rate_limited_total{bucket}`, `pb_api_auth_events_total{kind,result}`, `pb_api_revisions_created_total`, `pb_api_document_validation_seconds`, `pb_api_signed_tokens_issued_total{audience}`, `pb_api_signing_key_info{kid}`, `pb_api_db_open_connections`, `pb_api_revisions_pruned_total`, `pb_api_projects_purged_total` |
+| pb-api | `pb_api_http_requests_total{route,status}`, `pb_api_http_request_duration_seconds{route}`, `pb_api_rate_limited_total{bucket}`, `pb_api_auth_events_total{kind,result}`, `pb_api_revisions_created_total`, `pb_api_document_validation_seconds`, `pb_api_signed_tokens_issued_total{audience}`, `pb_api_signing_key_info{kid}`, `pb_api_db_open_connections`, `pb_api_revisions_pruned_total`, `pb_api_projects_purged_total`, `pb_api_domain_checks_total{result}`, `pb_api_domains_lapsed_total` |
 | pb-host | `pb_host_http_requests_total{route,status}`, `pb_host_http_request_duration_seconds{route}`, `pb_host_auth_failures_total{reason}`, `pb_host_deploy_keys`, `pb_host_deploy_keys_reload_failures_total` |
 | pb-assets | `pb_assets_http_requests_total{route,status}`, `pb_assets_http_request_duration_seconds{route}`, `pb_assets_uploads_waiting`, `pb_assets_uploads_active`, `pb_assets_memory_budget_bytes`, `pb_assets_memory_budget_used_bytes`, `pb_assets_memory_budget_waiting`, `pb_assets_memory_budget_wait_seconds`, `pb_assets_deploy_keys`, `pb_assets_deploy_keys_reload_failures_total` |
 
@@ -276,6 +298,9 @@ Alerts worth having:
   rotation: a verifier missed the new key, or a client keeps an old token.
 - **Retention.** `pb_api_projects_purged_total` jumping far above the usual deletions, or
   `pb_api_revisions_pruned_total` not moving for days on a busy server (retention off, or failing: see the logs).
+- **Domains.** `pb_api_domain_checks_total{result="unavailable"}` rising: the resolver is failing, and rechecks are
+  not happening (verified domains stay verified meanwhile). Any `pb_api_domains_lapsed_total` increase is a site
+  that stopped being served at its domain: the log names it.
 - **Connections.** `pb_api_db_open_connections` at `-db-max-conns` for minutes: PostgreSQL is the bottleneck.
 
 ## Upgrade

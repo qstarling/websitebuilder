@@ -328,6 +328,9 @@ SELECT * FROM site_domains WHERE site_id = ? ORDER BY created_at, domain;
 -- name: GetSiteDomain :one
 SELECT * FROM site_domains WHERE site_id = ? AND domain = ?;
 
+-- name: GetVerifiedSiteDomain :one
+SELECT * FROM site_domains WHERE domain = ? AND verified_at IS NOT NULL;
+
 -- name: CountSiteDomains :one
 SELECT COUNT(*) FROM site_domains WHERE site_id = ?;
 

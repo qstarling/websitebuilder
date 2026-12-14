@@ -82,6 +82,12 @@ func (s *Server) routeTable() []route {
 		{pattern: "DELETE " + api + "/sites/{site}", policy: siteOwner, handler: s.deleteSite},
 		{pattern: "PUT " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.putMember},
 		{pattern: "DELETE " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.deleteMember},
+		{pattern: "GET " + api + "/sites/{site}/domains", policy: siteMember, handler: s.listDomains},
+		{pattern: "POST " + api + "/sites/{site}/domains", policy: siteOwner, handler: s.addDomain},
+		{pattern: "POST " + api + "/sites/{site}/domains/{domain}/verify", policy: siteOwner, handler: s.verifyDomain},
+		{pattern: "DELETE " + api + "/sites/{site}/domains/{domain}", policy: siteOwner, handler: s.removeDomain},
+		// pb-host's domain map: public, with PB_API_HOST_TOKEN checked by the handler, as /metrics does.
+		{pattern: "GET " + api + "/host/domains", policy: public, handler: s.hostDomains},
 
 		{pattern: "GET " + api + "/projects", policy: readProjects, handler: s.listProjects},
 		{pattern: "POST " + api + "/projects", policy: signedIn, handler: s.createProject},

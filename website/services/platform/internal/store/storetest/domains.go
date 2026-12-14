@@ -60,6 +60,11 @@ func testSiteDomains(t *testing.T, s TestStore) {
 	// One verified claim per domain: the rival cannot be verified too.
 	wantErr(t, s.MarkSiteDomainVerified(ctx, rival.ID, at(24)), store.ErrConflict)
 	must(t, s.MarkSiteDomainVerified(ctx, apex.ID, at(25)))
+	if v, err := s.GetVerifiedSiteDomain(ctx, "www.example.com"); err != nil || v.ID != www.ID {
+		t.Fatalf("verified claim %+v %v", v, err)
+	}
+	_, err = s.GetVerifiedSiteDomain(ctx, "nowhere.example.com")
+	wantErr(t, err, store.ErrNotFound)
 
 	// The map, by site and then the earliest verified.
 	other2 := store.Site{ID: store.NewID(store.PrefixSite), Name: "aardvark", CreatedBy: bob.ID, CreatedAt: base}

@@ -388,6 +388,11 @@ func (q queries) GetSiteDomain(ctx context.Context, siteID, domain string) (stor
 	return siteDomainFrom(d), err
 }
 
+func (q queries) GetVerifiedSiteDomain(ctx context.Context, domain string) (store.SiteDomain, error) {
+	d, err := one(q.q.GetVerifiedSiteDomain(ctx, domain))
+	return siteDomainFrom(d), err
+}
+
 func (q queries) CountSiteDomains(ctx context.Context, siteID string) (int64, error) {
 	return one(q.q.CountSiteDomains(ctx, siteID))
 }

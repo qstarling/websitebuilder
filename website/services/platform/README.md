@@ -3,7 +3,7 @@
 `pb-api` is the platform's account and project service. It has:
 
 - accounts that sign in with passkeys (WebAuthn), recovery codes and sessions;
-- sites with their owners and editors;
+- sites with their owners and editors, and the custom domains they are published at;
 - projects whose site documents are kept as an append-only history of revisions, with named configurations
   (`main`, `draft`, …) pointing at their latest revision;
 - API tokens for the CLI and automation, with a device login for `pb login`;
@@ -43,7 +43,9 @@ Settings that are not secret are flags (`pb-api serve -h` lists them all):
 | `-public-url` | (required; `http://localhost:<port>` with `-dev`) | The origin the editor and the API are reached at. Must be `https://`, except for localhost with `-dev`. |
 | `-rp-id`, `-rp-name` | the public URL's host | The WebAuthn relying party. Passkeys are bound to the RP ID. |
 | `-allow-origin` | | Another origin allowed to call the API and run passkey ceremonies, such as a development server (repeatable). |
-| `-sites-url` | | Where published sites are served. See [Published sites](#published-sites). |
+| `-sites-url` | | Where published sites are served. See [Published sites](#published-sites). Custom domains need it: without it their routes answer `503 not-configured`. |
+| `-dns-resolver` | the system's | The DNS server (`host:port`) that custom-domain checks ask for TXT records. See [Custom domains](#custom-domains). |
+| `-domain-cname`, `-domain-address` | | What owners are told to point a custom domain at: a host for a CNAME, and IP addresses for an apex's A or AAAA records (`-domain-address` is repeatable). Shown only; pb-api does not check these records. |
 | `-signup` | `invite` | `open`, `invite` (needs an invite code) or `closed`. The first account is always allowed, and becomes the admin. |
 | `-max-document-mb`, `-quota-mb`, `-max-projects` | 2, 500, 100 | The largest document, an account's storage, and the projects an account may own. |
 | `-limit` | | A rate limit, `<bucket>=<N>/<s\|m\|h>`, such as `project-push=720/h` (repeatable). The buckets and their defaults are under [Security](#security) and in [OPERATIONS.md](OPERATIONS.md#configure); an unknown or repeated bucket is refused. |
@@ -64,6 +66,7 @@ Secrets come only from the environment, so they never show in a process listing:
 | `PB_API_DATABASE_URL` | `sqlite:./pb-api.db` (default), or `postgres://user:password@host/db`. |
 | `PB_API_SECRET` or `PB_API_SECRET_FILE` | 32 random bytes as hex or base64: the key of the CSRF tokens. |
 | `PB_API_METRICS_TOKEN` | The bearer token `GET /metrics` needs. Unset, `/metrics` answers 404. |
+| `PB_API_HOST_TOKEN` | The bearer token pb-host reads the custom-domain map with (`GET /api/v1/host/domains`). Unset, the map answers 404. |
 | `PB_API_SIGNING_KEY_FILE` | The Ed25519 key (PKCS #8 PEM) that signs deploy and upload tokens, from `pb-api keys generate`, which writes it with mode 0600 and prints the public key list for pb-host and pb-assets. Unset, no such tokens are issued. |
 
 ## The API
@@ -80,6 +83,18 @@ Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case",
 - **Account**: `GET|PATCH /account`; `/account/passkeys` (list, `begin`/`finish` to add, rename, delete);
   `POST /account/recovery-codes`; `/account/sessions` (list, end one, or `DELETE ?others=1`).
 - **Sites**: `GET|POST /sites`, `GET|DELETE /sites/{name}`, `PUT|DELETE /sites/{name}/members/{username}`.
+- **Custom domains** (see [Custom domains](#custom-domains)): `GET /sites/{name}/domains` (members) →
+  `{items: [domain]}`; `POST /sites/{name}/domains {domain}` (owners) → `201 domain`, or `400 bad-request`, `422
+  domain-not-allowed`, `409 domain-taken` (this site has it), `409 domain-in-use` (another site is verified for it),
+  `403 quota-exceeded`; `POST /sites/{name}/domains/{domain}/verify` (owners) checks the TXT record now → `200
+  domain`, `409 domain-in-use`, or `429 checked-recently` within 10 s of the last check; `DELETE
+  /sites/{name}/domains/{domain}` (owners) → `204`. `{domain}` in a path is the A-label. A domain is `{domain,
+  displayDomain, status: "pending"|"verified"|"lapsed", primary, txt: {name, value}, target: {cname?, addresses?},
+  createdAt, verifiedAt, checkedAt, failingSince, lapsedAt, problem}`, where `problem` is null, `txt-missing`,
+  `txt-mismatch` or `dns-unavailable`.
+- **Host**: `GET /host/domains`, with `Authorization: Bearer $PB_API_HOST_TOKEN`: every verified domain and its
+  site, `{items: [{domain, site}]}`, each site's primary domain first, with a strong `ETag` (`304` for a matching
+  `If-None-Match`). pb-host polls it.
 - **Projects**:
   - `GET|POST /projects` and `GET|PATCH|DELETE /projects/{id}`;
   - `/projects/{id}/configurations[/{name}]`;
@@ -176,12 +191,15 @@ The server stores the exact bytes it was sent, and serves them back.
   - 600 requests a minute per account, and 360 pushes an hour per project (the editor pushes at most every 10 s);
   - 60 deploy tokens and 60 upload tokens an hour per account;
   - CLI logins 10 an hour per IP; polls 60 a minute per IP, and one per 5 seconds per login (`429 slow-down`);
-    looking up or answering a login by its user code 30 an hour per IP and per account, found or not.
+    looking up or answering a login by its user code 30 an hour per IP and per account, found or not;
+  - adding and checking custom domains 30 an hour per account, and one check per 10 seconds per domain; at most 8
+    DNS lookups at once per node, each given 5 seconds.
 
-  Each limit holds per node, in memory. Quotas: 100 projects, 10 sites, 20 configurations per project, 20 passkeys,
-  500 MiB per owner.
+  Each limit holds per node, in memory. Quotas: 100 projects, 10 sites, 5 domains per site (pending, verified or
+  lapsed), 20 configurations per project, 20 passkeys, 500 MiB per owner.
 - **Logs**: one JSON line per request (request ID, method, route pattern, status, duration, size and user ID), plus
-  audit events (token creation and revocation, CLI logins approved or denied, every deploy and upload token issued).
+  audit events (token creation and revocation, CLI logins approved or denied, every deploy and upload token issued,
+  custom domains added, verified, removed and lapsed).
   Headers, query strings and bodies are never logged; a test searches the logs of every endpoint for cookies, CSRF
   tokens, recovery codes, device codes and every API, deploy and upload token (and fails on any `pbt_` or `pbdt1.`).
 
@@ -191,6 +209,28 @@ A published site runs its author's scripts. On the editor's own site, its reques
 past `SameSite=Lax`, and it could set cookies for the editor's domain. So `serve` refuses a `-sites-url` with the same
 registrable domain (eTLD+1, by the public suffix list) as `-public-url`. Serve sites from a domain of their own, such
 as `example-sites.net` for `builder.example.com`.
+
+### Custom domains
+
+A site's owner can publish it at domains of their own as well as `<site>.<sites domain>`.
+
+- **Names.** A domain is stored as its A-label (IDNA 2008, UTS #46 non-transitional; input that would need mapping
+  is refused), with its Unicode form shown beside it. Refused: URLs, ports, wildcards, `_`, IP addresses, single
+  labels, a numeric last label, public suffixes (`co.uk`, `github.io`, by the public suffix list), names under
+  `.localhost`, `.local`, `.internal`, `.test`, `.example`, `.invalid` and `.onion`, the platform's own hosts
+  (`-public-url`, `-sites-url`, `-host-url`, `-assets-url`) and names under them, and, unless
+  `-allow-same-site-sites`, anything on the editor's registrable domain. `website/testdata/domains/cases.json` is
+  the corpus this check and pb-host's both run.
+- **Proof.** Each claim has its own random token; the owner adds `TXT _pb-verify.<domain>` with the value
+  `pb-verify=<token>`, and "verify" looks it up (a CNAME on `_pb-verify` is followed). Any number of sites may claim
+  a domain while it is pending, so a claim never blocks the domain's real owner; the first to prove it is verified,
+  and the others get `409 domain-in-use`. Claims not verified within 7 days are deleted.
+- **Rechecks.** Every 5 minutes, `serve` rechecks up to 50 verified domains last checked over a day ago. A record
+  that is gone (or no longer matches) starts a 72-hour grace period; a DNS failure (timeout, SERVFAIL) counts for
+  nothing. After the grace the domain lapses: it leaves the map, so pb-host stops serving it, an audit event
+  `domain-lapse` is written, and the owner can verify it again. So an expired or sold domain is released.
+- Deleting a site deletes its domains. pb-api never fetches anything from a claimed domain; it only reads its TXT
+  record.
 
 ## Development
 
