@@ -99,6 +99,14 @@ describe('publishing with bundled assets', () => {
     expect(publishSite(docWith([hero.ref], ['img-hero']), { bundleAssets: true }).warnings.map((w) => w.code)).not.toContain('local-asset');
   });
 
+  it('bundles the images a post body shows, but not one written in a code span, which shows as text', () => {
+    const body = '![A hero](asset:img-hero) and `![a logo](asset:img-logo)`';
+    const post = { id: 'p', route: '/blog/p', title: 'P', publishedAt: '2024-01-01T00:00:00Z', body };
+    const doc = { ...makeDoc({ home: '/' }, []), assets: { 'img-hero': hero.ref, 'img-logo': logo.ref }, content: { posts: [post], projects: [] } } as SiteDocument;
+    const result = publishSite(doc, { bundleAssets: true });
+    expect(new Set(result.assets.map((a) => a.assetId))).toEqual(new Set(['img-hero']));
+  });
+
   it('refuses a page that would publish inside a bundled file', () => {
     const name = [...hero.bytes.keys()][0]!;
     const result = publishSite(docWith([hero.ref], ['img-hero'], { home: '/', clash: `/assets/${name}` }), { bundleAssets: true });

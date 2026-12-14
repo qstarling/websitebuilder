@@ -1,4 +1,4 @@
-import { contentItemAssetIds, isLocalUrl, isPublished, isRecord, own, pageAssetIds, siteAssetIds } from '@portfolio-blog/document/helpers';
+import { isLocalUrl, isPublished, isRecord, own, pageAssetIds, siteAssetIds } from '@portfolio-blog/document/helpers';
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
   MOTION_SCRIPT,
@@ -6,6 +6,7 @@ import {
   collectTags,
   escapeHtml,
   getListing,
+  markdownAssetIdsResolved,
   normalizeBasePath,
   pictureSources,
   publishedItems,
@@ -161,11 +162,21 @@ function sourceOf(doc: SiteDocument, page: PublishedPage): unknown {
 }
 
 /**
+ * A post's or project's cover and the `asset:` images its body shows. Document's `contentItemAssetIds` is a superset,
+ * right for keeping assets in the editor; an image written in a code span shows as text and is not bundled.
+ */
+function shownItemAssetIds(item: unknown): string[] {
+  if (!isRecord(item)) return [];
+  const cover = isRecord(item.coverImage) && typeof item.coverImage.assetId === 'string' ? [item.coverImage.assetId] : [];
+  return [...cover, ...(typeof item.body === 'string' ? markdownAssetIdsResolved(item.body) : [])];
+}
+
+/**
  * The assets published pages show outside their node trees: the covers and `asset:` images of published posts and
  * projects, published pages' share images, and the site's share image and icon, which every page's head names.
  */
 function pageAssetIdsOf(doc: SiteDocument, pages: readonly PublishedPage[]): string[] {
-  const fromPages = pages.flatMap((page) => (page.kind === 'page' ? pageAssetIds : contentItemAssetIds)(sourceOf(doc, page)));
+  const fromPages = pages.flatMap((page) => (page.kind === 'page' ? pageAssetIds : shownItemAssetIds)(sourceOf(doc, page)));
   return [...siteAssetIds(doc), ...fromPages];
 }
 
