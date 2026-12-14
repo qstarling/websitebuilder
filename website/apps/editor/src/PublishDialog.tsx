@@ -1,10 +1,10 @@
 /** The publish report: what would be published or why it cannot be, the site address, the download, and deploying to a host. */
 
-import { For, Show, untrack, type Accessor, type JSX } from 'solid-js';
+import { For, Show, createSignal, untrack, type Accessor, type JSX } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { isSiteName, normalizeHostUrl } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
-import { groupAltWarnings, type PublishState } from './publish-state';
+import { SITE_NAME_RULE, groupAltWarnings, type PublishState } from './publish-state';
 
 /** Scrolls a message that just appeared into view, since the dialog's body scrolls. */
 const revealSoon = (element: HTMLElement) => queueMicrotask(() => element.scrollIntoView?.({ block: 'nearest' }));
@@ -46,6 +46,34 @@ function LegacyHost(props: { state: PublishState }): JSX.Element {
         "Deploy live" also makes it the site.
       </small>
     </>
+  );
+}
+
+/** Creates a site in the account, starting from `initial`; the new site is then the one deploys go to. */
+function NewSiteForm(props: { state: PublishState; initial: string }): JSX.Element {
+  const state = props.state;
+  const [name, setName] = createSignal(untrack(() => props.initial));
+  return (
+    <form
+      class="new-site"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void state.createSite(name().trim());
+      }}
+    >
+      <label>New site name
+        <input
+          name="new-site"
+          value={name()}
+          aria-describedby="new-site-hint"
+          aria-invalid={name() !== '' && !isSiteName(name().trim())}
+          onInput={(event) => setName(event.currentTarget.value)}
+        />
+      </label>
+      <small id="new-site-hint">{SITE_NAME_RULE} It is part of the site's address.</small>
+      <Show when={state.siteError()}>{(message) => <p class="import-error" role="alert">{message()}</p>}</Show>
+      <button class="button ghost" type="submit" disabled={state.creatingSite()}>{state.creatingSite() ? 'Creating…' : 'Create site'}</button>
+    </form>
   );
 }
 
@@ -123,13 +151,25 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                   <Show when={state.viaAccount()} fallback={<LegacyHost state={state} />}>
                   <Show when={state.sites()} fallback={<p class="publish-note">Reading your account's sites…</p>}>
                     {(sites) => (
-                      <Show when={sites().length > 0} fallback={<p class="publish-note">Your account has no sites yet: deploys go to one of your account's sites.</p>}>
+                      <Show
+                        when={sites().length > 0}
+                        fallback={
+                          <>
+                            <p class="publish-note">Your account has no sites yet. Create one to deploy to.</p>
+                            <NewSiteForm state={state} initial={untrack(state.siteName)} />
+                          </>
+                        }
+                      >
                         <label>Site
                           <select name="site-name" value={state.siteName()} onChange={(event) => state.changeSiteName(event.currentTarget.value)}>
                             <For each={sites()}>{(site) => <option value={site.name}>{site.name}{site.role === 'owner' ? '' : ' (editor: previews only)'}</option>}</For>
                           </select>
                         </label>
                         <small>Deploys use short-lived tokens from your account. Every deploy gets a preview address of its own; "Deploy live" also makes it the site.</small>
+                        <details class="new-site-disclosure">
+                          <summary>New site…</summary>
+                          <NewSiteForm state={state} initial="" />
+                        </details>
                       </Show>
                     )}
                   </Show>

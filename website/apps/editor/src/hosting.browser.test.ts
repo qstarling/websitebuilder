@@ -1,9 +1,9 @@
 /**
  * The whole publishing stack with accounts: pb-api (built from website/services/platform, with a signing key), pb-host
  * (in this process, with pb-api's public keys), pb-assets (built from website/services/asset-pipeline, with the same
- * keys) and the editor on the Vite dev server. It uploads an image with an upload token, deploys a preview with a
- * deploy token, checks the preview's HTML, makes it live, shows another user's deploy token refused for this site,
- * and signs the CLI in with `pb login --with-token` to `pb deploy` to the same stack. No token is set by hand anywhere:
+ * keys) and the editor on the Vite dev server. It creates a site in the publish dialog, uploads an image with an upload
+ * token, deploys a preview with a deploy token, checks the preview's HTML, makes it live, shows another user's deploy
+ * token refused for this site, and signs the CLI in with `pb login --with-token` to `pb deploy` to the same stack. No token is set by hand anywhere:
  * every one comes from pb-api.
  *
  * It needs Go, like account.browser.test.ts: without it, it skips unless PB_REQUIRE_GO=1; and Chromium, or
@@ -175,8 +175,8 @@ interface Device {
   page: Page;
 }
 
-/** A new browser that signs up as `username`, and creates the site `site`. */
-async function signUp(username: string, site: string): Promise<Device> {
+/** A new browser that signs up as `username`. */
+async function signUp(username: string): Promise<Device> {
   const context = await browser!.newContext();
   const page = await context.newPage();
   await startCoverage(page);
@@ -195,7 +195,6 @@ async function signUp(username: string, site: string): Promise<Device> {
   await dialog.getByRole('button', { name: 'I have saved them' }).click();
   await page.locator('dialog[open]').getByRole('button', { name: 'Not now' }).click();
   await expect.poll(() => page.locator('dialog[open]').count()).toBe(0);
-  expect(await call(page, 'POST', '/sites', { name: site })).toMatchObject({ status: 201 });
   return { context, page };
 }
 
@@ -231,7 +230,7 @@ describe('publishing with an account', () => {
   it('uploads an image with an upload token, deploys a preview with a deploy token, and makes it live', async (context) => {
     if (!browser) return context.skip();
     if (unavailable) return context.skip(unavailable);
-    alice = await signUp('alice', 'alice-blog');
+    alice = await signUp('alice');
     const { page } = alice;
 
     // The image goes to the account's asset server, with an upload token: no address or token to fill in.
@@ -243,6 +242,9 @@ describe('publishing with an account', () => {
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     const modal = page.locator('.modal');
     await modal.getByText('Host').click();
+    // Her account has no site yet: she creates one here.
+    await modal.getByLabel('New site name').fill('alice-blog');
+    await modal.getByRole('button', { name: 'Create site' }).click();
     const site = modal.locator('select[name="site-name"]');
     await expect.poll(() => site.inputValue()).toBe('alice-blog');
     expect(await modal.locator('[name="host-token"]').count()).toBe(0);
@@ -270,7 +272,8 @@ describe('publishing with an account', () => {
 
   it('refuses another user\'s deploy token for this site', async (context) => {
     if (!alice) return context.skip(unavailable ?? 'no account');
-    const bob = await signUp('bob', 'bob-blog');
+    const bob = await signUp('bob');
+    expect(await call(bob.page, 'POST', '/sites', { name: 'bob-blog' })).toMatchObject({ status: 201 });
     const own = await call(bob.page, 'POST', '/sites/bob-blog/deploy-tokens', {});
     expect(own.status).toBe(201);
     const token = own.data.token as string;

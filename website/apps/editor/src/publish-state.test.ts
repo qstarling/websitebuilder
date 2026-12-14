@@ -1,7 +1,10 @@
+import { createRoot } from 'solid-js';
 import { describe, expect, it } from 'vitest';
 import { addContentItem, createEmptyDocument, updateContentItem, type SiteDocument } from '@portfolio-blog/document';
 import type { PublishIssue } from '@portfolio-blog/publisher';
-import { groupAltWarnings } from './publish-state';
+import type { AccountHosting, AccountSite } from './account-hosting';
+import { memoryStorage } from './projects';
+import { SITE_NAME_RULE, createPublishState, groupAltWarnings } from './publish-state';
 
 describe('groupAltWarnings', () => {
   it('counts the images without alt text and names each place they are in once, leaving the other warnings', () => {
@@ -34,5 +37,73 @@ describe('groupAltWarnings', () => {
       others: [],
     });
     expect(first.item.route).not.toBe(second.item.route);
+  });
+});
+
+describe('creating a site', () => {
+  /** An account with `existing` sites, whose createSite fails with `refusal` when one is given. */
+  function account(existing: AccountSite[], refusal?: string) {
+    const sites = [...existing];
+    const created: string[] = [];
+    const hosting: AccountHosting = {
+      sites: async () => [...sites],
+      createSite: async (name) => {
+        if (refusal) throw new Error(refusal);
+        created.push(name);
+        sites.push({ name, role: 'owner' });
+        return { name, role: 'owner' };
+      },
+      deployToken: async () => { throw new Error('unused'); },
+      uploadToken: async () => { throw new Error('unused'); },
+    };
+    return { hosting, created };
+  }
+
+  const withState = (hosting: AccountHosting, test: (state: ReturnType<typeof createPublishState>) => Promise<void>) =>
+    createRoot(async (dispose) => {
+      const state = createPublishState({
+        storage: memoryStorage(),
+        document: createEmptyDocument,
+        project: () => ({ id: 'p1', name: 'My site' }),
+        setStatus: () => undefined,
+        account: () => hosting,
+      });
+      try {
+        await test(state);
+      } finally {
+        dispose();
+      }
+    });
+
+  it('creates the site, reads the sites again, and selects the new one', async () => {
+    const { hosting, created } = account([{ name: 'blog', role: 'owner' }]);
+    await withState(hosting, async (state) => {
+      await state.createSite('notes');
+      expect(created).toEqual(['notes']);
+      expect(state.sites()).toEqual([{ name: 'blog', role: 'owner' }, { name: 'notes', role: 'owner' }]);
+      expect(state.siteName()).toBe('notes');
+      expect(state.siteError()).toBeNull();
+      expect(state.creatingSite()).toBe(false);
+    });
+  });
+
+  it('refuses a name that is not a site name before asking the account', async () => {
+    const { hosting, created } = account([]);
+    await withState(hosting, async (state) => {
+      await state.createSite('Not a name');
+      expect(created).toEqual([]);
+      expect(state.siteError()).toBe(SITE_NAME_RULE);
+    });
+  });
+
+  it('shows why the account refused, and keeps the selected site', async () => {
+    const { hosting } = account([], 'A site with that name exists.');
+    await withState(hosting, async (state) => {
+      const before = state.siteName();
+      await state.createSite('blog');
+      expect(state.siteError()).toBe('A site with that name exists.');
+      expect(state.siteName()).toBe(before);
+      expect(state.creatingSite()).toBe(false);
+    });
   });
 });

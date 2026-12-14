@@ -6,7 +6,7 @@
 
 import { createSignal, type Accessor } from 'solid-js';
 import { getContentItem, slugify, type SiteDocument } from '@portfolio-blog/document';
-import type { DeployInfo, Fetcher, PublishIssue, PublishResult } from '@portfolio-blog/publisher';
+import { isSiteName, type DeployInfo, type Fetcher, type PublishIssue, type PublishResult } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import {
@@ -65,6 +65,11 @@ export function groupAltWarnings(doc: SiteDocument, warnings: PublishIssue[]): {
   };
 }
 
+/** What a site name may be, as pb-api says it. */
+export const SITE_NAME_RULE = 'A site name is 1 to 49 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.';
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /** The last deploy of the open project, and the site's own address. */
 export interface LastDeploy {
   deploy: DeployInfo;
@@ -109,6 +114,9 @@ export function createPublishState(deps: PublishDeps) {
   const account = () => deps.account?.() ?? null;
   /** The signed-in account's sites, read each time the dialog opens; null when signed out or not read yet. */
   const [sites, setSites] = createSignal<AccountSite[] | null>(null);
+  const [creatingSite, setCreatingSite] = createSignal(false);
+  /** Why the last site could not be created. */
+  const [siteError, setSiteError] = createSignal<string | null>(null);
 
   /** Reads the account's sites, and picks one when the project's site name is none of them. */
   async function loadSites(from: AccountHosting) {
@@ -119,7 +127,28 @@ export function createPublishState(deps: PublishDeps) {
       if (list.length > 0 && !list.some((site) => site.name === siteName())) setSiteName(list[0]!.name);
     } catch (error) {
       setSites([]);
-      setDeployError(`Your account's sites could not be read: ${error instanceof Error ? error.message : String(error)}`);
+      setDeployError(`Your account's sites could not be read: ${messageOf(error)}`);
+    }
+  }
+
+  /** Creates a site in the account and deploys go to it from then on. */
+  async function createSite(name: string) {
+    const from = account();
+    if (!from || creatingSite()) return;
+    if (!isSiteName(name)) {
+      setSiteError(SITE_NAME_RULE);
+      return;
+    }
+    setSiteError(null);
+    setCreatingSite(true);
+    try {
+      const site = await from.createSite(name);
+      changeSiteName(site.name);
+      await loadSites(from);
+    } catch (error) {
+      setSiteError(messageOf(error));
+    } finally {
+      setCreatingSite(false);
     }
   }
 
@@ -129,6 +158,7 @@ export function createPublishState(deps: PublishDeps) {
   async function publish() {
     const run = ++publishRun;
     setDeployError(null);
+    setSiteError(null);
     const signedIn = account();
     if (signedIn) void loadSites(signedIn);
     else setSites(null);
@@ -283,6 +313,9 @@ export function createPublishState(deps: PublishDeps) {
     viaAccount: () => account() !== null,
     /** The account's sites; null until they are read. */
     sites,
+    createSite,
+    creatingSite,
+    siteError,
     siteName,
     changeSiteName,
     deploying,

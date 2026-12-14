@@ -393,14 +393,38 @@ describe('the editor with an account server', () => {
     await expect.poll(() => dialog(laptopPage).count()).toBe(0);
   });
 
+  it('creates a site from the publish dialog, and says why a taken name is refused', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    const modal = page.locator('.modal');
+    await modal.getByText('Host', { exact: true }).click();
+    await modal.getByText('Your account has no sites yet').waitFor();
+    const name = modal.getByLabel('New site name');
+    // It starts from the project's name.
+    expect(await name.inputValue()).toMatch(/^my-site/);
+    await name.fill('Avery Blog');
+    expect(await name.getAttribute('aria-invalid')).toBe('true');
+    await name.fill('avery-blog');
+    expect(await axeViolations(page, '.modal')).toBe('');
+    await modal.getByRole('button', { name: 'Create site' }).click();
+    const site = modal.locator('select[name="site-name"]');
+    await expect.poll(() => site.inputValue()).toBe('avery-blog');
+
+    // Another site of the same name is refused, in pb-api's words.
+    await modal.getByText('New site…').click();
+    await modal.getByLabel('New site name').fill('avery-blog');
+    await modal.getByRole('button', { name: 'Create site' }).click();
+    await modal.getByRole('alert').getByText('A site with that name exists.').waitFor();
+    expect(await axeViolations(page, '.modal')).toBe('');
+    expect(await site.inputValue()).toBe('avery-blog');
+    await modal.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await expect.poll(() => modal.count()).toBe(0);
+  });
+
   it('makes an API token, shown once and never stored, and revokes it', async (context) => {
     if (!laptop) return context.skip(unavailable ?? 'no account');
     const { page } = laptop;
-    // A site, so the token can name one.
-    await page.evaluate(async () => {
-      const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string };
-      await fetch('/api/v1/sites', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PB-CSRF': session.csrfToken }, body: JSON.stringify({ name: 'avery-blog' }) });
-    });
     await page.getByRole('button', { name: 'Account: Avery' }).click();
     await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
     const settings = dialog(page);
