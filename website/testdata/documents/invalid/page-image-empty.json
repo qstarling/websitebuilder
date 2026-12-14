@@ -69,10 +69,7 @@
         "id": "p",
         "route": "/blog/p",
         "title": "P",
-        "body": "",
-        "coverImage": {
-          "alt": "A fern"
-        }
+        "body": ""
       }
     ],
     "projects": []

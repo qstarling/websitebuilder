@@ -229,18 +229,26 @@
   },
   "site-image-empty.json": {
     "code": "invalid-document",
-    "paths": []
+    "paths": [
+      "/site/image"
+    ]
   },
   "site-favicon-not-string.json": {
     "code": "invalid-document",
-    "paths": []
+    "paths": [
+      "/site/favicon"
+    ]
   },
   "site-description-too-long.json": {
     "code": "invalid-document",
-    "paths": []
+    "paths": [
+      "/site/description"
+    ]
   },
   "page-image-empty.json": {
     "code": "invalid-document",
-    "paths": []
+    "paths": [
+      "/pages/home/image"
+    ]
   }
 }
