@@ -11,10 +11,23 @@ import { CONTENT_KINDS } from './content.js';
 import { isRecord } from './records.js';
 
 /**
- * An address on this computer (`localhost` and its subdomains, with or without the final dot, `127.x.x.x`, `[::1]`,
- * `0.0.0.0`, also after a user name), which visitors of a site cannot reach.
+ * Whether `url` is an http(s) address on this computer, which visitors of a site cannot reach: `localhost` and its
+ * subdomains (with or without the final dot), `127.x.x.x`, `[::1]` and `0.0.0.0`, however the URL writes them
+ * (`127.1`, `[0:0:0:0:0:0:0:1]`, upper case, after a user name), since the host is the one the URL parser makes.
  */
-export const LOCAL_HOST = /^https?:\/\/(?:[^/?#@]*@)?(?:(?:[a-z0-9-]+\.)*localhost\.?|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)/i;
+export function isLocalUrl(url: string): boolean {
+  if (!/^https?:\/\//i.test(url)) return false;
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return false;
+  }
+  return LOCAL_HOSTNAME.test(host);
+}
+
+/** A hostname as the URL parser gives it (lower case, IP addresses in their shortest form) that is this computer. */
+const LOCAL_HOSTNAME = /^(?:(?:[^.]+\.)*localhost\.?|127(?:\.\d{1,3}){3}|\[::1\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]|0\.0\.0\.0)$/;
 
 /** What an asset id may be in an `asset:` image or a cover's `assetId` (the schema's `ContentImage.assetId`). */
 export const ASSET_ID = /^[A-Za-z0-9._~-]{1,128}$/;

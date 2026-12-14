@@ -49,7 +49,7 @@ export {
 } from './content.js';
 export type { ContentKind } from './content.js';
 export { isRecord, own } from './records.js';
-export { ASSET_ID, LOCAL_HOST, contentItemAssetIds, markdownAssetIds, pageAssetIds, referencedAssetIds, siteAssetIds } from './assets.js';
+export { ASSET_ID, contentItemAssetIds, isLocalUrl, markdownAssetIds, pageAssetIds, referencedAssetIds, siteAssetIds } from './assets.js';
 export { isLinkBlock } from './nodes.js';
 export { getSite, withoutPageInNav, withoutSiteComponent } from './site.js';
 export type { NavTarget } from './site.js';

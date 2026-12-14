@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   ASSET_ID,
-  LOCAL_HOST,
   contentItemAssetIds,
+  isLocalUrl,
   createEmptyDocument,
   markdownAssetIds,
   referencedAssetIds,
@@ -10,19 +10,22 @@ import {
   type SiteDocument,
 } from '../index';
 
-describe('LOCAL_HOST', () => {
+describe('isLocalUrl', () => {
   it('matches the addresses of this computer, however they are written', () => {
     for (const url of [
       'http://127.0.0.1:8787/files/a.jpg', 'http://localhost/a', 'HTTPS://LOCALHOST:443', 'http://localhost.:8787/a',
       'http://assets.localhost/a', 'http://[::1]:8787/', 'http://0.0.0.0', 'http://user@127.0.0.1/a', 'http://a:b@localhost/',
-    ]) expect(LOCAL_HOST.test(url), url).toBe(true);
+      // Written in a form the URL parser normalizes.
+      'http://127.1/a', 'http://0x7f.0.0.1/a', 'http://2130706433/', 'http://[0:0:0:0:0:0:0:1]/a', 'http://[::ffff:127.0.0.1]/a', 'http://0/a',
+      'http://LocalHost./a',
+    ]) expect(isLocalUrl(url), url).toBe(true);
   });
 
   it('does not match other hosts', () => {
     for (const url of [
       'https://assets.example.com/a.jpg', 'https://localhost.example.com/a', 'https://mylocalhost/a', 'https://127.0.0.1.example.com/',
       'https://example.com/localhost', 'https://example.com/?u=http://localhost', '/assets/a.jpg',
-    ]) expect(LOCAL_HOST.test(url), url).toBe(false);
+    ]) expect(isLocalUrl(url), url).toBe(false);
   });
 });
 

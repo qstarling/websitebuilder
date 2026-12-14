@@ -171,9 +171,11 @@ describe('the share image', () => {
     expect(article).not.toContain('og:image:width');
     expect(article).not.toContain('og:image:alt');
     // A cover on this computer is passed over for the site's image.
-    const localCover = { ...post, coverImage: { url: 'http://localhost:8080/c.jpg', alt: 'C' } };
-    const localArticle = renderContentItemDocument(siteDoc({ image: 'hero' }, { content: { posts: [localCover], projects: [] } }), 'posts', 'ferns', at('/f')).html;
-    expect(ogImageOf(localArticle)).toBe(`${BASE}/hero-1280w.0123456789ab.jpg`);
+    for (const url of ['http://localhost:8080/c.jpg', 'http://127.1/c.jpg', 'http://[0:0:0:0:0:0:0:1]/c.jpg']) {
+      const localCover = { ...post, coverImage: { url, alt: 'C' } };
+      const localArticle = renderContentItemDocument(siteDoc({ image: 'hero' }, { content: { posts: [localCover], projects: [] } }), 'posts', 'ferns', at('/f')).html;
+      expect(ogImageOf(localArticle), url).toBe(`${BASE}/hero-1280w.0123456789ab.jpg`);
+    }
   });
 
   it('is the bundled copy, the public pipeline file, or none for a file on this computer', () => {

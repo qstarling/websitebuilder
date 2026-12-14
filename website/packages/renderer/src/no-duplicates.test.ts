@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /** Helpers that live in `@portfolio-blog/document/helpers`; a copy here would drift from it. */
-const SHARED = ['isRecord', 'trimTrailingSlashes', 'isLinkBlock', 'LISTING_FIELD', 'isPublishedItem', 'isPublished', 'publishedTime', 'ASSET_ID', 'LOCAL_HOST'];
+const SHARED = ['isRecord', 'trimTrailingSlashes', 'isLinkBlock', 'LISTING_FIELD', 'isPublishedItem', 'isPublished', 'publishedTime', 'ASSET_ID', 'isLocalUrl'];
 
 const SRC = new URL('./', import.meta.url);
 const sources = readdirSync(SRC).filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'));

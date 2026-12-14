@@ -1,4 +1,4 @@
-import { LOCAL_HOST, contentItemAssetIds, isPublished, isRecord, own, pageAssetIds, siteAssetIds } from '@portfolio-blog/document/helpers';
+import { contentItemAssetIds, isLocalUrl, isPublished, isRecord, own, pageAssetIds, siteAssetIds } from '@portfolio-blog/document/helpers';
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
   MOTION_SCRIPT,
@@ -187,7 +187,7 @@ function privateShareImages(doc: SiteDocument, pages: readonly PublishedPage[], 
   const shared = shareAssetIds(doc, pages);
   return assets.flatMap((asset): PublishIssue[] => {
     const variant = asset.type === 'image' && shared.has(asset.id) ? shareVariant(asset) : undefined;
-    if (variant === undefined || !LOCAL_HOST.test(variant.url)) return [];
+    if (variant === undefined || !isLocalUrl(variant.url)) return [];
     return [{
       code: 'share-image-not-public',
       message: `Image "${asset.id}" is a share image served from this computer, so link previews cannot show it. Bundle the assets into the site, or run the asset pipeline at a public address.`,
@@ -471,7 +471,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     }
     if (bundled) continue;
     const urls: unknown[] = [asset.url, ...(Array.isArray(asset.variants) ? asset.variants.map((variant: unknown) => (isRecord(variant) ? variant.url : undefined)) : [])];
-    const local = urls.find((url): url is string => typeof url === 'string' && LOCAL_HOST.test(url));
+    const local = urls.find((url): url is string => typeof url === 'string' && isLocalUrl(url));
     if (local !== undefined) {
       const host = local.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
       warnings.push({

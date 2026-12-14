@@ -5,7 +5,7 @@
  * import it, so a bundle that renders fragments alone (the editor's canvas and previews) leaves it out.
  */
 
-import { LOCAL_HOST, isRecord, own, publishedTime } from '@portfolio-blog/document/helpers';
+import { isLocalUrl, isRecord, own, publishedTime } from '@portfolio-blog/document/helpers';
 import type { AssetRef, SiteDocument } from '@portfolio-blog/schema-ts';
 import { imageVariants, variantUrl, type ImageVariant } from './assets.js';
 import { escapeHtml, sanitizeUrl } from './escape.js';
@@ -97,7 +97,7 @@ export function shareFile(asset: AssetRef, siteUrl: string, assetPath: string | 
   if (variant === undefined) return undefined;
   if (assetPath !== undefined && variant.file !== undefined) return { url: `${siteUrl}${assetPath}/${variant.file}`, variant };
   const url = sanitizeUrl(variant.url);
-  return url !== null && /^https?:\/\//i.test(url) && !LOCAL_HOST.test(url) ? { url, variant } : undefined;
+  return url !== null && /^https?:\/\//i.test(url) && !isLocalUrl(url) ? { url, variant } : undefined;
 }
 
 /** The share image: an absolute address, with its size and text alternative when known. */
@@ -120,7 +120,7 @@ function shareImage(doc: SiteDocument, subject: HeadSubject, siteUrl: string, as
   const coverUrl = cover === undefined || cover.assetId !== undefined ? null : sanitizeUrl(cover.url);
   // A cover at an address on this computer is no share image, like a pipeline file there.
   const fromCover = coverUrl !== null && /^https?:\/\//i.test(coverUrl)
-    ? (LOCAL_HOST.test(coverUrl) ? undefined : { url: coverUrl, alt: coverAlt })
+    ? (isLocalUrl(coverUrl) ? undefined : { url: coverUrl, alt: coverAlt })
     : assetShareImage(imageAsset(doc, cover?.assetId), siteUrl, assetPath, coverAlt);
   return fromCover
     ?? assetShareImage(imageAsset(doc, subject.image), siteUrl, assetPath, '')
