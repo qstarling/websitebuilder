@@ -1096,6 +1096,33 @@ describe('editor: posts', () => {
     await expect.poll(() => preview().locator('.pb-body img').getAttribute('alt')).toBe('A fern');
   });
 
+  it('inserts at the caret, not at the old selection, when the text changed while the picker loaded', async () => {
+    await importWithImages('fern');
+    await newPost();
+    const body = page.locator('#content-body');
+    await body.fill('old');
+    await body.evaluate((textarea: HTMLTextAreaElement) => textarea.setSelectionRange(0, 3));
+    // The picker's code is slow to arrive, and meanwhile the text is edited.
+    let arrive = () => {};
+    await page.route('**/src/ImagePicker.tsx*', async (route) => {
+      await new Promise<void>((resolve) => { arrive = resolve; });
+      await route.fallback();
+    });
+    await page.getByRole('button', { name: 'Insert image…' }).click();
+    await page.getByText('Loading the image picker…').waitFor();
+    await body.focus();
+    await body.evaluate((textarea: HTMLTextAreaElement) => textarea.setSelectionRange(0, 0));
+    await page.keyboard.type('NEW ');
+    await expect.poll(() => body.inputValue()).toBe('NEW old');
+    arrive();
+    const picker = page.getByRole('dialog', { name: 'Insert image' });
+    await picker.getByRole('radio', { name: /fern\.png/ }).check();
+    await picker.getByRole('textbox', { name: 'Alt text' }).fill('A fern');
+    await picker.getByRole('button', { name: 'Insert' }).click();
+    // Neither "NEW " nor "old" is replaced: the image goes where the caret was left.
+    await expect.poll(() => body.inputValue()).toBe('NEW ![A fern](asset:fern)old');
+  });
+
   it('reopens the cover picker on the cover, with its alt text or Decorative', async () => {
     await importWithImages('fern', 'moss');
     await newPost();

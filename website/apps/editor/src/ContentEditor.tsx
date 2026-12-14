@@ -156,8 +156,11 @@ export function ContentWorkspace(props: {
   );
   let previewDoc: Document | null = null;
   let textarea: HTMLTextAreaElement | undefined;
-  /** The selection in the text when the image picker opened, and the caret after an image it inserted. */
-  let selection = { start: 0, end: 0 };
+  /**
+   * The selection in the text when the image picker opened, with the text it was in, and the caret after an image it
+   * inserted.
+   */
+  let selection = { start: 0, end: 0, body: '' };
   let insertedAt: number | null = null;
   const bodyField = () => `content:${props.selection.kind}:${props.selection.id}:body`;
   // The body's images without alt text are listed under it, so the preview's own list leaves them out.
@@ -181,9 +184,17 @@ export function ContentWorkspace(props: {
   function insertImage(choice: ImageChoice) {
     const current = item();
     if (!current) return;
-    const { text, caret } = insertAtCaret(current.body, selection.start, selection.end, markdownImage(choice.alt, choice.asset.id));
+    // The text can change while the picker loads, or by Undo while it is open: then the saved offsets are not about
+    // this text, and the image goes where the caret is now.
+    const at = current.body === selection.body ? selection : caretIn(current.body);
+    const { text, caret } = insertAtCaret(current.body, at.start, at.end, markdownImage(choice.alt, choice.asset.id));
     const next = updateContentItem(withAsset(props.api.document(), choice.asset), props.selection.kind, current.id, { body: text });
     if (props.api.commit(next)) insertedAt = caret;
+  }
+
+  /** The selection in the text area, or the end of `body` when there is none. */
+  function caretIn(body: string): { start: number; end: number } {
+    return { start: textarea?.selectionStart ?? body.length, end: textarea?.selectionEnd ?? body.length };
   }
 
   /** After an insert, the text gets focus with the caret after the image; otherwise focus goes back to the button. */
@@ -212,7 +223,7 @@ export function ContentWorkspace(props: {
                   document={props.api.document}
                   assets={props.api.assets}
                   onOpen={() => {
-                    selection = { start: textarea?.selectionStart ?? current().body.length, end: textarea?.selectionEnd ?? current().body.length };
+                    selection = { ...caretIn(current().body), body: current().body };
                     insertedAt = null;
                   }}
                   onPick={insertImage}
