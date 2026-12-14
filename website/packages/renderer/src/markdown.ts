@@ -280,6 +280,11 @@ interface Piece {
   alt: string;
   /** For `autolink`: the link. */
   link?: string;
+  /**
+   * For an image inside another image's brackets: its `missing-alt` warning, given once it is known to be shown (the
+   * outer image, if it closes, takes its alt text and drops it).
+   */
+  missingAlt?: RenderWarning;
 }
 
 /** A run of `*`, `_` or `~` that can open or close emphasis, in the delimiter stack. */
@@ -300,6 +305,8 @@ interface Delimiter {
 interface Bracket {
   piece: Piece;
   image: boolean;
+  /** Whether it or a bracket under it is an image's. */
+  inImage: boolean;
   /** Push order: a link opener pushed before the last link closed is inactive (links do not nest). */
   seq: number;
   /** The top of the delimiter stack when it was pushed: emphasis inside the brackets stays inside. */
@@ -452,18 +459,16 @@ function urlImage(url: string, alt: string, title: string | null, ctx: BodyConte
   return `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}"${titleAttribute} loading="lazy" decoding="async">`;
 }
 
-/** An image, counted, with a `missing-alt` warning that names it when it is shown without alt text. */
-function image(url: string, alt: string, title: string | null, ctx: BodyContext): string {
+/** An image, counted, and a `missing-alt` warning that names it when it is shown without alt text. */
+function image(url: string, alt: string, title: string | null, ctx: BodyContext): { html: string; missingAlt?: RenderWarning } {
   ctx.images += 1;
   const trimmed = url.trim();
   // Only space after the id is let go: `< asset:x>` is not an asset image, as document's `markdownAssetIds` agrees,
   // which decides what is bundled and what an editor keeps.
   const id = url.trimEnd().match(/^asset:(.*)$/s)?.[1];
   const html = id !== undefined && ASSET_ID.test(id) ? assetImage(id, alt, title, ctx) : urlImage(trimmed, alt, title, ctx);
-  if (html !== '' && alt.trim() === '') {
-    ctx.warn({ code: 'missing-alt', message: `Image ${ctx.images} (${trimmed.slice(0, 80)}) has no alt text; describe it.`, body: true });
-  }
-  return html;
+  if (html === '' || alt.trim() !== '') return { html };
+  return { html, missingAlt: { code: 'missing-alt', message: `Image ${ctx.images} (${trimmed.slice(0, 80)}) has no alt text; describe it.`, body: true } };
 }
 
 /** Renders inline Markdown in time linear in the length of `text`. */
@@ -554,7 +559,14 @@ function renderInline(text: string, ctx: BodyContext): string {
   let linksClosedAt = 0;
   const pushBracket = (value: string, imageOpener: boolean) => {
     flush();
-    brackets = { piece: append('text', value), image: imageOpener, seq: bracketCount++, delimiters, prev: brackets };
+    brackets = {
+      piece: append('text', value),
+      image: imageOpener,
+      inImage: imageOpener || brackets?.inImage === true,
+      seq: bracketCount++,
+      delimiters,
+      prev: brackets,
+    };
   };
 
   let backticks: Map<number, number[]> | null = null;
@@ -643,9 +655,13 @@ function renderInline(text: string, ctx: BodyContext): string {
       if (opener.image) {
         let alt = '';
         for (let piece = start.next; piece !== null; piece = piece.next) alt += piece.kind === 'html' ? piece.alt : piece.value;
+        const shown = image(destination.url, alt, destination.title, ctx);
         start.kind = 'html';
-        start.value = image(destination.url, alt, destination.title, ctx);
+        start.value = shown.html;
         start.alt = alt;
+        // Inside another image's brackets, the warning waits: that image may take this one's place.
+        if (shown.missingAlt !== undefined && (brackets as Bracket | null)?.inImage === true) start.missingAlt = shown.missingAlt;
+        else if (shown.missingAlt !== undefined) ctx.warn(shown.missingAlt);
         start.next = null;
         tail = start;
       } else {
@@ -714,6 +730,7 @@ function renderInline(text: string, ctx: BodyContext): string {
 
   let out = '';
   for (let piece = head.next; piece !== null; piece = piece.next) {
+    if (piece.missingAlt !== undefined) ctx.warn(piece.missingAlt);
     out += piece.kind === 'html' ? piece.value : piece.kind === 'autolink' ? piece.link! : escapeHtml(piece.value);
   }
   return out;

@@ -104,6 +104,22 @@ describe('asset: images in Markdown', () => {
       { code: 'missing-asset', message: 'The image "asset:img-gone" was left out: the site has no such asset.' },
     ]);
   });
+
+  it('do not warn about an image in another image\'s alt text, which is not shown', () => {
+    const outer = md('![Outer ![](https://images.example.com/inner.png)](https://images.example.com/outer.png)');
+    expect(outer.html).toBe('<p><img src="https://images.example.com/outer.png" alt="Outer " loading="lazy" decoding="async"></p>');
+    expect(outer.warnings).toEqual([]);
+    // Two deep, the middle one dropped with the inner; the outer, without alt text of its own, is still named.
+    expect(md('![![![](https://i.example/a.png)](https://i.example/b.png)](https://i.example/c.png)').warnings).toEqual([
+      { code: 'missing-alt', message: 'Image 3 (https://i.example/c.png) has no alt text; describe it.', body: true },
+    ]);
+    // An opener that never closes leaves the inner image shown, and warned about.
+    const open = md('![Outer ![](https://images.example.com/inner.png) and more');
+    expect(open.html).toContain('<img src="https://images.example.com/inner.png" alt=""');
+    expect(open.warnings).toEqual([
+      { code: 'missing-alt', message: 'Image 1 (https://images.example.com/inner.png) has no alt text; describe it.', body: true },
+    ]);
+  });
 });
 
 /** Markdown pieces a body is made of, images of every kind among them. */
