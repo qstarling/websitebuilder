@@ -128,7 +128,7 @@ describe('publishSite: base path', () => {
     makeDoc({ home: '/', about: '/about', notFound: '/404' }, [
       node('to-about', 'button', 'home', { properties: { label: 'About', href: '/about' } }),
       node('to-home', 'button', 'notFound', { properties: { label: 'Home', href: '/' } }),
-      node('photo', 'image', 'about', { properties: { src: '/img/me.jpg', alt: '' } }),
+      node('photo', 'image', 'about', { properties: { src: '/img/me.jpg', alt: 'Me' } }),
       node('out', 'button', 'about', { properties: { label: 'Out', href: 'https://example.org/' } }),
     ]);
   const content = (result: ReturnType<typeof publishSite>, path: string) =>

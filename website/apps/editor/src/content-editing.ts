@@ -12,10 +12,12 @@ import {
   slugify,
   trimTrailingSlashes,
   uniqueRoute,
+  type AssetRef,
   type ContentItem,
   type ContentKind,
   type SiteDocument,
 } from '@portfolio-blog/document';
+import { pruneAsset } from './assets.js';
 
 /** `"design, Process,design,  "` → `["design", "Process"]`: trimmed, empty ones and repeats dropped. */
 export function parseTags(input: string): string[] {
@@ -87,4 +89,33 @@ export function isAbsoluteHttpUrl(value: string): boolean {
 export function itemSummary(item: ContentItem): string {
   const date = dateInputValue(item.publishedAt);
   return date === '' ? `Draft · ${item.route}` : `${date} · ${item.route}`;
+}
+
+/** `text` with `[start, end)` replaced by `insert`, and where the caret goes: just after it. */
+export function insertAtCaret(text: string, start: number, end: number, insert: string): { text: string; caret: number } {
+  const from = Math.max(0, Math.min(start, end, text.length));
+  const to = Math.min(Math.max(start, end), text.length);
+  return { text: text.slice(0, from) + insert + text.slice(to), caret: from + insert.length };
+}
+
+/**
+ * A Markdown image of asset `id`, its alt text escaped so it stays the text entered: brackets and backslashes, and the
+ * delimiters of emphasis, strikethrough, code and autolinks, which would otherwise be read as Markdown and dropped.
+ */
+export function markdownImage(alt: string, id: string): string {
+  return `![${alt.replace(/[\\[\]*_~`<]/g, '\\$&')}](asset:${id})`;
+}
+
+/** `doc` with `asset` in its assets (replacing one with the same id, as a re-upload of the same file gives). */
+export function withAsset(doc: SiteDocument, asset: AssetRef): SiteDocument {
+  return { ...doc, assets: { ...doc.assets, [asset.id]: asset } };
+}
+
+/**
+ * `next` (an edit that points somewhere at `asset`, or at nothing) with `asset` added, and the asset `previous` was
+ * removed if nothing uses it any more: for replacing or removing a cover, a share image or the icon.
+ */
+export function swapAsset(next: SiteDocument, asset: AssetRef | undefined, previous: string | undefined): SiteDocument {
+  const added = asset === undefined ? next : withAsset(next, asset);
+  return previous === undefined || previous === asset?.id ? added : pruneAsset(added, previous);
 }

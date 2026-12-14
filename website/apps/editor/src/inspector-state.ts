@@ -5,10 +5,11 @@
  */
 
 import type { Accessor } from 'solid-js';
-import type { Node, Page, SiteDocument } from '@portfolio-blog/document';
+import type { AssetRef, Node, Page, SiteDocument } from '@portfolio-blog/document';
 import type { SolverStatus } from './canvas-state';
 import type { CommitCheck } from './ContentEditor';
 import { componentName, instanceTarget } from './components';
+import { swapAsset } from './content-editing';
 import { parsePropertyInput } from './editor-state';
 import { REVERTED_MESSAGE, type FieldErrorState } from './field-errors';
 import { patchFlow, patchRect, type FlowRule, type Rect } from './layout-editing';
@@ -104,13 +105,22 @@ export type InspectorEdits = ReturnType<typeof createInspectorEdits>;
 export function createInspectorEdits(deps: InspectorEditDeps) {
   const { document, selectedNode, selectedNodeId, editField } = deps;
 
-  function updatePage(field: 'title' | 'route', value: string) {
+  /** Sets the active page's title, route or description; an empty description is removed. */
+  function updatePage(field: 'title' | 'route' | 'description', value: string) {
     const page = deps.activePage();
     if (!page) return;
-    editField(`page:${page.id}:${field}`, {
-      ...document(),
-      pages: { ...document().pages, [page.id]: { ...page, [field]: value } },
-    });
+    const { [field]: _old, ...rest } = page;
+    const next = field === 'description' && value.trim() === '' ? rest : { ...rest, [field]: value };
+    editField(`page:${page.id}:${field}`, { ...document(), pages: { ...document().pages, [page.id]: next as Page } });
+  }
+
+  /** Sets (or with `undefined` removes) the active page's share image, removing the old image if nothing else uses it. */
+  function setPageImage(asset: AssetRef | undefined) {
+    const page = deps.activePage();
+    if (!page) return;
+    const { image: previous, ...rest } = page;
+    const next = asset === undefined ? rest : { ...rest, image: asset.id };
+    deps.commit(swapAsset({ ...document(), pages: { ...document().pages, [page.id]: next } }, asset, previous));
   }
 
   /** Shows the site header and footer on the active page, or makes it bare. */
@@ -184,5 +194,5 @@ export function createInspectorEdits(deps: InspectorEditDeps) {
     };
   }
 
-  return { updatePage, setPageChrome, renameComponent, setNodeProperties, updateNodeProperty, rectEdit, flowEdit, editFlow, numberChange };
+  return { updatePage, setPageImage, setPageChrome, renameComponent, setNodeProperties, updateNodeProperty, rectEdit, flowEdit, editFlow, numberChange };
 }

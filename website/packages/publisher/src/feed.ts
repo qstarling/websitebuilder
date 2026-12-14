@@ -1,6 +1,6 @@
-import { isRecord } from '@portfolio-blog/document/helpers';
+import { isRecord, own } from '@portfolio-blog/document/helpers';
 import type { ContentItem, ContentListing, SiteDocument } from '@portfolio-blog/schema-ts';
-import { escapeHtml, sanitizeUrl } from '@portfolio-blog/renderer';
+import { escapeHtml, sanitizeUrl, shareFile } from '@portfolio-blog/renderer';
 
 /** Where the feed is written, at the root of the site. */
 export const FEED_PATH = 'feed.xml';
@@ -33,6 +33,11 @@ interface EnclosureFile {
   mimeType: string;
 }
 
+/** An enclosure: the file's absolute address, size and type. */
+interface Enclosure extends EnclosureFile {
+  url: string;
+}
+
 /**
  * The files the asset pipeline describes, by address, for those whose size it recorded. A cover image is an
  * address, so this is how its size is found: an enclosure without its real `length` is invalid RSS.
@@ -53,11 +58,31 @@ function enclosureFiles(assets: SiteDocument['assets'] | undefined): Map<string,
 }
 
 /**
+ * The cover of `item` as an enclosure. An asset's is the JPEG or PNG file a link preview shows (see `shareFile`), at
+ * its bundled or public address; an address's is found in `sized`. None when the size of the file is not known.
+ */
+function coverEnclosure(item: ContentItem, sized: Map<string, EnclosureFile>, files: { siteBase: string; assets?: SiteDocument['assets']; assetPath?: string }): Enclosure | undefined {
+  const cover: unknown = item.coverImage;
+  if (!isRecord(cover)) return undefined;
+  if (typeof cover.assetId === 'string') {
+    const asset = isRecord(files.assets) ? own(files.assets, cover.assetId) : undefined;
+    const file = isRecord(asset) && asset.type === 'image' ? shareFile(asset, files.siteBase, files.assetPath) : undefined;
+    const bytes = file?.variant.bytes;
+    return bytes === undefined ? undefined : { url: file!.url, bytes, mimeType: file!.variant.mimeType };
+  }
+  const address = cover.url;
+  const url = typeof address === 'string' ? sanitizeUrl(address) : null;
+  const file = url !== null && /^https?:\/\//i.test(url) ? sized.get(address as string) : undefined;
+  return file === undefined ? undefined : { url: url!, ...file };
+}
+
+/**
  * An RSS 2.0 feed of the newest published posts. `siteBase` is the absolute address of the
  * site root (origin plus base path, no trailing slash), and `entries` are newest first.
  * Each item has the post's title, address, date, excerpt and tags; the body stays on the site.
- * A cover image becomes an enclosure only when `assets` (the document's asset pipeline files) gives its size,
- * since RSS requires the length in bytes; otherwise the item has no enclosure.
+ * A cover image becomes an enclosure only when its size is known, since RSS requires the length in bytes: an asset's
+ * from its variant, an address's from `assets` (the document's asset pipeline files); otherwise the item has no
+ * enclosure. `assetPath` is where bundled asset files are, e.g. `/assets`.
  */
 export function rssFeed(options: {
   siteBase: string;
@@ -66,6 +91,7 @@ export function rssFeed(options: {
   entries: readonly FeedEntry[];
   lang: string;
   assets?: SiteDocument['assets'];
+  assetPath?: string;
 }): string {
   const { siteBase, listing, listingRoute, entries, lang } = options;
   const sized = enclosureFiles(options.assets);
@@ -84,11 +110,9 @@ export function rssFeed(options: {
     if (typeof item.excerpt === 'string' && item.excerpt !== '') parts.push(`    <description>${text(item.excerpt)}</description>`);
     const tags = Array.isArray(item.tags) ? (item.tags as unknown[]).filter((tag): tag is string => typeof tag === 'string' && tag.trim() !== '') : [];
     for (const tag of new Set(tags.map((value) => value.trim()))) parts.push(`    <category>${text(tag)}</category>`);
-    const address = item.coverImage?.url;
-    const coverUrl = typeof address === 'string' ? sanitizeUrl(address) : null;
-    const coverFile = coverUrl !== null && /^https?:\/\//i.test(coverUrl) ? sized.get(address!) : undefined;
-    if (coverFile !== undefined) {
-      parts.push(`    <enclosure url="${xml(coverUrl!)}" length="${coverFile.bytes}" type="${xml(coverFile.mimeType)}"/>`);
+    const enclosure = coverEnclosure(item, sized, options);
+    if (enclosure !== undefined) {
+      parts.push(`    <enclosure url="${xml(enclosure.url)}" length="${enclosure.bytes}" type="${xml(enclosure.mimeType)}"/>`);
     }
     return `  <item>\n${parts.join('\n')}\n  </item>`;
   });

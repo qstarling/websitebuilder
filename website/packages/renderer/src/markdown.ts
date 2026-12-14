@@ -7,10 +7,13 @@
  *
  * It is deliberately not a full CommonMark implementation, and it never passes HTML through:
  * every piece of source text is escaped, so a body can contain `<script>` and it is shown as
- * text. Link URLs go through `sanitizeUrl` (and get the base path); image URLs must be absolute
- * http(s) addresses, because images are not copied into the published site.
+ * text. Link URLs go through `sanitizeUrl` (and get the base path). An image is either
+ * `asset:<id>`, an image in the document's assets, shown as a responsive `<picture>` (and copied
+ * into the site when assets are bundled), or an absolute http(s) address, which is not copied.
  */
 
+import { ASSET_ID } from '@portfolio-blog/document/helpers';
+import { COLUMN_IMAGE_SIZES, pictureHtml, type PictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
 import type { RenderWarning } from './types.js';
 
@@ -18,6 +21,16 @@ export interface MarkdownContext {
   /** Normalised base path (`''` or `/blog`), put in front of root-relative link URLs. */
   basePath: string;
   warn(warning: RenderWarning): void;
+  /**
+   * The picture for an `asset:<id>` image: `missing` when there is no such asset, `not-image` when it is not an
+   * image. Left out, every asset image is missing.
+   */
+  resolveAsset?: (id: string) => PictureSources | 'missing' | 'not-image';
+}
+
+/** What one render of a body shares: the context, and how many images it has met, to name them in warnings. */
+interface BodyContext extends MarkdownContext {
+  images: number;
 }
 
 /** Quotes and lists nested deeper than this are flattened into text, to bound recursion. */
@@ -33,6 +46,7 @@ const NUMBERED = /^( {0,3})(\d{1,9})([.)])[ \t]+(.*)$/;
 const BLANK = /^\s*$/;
 
 const ABSOLUTE_HTTP = /^https?:\/\/[^\s]+$/i;
+
 const PUNCTUATION = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 
 // =============================================================================
@@ -111,7 +125,7 @@ function listMarker(line: string): ListMarker | null {
   return null;
 }
 
-function renderBlocks(lines: readonly string[], depth: number, ctx: MarkdownContext): string {
+function renderBlocks(lines: readonly string[], depth: number, ctx: BodyContext): string {
   const out: string[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -266,6 +280,11 @@ interface Piece {
   alt: string;
   /** For `autolink`: the link. */
   link?: string;
+  /**
+   * For an image inside another image's brackets: its `missing-alt` warning, given once it is known to be shown (the
+   * outer image, if it closes, takes its alt text and drops it).
+   */
+  missingAlt?: RenderWarning;
 }
 
 /** A run of `*`, `_` or `~` that can open or close emphasis, in the delimiter stack. */
@@ -286,6 +305,8 @@ interface Delimiter {
 interface Bracket {
   piece: Piece;
   image: boolean;
+  /** Whether it or a bracket under it is an image's. */
+  inImage: boolean;
   /** Push order: a link opener pushed before the last link closed is inactive (links do not nest). */
   seq: number;
   /** The top of the delimiter stack when it was pushed: emphasis inside the brackets stays inside. */
@@ -403,7 +424,7 @@ function linkDestination(text: string, open: number): { url: string; title: stri
   return { url, title, end: i + 1 };
 }
 
-function link(url: string, ctx: MarkdownContext): string | null {
+function link(url: string, ctx: BodyContext): string | null {
   const safe = sanitizeUrl(url);
   if (safe === null) {
     ctx.warn({ code: 'invalid-url', message: `A link to "${url.slice(0, 80)}" uses a disallowed scheme; only its text was kept.` });
@@ -412,21 +433,46 @@ function link(url: string, ctx: MarkdownContext): string | null {
   return withBasePath(safe, ctx.basePath);
 }
 
-function image(url: string, alt: string, title: string | null, ctx: MarkdownContext): string {
-  const trimmed = url.trim();
-  if (!ABSOLUTE_HTTP.test(trimmed) || sanitizeUrl(trimmed) === null) {
+/** An `asset:` image as a `<picture>`, or nothing with a warning when the asset is missing or not an image. */
+function assetImage(id: string, alt: string, title: string | null, ctx: BodyContext): string {
+  const picture = ctx.resolveAsset?.(id) ?? 'missing';
+  if (picture === 'missing') {
+    ctx.warn({ code: 'missing-asset', message: `The image "asset:${id}" was left out: the site has no such asset.` });
+    return '';
+  }
+  if (picture === 'not-image') {
+    ctx.warn({ code: 'invalid-url', message: `The image "asset:${id}" was left out: that asset is not an image.` });
+    return '';
+  }
+  return pictureHtml(picture, { alt, title: title ?? undefined }, COLUMN_IMAGE_SIZES);
+}
+
+function urlImage(url: string, alt: string, title: string | null, ctx: BodyContext): string {
+  if (!ABSOLUTE_HTTP.test(url) || sanitizeUrl(url) === null) {
     ctx.warn({
       code: 'invalid-url',
-      message: `The image "${trimmed.slice(0, 80)}" was left out: images must be absolute http(s) addresses.`,
+      message: `The image "${url.slice(0, 80)}" was left out: images must be asset: images or absolute http(s) addresses.`,
     });
     return '';
   }
   const titleAttribute = title === null ? '' : ` title="${escapeHtml(title)}"`;
-  return `<img src="${escapeHtml(trimmed)}" alt="${escapeHtml(alt)}"${titleAttribute} loading="lazy" decoding="async">`;
+  return `<img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}"${titleAttribute} loading="lazy" decoding="async">`;
+}
+
+/** An image, counted, and a `missing-alt` warning that names it when it is shown without alt text. */
+function image(url: string, alt: string, title: string | null, ctx: BodyContext): { html: string; missingAlt?: RenderWarning } {
+  ctx.images += 1;
+  const trimmed = url.trim();
+  // Only space after the id is let go: `< asset:x>` is not an asset image, as document's `markdownAssetIds` agrees,
+  // which decides what is bundled and what an editor keeps.
+  const id = url.trimEnd().match(/^asset:(.*)$/s)?.[1];
+  const html = id !== undefined && ASSET_ID.test(id) ? assetImage(id, alt, title, ctx) : urlImage(trimmed, alt, title, ctx);
+  if (html === '' || alt.trim() !== '') return { html };
+  return { html, missingAlt: { code: 'missing-alt', message: `Image ${ctx.images} (${trimmed.slice(0, 80)}) has no alt text; describe it.`, body: true } };
 }
 
 /** Renders inline Markdown in time linear in the length of `text`. */
-function renderInline(text: string, ctx: MarkdownContext): string {
+function renderInline(text: string, ctx: BodyContext): string {
   const head: Piece = { prev: null, next: null, kind: 'html', value: '', alt: '' };
   let tail = head;
   const append = (kind: Piece['kind'], value: string, alt = ''): Piece => {
@@ -513,7 +559,14 @@ function renderInline(text: string, ctx: MarkdownContext): string {
   let linksClosedAt = 0;
   const pushBracket = (value: string, imageOpener: boolean) => {
     flush();
-    brackets = { piece: append('text', value), image: imageOpener, seq: bracketCount++, delimiters, prev: brackets };
+    brackets = {
+      piece: append('text', value),
+      image: imageOpener,
+      inImage: imageOpener || brackets?.inImage === true,
+      seq: bracketCount++,
+      delimiters,
+      prev: brackets,
+    };
   };
 
   let backticks: Map<number, number[]> | null = null;
@@ -602,9 +655,13 @@ function renderInline(text: string, ctx: MarkdownContext): string {
       if (opener.image) {
         let alt = '';
         for (let piece = start.next; piece !== null; piece = piece.next) alt += piece.kind === 'html' ? piece.alt : piece.value;
+        const shown = image(destination.url, alt, destination.title, ctx);
         start.kind = 'html';
-        start.value = image(destination.url, alt, destination.title, ctx);
+        start.value = shown.html;
         start.alt = alt;
+        // Inside another image's brackets, the warning waits: that image may take this one's place.
+        if (shown.missingAlt !== undefined && (brackets as Bracket | null)?.inImage === true) start.missingAlt = shown.missingAlt;
+        else if (shown.missingAlt !== undefined) ctx.warn(shown.missingAlt);
         start.next = null;
         tail = start;
       } else {
@@ -673,6 +730,7 @@ function renderInline(text: string, ctx: MarkdownContext): string {
 
   let out = '';
   for (let piece = head.next; piece !== null; piece = piece.next) {
+    if (piece.missingAlt !== undefined) ctx.warn(piece.missingAlt);
     out += piece.kind === 'html' ? piece.value : piece.kind === 'autolink' ? piece.link! : escapeHtml(piece.value);
   }
   return out;
@@ -682,5 +740,18 @@ function renderInline(text: string, ctx: MarkdownContext): string {
 export function renderMarkdown(source: string, ctx: MarkdownContext): string {
   if (typeof source !== 'string' || source.trim() === '') return '';
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
-  return renderBlocks(lines, 0, ctx);
+  return renderBlocks(lines, 0, { ...ctx, images: 0 });
+}
+
+/**
+ * The asset ids of the `asset:` images `renderMarkdown` shows in `source`, in order, without repeats: what it asks
+ * `resolveAsset` for. Document's `markdownAssetIds` is a superset of this (the tests check it).
+ */
+export function markdownAssetIdsResolved(source: string): string[] {
+  const ids = new Set<string>();
+  renderMarkdown(source, { basePath: '', warn() {}, resolveAsset: (id) => {
+    ids.add(id);
+    return 'missing';
+  } });
+  return [...ids];
 }

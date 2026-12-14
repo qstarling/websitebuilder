@@ -1,6 +1,7 @@
 import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 import { describe, expect, it } from 'vitest';
 import { clearImage, describeAsset, hasBundlableAssets, normalizeServerUrl, placeAsset, pruneAsset, thumbnailUrl, uploadImage, uploadModel } from './assets.js';
+import { uploadFailure } from './upload-failure.js';
 
 const asset: AssetRef = {
   id: 'img-0123456789abcdef',
@@ -69,6 +70,17 @@ describe('uploadImage', () => {
   it('needs a server address', async () => {
     const result = await uploadImage({ url: 'not a url', token: '' }, file, 'a.jpg', fakeFetch(json(asset)));
     expect(result).toEqual({ ok: false, message: expect.stringContaining('Set the asset server address') });
+  });
+});
+
+describe('uploadFailure', () => {
+  it('gives the server\'s own words, or what else there is to do, offering to sign in only when signed out', () => {
+    expect(uploadFailure({ message: 'Too large.' }, 'http://a', false)).toBe('Too large.');
+    const unreachable = { message: 'x', unreachable: true as const };
+    expect(uploadFailure(unreachable, 'http://a', false)).toBe(
+      'The image server at http://a could not be reached. Start pb-assets, sign in to use your account’s, or pick an image already in this site.',
+    );
+    expect(uploadFailure(unreachable, 'http://a', true)).toBe('The image server at http://a could not be reached. Start pb-assets or pick an image already in this site.');
   });
 });
 

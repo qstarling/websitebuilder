@@ -1,4 +1,4 @@
-import { isPublished, isRecord } from '@portfolio-blog/document/helpers';
+import { isLocalUrl, isPublished, isRecord, own, pageAssetIds, siteAssetIds } from '@portfolio-blog/document/helpers';
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
   MOTION_SCRIPT,
@@ -6,13 +6,16 @@ import {
   collectTags,
   escapeHtml,
   getListing,
+  markdownAssetIdsResolved,
   normalizeBasePath,
+  pictureSources,
   publishedItems,
   renderContentItemDocument,
   renderContentListingDocument,
   renderHtmlDocument,
   renderTagIndexDocument,
   renderTagPageDocument,
+  shareVariant,
   tagIndexRoute,
   tagRoute,
   type ContentKind,
@@ -97,10 +100,10 @@ function childrenByParent(nodes: Record<string, unknown>): Map<string, Record<st
 /**
  * Assets the published pages show, sorted by id: images on image nodes, and the models and posters of the scenes
  * `model3d` nodes show, in the pages' node trees, the trees of the components their instances show, and the
- * `components` the site header and footer show. Assets only shown by detached nodes or unused components are not
- * published.
+ * `components` the site header and footer show; and `more` (see {@link pageAssetIdsOf}). Assets only shown by
+ * detached nodes, unused components or drafts are not published.
  */
-function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: readonly string[]): AssetRefs {
+function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: readonly string[], more: readonly string[]): AssetRefs {
   if (!isRecord(doc)) return [];
   const assets = isRecord(doc.assets) ? doc.assets : {};
   const nodes = isRecord(doc.nodes) ? doc.nodes : {};
@@ -121,6 +124,7 @@ function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: r
     queue.push(id as string);
   };
   components.forEach(enterComponent);
+  for (const id of more) if (Object.hasOwn(assets, id)) ids.add(id);
   while (queue.length > 0) {
     const parent = queue.pop()!;
     if (seen.has(parent)) continue;
@@ -147,6 +151,70 @@ function chromeComponents(doc: SiteDocument, pages: readonly PublishedPage[]): s
   const bare = (page: PublishedPage) => page.kind === 'page' && (doc.pages as Record<string, { layout?: unknown }>)[page.pageId!]?.layout === 'bare';
   if (pages.every(bare)) return [];
   return [site.header, site.footer].flatMap((region) => (isRecord(region) && typeof region.component === 'string' ? [region.component] : []));
+}
+
+/** What a published page is made from: the document's page, or the post or project; nothing for a generated page. */
+function sourceOf(doc: SiteDocument, page: PublishedPage): unknown {
+  if (page.kind === 'page') return own(doc.pages as Record<string, unknown>, page.pageId!);
+  if (page.kind !== 'post' && page.kind !== 'project') return undefined;
+  const items = isRecord(doc.content) ? doc.content[page.collection!] : undefined;
+  return Array.isArray(items) ? items.find((item: unknown) => isRecord(item) && item.id === page.contentId) : undefined;
+}
+
+/**
+ * A post's or project's cover and the `asset:` images its body shows. Document's `contentItemAssetIds` is a superset,
+ * right for keeping assets in the editor; an image written in a code span shows as text and is not bundled.
+ */
+function shownItemAssetIds(item: unknown): string[] {
+  if (!isRecord(item)) return [];
+  const cover = isRecord(item.coverImage) && typeof item.coverImage.assetId === 'string' ? [item.coverImage.assetId] : [];
+  return [...cover, ...(typeof item.body === 'string' ? markdownAssetIdsResolved(item.body) : [])];
+}
+
+/**
+ * The assets published pages show outside their node trees: the covers and `asset:` images of published posts and
+ * projects, published pages' share images, and the site's share image and icon, which every page's head names.
+ */
+function pageAssetIdsOf(doc: SiteDocument, pages: readonly PublishedPage[]): string[] {
+  const fromPages = pages.flatMap((page) => (page.kind === 'page' ? pageAssetIds : shownItemAssetIds)(sourceOf(doc, page)));
+  return [...siteAssetIds(doc), ...fromPages];
+}
+
+/** The asset ids published pages may share (`og:image`): covers, pages' share images and the site's. */
+function shareAssetIds(doc: SiteDocument, pages: readonly PublishedPage[]): Set<string> {
+  const siteImage = isRecord(doc.site) && typeof doc.site.image === 'string' ? [doc.site.image] : [];
+  return new Set([...siteImage, ...pages.flatMap((page) => {
+    const source = sourceOf(doc, page);
+    if (page.kind === 'page') return pageAssetIds(source);
+    const cover = isRecord(source) ? source.coverImage : undefined;
+    return isRecord(cover) && typeof cover.assetId === 'string' ? [cover.assetId] : [];
+  })]);
+}
+
+/**
+ * The share images published pages name that only this computer serves, which link previews cannot fetch. Checked
+ * when the site's address is known and the assets are not bundled.
+ */
+function privateShareImages(doc: SiteDocument, pages: readonly PublishedPage[], assets: AssetRefs): PublishIssue[] {
+  const shared = shareAssetIds(doc, pages);
+  return assets.flatMap((asset): PublishIssue[] => {
+    const variant = asset.type === 'image' && shared.has(asset.id) ? shareVariant(asset) : undefined;
+    if (variant === undefined || !isLocalUrl(variant.url)) return [];
+    return [{
+      code: 'share-image-not-public',
+      message: `Image "${asset.id}" is a share image served from this computer, so link previews cannot show it. Bundle the assets into the site, or run the asset pipeline at a public address.`,
+      assetId: asset.id,
+    }];
+  });
+}
+
+/** Whether an image's pages, with the assets bundled, link only files copied into the site. */
+function imageBundled(asset: AssetRefs[number]): boolean {
+  const picture = pictureSources(asset, '', `/${ASSETS_DIR}`);
+  if (picture === undefined) return false;
+  const srcsets = [picture.srcset ?? '', ...picture.sources.map((source) => source.srcset)];
+  const urls = [picture.src, ...srcsets.flatMap((srcset) => srcset.split(', ').map((entry) => entry.split(' ')[0]!))];
+  return urls.every((url) => url === '' || url.startsWith(`/${ASSETS_DIR}/`));
 }
 
 /** The files to bundle for `assets`, once each, sorted by path: image variants, and models' GLBs. */
@@ -176,8 +244,6 @@ function bundledAssets(assets: AssetRefs): PublishedAsset[] {
   return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-const LOCAL_HOST = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:[/?#]|$)/i;
-
 /**
  * Adds a page's render warnings to `warnings`, with the page or post they came from. A warning about the site's
  * header, footer or navigation (`site`) is the same on every page, so it is added once, about no page.
@@ -185,7 +251,7 @@ const LOCAL_HOST = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0
 function warningReporter(warnings: PublishIssue[]) {
   const seen = new Set<string>();
   return {
-    report({ site, ...warning }: RenderWarning, about: Pick<PublishIssue, 'pageId' | 'contentId' | 'collection'>): void {
+    report({ site, body: _body, ...warning }: RenderWarning, about: Pick<PublishIssue, 'pageId' | 'contentId' | 'collection'>): void {
       if (!site) {
         warnings.push({ ...warning, ...about });
         return;
@@ -383,7 +449,8 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
   }
 
-  const usedAssetRefs = usedAssets(doc, pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : [])), chromeComponents(doc, pages));
+  const publishedPageIds = pages.flatMap((page) => (page.kind === 'page' ? [page.pageId!] : []));
+  const usedAssetRefs = usedAssets(doc, publishedPageIds, chromeComponents(doc, pages), pageAssetIdsOf(doc, pages));
   const assets = options.bundleAssets === true ? bundledAssets(usedAssetRefs) : [];
   let sceneRuntime: SceneRuntime | undefined;
   if (options.sceneRuntime !== undefined) {
@@ -414,9 +481,11 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
   if (errors.length > 0) return { ok: false, files: [], pages, assets: [], errors, warnings };
 
   for (const asset of usedAssetRefs) {
-    // A model the pipeline never processed (one a version 8 document linked by URL) has no file to copy.
-    const bundled = options.bundleAssets === true && (asset.type !== 'model' || modelFile(asset) !== undefined);
-    if (options.bundleAssets === true && !bundled) {
+    // A model the pipeline never processed (one a version 8 document linked by URL) has no file to copy, and an image
+    // whose pages would still link a file not copied (one without variants) is not bundled either.
+    const bundled = options.bundleAssets === true
+      && (asset.type === 'model' ? modelFile(asset) !== undefined : asset.type !== 'image' || imageBundled(asset));
+    if (options.bundleAssets === true && !bundled && asset.type === 'model') {
       warnings.push({
         code: 'model-not-bundled',
         message: `Model "${asset.id}" was not processed by the asset pipeline, so it is linked from ${asset.url} instead of copied into the site. Upload it again to bundle it.`,
@@ -425,7 +494,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     }
     if (bundled) continue;
     const urls: unknown[] = [asset.url, ...(Array.isArray(asset.variants) ? asset.variants.map((variant: unknown) => (isRecord(variant) ? variant.url : undefined)) : [])];
-    const local = urls.find((url): url is string => typeof url === 'string' && LOCAL_HOST.test(url));
+    const local = urls.find((url): url is string => typeof url === 'string' && isLocalUrl(url));
     if (local !== undefined) {
       const host = local.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
       warnings.push({
@@ -435,6 +504,8 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
       });
     }
   }
+
+  if (siteBase !== null && options.bundleAssets !== true) warnings.push(...privateShareImages(doc, pages, usedAssetRefs));
 
   // The feed needs absolute links, so it is only written when the site's address is known.
   const postsListing = getListing(doc, 'posts');
@@ -454,21 +525,25 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
       ? {}
       : { sceneBootScript: `${basePath ?? ''}/${sceneRuntime.boot}`, sceneWasm: `${basePath ?? ''}/${sceneRuntime.wasm}` }),
   };
+  // With the site's address, each page's head names its canonical address: its `<loc>` in the sitemap. The 404 page
+  // is for unknown addresses, so it has none.
+  const pageOptions = (page: PublishedPage): HtmlDocumentOptions =>
+    siteBase === null || page.path === '404.html' ? renderOptions : { ...renderOptions, siteUrl: siteBase, canonical: `${siteBase}${page.route}` };
   let needsMotionScript = false;
   const scenePages: string[] = [];
   const siteWarnings = warningReporter(warnings);
   for (const page of pages) {
     let rendered: RenderResult;
     if (page.kind === 'page') {
-      rendered = renderHtmlDocument(doc, page.pageId!, renderOptions);
+      rendered = renderHtmlDocument(doc, page.pageId!, pageOptions(page));
     } else if (page.kind === 'listing') {
-      rendered = renderContentListingDocument(doc, page.collection!, renderOptions);
+      rendered = renderContentListingDocument(doc, page.collection!, pageOptions(page));
     } else if (page.kind === 'tag-index') {
-      rendered = renderTagIndexDocument(doc, page.collection!, renderOptions);
+      rendered = renderTagIndexDocument(doc, page.collection!, pageOptions(page));
     } else if (page.kind === 'tag') {
-      rendered = renderTagPageDocument(doc, page.collection!, page.tag!, renderOptions);
+      rendered = renderTagPageDocument(doc, page.collection!, page.tag!, pageOptions(page));
     } else {
-      rendered = renderContentItemDocument(doc, page.collection!, page.contentId!, renderOptions);
+      rendered = renderContentItemDocument(doc, page.collection!, page.contentId!, pageOptions(page));
     }
     const about: Pick<PublishIssue, 'pageId' | 'contentId' | 'collection'> =
       page.kind === 'page'
@@ -514,7 +589,15 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     });
     files.push({
       path: FEED_PATH,
-      content: rssFeed({ siteBase: siteBase!, listing: postsListing!, listingRoute: postsListingPage!.route, entries, lang: options.lang ?? 'en', assets: doc.assets }),
+      content: rssFeed({
+        siteBase: siteBase!,
+        listing: postsListing!,
+        listingRoute: postsListingPage!.route,
+        entries,
+        lang: options.lang ?? 'en',
+        assets: doc.assets,
+        ...(renderOptions.assetPath === undefined ? {} : { assetPath: renderOptions.assetPath }),
+      }),
       contentType: 'application/rss+xml; charset=utf-8',
     });
   }

@@ -19,7 +19,8 @@ export type RenderWarningCode =
   | 'missing-timeline'
   | 'invalid-animation'
   | 'missing-scene'
-  | 'missing-asset';
+  | 'missing-asset'
+  | 'missing-alt';
 
 /** Something in the document that was skipped or degraded instead of rendered as written. */
 export interface RenderWarning {
@@ -31,6 +32,8 @@ export interface RenderWarning {
    * page shows alike, so a site publisher reports it once rather than for each page.
    */
   site?: true;
+  /** Set when the warning is about the Markdown body of the post or project rendered, so an editor can show it there. */
+  body?: true;
 }
 
 export interface RenderOptions {

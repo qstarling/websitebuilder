@@ -8,10 +8,11 @@
 import { isPublished, isRecord, publishedTime, type ContentKind } from '@portfolio-blog/document/helpers';
 import type { ContentItem, ContentListing, SiteDocument } from '@portfolio-blog/schema-ts';
 import { buildTokenIndex } from './css.js';
+import { COLUMN_IMAGE_SIZES, assetPicture, pictureHtml, type PictureSources } from './assets.js';
 import { escapeHtml, sanitizeUrl, tag } from './escape.js';
 import { renderMarkdown } from './markdown.js';
 import { buildBreakpoints } from './layout.js';
-import { aroundMain, baseCss, checkOptions, indexChildren, parseNow, siteChrome, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
+import { aroundMain, baseCss, checkOptions, indexChildren, siteChrome } from './render.js';
 import { sceneCss } from './scene.js';
 import type { Current } from './site-nav.js';
 import { cleanRoute, getListing, siteLink } from './routes.js';
@@ -21,7 +22,8 @@ export type { ContentKind } from '@portfolio-blog/document/helpers';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-function items(doc: SiteDocument, kind: ContentKind): ContentItem[] {
+/** The posts or projects of `doc`, drafts included. */
+export function items(doc: SiteDocument, kind: ContentKind): ContentItem[] {
   const list = isRecord(doc.content) ? (doc.content as Record<string, unknown>)[kind] : undefined;
   return Array.isArray(list) ? (list as unknown[]).filter((item): item is ContentItem => isRecord(item) && typeof item.id === 'string') : [];
 }
@@ -150,15 +152,45 @@ function meta(item: ContentItem, listing: ContentListing | undefined, basePath: 
   return tag('p', { class: 'pb-meta' }, parts.join(' '));
 }
 
-function coverImage(item: ContentItem, className: string, warn: (warning: RenderWarning) => void): string {
+/** What rendering a content page's images needs. */
+interface ImageContext {
+  basePath: string;
+  assetPath: string | undefined;
+  warn: (warning: RenderWarning) => void;
+}
+
+/** What a cover shows: an asset's sources, or the address alone; nothing, with a warning, when it cannot be shown. */
+function coverPicture(doc: SiteDocument, item: ContentItem, cover: Record<string, unknown>, ctx: ImageContext): PictureSources | undefined {
+  const leftOut = (code: RenderWarning['code'], why: string) => {
+    ctx.warn({ code, message: `The cover image of "${item.title}" was left out: ${why}` });
+    return undefined;
+  };
+  const id = cover.assetId;
+  if (typeof id === 'string') {
+    const picture = assetPicture(doc, id, ctx.basePath, ctx.assetPath);
+    if (picture === 'missing') return leftOut('missing-asset', `the site has no asset "${id}".`);
+    return picture === 'not-image' ? leftOut('invalid-url', `asset "${id}" is not an image.`) : picture;
+  }
+  const address = typeof cover.url === 'string' ? cover.url.trim() : '';
+  if (!/^https?:\/\//i.test(address) || sanitizeUrl(address) === null) return leftOut('invalid-url', 'it must be an absolute http(s) address.');
+  return { src: address, sources: [] };
+}
+
+/**
+ * The item's cover: an asset's `<picture>` or an address's `<img>`, with an empty alt when it is decorative.
+ * `checkAlt` warns when it has no alt text and is not decorative; listings show the cover again, so they do not.
+ */
+function coverImage(doc: SiteDocument, item: ContentItem, className: string, ctx: ImageContext, checkAlt: boolean): string {
   const cover = item.coverImage;
   if (!isRecord(cover)) return '';
-  const url = typeof cover.url === 'string' ? cover.url.trim() : '';
-  if (!/^https?:\/\//i.test(url) || sanitizeUrl(url) === null) {
-    warn({ code: 'invalid-url', message: `The cover image of "${item.title}" was left out: it must be an absolute http(s) address.` });
-    return '';
+  const decorative = cover.decorative === true;
+  const alt = !decorative && typeof cover.alt === 'string' ? cover.alt : '';
+  const picture = coverPicture(doc, item, cover, ctx);
+  if (picture === undefined) return '';
+  if (checkAlt && !decorative && alt.trim() === '') {
+    ctx.warn({ code: 'missing-alt', message: `The cover image of "${item.title}" has no alt text; describe it, or mark it decorative.` });
   }
-  return tag('img', { class: className, src: url, alt: typeof cover.alt === 'string' ? cover.alt : '', loading: 'lazy', decoding: 'async' });
+  return pictureHtml(picture, { class: className, alt }, COLUMN_IMAGE_SIZES);
 }
 
 /**
@@ -207,7 +239,7 @@ interface Built {
   current: Current;
 }
 
-type Builder = (ctx: { basePath: string; now: number | undefined; warn: (warning: RenderWarning) => void }) => Built | null;
+type Builder = (ctx: ImageContext & { now: number | undefined }) => Built | null;
 
 /** Builds a content page, with the site header and footer around it. Nothing when `build` finds nothing to show. */
 function finish(doc: SiteDocument, options: RenderOptions, build: Builder): RenderResult {
@@ -215,7 +247,7 @@ function finish(doc: SiteDocument, options: RenderOptions, build: Builder): Rend
   const warnings: RenderWarning[] = [];
   const warn = (warning: RenderWarning) => warnings.push(warning);
   const tokens = buildTokenIndex(doc.tokens, warn);
-  const page = build({ basePath: setup.basePath, now: setup.now, warn });
+  const page = build({ basePath: setup.basePath, assetPath: setup.assetPath, now: setup.now, warn });
   if (page === null) return { html: '', css: '', warnings };
   const chrome = siteChrome(doc, {
     ...setup,
@@ -238,7 +270,8 @@ function finish(doc: SiteDocument, options: RenderOptions, build: Builder): Rend
  * too, marked as drafts, so the editor can preview them; the publisher leaves them out.
  */
 export function renderContentItem(doc: SiteDocument, kind: ContentKind, id: string, options: RenderOptions = {}): RenderResult {
-  return finish(doc, options, ({ basePath, warn }) => {
+  return finish(doc, options, (ctx) => {
+    const { basePath, warn } = ctx;
     const item = items(doc, kind).find((candidate) => candidate.id === id);
     if (!item) {
       warn({ code: 'missing-page', message: `There is no ${kind === 'posts' ? 'post' : 'project'} "${id}".` });
@@ -252,21 +285,23 @@ export function renderContentItem(doc: SiteDocument, kind: ContentKind, id: stri
     const body = renderMarkdown(typeof item.body === 'string' ? item.body : '', {
       basePath,
       warn: (warning) => warn({ ...warning, message: `"${item.title}": ${warning.message}` }),
+      resolveAsset: (assetId) => assetPicture(doc, assetId, basePath, ctx.assetPath),
     });
     const article = tag('article', { class: 'pb-content pb-article' },
-      back + header + coverImage(item, 'pb-cover', warn) + (body === '' ? '' : tag('div', { class: 'pb-body' }, `\n${body}\n`)));
+      back + header + coverImage(doc, item, 'pb-cover', ctx, true) + (body === '' ? '' : tag('div', { class: 'pb-body' }, `\n${body}\n`)));
     const html = tag('main', { class: 'pb-page', 'data-content-kind': kind, 'data-content-id': item.id }, article);
     return { html, current: { route: typeof item.route === 'string' ? item.route : '', inListing: kind } };
   });
 }
 
 /** A list of items, newest first, as on a listing page; the empty message when there are none. */
-function itemList(items: ContentItem[], listing: ContentListing, basePath: string, warn: (warning: RenderWarning) => void): string {
+function itemList(doc: SiteDocument, items: ContentItem[], listing: ContentListing, ctx: ImageContext): string {
+  const { basePath } = ctx;
   const entries = items.map((item) => {
     const href = siteLink(item.route, basePath);
     const excerpt = typeof item.excerpt === 'string' && item.excerpt !== '' ? tag('p', { class: 'pb-excerpt' }, escapeHtml(item.excerpt)) : '';
     return tag('li', { class: 'pb-item', 'data-content-id': item.id },
-      coverImage(item, 'pb-cover', warn) +
+      coverImage(doc, item, 'pb-cover', ctx, false) +
       tag('h2', {}, tag('a', { href }, escapeHtml(String(item.title ?? '')))) +
       meta(item, listing, basePath) +
       excerpt);
@@ -286,7 +321,8 @@ function noListing(kind: ContentKind, warn: (warning: RenderWarning) => void): n
  * when any published item has tags, then every published item, newest first.
  */
 export function renderContentListing(doc: SiteDocument, kind: ContentKind, options: RenderOptions = {}): RenderResult {
-  return finish(doc, options, ({ basePath, now, warn }) => {
+  return finish(doc, options, (ctx) => {
+    const { basePath, now, warn } = ctx;
     const listing = getListing(doc, kind);
     if (!listing) return noListing(kind, warn);
     const intro = typeof listing.description === 'string' && listing.description !== ''
@@ -296,20 +332,21 @@ export function renderContentListing(doc: SiteDocument, kind: ContentKind, optio
       ? tag('p', { class: 'pb-browse' }, tag('a', { href: siteLink(tagIndexRoute(listing.route), basePath) }, 'Browse by tag'))
       : '';
     const header = tag('header', {}, tag('h1', {}, escapeHtml(String(listing.title ?? ''))) + intro + browse);
-    const list = itemList(publishedItems(doc, kind, now), listing, basePath, warn);
+    const list = itemList(doc, publishedItems(doc, kind, now), listing, ctx);
     const html = tag('main', { class: 'pb-page', 'data-listing': kind }, tag('div', { class: 'pb-content pb-listing' }, header + list));
     return { html, current: { route: listing.route, listing: kind } };
   });
 }
 
 /** The title of a tag's page, e.g. `Posts tagged "TypeScript"`. */
-function tagPageTitle(kind: ContentKind, name: string): string {
+export function tagPageTitle(kind: ContentKind, name: string): string {
   return `${kind === 'posts' ? 'Posts' : 'Projects'} tagged “${name}”`;
 }
 
 /** Renders the page of one tag: a link back to the listing, then the published items with that tag, newest first. */
 export function renderTagPage(doc: SiteDocument, kind: ContentKind, slug: string, options: RenderOptions = {}): RenderResult {
-  return finish(doc, options, ({ basePath, now, warn }) => {
+  return finish(doc, options, (ctx) => {
+    const { basePath, now, warn } = ctx;
     const listing = getListing(doc, kind);
     if (!listing) return noListing(kind, warn);
     const entry = collectTags(doc, kind, now).find((candidate) => candidate.slug === slug);
@@ -321,7 +358,7 @@ export function renderTagPage(doc: SiteDocument, kind: ContentKind, slug: string
       tag('a', { href: siteLink(listing.route, basePath) }, `← ${escapeHtml(String(listing.title ?? ''))}`) + ' · ' +
       tag('a', { href: siteLink(tagIndexRoute(listing.route), basePath) }, 'All tags'));
     const header = tag('header', {}, tag('h1', {}, escapeHtml(tagPageTitle(kind, entry.name))));
-    const list = itemList(entry.items, listing, basePath, warn);
+    const list = itemList(doc, entry.items, listing, ctx);
     const html = tag('main', { class: 'pb-page', 'data-listing': kind, 'data-tag': entry.slug },
       tag('div', { class: 'pb-content pb-listing pb-tag-page' }, back + header + list));
     return { html, current: { route: tagRoute(listing.route, entry.slug), inListing: kind } };
@@ -345,48 +382,4 @@ export function renderTagIndex(doc: SiteDocument, kind: ContentKind, options: Re
       tag('div', { class: 'pb-content pb-listing pb-tag-index' }, back + header + list));
     return { html, current: { route: tagIndexRoute(listing.route), inListing: kind } };
   });
-}
-
-/**
- * A content page as a complete HTML document, with the scene runtime's boot script when its header or footer shows a
- * 3D scene. `meta` is only read when the page rendered.
- */
-function contentDocument(result: RenderResult, options: HtmlDocumentOptions, meta: () => { title: string; description?: string | null }): RenderResult {
-  if (result.html === '') return result;
-  const moduleScript = result.scenes ? options.sceneBootScript : undefined;
-  return wrapHtmlDocument(result, { lang: options.lang ?? 'en', feed: options.feed, moduleScript, ...meta() });
-}
-
-/** `renderContentItem` as a complete HTML document; the excerpt becomes the meta description. */
-export function renderContentItemDocument(
-  doc: SiteDocument,
-  kind: ContentKind,
-  id: string,
-  options: HtmlDocumentOptions = {},
-): RenderResult {
-  return contentDocument(renderContentItem(doc, kind, id, options), options, () => {
-    const item = items(doc, kind).find((candidate) => candidate.id === id)!;
-    return { title: String(item.title ?? ''), description: item.excerpt };
-  });
-}
-
-/** `renderContentListing` as a complete HTML document. */
-export function renderContentListingDocument(doc: SiteDocument, kind: ContentKind, options: HtmlDocumentOptions = {}): RenderResult {
-  return contentDocument(renderContentListing(doc, kind, options), options, () => {
-    const listing = getListing(doc, kind)!;
-    return { title: String(listing.title ?? ''), description: listing.description };
-  });
-}
-
-/** `renderTagPage` as a complete HTML document. */
-export function renderTagPageDocument(doc: SiteDocument, kind: ContentKind, slug: string, options: HtmlDocumentOptions = {}): RenderResult {
-  return contentDocument(renderTagPage(doc, kind, slug, options), options, () => {
-    const entry = collectTags(doc, kind, parseNow(options.now)).find((candidate) => candidate.slug === slug)!;
-    return { title: tagPageTitle(kind, entry.name) };
-  });
-}
-
-/** `renderTagIndex` as a complete HTML document. */
-export function renderTagIndexDocument(doc: SiteDocument, kind: ContentKind, options: HtmlDocumentOptions = {}): RenderResult {
-  return contentDocument(renderTagIndex(doc, kind, options), options, () => ({ title: `Tags · ${String(getListing(doc, kind)!.title ?? '')}` }));
 }

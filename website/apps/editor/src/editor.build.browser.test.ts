@@ -156,6 +156,7 @@ describe('editor build', () => {
     const startup = await startupChunks(entry!, [...html.matchAll(/<link rel="modulepreload"[^>]* href="\/assets\/([^"]+\.js)"/g)].map((m) => m[1]!));
     let size = 0;
     for (const chunk of startup) size += (await stat(join(outDir, 'assets', chunk))).size;
+    console.info(`[editor.build.browser.test] startup chunks: ${size} B`);
     expect(size).toBeLessThan(440_000);
     const chunks = await readdir(join(outDir, 'assets'));
     expect(chunks.some((name) => /^scene-3d-.*\.js$/.test(name))).toBe(true);
@@ -167,6 +168,9 @@ describe('editor build', () => {
     const site = chunks.find((name) => /^SitePanel-.*\.js$/.test(name));
     expect(site).toBeDefined();
     expect(startup.has(site!)).toBe(false);
+    const picker = chunks.find((name) => /^ImagePicker-.*\.js$/.test(name));
+    expect(picker).toBeDefined();
+    expect(startup.has(picker!)).toBe(false);
     // Not loaded at start: three.js, the publishing engine (publishSite's errors name this code), the publish
     // dialog (its deploy buttons), the account side, and the motion code (the canvas renders still, with
     // renderPageStill: the Animation panel's chunk brings the rest).
@@ -177,7 +181,9 @@ describe('editor build', () => {
       const timeline = ['timeline-help-keys', 'Stagger step of', 'Scrolling: page'];
       // The Site tab's panel loads when the tab opens.
       const site = ['Repeat the navigation', 'Make a custom header'];
-      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site]) expect(code).not.toContain(absent);
+      // The share metadata (renderer head.ts, which only publishing uses) and the image picker load when needed.
+      const images = ['og:site_name', 'Images in this site'];
+      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site, ...images]) expect(code).not.toContain(absent);
     }
     // It is still built, in a chunk loaded later (shared by the Animation panel and publishing).
     const scripts = await Promise.all(chunks.filter((name) => name.endsWith('.js')).map((chunk) => readFile(join(outDir, 'assets', chunk), 'utf8')));

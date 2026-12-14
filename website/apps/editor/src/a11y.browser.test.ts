@@ -171,6 +171,40 @@ describe('accessibility (axe)', () => {
     await expectAccessible(page);
   });
 
+  it('the Site tab with a share image and an icon, and the image picker open over it', async () => {
+    const doc = makeStarterDocument();
+    const image = (id: string, width: number, height: number) => ({ id, type: 'image' as const, url: `${ASSET_SERVER}/files/${id}.png`, mimeType: 'image/png', width, height, metadata: { originalName: `${id}.png` } });
+    doc.assets.share = image('share', 1200, 630);
+    doc.assets.icon = image('icon', 16, 16);
+    doc.site = { ...doc.site, description: 'A portfolio.', image: 'share', favicon: 'icon' };
+    await importDocument(doc);
+    await page.getByRole('tab', { name: 'Site' }).click();
+    // The icon is too small, which the tab notes.
+    await page.getByText('The icon is 16×16 px', { exact: false }).waitFor();
+    expect(await page.getByRole('group', { name: 'Favicon' }).getByText('icon.png · 16×16').count()).toBe(1);
+    await expectAccessible(page);
+
+    await page.getByRole('group', { name: 'Share image' }).getByRole('button', { name: 'Choose…' }).click();
+    const picker = page.getByRole('dialog', { name: 'Share image' });
+    await picker.getByRole('group', { name: 'Images in this site' }).waitFor();
+    expect(await picker.getByRole('radio', { name: /share\.png/ }).isChecked()).toBe(true);
+    await expectAccessible(page);
+  });
+
+  it('a post with an image without alt text, and a cover marked decorative', async () => {
+    const doc = makeStarterDocument();
+    doc.assets.fern = { id: 'fern', type: 'image', url: `${ASSET_SERVER}/files/fern.png`, mimeType: 'image/png', width: 800, height: 600 };
+    await importDocument(addContentItem(doc, 'posts', {
+      title: 'Ferns',
+      body: 'A fern: ![](asset:fern)',
+      coverImage: { assetId: 'fern', alt: '', decorative: true },
+    }).document);
+    await page.locator('nav[aria-label="Posts"] .page-item', { hasText: 'Ferns' }).click();
+    await page.getByTestId('body-alt-notes').getByText('Image 1 (asset:fern) has no alt text; describe it.').waitFor();
+    expect(await page.locator('.right-panel [name="cover-decorative"]').isChecked()).toBe(true);
+    await expectAccessible(page);
+  });
+
   it('the vector panel', async () => {
     await page.getByRole('button', { name: '+ vector' }).click();
     await page.locator('.vector-panel').waitFor();

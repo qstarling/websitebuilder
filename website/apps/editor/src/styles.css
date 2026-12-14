@@ -233,6 +233,9 @@ button { cursor: pointer; }
 .publish-body li { margin: 3px 0; }
 .publish-body .issues.errors { color: #9b1c1c; }
 .publish-body .issues.warnings { color: #8a5a00; }
+.publish-body .alt-warnings { margin: 0 0 12px; }
+.publish-body .alt-warnings summary { cursor: pointer; font-weight: 700; }
+.publish-body .alt-warnings .publish-note { color: inherit; }
 .publish-body .published-files { list-style: none; padding-left: 0; }
 .publish-body .published-files code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
 .publish-body .site-url { display: grid; gap: 4px; margin-bottom: 12px; font-weight: 600; }
@@ -356,7 +359,7 @@ button { cursor: pointer; }
 .toolbar-title { color: #55554e; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
 .content-stage { min-height: 0; display: grid; grid-template-columns: minmax(260px, 0.9fr) minmax(0, 1.1fr); }
 .content-stage.listing-only { grid-template-columns: minmax(0, 1fr); }
-.writing-pane { min-height: 0; display: grid; grid-template-rows: auto 1fr; gap: 8px; padding: 16px; border-right: 1px solid #d1d2cd; background: #f7f7f3; }
+.writing-pane { min-height: 0; display: grid; grid-template-rows: auto 1fr auto; gap: 8px; padding: 16px; border-right: 1px solid #d1d2cd; background: #f7f7f3; }
 .writing-pane label { color: #55554e; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
 .writing-pane label small { display: block; margin-top: 4px; color: #6c6c65; font-weight: 500; text-transform: none; letter-spacing: 0; }
 .writing-pane textarea { width: 100%; min-height: 0; resize: none; padding: 14px; border: 1px solid #d9d9d2; border-radius: 6px; background: white; color: #222; font-family: "SFMono-Regular", Consolas, monospace; font-size: 13px; line-height: 1.6; }
@@ -513,3 +516,7 @@ button { cursor: pointer; }
 .app-crash h1 { font-size: 20px; }
 .crash-confirm { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 8px; }
 .crash-confirm p { flex-basis: 100%; margin: 0; }
+.image-field { margin: 0 0 12px; padding: 8px 10px; border: 1px solid #e0e0d9; border-radius: 7px; }
+.image-field legend { padding: 0 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+.writing-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.alt-notes { margin: 6px 0 0; padding-left: 18px; color: #66665f; font-size: 11px; line-height: 1.4; }

@@ -16,7 +16,10 @@ const corpus = fileURLToPath(new URL('../../../testdata/documents', import.meta.
 
 interface Expectation {
   code: 'invalid-document' | 'unsupported-schema-version';
-  /** The exact issue paths, for documents refused only by the checks beyond the schema; empty otherwise. */
+  /**
+   * The exact issue paths: for documents refused by the checks beyond the schema, and by a schema keyword whose path
+   * both validators give alike (a type, a length). Empty otherwise.
+   */
   paths: string[];
 }
 

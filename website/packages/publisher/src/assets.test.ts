@@ -84,6 +84,29 @@ describe('publishing with bundled assets', () => {
     expect(publishSite(docWith([remote], ['img-hero'])).warnings.map((w) => w.code)).not.toContain('local-asset');
   });
 
+  it('warns about an image without variants on this computer even when bundling, since no file of it is copied', () => {
+    const plain: AssetRef = { id: 'img-plain', type: 'image', url: 'http://localhost:3000/fern.png' };
+    const doc = docWith([plain], ['img-plain']);
+    const result = publishSite(doc, { bundleAssets: true });
+    expect(result.assets).toEqual([]);
+    expect(result.files[0]!.content).toContain('src="http://localhost:3000/fern.png"');
+    expect(result.warnings.filter((w) => w.assetId === 'img-plain').map((w) => w.code)).toEqual(['local-asset']);
+    // A post's cover and an image in its body are the same.
+    const post = { id: 'p', route: '/blog/p', title: 'P', publishedAt: '2024-01-01T00:00:00Z', body: '![A fern](asset:img-plain)', coverImage: { assetId: 'img-plain', alt: 'A fern' } };
+    const withPost = { ...makeDoc({ home: '/' }, []), assets: { 'img-plain': plain }, content: { posts: [post], projects: [] } } as SiteDocument;
+    expect(publishSite(withPost, { bundleAssets: true }).warnings).toContainEqual(expect.objectContaining({ code: 'local-asset', assetId: 'img-plain' }));
+    // A processed image, its fallback variants copied, is bundled and not warned about.
+    expect(publishSite(docWith([hero.ref], ['img-hero']), { bundleAssets: true }).warnings.map((w) => w.code)).not.toContain('local-asset');
+  });
+
+  it('bundles the images a post body shows, but not one written in a code span, which shows as text', () => {
+    const body = '![A hero](asset:img-hero) and `![a logo](asset:img-logo)`';
+    const post = { id: 'p', route: '/blog/p', title: 'P', publishedAt: '2024-01-01T00:00:00Z', body };
+    const doc = { ...makeDoc({ home: '/' }, []), assets: { 'img-hero': hero.ref, 'img-logo': logo.ref }, content: { posts: [post], projects: [] } } as SiteDocument;
+    const result = publishSite(doc, { bundleAssets: true });
+    expect(new Set(result.assets.map((a) => a.assetId))).toEqual(new Set(['img-hero']));
+  });
+
   it('refuses a page that would publish inside a bundled file', () => {
     const name = [...hero.bytes.keys()][0]!;
     const result = publishSite(docWith([hero.ref], ['img-hero'], { home: '/', clash: `/assets/${name}` }), { bundleAssets: true });

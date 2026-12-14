@@ -3,9 +3,9 @@
  * at several widths, in AVIF, WebP and a JPEG or PNG fallback. Here they become the sources of a `<picture>`.
  */
 
-import { isRecord } from '@portfolio-blog/document/helpers';
-import type { AssetRef } from '@portfolio-blog/schema-ts';
-import { sanitizeUrl, withBasePath } from './escape.js';
+import { isRecord, own } from '@portfolio-blog/document/helpers';
+import type { AssetRef, SiteDocument } from '@portfolio-blog/schema-ts';
+import { sanitizeUrl, tag, withBasePath } from './escape.js';
 
 /** A variant file name as the asset pipeline writes it: `<name>-<width>w.<content hash>.<ext>`. */
 export const ASSET_FILE_PATTERN = /^[a-z0-9][a-z0-9-]*-[0-9]+w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)$/;
@@ -27,6 +27,8 @@ export interface ImageVariant {
   mimeType: string;
   width: number;
   height: number;
+  /** The file's size in bytes, when the pipeline recorded it. */
+  bytes?: number;
 }
 
 /** What an image element needs: the fallback `<img>` and one `<source>` per modern format. */
@@ -38,6 +40,9 @@ export interface PictureSources {
   sources: { type: string; srcset: string }[];
 }
 
+/** The `sizes` of a post's cover and body images: the content column (44rem less its padding), or the viewport. */
+export const COLUMN_IMAGE_SIZES = '(min-width: 704px) 656px, 100vw';
+
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 
 const isSize = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0;
@@ -48,9 +53,9 @@ export function imageVariants(asset: AssetRef): ImageVariant[] {
   const out: ImageVariant[] = [];
   for (const entry of asset.variants as unknown[]) {
     if (!isRecord(entry)) continue;
-    const { url, file, mimeType, width, height, sha256 } = entry;
+    const { url, file, mimeType, width, height, sha256, bytes } = entry;
     if (typeof url !== 'string' || typeof mimeType !== 'string' || !isSize(width) || !isSize(height)) continue;
-    const variant: ImageVariant = { url, mimeType, width, height };
+    const variant: ImageVariant = { url, mimeType, width, height, ...(isSize(bytes) ? { bytes } : {}) };
     if (typeof file === 'string' && ASSET_FILE_PATTERN.test(file)) {
       variant.file = file;
       // A hash that contradicts the name vouches for nothing; the name's own 12 digits are then all there is.
@@ -65,7 +70,7 @@ export function imageVariants(asset: AssetRef): ImageVariant[] {
  * Where a variant is linked from: `<assetPath>/<file>` when the files are bundled into the site, otherwise the URL
  * the pipeline gave it. `null` when that URL is unsafe, or would break a `srcset` (whitespace or a comma).
  */
-function variantUrl(variant: ImageVariant, basePath: string, assetPath: string | undefined): string | null {
+export function variantUrl(variant: ImageVariant, basePath: string, assetPath: string | undefined): string | null {
   if (assetPath !== undefined && variant.file !== undefined) return withBasePath(`${assetPath}/${variant.file}`, basePath);
   const url = sanitizeUrl(variant.url);
   if (url === null || /[\s,]/.test(url)) return null;
@@ -120,4 +125,43 @@ export function assetFiles(asset: AssetRef): ImageVariant[] {
     seen.add(variant.file);
     return true;
   });
+}
+
+/**
+ * The picture for image asset `id`, for a post's cover or an `asset:` image in its body: its responsive sources, or
+ * its own URL when it has no variants. `missing` when the document has no such asset, `not-image` when it is not an
+ * image or its URL is unsafe.
+ */
+export function assetPicture(doc: SiteDocument, id: string, basePath: string, assetPath: string | undefined): PictureSources | 'missing' | 'not-image' {
+  const asset = isRecord(doc.assets) ? own(doc.assets, id) : undefined;
+  // Not validated: an imported document can hold anything under an asset's key.
+  if (!isRecord(asset)) return 'missing';
+  if (asset.type !== 'image') return 'not-image';
+  const picture = pictureSources(asset, basePath, assetPath);
+  if (picture) return picture;
+  const src = sanitizeUrl(asset.url);
+  return src === null ? 'not-image' : { src: withBasePath(src, basePath), sources: [] };
+}
+
+/**
+ * `picture` as markup: an `<img>` with `attributes` (alt, class, and so on), inside a `<picture>` with a `<source>` per
+ * modern format when it has them. `sizes` goes on each of them when the picture has a srcset.
+ */
+export function pictureHtml(picture: PictureSources, attributes: Record<string, string | undefined>, sizes: string | undefined): string {
+  const { alt = '', ...rest } = attributes;
+  const img = tag('img', {
+    ...rest,
+    src: picture.src,
+    srcset: picture.srcset,
+    sizes: picture.srcset === undefined ? undefined : sizes,
+    width: picture.width === undefined ? undefined : String(picture.width),
+    height: picture.height === undefined ? undefined : String(picture.height),
+    alt,
+    loading: 'lazy',
+    decoding: 'async',
+  });
+  if (picture.sources.length === 0) return img;
+  // `display: contents` keeps the <img> itself the laid-out box, so the wrapper changes nothing about layout.
+  const sources = picture.sources.map((source) => tag('source', { type: source.type, srcset: source.srcset, sizes }));
+  return tag('picture', { class: 'pb-picture' }, sources.join('') + img);
 }

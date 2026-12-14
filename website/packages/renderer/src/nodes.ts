@@ -5,7 +5,7 @@
 
 import { isRecord, own } from '@portfolio-blog/document/helpers';
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
-import { pictureSources, type PictureSources } from './assets.js';
+import { pictureHtml, pictureSources, type PictureSources } from './assets.js';
 import { formatNumber, isSafeCssValue } from './css.js';
 import { escapeHtml, sanitizeUrl, tag, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
@@ -37,6 +37,8 @@ export interface NodeContext {
   current?: Current;
   /** Set when a `nav` node renders, so the navigation's CSS is added. */
   navs?: { found: boolean };
+  /** What a `nav` node without a label of its own is called: "Footer" in the site footer, "Main" elsewhere. */
+  navLabel?: string;
 }
 
 /** A URL from the document, checked and with the base path applied; `null` if its scheme is not allowed. */
@@ -239,12 +241,15 @@ function shapeElement(shape: unknown, node: Node, ctx: NodeContext): string {
   }
 }
 
-/** A `nav` node: the site's navigation, labelled for assistive technology (`properties.label`, default "Site"). */
+/**
+ * A `nav` node: the site's navigation, labelled for assistive technology (`properties.label`, default
+ * `ctx.navLabel` or "Main", so it is told apart from the header's "Site" navigation).
+ */
 function renderNav(node: Node, common: Record<string, string | undefined>, ctx: NodeContext): string {
   if (ctx.navs) ctx.navs.found = true;
   const links = navLinks(ctx, node.id);
   const label = isRecord(node.properties) ? str(node.properties.label) : undefined;
-  const attributes = { ...common, 'aria-label': label || 'Site' };
+  const attributes = { ...common, 'aria-label': label || (ctx.navLabel ?? 'Main') };
   // Inside a link block its links would be links in a link, which browsers pull apart: they show as text.
   if (links.length > 0 && ctx.insideLink) {
     ctx.warn({ code: 'nested-link', message: 'A navigation inside a link block cannot have links of its own; they were rendered as text.', nodeId: node.id });
@@ -320,25 +325,14 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
     }
 
     case 'image': {
-      const alt = str(props.alt) ?? '';
+      // A decorative image is skipped by screen readers whatever its alt says.
+      const decorative = props.decorative === true;
+      const alt = decorative ? '' : (str(props.alt) ?? '');
       const picture = imageSource(node, props, ctx);
       if (picture === undefined) return tag('div', { ...common, 'data-empty': '', role: 'img', 'aria-label': alt });
+      if (!decorative && alt.trim() === '') ctx.warn({ code: 'missing-alt', message: 'Image has no alt text; describe it, or mark it decorative.', nodeId: node.id });
       const sizes = picture.srcset !== undefined || picture.sources.length > 0 ? imageSizes(rects) : undefined;
-      const img = tag('img', {
-        ...common,
-        src: picture.src,
-        srcset: picture.srcset,
-        sizes: picture.srcset === undefined ? undefined : sizes,
-        width: picture.width === undefined ? undefined : String(picture.width),
-        height: picture.height === undefined ? undefined : String(picture.height),
-        alt,
-        loading: 'lazy',
-        decoding: 'async',
-      });
-      if (picture.sources.length === 0) return img;
-      // `display: contents` keeps the <img> itself the laid-out box, so the wrapper changes nothing about layout.
-      const sources = picture.sources.map((source) => tag('source', { type: source.type, srcset: source.srcset, sizes }));
-      return tag('picture', { class: 'pb-picture' }, sources.join('') + img);
+      return pictureHtml(picture, { ...common, alt }, sizes);
     }
 
     case 'button': {

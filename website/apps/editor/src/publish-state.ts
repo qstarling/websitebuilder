@@ -5,8 +5,8 @@
  */
 
 import { createSignal, type Accessor } from 'solid-js';
-import { slugify, type SiteDocument } from '@portfolio-blog/document';
-import type { DeployInfo, Fetcher, PublishResult } from '@portfolio-blog/publisher';
+import { getContentItem, slugify, type SiteDocument } from '@portfolio-blog/document';
+import type { DeployInfo, Fetcher, PublishIssue, PublishResult } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import {
@@ -32,6 +32,38 @@ export const loadPublisher = () => import('@portfolio-blog/publisher');
 // Skip the HTTP cache: the canvas loaded these same URLs as plain images, and a cached copy saved without
 // CORS headers would make this cross-origin fetch fail.
 const fetchUncached: Fetcher = (url) => fetch(url, { cache: 'no-store' });
+
+/**
+ * Where an image without alt text is: its page, post or project (a key for it, its title and its route), or the site's
+ * header or footer.
+ */
+function placeOf(doc: SiteDocument, issue: PublishIssue): { key: string; title: string; route?: string } {
+  if (issue.collection !== undefined && issue.contentId !== undefined) {
+    const item = getContentItem(doc, issue.collection, issue.contentId);
+    return { key: `${issue.collection}:${issue.contentId}`, title: item?.title || issue.contentId, route: item?.route };
+  }
+  if (issue.pageId !== undefined) {
+    const page = doc.pages[issue.pageId];
+    return { key: `page:${issue.pageId}`, title: page?.title || issue.pageId, route: page?.route };
+  }
+  return { key: 'site', title: 'The site header or footer' };
+}
+
+/**
+ * A report's warnings split into the images without alt text (shown together, with the places they are in, each
+ * once, by title, and with its route when another place has the same title) and the rest.
+ */
+export function groupAltWarnings(doc: SiteDocument, warnings: PublishIssue[]): { missingAlt: number; places: string[]; others: PublishIssue[] } {
+  const missing = warnings.filter((issue) => issue.code === 'missing-alt');
+  const places = new Map(missing.map((issue) => placeOf(doc, issue)).map((place) => [place.key, place]));
+  const titles = [...places.values()].map((place) => place.title);
+  const shared = (title: string) => titles.indexOf(title) !== titles.lastIndexOf(title);
+  return {
+    missingAlt: missing.length,
+    places: [...places.values()].map((place) => (place.route !== undefined && shared(place.title) ? `${place.title} (${place.route})` : place.title)),
+    others: warnings.filter((issue) => issue.code !== 'missing-alt'),
+  };
+}
 
 /** The last deploy of the open project, and the site's own address. */
 export interface LastDeploy {

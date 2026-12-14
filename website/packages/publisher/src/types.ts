@@ -109,6 +109,7 @@ export type PublishIssueCode =
   | 'model-not-bundled'
   | 'needs-wasm-csp'
   | 'local-asset'
+  | 'share-image-not-public'
   | 'invalid-now'
   | 'scheduled';
 
