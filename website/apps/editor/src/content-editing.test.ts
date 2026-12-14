@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addContentItem, createEmptyDocument, setContentListing, setSiteField, updateContentItem, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { escapeHtml, renderMarkdown } from '@portfolio-blog/renderer';
 import { dateInputValue, insertAtCaret, isAbsoluteHttpUrl, markdownImage, parseTags, routeForTitle, swapAsset, withAsset, withDate } from './content-editing';
 
 const home = (): SiteDocument => ({ ...createEmptyDocument(), pages: { home: { id: 'home', route: '/', title: 'Home' } } });
@@ -75,6 +76,14 @@ describe('inserting an image', () => {
   it('writes an asset image, its alt text escaped', () => {
     expect(markdownImage('A fern', 'img-fern')).toBe('![A fern](asset:img-fern)');
     expect(markdownImage('[x] \\ y]', 'img-a')).toBe('![\\[x\\] \\\\ y\\]](asset:img-a)');
+  });
+
+  it('keeps Markdown delimiters in the alt text as text, so the image shows exactly what was entered', () => {
+    const alts = ['*fern*', '_fern_', '**big** fern', '~~old~~ fern', '`fern`', '<https://example.com>', 'a [b] \\ c'];
+    for (const alt of alts) {
+      const html = renderMarkdown(markdownImage(alt, 'img-a'), { basePath: '', warn() {}, resolveAsset: () => ({ src: 'https://img.example/a.png', sources: [] }) });
+      expect(html).toContain(`alt="${escapeHtml(alt)}"`);
+    }
   });
 });
 

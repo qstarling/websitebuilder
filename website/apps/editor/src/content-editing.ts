@@ -98,9 +98,12 @@ export function insertAtCaret(text: string, start: number, end: number, insert: 
   return { text: text.slice(0, from) + insert + text.slice(to), caret: from + insert.length };
 }
 
-/** A Markdown image of asset `id`, its alt text escaped so brackets and backslashes stay text. */
+/**
+ * A Markdown image of asset `id`, its alt text escaped so it stays the text entered: brackets and backslashes, and the
+ * delimiters of emphasis, strikethrough, code and autolinks, which would otherwise be read as Markdown and dropped.
+ */
 export function markdownImage(alt: string, id: string): string {
-  return `![${alt.replace(/[\\[\]]/g, '\\$&')}](asset:${id})`;
+  return `![${alt.replace(/[\\[\]*_~`<]/g, '\\$&')}](asset:${id})`;
 }
 
 /** `doc` with `asset` in its assets (replacing one with the same id, as a re-upload of the same file gives). */
