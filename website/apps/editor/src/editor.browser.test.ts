@@ -1096,6 +1096,23 @@ describe('editor: posts', () => {
     await expect.poll(() => preview().locator('.pb-body img').getAttribute('alt')).toBe('A fern');
   });
 
+  it('uses the uploaded copy of an image the site has already, with the URLs of the server it went to', async () => {
+    const { ref, variants } = await stubAssetServer();
+    // The same image (so the same id), uploaded before to a server whose URLs no longer work.
+    await importWithImages(ref.id);
+    await newPost();
+    await page.getByRole('button', { name: 'Insert image…' }).click();
+    const picker = page.getByRole('dialog', { name: 'Insert image' });
+    await picker.locator('input[name="image-file"]').setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpeg') });
+    // One choice, the upload, chosen.
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll('.image-choice')].map((choice) => `${choice.querySelector('input')!.checked} ${choice.textContent}`)))
+      .toEqual(['true photo.jpg · 640×320 · 3 files']);
+    await picker.getByRole('textbox', { name: 'Alt text' }).fill('A photo');
+    await picker.getByRole('button', { name: 'Insert' }).click();
+    await expect.poll(() => page.locator('#content-body').inputValue()).toBe(`![A photo](asset:${ref.id})`);
+    await expect.poll(() => preview().locator('.pb-body picture img').getAttribute('src')).toBe(variants[2]!.url);
+  });
+
   it('inserts at the caret, not at the old selection, when the text changed while the picker loaded', async () => {
     await importWithImages('fern');
     await newPost();

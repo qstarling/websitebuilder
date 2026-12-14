@@ -51,10 +51,11 @@ export function ImagePicker(props: ImagePickerProps): JSX.Element {
   const [uploading, setUploading] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
 
-  // Uploaded images not in the document yet come after the ones that are, newest last.
+  // Uploaded images not in the document yet come after the ones that are, newest last. An upload of an image the site
+  // has already (the same id) takes its place: it can come from another server, and its URLs are the ones that work now.
   const images = () => {
-    const inSite = imageAssets(props.document());
-    return [...inSite, ...uploaded().filter((asset) => !inSite.some((other) => other.id === asset.id))];
+    const inSite = imageAssets(props.document()).map((asset) => uploaded().find((other) => other.id === asset.id) ?? asset);
+    return [...inSite, ...uploaded().filter((asset) => !inSite.includes(asset))];
   };
   const chosen = () => images().find((asset) => asset.id === selected());
 
