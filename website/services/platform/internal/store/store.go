@@ -129,6 +129,34 @@ type Site struct {
 	CreatedAt time.Time
 }
 
+// SiteDomain is a domain claimed for a site. It is pending until its TXT
+// record is found, then verified; a verified domain whose record has been
+// missing too long lapses (VerifiedAt nil again, LapsedAt set).
+type SiteDomain struct {
+	ID     string
+	SiteID string
+	// Domain is the ASCII (A-label) form.
+	Domain    string
+	Token     string
+	CreatedBy string
+	CreatedAt time.Time
+	// VerifiedAt is when the claim was first proved, kept while rechecks pass.
+	VerifiedAt *time.Time
+	CheckedAt  *time.Time
+	// FailingSince is when the record was first found missing, since the
+	// last time it was found.
+	FailingSince *time.Time
+	LapsedAt     *time.Time
+	// Problem is why the last check failed; "" when it passed.
+	Problem string
+}
+
+// DomainMapEntry is a verified domain and the name of the site it serves.
+type DomainMapEntry struct {
+	Domain string
+	Site   string
+}
+
 // SiteMembership is a site with the role a user has in it.
 type SiteMembership struct {
 	Site
@@ -363,6 +391,34 @@ type Queries interface {
 	ListSiteMembers(ctx context.Context, siteID string) ([]SiteMember, error)
 	CountSiteOwners(ctx context.Context, siteID string) (int64, error)
 	DeleteSiteMember(ctx context.Context, siteID, userID string) error
+
+	CreateSiteDomain(ctx context.Context, d SiteDomain) error
+	// ListSiteDomains lists a site's domains, oldest first.
+	ListSiteDomains(ctx context.Context, siteID string) ([]SiteDomain, error)
+	GetSiteDomain(ctx context.Context, siteID, domain string) (SiteDomain, error)
+	CountSiteDomains(ctx context.Context, siteID string) (int64, error)
+	DeleteSiteDomain(ctx context.Context, siteID, domain string) error
+	// SetSiteDomainChecked records a check at `at`, unless the last one was
+	// after notAfter (ErrNotFound then): one check-and-set, so checks racing
+	// each other cannot all pass the interval.
+	SetSiteDomainChecked(ctx context.Context, id string, at, notAfter time.Time) error
+	// MarkSiteDomainVerified records a passed check: verified since `at`
+	// unless it was already, and no longer failing or lapsed. ErrConflict
+	// when another claim of the domain is verified.
+	MarkSiteDomainVerified(ctx context.Context, id string, at time.Time) error
+	// MarkSiteDomainFailing records a check that found no matching record:
+	// failing since `at` unless it was already.
+	MarkSiteDomainFailing(ctx context.Context, id string, at time.Time, problem string) error
+	// LapseSiteDomain unverifies a verified domain; ErrNotFound otherwise.
+	LapseSiteDomain(ctx context.Context, id string, at time.Time) error
+	// ListDomainsToRecheck lists up to limit verified domains last checked
+	// before checkedBefore, least recently checked first.
+	ListDomainsToRecheck(ctx context.Context, checkedBefore time.Time, limit int) ([]SiteDomain, error)
+	// DeleteStalePendingDomains deletes claims never verified made before createdBefore.
+	DeleteStalePendingDomains(ctx context.Context, createdBefore time.Time) error
+	// ListVerifiedDomainMap lists every verified domain with its site, by
+	// site and then earliest verified first.
+	ListVerifiedDomainMap(ctx context.Context) ([]DomainMapEntry, error)
 
 	CreateProject(ctx context.Context, p Project) error
 	// GetProject returns a project that is not deleted.

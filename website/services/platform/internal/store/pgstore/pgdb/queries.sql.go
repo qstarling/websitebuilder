@@ -165,6 +165,17 @@ func (q *Queries) CountOwnedProjects(ctx context.Context, ownerID string) (int64
 	return count, err
 }
 
+const countSiteDomains = `-- name: CountSiteDomains :one
+SELECT COUNT(*) FROM site_domains WHERE site_id = $1
+`
+
+func (q *Queries) CountSiteDomains(ctx context.Context, siteID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countSiteDomains, siteID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countSiteOwners = `-- name: CountSiteOwners :one
 SELECT COUNT(*) FROM site_members WHERE site_id = $1 AND role = 'owner'
 `
@@ -544,6 +555,33 @@ func (q *Queries) CreateSite(ctx context.Context, arg CreateSiteParams) error {
 	return err
 }
 
+const createSiteDomain = `-- name: CreateSiteDomain :exec
+
+INSERT INTO site_domains (id, site_id, domain, token, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type CreateSiteDomainParams struct {
+	ID        string
+	SiteID    string
+	Domain    string
+	Token     string
+	CreatedBy string
+	CreatedAt time.Time
+}
+
+// Site domains.
+func (q *Queries) CreateSiteDomain(ctx context.Context, arg CreateSiteDomainParams) error {
+	_, err := q.db.ExecContext(ctx, createSiteDomain,
+		arg.ID,
+		arg.SiteID,
+		arg.Domain,
+		arg.Token,
+		arg.CreatedBy,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const createUser = `-- name: CreateUser :exec
 
 INSERT INTO users (id, username, display_name, webauthn_handle, is_admin, quota_bytes, created_at, disabled_at)
@@ -778,6 +816,23 @@ func (q *Queries) DeleteSite(ctx context.Context, id string) (int64, error) {
 	return result.RowsAffected()
 }
 
+const deleteSiteDomain = `-- name: DeleteSiteDomain :execrows
+DELETE FROM site_domains WHERE site_id = $1 AND domain = $2
+`
+
+type DeleteSiteDomainParams struct {
+	SiteID string
+	Domain string
+}
+
+func (q *Queries) DeleteSiteDomain(ctx context.Context, arg DeleteSiteDomainParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSiteDomain, arg.SiteID, arg.Domain)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteSiteMember = `-- name: DeleteSiteMember :execrows
 DELETE FROM site_members WHERE site_id = $1 AND user_id = $2
 `
@@ -793,6 +848,15 @@ func (q *Queries) DeleteSiteMember(ctx context.Context, arg DeleteSiteMemberPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const deleteStalePendingDomains = `-- name: DeleteStalePendingDomains :exec
+DELETE FROM site_domains WHERE verified_at IS NULL AND lapsed_at IS NULL AND created_at < $1
+`
+
+func (q *Queries) DeleteStalePendingDomains(ctx context.Context, createdAt time.Time) error {
+	_, err := q.db.ExecContext(ctx, deleteStalePendingDomains, createdAt)
+	return err
 }
 
 const deleteUnusedInvites = `-- name: DeleteUnusedInvites :exec
@@ -1180,6 +1244,34 @@ func (q *Queries) GetSiteByName(ctx context.Context, name string) (Site, error) 
 	return i, err
 }
 
+const getSiteDomain = `-- name: GetSiteDomain :one
+SELECT id, site_id, domain, token, created_by, created_at, verified_at, checked_at, failing_since, lapsed_at, problem FROM site_domains WHERE site_id = $1 AND domain = $2
+`
+
+type GetSiteDomainParams struct {
+	SiteID string
+	Domain string
+}
+
+func (q *Queries) GetSiteDomain(ctx context.Context, arg GetSiteDomainParams) (SiteDomain, error) {
+	row := q.db.QueryRowContext(ctx, getSiteDomain, arg.SiteID, arg.Domain)
+	var i SiteDomain
+	err := row.Scan(
+		&i.ID,
+		&i.SiteID,
+		&i.Domain,
+		&i.Token,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.VerifiedAt,
+		&i.CheckedAt,
+		&i.FailingSince,
+		&i.LapsedAt,
+		&i.Problem,
+	)
+	return i, err
+}
+
 const getSiteRole = `-- name: GetSiteRole :one
 SELECT role FROM site_members WHERE site_id = $1 AND user_id = $2
 `
@@ -1254,6 +1346,23 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (User,
 		&i.DisabledAt,
 	)
 	return i, err
+}
+
+const lapseSiteDomain = `-- name: LapseSiteDomain :execrows
+UPDATE site_domains SET verified_at = NULL, lapsed_at = $1 WHERE id = $2 AND verified_at IS NOT NULL
+`
+
+type LapseSiteDomainParams struct {
+	Now sql.NullTime
+	ID  string
+}
+
+func (q *Queries) LapseSiteDomain(ctx context.Context, arg LapseSiteDomainParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, lapseSiteDomain, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const listAPITokenSites = `-- name: ListAPITokenSites :many
@@ -1475,6 +1584,53 @@ func (q *Queries) ListCredentials(ctx context.Context, userID string) ([]Credent
 			&i.Name,
 			&i.CreatedAt,
 			&i.LastUsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDomainsToRecheck = `-- name: ListDomainsToRecheck :many
+SELECT id, site_id, domain, token, created_by, created_at, verified_at, checked_at, failing_since, lapsed_at, problem FROM site_domains
+WHERE verified_at IS NOT NULL AND (checked_at IS NULL OR checked_at < $1)
+ORDER BY checked_at, id
+LIMIT $2
+`
+
+type ListDomainsToRecheckParams struct {
+	CheckedBefore sql.NullTime
+	RowLimit      int32
+}
+
+func (q *Queries) ListDomainsToRecheck(ctx context.Context, arg ListDomainsToRecheckParams) ([]SiteDomain, error) {
+	rows, err := q.db.QueryContext(ctx, listDomainsToRecheck, arg.CheckedBefore, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SiteDomain
+	for rows.Next() {
+		var i SiteDomain
+		if err := rows.Scan(
+			&i.ID,
+			&i.SiteID,
+			&i.Domain,
+			&i.Token,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.VerifiedAt,
+			&i.CheckedAt,
+			&i.FailingSince,
+			&i.LapsedAt,
+			&i.Problem,
 		); err != nil {
 			return nil, err
 		}
@@ -1786,6 +1942,45 @@ func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]S
 	return items, nil
 }
 
+const listSiteDomains = `-- name: ListSiteDomains :many
+SELECT id, site_id, domain, token, created_by, created_at, verified_at, checked_at, failing_since, lapsed_at, problem FROM site_domains WHERE site_id = $1 ORDER BY created_at, domain
+`
+
+func (q *Queries) ListSiteDomains(ctx context.Context, siteID string) ([]SiteDomain, error) {
+	rows, err := q.db.QueryContext(ctx, listSiteDomains, siteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SiteDomain
+	for rows.Next() {
+		var i SiteDomain
+		if err := rows.Scan(
+			&i.ID,
+			&i.SiteID,
+			&i.Domain,
+			&i.Token,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.VerifiedAt,
+			&i.CheckedAt,
+			&i.FailingSince,
+			&i.LapsedAt,
+			&i.Problem,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSiteMembers = `-- name: ListSiteMembers :many
 SELECT m.site_id, m.user_id, u.username, m.role
 FROM site_members m JOIN users u ON u.id = m.user_id
@@ -1940,6 +2135,41 @@ func (q *Queries) ListUsers(ctx context.Context) ([]User, error) {
 	return items, nil
 }
 
+const listVerifiedDomainMap = `-- name: ListVerifiedDomainMap :many
+SELECT d.domain, s.name AS site
+FROM site_domains d JOIN sites s ON s.id = d.site_id
+WHERE d.verified_at IS NOT NULL
+ORDER BY s.name, d.verified_at, d.domain
+`
+
+type ListVerifiedDomainMapRow struct {
+	Domain string
+	Site   string
+}
+
+func (q *Queries) ListVerifiedDomainMap(ctx context.Context) ([]ListVerifiedDomainMapRow, error) {
+	rows, err := q.db.QueryContext(ctx, listVerifiedDomainMap)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVerifiedDomainMapRow
+	for rows.Next() {
+		var i ListVerifiedDomainMapRow
+		if err := rows.Scan(&i.Domain, &i.Site); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockKey = `-- name: LockKey :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 `
@@ -1949,6 +2179,43 @@ SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 func (q *Queries) LockKey(ctx context.Context, key string) error {
 	_, err := q.db.ExecContext(ctx, lockKey, key)
 	return err
+}
+
+const markSiteDomainFailing = `-- name: MarkSiteDomainFailing :execrows
+UPDATE site_domains SET failing_since = COALESCE(failing_since, $1), problem = $2
+WHERE id = $3
+`
+
+type MarkSiteDomainFailingParams struct {
+	Now     sql.NullTime
+	Problem sql.NullString
+	ID      string
+}
+
+func (q *Queries) MarkSiteDomainFailing(ctx context.Context, arg MarkSiteDomainFailingParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markSiteDomainFailing, arg.Now, arg.Problem, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const markSiteDomainVerified = `-- name: MarkSiteDomainVerified :execrows
+UPDATE site_domains SET verified_at = COALESCE(verified_at, $1), failing_since = NULL, lapsed_at = NULL, problem = NULL
+WHERE id = $2
+`
+
+type MarkSiteDomainVerifiedParams struct {
+	Now sql.NullTime
+	ID  string
+}
+
+func (q *Queries) MarkSiteDomainVerified(ctx context.Context, arg MarkSiteDomainVerifiedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markSiteDomainVerified, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const moveProject = `-- name: MoveProject :execrows
@@ -2162,6 +2429,25 @@ type SetCLILoginPolledParams struct {
 
 func (q *Queries) SetCLILoginPolled(ctx context.Context, arg SetCLILoginPolledParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setCLILoginPolled, arg.PolledAt, arg.DeviceCodeHash, arg.PolledBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setSiteDomainChecked = `-- name: SetSiteDomainChecked :execrows
+UPDATE site_domains SET checked_at = $1
+WHERE id = $2 AND (checked_at IS NULL OR checked_at <= $3)
+`
+
+type SetSiteDomainCheckedParams struct {
+	CheckedAt     sql.NullTime
+	ID            string
+	CheckedBefore sql.NullTime
+}
+
+func (q *Queries) SetSiteDomainChecked(ctx context.Context, arg SetSiteDomainCheckedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSiteDomainChecked, arg.CheckedAt, arg.ID, arg.CheckedBefore)
 	if err != nil {
 		return 0, err
 	}

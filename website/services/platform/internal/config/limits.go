@@ -24,6 +24,7 @@ func (l *Limits) Buckets() map[string]*Rate {
 		"cli-login":        &l.CLILoginPerIP,
 		"cli-poll":         &l.CLIPollPerIP,
 		"cli-code":         &l.CLICodeLookups,
+		"domain":           &l.DomainChecksPerUser,
 	}
 }
 

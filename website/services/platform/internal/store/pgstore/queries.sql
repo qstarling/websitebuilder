@@ -321,6 +321,53 @@ DELETE FROM cli_logins WHERE device_code_hash = $1;
 -- name: DeleteExpiredCLILogins :exec
 DELETE FROM cli_logins WHERE expires_at <= $1;
 
+-- Site domains.
+
+-- name: CreateSiteDomain :exec
+INSERT INTO site_domains (id, site_id, domain, token, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6);
+
+-- name: ListSiteDomains :many
+SELECT * FROM site_domains WHERE site_id = $1 ORDER BY created_at, domain;
+
+-- name: GetSiteDomain :one
+SELECT * FROM site_domains WHERE site_id = $1 AND domain = $2;
+
+-- name: CountSiteDomains :one
+SELECT COUNT(*) FROM site_domains WHERE site_id = $1;
+
+-- name: DeleteSiteDomain :execrows
+DELETE FROM site_domains WHERE site_id = $1 AND domain = $2;
+
+-- name: SetSiteDomainChecked :execrows
+UPDATE site_domains SET checked_at = sqlc.arg(checked_at)
+WHERE id = sqlc.arg(id) AND (checked_at IS NULL OR checked_at <= sqlc.arg(checked_before));
+
+-- name: MarkSiteDomainVerified :execrows
+UPDATE site_domains SET verified_at = COALESCE(verified_at, sqlc.arg(now)), failing_since = NULL, lapsed_at = NULL, problem = NULL
+WHERE id = sqlc.arg(id);
+
+-- name: MarkSiteDomainFailing :execrows
+UPDATE site_domains SET failing_since = COALESCE(failing_since, sqlc.arg(now)), problem = sqlc.arg(problem)
+WHERE id = sqlc.arg(id);
+
+-- name: LapseSiteDomain :execrows
+UPDATE site_domains SET verified_at = NULL, lapsed_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND verified_at IS NOT NULL;
+
+-- name: ListDomainsToRecheck :many
+SELECT * FROM site_domains
+WHERE verified_at IS NOT NULL AND (checked_at IS NULL OR checked_at < sqlc.arg(checked_before))
+ORDER BY checked_at, id
+LIMIT sqlc.arg(row_limit);
+
+-- name: DeleteStalePendingDomains :exec
+DELETE FROM site_domains WHERE verified_at IS NULL AND lapsed_at IS NULL AND created_at < $1;
+
+-- name: ListVerifiedDomainMap :many
+SELECT d.domain, s.name AS site
+FROM site_domains d JOIN sites s ON s.id = d.site_id
+WHERE d.verified_at IS NOT NULL
+ORDER BY s.name, d.verified_at, d.domain;
+
 -- Operations: restoring a backup, and checking a database.
 
 -- name: DeleteAllSessions :exec

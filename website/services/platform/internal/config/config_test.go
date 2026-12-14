@@ -3,12 +3,15 @@ package config
 import (
 	"encoding/json"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
@@ -99,6 +102,9 @@ func TestRefusals(t *testing.T) {
 		{"short secret", []string{"-dev"}, map[string]string{EnvSecret: "abcd"}, "must be 32 bytes"},
 		{"both secrets", []string{"-dev"}, map[string]string{EnvSecret: testSecret, EnvSecretFile: "x"}, "not both"},
 		{"extra args", []string{"-dev", "oops"}, nil, "unexpected arguments"},
+		{"dns resolver", []string{"-dev", "-dns-resolver", "127.0.0.1"}, nil, "-dns-resolver"},
+		{"domain address", []string{"-dev", "-domain-address", "1.2.3"}, nil, "-domain-address"},
+		{"domain cname", []string{"-dev", "-domain-cname", "https://sites.example.net"}, nil, "-domain-cname"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := parse(t, tc.args, tc.vars)
@@ -118,6 +124,33 @@ func TestSameSiteAllowedWhenAsked(t *testing.T) {
 	// Different registrable domains under a shared suffix are different sites.
 	if _, err := parse(t, []string{"-public-url", "https://builder.github.io", "-sites-url", "https://sites.github.io"}, nil); err != nil {
 		t.Errorf("github.io is a public suffix, so these are different sites: %v", err)
+	}
+}
+
+func TestDomains(t *testing.T) {
+	c, err := parse(t, []string{"-dev", "-dns-resolver", "127.0.0.1:5353", "-domain-cname", "Sites.Example-Host.net.",
+		"-domain-address", "192.0.2.10", "-domain-address", "2001:db8::10"}, map[string]string{EnvSecret: testSecret, EnvHostToken: "host-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DNSResolver != "127.0.0.1:5353" || c.DomainCNAME != "sites.example-host.net" || c.HostToken != "host-token" ||
+		len(c.DomainAddresses) != 2 || c.DomainAddresses[1] != netip.MustParseAddr("2001:db8::10") {
+		t.Errorf("config %+v", c)
+	}
+	if c.DomainPolicy() != nil {
+		t.Error("domains need -sites-url")
+	}
+	c, err = parse(t, []string{"-public-url", "https://builder.example.com", "-sites-url", "https://example-sites.net",
+		"-host-url", "https://host.example-sites.net", "-assets-url", "https://assets.example.org"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domains.Policy{
+		PlatformHosts: []string{"builder.example.com", "example-sites.net", "host.example-sites.net", "assets.example.org"},
+		EditorHost:    "builder.example.com",
+	}
+	if got := c.DomainPolicy(); got == nil || !reflect.DeepEqual(*got, want) {
+		t.Errorf("policy %+v", got)
 	}
 }
 
@@ -179,6 +212,9 @@ func TestLimitFlag(t *testing.T) {
 	c, err := parse(t, []string{"-dev", "-limit", "project-push=720/h", "-limit", "login=5/s"}, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if c, err := parse(t, []string{"-dev", "-limit", "domain=5/m"}, nil); err != nil || c.Limits.DomainChecksPerUser != (Rate{5, time.Minute}) {
+		t.Errorf("domain limit: %v", err)
 	}
 	if c.Limits.PushesPerProject != (Rate{720, time.Hour}) || c.Limits.LoginPerIP != (Rate{5, time.Second}) ||
 		c.Limits.PerUser != DefaultLimits().PerUser {

@@ -3,7 +3,7 @@
 // running insecurely.
 //
 // Settings that are not secret are flags. Secrets (the database URL, which
-// may carry a password, the signing secret and the metrics token) come only
+// may carry a password, the signing secret, and the metrics and host tokens) come only
 // from the environment or a file, so they never show up in a process listing.
 package config
 
@@ -23,8 +23,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/net/publicsuffix"
-
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
@@ -35,6 +34,8 @@ const (
 	EnvSecret       = "PB_API_SECRET"
 	EnvSecretFile   = "PB_API_SECRET_FILE"
 	EnvMetricsToken = "PB_API_METRICS_TOKEN"
+	// EnvHostToken is the bearer token pb-host reads the domain map with.
+	EnvHostToken = "PB_API_HOST_TOKEN"
 	// EnvSigningKeyFile names the Ed25519 key (PKCS #8 PEM) that signs deploy and upload tokens.
 	EnvSigningKeyFile = "PB_API_SIGNING_KEY_FILE"
 )
@@ -78,6 +79,12 @@ type Config struct {
 	// served editor's CSP lets it reach.
 	AssetsURL string
 	HostURL   string
+	// DNSResolver is the DNS server (host:port) domain checks ask; "" is the system's.
+	DNSResolver string
+	// DomainCNAME and DomainAddresses are what owners are told to point their
+	// domains at; pb-api does not check those records.
+	DomainCNAME     string
+	DomainAddresses []netip.Addr
 
 	Migrate            bool
 	Dev                bool
@@ -89,6 +96,7 @@ type Config struct {
 	DatabaseURL  string
 	Secret       []byte
 	MetricsToken string
+	HostToken    string
 	// SigningKey signs deploy and upload tokens; nil when none is configured.
 	SigningKey ed25519.PrivateKey
 	// PublishKeys are public keys of the next or retiring signing key, listed
@@ -105,6 +113,8 @@ type Limits struct {
 	MaxConfigs       int
 	MaxSites         int
 	MaxPasskeys      int
+	// MaxDomainsPerSite counts a site's pending, verified and lapsed domains.
+	MaxDomainsPerSite int
 
 	RegisterPerIP       Rate
 	LoginPerIP          Rate
@@ -120,6 +130,8 @@ type Limits struct {
 	CLIPollPerIP        Rate
 	// CLICodeLookups bounds looking up or answering CLI logins by user code, per IP and per user.
 	CLICodeLookups Rate
+	// DomainChecksPerUser bounds adding and checking domains, which ask DNS.
+	DomainChecksPerUser Rate
 }
 
 // Rate is N events per Per.
@@ -137,6 +149,7 @@ func DefaultLimits() Limits {
 		MaxConfigs:          20,
 		MaxSites:            10,
 		MaxPasskeys:         20,
+		MaxDomainsPerSite:   5,
 		RegisterPerIP:       Rate{5, time.Hour},
 		LoginPerIP:          Rate{30, time.Minute},
 		MaxOpenCeremonies:   20,
@@ -150,6 +163,7 @@ func DefaultLimits() Limits {
 		CLILoginPerIP:       Rate{10, time.Hour},
 		CLIPollPerIP:        Rate{60, time.Minute},
 		CLICodeLookups:      Rate{30, time.Hour},
+		DomainChecksPerUser: Rate{30, time.Hour},
 	}
 }
 
@@ -160,8 +174,8 @@ func Parse(args []string, getenv func(string) string, output io.Writer) (*Config
 	fs.SetOutput(output)
 	f := registerFlags(fs)
 	fs.Usage = func() {
-		fmt.Fprintf(output, "Usage: pb-api serve [flags]\n\nSecrets come from $%s, $%s (or $%s), $%s and $%s.\n\n",
-			EnvDatabaseURL, EnvSecret, EnvSecretFile, EnvMetricsToken, EnvSigningKeyFile)
+		fmt.Fprintf(output, "Usage: pb-api serve [flags]\n\nSecrets come from $%s, $%s (or $%s), $%s, $%s and $%s.\n\n",
+			EnvDatabaseURL, EnvSecret, EnvSecretFile, EnvMetricsToken, EnvHostToken, EnvSigningKeyFile)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -178,9 +192,9 @@ type flags struct {
 	addr, publicURL, rpID, rpName, sitesURL, signup *string
 	maxDocumentMB, quotaMB, maxProjects, dbMaxConns *int
 	editorDir, assetsURL, hostURL, logFormat        *string
-	logLevel, publishKeys                           *string
+	logLevel, publishKeys, dnsResolver, domainCNAME *string
 	migrate, dev, allowSameSite                     *bool
-	origins, proxies, limits                        listFlag
+	origins, proxies, limits, domainAddresses       listFlag
 	retention                                       *RetentionFlags
 }
 
@@ -205,9 +219,12 @@ func registerFlags(fs *flag.FlagSet) *flags {
 		migrate:       fs.Bool("migrate", false, "apply pending database migrations before serving"),
 		dev:           fs.Bool("dev", false, "development mode: allows an http:// localhost public URL and a non-Secure cookie"),
 		allowSameSite: fs.Bool("allow-same-site-sites", false, "allow -sites-url on the same site as -public-url (unsafe: published sites' scripts become same-site with the editor)"),
+		dnsResolver:   fs.String("dns-resolver", "", "DNS server (host:port) that domain checks ask for TXT records (default the system's)"),
+		domainCNAME:   fs.String("domain-cname", "", "host owners should point a custom domain's CNAME at, shown with each domain"),
 	}
 	fs.Var(&f.origins, "allow-origin", "extra browser origin allowed to use the API and passkeys, e.g. a development server (repeatable)")
 	fs.Var(&f.proxies, "trusted-proxy", "CIDR of a reverse proxy whose X-Forwarded-For is believed (repeatable, or comma-separated)")
+	fs.Var(&f.domainAddresses, "domain-address", "IP address owners should point a custom apex domain's A or AAAA record at (repeatable)")
 	fs.Var(&f.limits, "limit", "a rate limit, <bucket>=<N>/<s|m|h>, e.g. project-push=360/h (repeatable; see OPERATIONS.md for the buckets)")
 	f.retention = RegisterRetentionFlags(fs)
 	return f
@@ -238,6 +255,7 @@ func (f *flags) build(getenv func(string) string) (*Config, error) {
 	check(c.setOrigins(f.origins))
 	check(c.setSitesURL(*f.sitesURL))
 	check(c.setServiceURLs(*f.assetsURL, *f.hostURL))
+	check(c.setDomainFlags(*f.dnsResolver, *f.domainCNAME, f.domainAddresses))
 	check(c.setLimits(*f.maxDocumentMB, *f.quotaMB, *f.maxProjects))
 	check(c.Limits.setRates(f.limits))
 	var err error
@@ -330,22 +348,11 @@ func (c *Config) setSitesURL(raw string) error {
 // could set cookies for the editor's domain and their requests would count
 // as same-site, so SameSite=Lax would no longer keep them out.
 func checkSameSite(publicHost, sitesHost string) error {
-	if registrable(publicHost) == registrable(sitesHost) {
+	if domains.Registrable(publicHost) == domains.Registrable(sitesHost) {
 		return fmt.Errorf("-sites-url %q is on the same site as -public-url %q: published sites could attack the editor's "+
 			"session; serve them under another registrable domain, or pass -allow-same-site-sites", sitesHost, publicHost)
 	}
 	return nil
-}
-
-// registrable is a host's eTLD+1, or the host itself when it has none (an
-// IP address, or a bare public suffix such as localhost).
-func registrable(host string) string {
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	site, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil {
-		return host
-	}
-	return site
 }
 
 // setServiceURLs reads the other services' origins for the editor's CSP.
@@ -369,6 +376,46 @@ func (c *Config) setServiceURLs(assets, host string) error {
 		*v.dst = u.String()
 	}
 	return nil
+}
+
+// setDomainFlags reads where domain checks ask, and what owners point their domains at.
+func (c *Config) setDomainFlags(resolver, cname string, addresses []string) error {
+	if resolver != "" {
+		if host, port, err := net.SplitHostPort(resolver); err != nil || host == "" || port == "" {
+			return fmt.Errorf("-dns-resolver %q must be host:port, e.g. 127.0.0.1:53", resolver)
+		}
+		c.DNSResolver = resolver
+	}
+	if cname != "" {
+		ascii, _, err := domains.Normalize(cname)
+		if err != nil {
+			return fmt.Errorf("-domain-cname %q: %w", cname, err)
+		}
+		c.DomainCNAME = ascii
+	}
+	for _, raw := range addresses {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil {
+			return fmt.Errorf("-domain-address %q is not an IP address", raw)
+		}
+		c.DomainAddresses = append(c.DomainAddresses, addr)
+	}
+	return nil
+}
+
+// DomainPolicy is which custom domains may be claimed, or nil when domains
+// are off: the policy needs -sites-url to keep the sites' own hosts out.
+func (c *Config) DomainPolicy() *domains.Policy {
+	if c.SitesURL == nil {
+		return nil
+	}
+	p := &domains.Policy{EditorHost: c.PublicURL.Hostname(), AllowSameSite: c.AllowSameSiteSites}
+	for _, origin := range []string{c.PublicURL.String(), c.SitesURL.String(), c.HostURL, c.AssetsURL} {
+		if u, err := url.Parse(origin); err == nil && u.Hostname() != "" {
+			p.PlatformHosts = append(p.PlatformHosts, u.Hostname())
+		}
+	}
+	return p
 }
 
 func (c *Config) setLimits(maxDocumentMB, quotaMB, maxProjects int) error {
@@ -421,6 +468,7 @@ func (c *Config) readSecrets(getenv func(string) string) error {
 		c.DatabaseURL = DefaultDatabaseURL
 	}
 	c.MetricsToken = getenv(EnvMetricsToken)
+	c.HostToken = getenv(EnvHostToken)
 	secret, err := readSecret(getenv)
 	if err != nil {
 		return err
