@@ -149,7 +149,10 @@ export default function App() {
   }
   const onKey = createShortcutHandler({
     closeDialog,
-    dialogOpen: () => importing.isOpen() || menu.isOpen() || Boolean(publishing()?.state.report()) || sceneDialogOpen() || platform()?.dialogOpen() === true,
+    // Any open <dialog> too (they are all modal): the image picker's, and others the editor does not track.
+    dialogOpen: () =>
+      importing.isOpen() || menu.isOpen() || Boolean(publishing()?.state.report()) || sceneDialogOpen() || platform()?.dialogOpen() === true
+      || window.document.querySelector('dialog[open]') !== null,
     hasSelection: () => sel.selectedNodeId() !== null,
     clearSelection: () => sel.setSelectedNodeId(null),
     stopEditingComponent() {

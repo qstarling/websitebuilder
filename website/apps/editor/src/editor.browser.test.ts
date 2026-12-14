@@ -1113,6 +1113,29 @@ describe('editor: posts', () => {
     await expect.poll(() => preview().locator('.pb-body picture img').getAttribute('src')).toBe(variants[2]!.url);
   });
 
+  it('leaves the document alone on Ctrl+Z while the image picker is open', async () => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await importWithImages('fern');
+    await newPost();
+    const body = page.locator('#content-body');
+    await body.fill('Kept');
+    await page.getByRole('button', { name: 'Insert image…' }).click();
+    const picker = page.getByRole('dialog', { name: 'Insert image' });
+    await picker.getByRole('button', { name: 'Cancel' }).focus();
+    await page.keyboard.press('Control+z');
+    await page.waitForTimeout(200);
+    expect(await body.inputValue()).toBe('Kept');
+    // In a text field of the picker, the browser's own undo still applies.
+    const alt = picker.getByRole('textbox', { name: 'Alt text' });
+    await alt.focus();
+    await page.keyboard.type('Fern');
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => alt.inputValue()).toBe('');
+    expect(await body.inputValue()).toBe('Kept');
+    expect(errors).toEqual([]);
+  });
+
   it('inserts at the caret, not at the old selection, when the text changed while the picker loaded', async () => {
     await importWithImages('fern');
     await newPost();
