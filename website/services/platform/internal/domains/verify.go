@@ -79,7 +79,8 @@ func (v *Verifier) Check(ctx context.Context, domain, token string) Outcome {
 	}
 	ctx, cancel := context.WithTimeout(ctx, LookupTimeout)
 	defer cancel()
-	records, err := v.resolver.LookupTXT(ctx, RecordName(domain))
+	// Absolute, so that a resolver does not also try it under its search domains.
+	records, err := v.resolver.LookupTXT(ctx, RecordName(domain)+".")
 	var dnsErr *net.DNSError
 	switch {
 	case err == nil && slices.Contains(records, RecordValue(token)):

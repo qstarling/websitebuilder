@@ -131,13 +131,13 @@ export function createPublishState(deps: PublishDeps) {
     }
   }
 
-  /** Creates a site in the account and deploys go to it from then on. */
-  async function createSite(name: string) {
+  /** Creates a site in the account and deploys go to it from then on; true once it is made. */
+  async function createSite(name: string): Promise<boolean> {
     const from = account();
-    if (!from || creatingSite()) return;
+    if (!from || creatingSite()) return false;
     if (!isSiteName(name)) {
       setSiteError(SITE_NAME_RULE);
-      return;
+      return false;
     }
     setSiteError(null);
     setCreatingSite(true);
@@ -145,8 +145,10 @@ export function createPublishState(deps: PublishDeps) {
       const site = await from.createSite(name);
       changeSiteName(site.name);
       await loadSites(from);
+      return true;
     } catch (error) {
       setSiteError(messageOf(error));
+      return false;
     } finally {
       setCreatingSite(false);
     }

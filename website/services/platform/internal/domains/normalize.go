@@ -48,6 +48,8 @@ func checkShape(name string) error {
 	switch {
 	case name == "":
 		return errors.New("Enter a domain name, such as www.example.com.")
+	case strings.HasSuffix(name, "."):
+		return errors.New("This is not a valid domain name.")
 	case strings.Contains(name, "/"):
 		return errors.New("Enter the domain alone, without https:// or a path.")
 	case net.ParseIP(strings.Trim(name, "[]")) != nil:

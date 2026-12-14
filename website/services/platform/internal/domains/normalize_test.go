@@ -51,6 +51,7 @@ func TestNormalizeSaysWhy(t *testing.T) {
 		"10.0.0.1":            "An IP address cannot be a site's domain.",
 		"*.example.com":       "A wildcard cannot be claimed; add each name.",
 		"example":             "A domain has at least two parts, such as example.com.",
+		"example.com..":       "This is not a valid domain name.",
 	} {
 		if _, _, err := Normalize(input); err == nil || err.Error() != want {
 			t.Errorf("%q: %v, want %q", input, err, want)

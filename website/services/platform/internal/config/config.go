@@ -412,7 +412,7 @@ func (c *Config) DomainPolicy() *domains.Policy {
 	p := &domains.Policy{EditorHost: c.PublicURL.Hostname(), AllowSameSite: c.AllowSameSiteSites}
 	for _, origin := range []string{c.PublicURL.String(), c.SitesURL.String(), c.HostURL, c.AssetsURL} {
 		if u, err := url.Parse(origin); err == nil && u.Hostname() != "" {
-			p.PlatformHosts = append(p.PlatformHosts, u.Hostname())
+			p.PlatformHosts = append(p.PlatformHosts, strings.TrimSuffix(u.Hostname(), "."))
 		}
 	}
 	return p

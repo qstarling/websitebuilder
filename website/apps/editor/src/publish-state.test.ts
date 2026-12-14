@@ -78,7 +78,7 @@ describe('creating a site', () => {
   it('creates the site, reads the sites again, and selects the new one', async () => {
     const { hosting, created } = account([{ name: 'blog', role: 'owner' }]);
     await withState(hosting, async (state) => {
-      await state.createSite('notes');
+      expect(await state.createSite('notes')).toBe(true);
       expect(created).toEqual(['notes']);
       expect(state.sites()).toEqual([{ name: 'blog', role: 'owner' }, { name: 'notes', role: 'owner' }]);
       expect(state.siteName()).toBe('notes');
@@ -90,7 +90,7 @@ describe('creating a site', () => {
   it('refuses a name that is not a site name before asking the account', async () => {
     const { hosting, created } = account([]);
     await withState(hosting, async (state) => {
-      await state.createSite('Not a name');
+      expect(await state.createSite('Not a name')).toBe(false);
       expect(created).toEqual([]);
       expect(state.siteError()).toBe(SITE_NAME_RULE);
     });
@@ -100,7 +100,7 @@ describe('creating a site', () => {
     const { hosting } = account([], 'A site with that name exists.');
     await withState(hosting, async (state) => {
       const before = state.siteName();
-      await state.createSite('blog');
+      expect(await state.createSite('blog')).toBe(false);
       expect(state.siteError()).toBe('A site with that name exists.');
       expect(state.siteName()).toBe(before);
       expect(state.creatingSite()).toBe(false);

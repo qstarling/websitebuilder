@@ -24,6 +24,7 @@ type fakeDNS struct {
 }
 
 func (f *fakeDNS) LookupTXT(_ context.Context, name string) ([]string, error) {
+	name = strings.TrimSuffix(name, ".")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.broken {

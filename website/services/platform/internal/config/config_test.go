@@ -152,6 +152,14 @@ func TestDomains(t *testing.T) {
 	if got := c.DomainPolicy(); got == nil || !reflect.DeepEqual(*got, want) {
 		t.Errorf("policy %+v", got)
 	}
+	// A trailing dot on a platform host still keeps names under it out.
+	c, err = parse(t, []string{"-public-url", "https://builder.example.com", "-sites-url", "https://example-sites.net."}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DomainPolicy().Check("blog.example-sites.net") == nil {
+		t.Error("a site's own address was allowed")
+	}
 }
 
 func TestSecretMessagesNeverEchoTheValue(t *testing.T) {

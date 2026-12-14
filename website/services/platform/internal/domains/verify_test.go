@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,13 +12,18 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains/dnstest"
 )
 
-// fakeResolver answers from records, failing with errs.
+// fakeResolver answers from records, failing with errs. It refuses a
+// relative name, which a resolver would also try under its search domains.
 type fakeResolver struct {
 	records map[string][]string
 	errs    map[string]error
 }
 
 func (f fakeResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
+	name, absolute := strings.CutSuffix(name, ".")
+	if !absolute {
+		return nil, errors.New("relative name " + name)
+	}
 	if err := f.errs[name]; err != nil {
 		return nil, err
 	}

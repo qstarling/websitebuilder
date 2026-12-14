@@ -410,6 +410,8 @@ describe('the editor with an account server', () => {
     await modal.getByRole('button', { name: 'Create site' }).click();
     const site = modal.locator('select[name="site-name"]');
     await expect.poll(() => site.inputValue()).toBe('avery-blog');
+    // The form is gone, so focus moves to the site it made rather than being lost.
+    expect(await site.evaluate((element) => element === document.activeElement)).toBe(true);
 
     // Another site of the same name is refused, in pb-api's words.
     await modal.getByText('New site…').click();
