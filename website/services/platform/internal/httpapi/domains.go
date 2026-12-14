@@ -73,17 +73,14 @@ func (s *Server) viewDomain(d store.SiteDomain, primary bool) domainView {
 // primaryDomain is the ID of a site's earliest verified domain, or "": the
 // one the domain map lists first.
 func primaryDomain(list []store.SiteDomain) string {
-	var first *store.SiteDomain
-	for i, d := range list {
-		if d.VerifiedAt != nil && (first == nil || d.VerifiedAt.Before(*first.VerifiedAt) ||
+	id, first := "", store.SiteDomain{}
+	for _, d := range list {
+		if d.VerifiedAt != nil && (id == "" || d.VerifiedAt.Before(*first.VerifiedAt) ||
 			d.VerifiedAt.Equal(*first.VerifiedAt) && d.Domain < first.Domain) {
-			first = &list[i]
+			id, first = d.ID, d
 		}
 	}
-	if first == nil {
-		return ""
-	}
-	return first.ID
+	return id
 }
 
 // siteDomainViews are a site's domains as the API shows them.
@@ -156,12 +153,10 @@ func (s *Server) addDomain(w http.ResponseWriter, r *http.Request, rq *request) 
 		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		if err := q.CreateSiteDomain(ctx, d); errors.Is(err, store.ErrConflict) {
-			return answer(http.StatusConflict, "domain-taken", "This site has that domain already.")
-		} else if err != nil {
+		if err := q.CreateSiteDomain(ctx, d); !errors.Is(err, store.ErrConflict) {
 			return err
 		}
-		return nil
+		return answer(http.StatusConflict, "domain-taken", "This site has that domain already.")
 	})
 	if err != nil {
 		s.failTx(w, r, err)
@@ -220,11 +215,10 @@ func (s *Server) verifyDomain(w http.ResponseWriter, r *http.Request, rq *reques
 	err = s.writeTx(r, rq, func(q store.Queries) error {
 		switch {
 		case outcome.OK:
-			err := q.MarkSiteDomainVerified(ctx, d.ID, rq.now)
-			if errors.Is(err, store.ErrConflict) {
-				return errDomainInUse
+			if err := q.MarkSiteDomainVerified(ctx, d.ID, rq.now); !errors.Is(err, store.ErrConflict) {
+				return err
 			}
-			return err
+			return errDomainInUse
 		case outcome.Definite:
 			return q.MarkSiteDomainFailing(ctx, d.ID, rq.now, outcome.Problem)
 		}

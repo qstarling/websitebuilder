@@ -3,6 +3,7 @@ package domains
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestRecheckerStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]int{"ok": 1, "failing": 3, "unavailable": 1}; !equalCounts(res.Checks, want) {
+	if want := map[string]int{"ok": 1, "failing": 3, "unavailable": 1}; !maps.Equal(res.Checks, want) {
 		t.Errorf("checks %v, want %v", res.Checks, want)
 	}
 	if len(res.Lapsed) != 1 || res.Lapsed[0].ID != lapsing.ID {
@@ -115,18 +116,6 @@ func TestRecheckerStep(t *testing.T) {
 	if err != nil || len(res.Checks) != 0 {
 		t.Errorf("second step %+v %v", res, err)
 	}
-}
-
-func equalCounts(a, b map[string]int) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
 }
 
 func TestRecheckerReportsStoreErrors(t *testing.T) {
