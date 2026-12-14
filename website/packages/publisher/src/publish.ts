@@ -7,6 +7,7 @@ import {
   escapeHtml,
   getListing,
   normalizeBasePath,
+  pictureSources,
   publishedItems,
   renderContentItemDocument,
   renderContentListingDocument,
@@ -194,6 +195,15 @@ function privateShareImages(doc: SiteDocument, pages: readonly PublishedPage[], 
       assetId: asset.id,
     }];
   });
+}
+
+/** Whether an image's pages, with the assets bundled, link only files copied into the site. */
+function imageBundled(asset: AssetRefs[number]): boolean {
+  const picture = pictureSources(asset, '', `/${ASSETS_DIR}`);
+  if (picture === undefined) return false;
+  const srcsets = [picture.srcset ?? '', ...picture.sources.map((source) => source.srcset)];
+  const urls = [picture.src, ...srcsets.flatMap((srcset) => srcset.split(', ').map((entry) => entry.split(' ')[0]!))];
+  return urls.every((url) => url === '' || url.startsWith(`/${ASSETS_DIR}/`));
 }
 
 /** The files to bundle for `assets`, once each, sorted by path: image variants, and models' GLBs. */
@@ -460,9 +470,11 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
   if (errors.length > 0) return { ok: false, files: [], pages, assets: [], errors, warnings };
 
   for (const asset of usedAssetRefs) {
-    // A model the pipeline never processed (one a version 8 document linked by URL) has no file to copy.
-    const bundled = options.bundleAssets === true && (asset.type !== 'model' || modelFile(asset) !== undefined);
-    if (options.bundleAssets === true && !bundled) {
+    // A model the pipeline never processed (one a version 8 document linked by URL) has no file to copy, and an image
+    // whose pages would still link a file not copied (one without variants) is not bundled either.
+    const bundled = options.bundleAssets === true
+      && (asset.type === 'model' ? modelFile(asset) !== undefined : asset.type !== 'image' || imageBundled(asset));
+    if (options.bundleAssets === true && !bundled && asset.type === 'model') {
       warnings.push({
         code: 'model-not-bundled',
         message: `Model "${asset.id}" was not processed by the asset pipeline, so it is linked from ${asset.url} instead of copied into the site. Upload it again to bundle it.`,
