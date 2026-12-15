@@ -24,7 +24,7 @@ import {
 } from '@portfolio-blog/document';
 import type { Located } from './check.js';
 import { changedFields, sameField, ITEM_FIELDS, type FileFields, type FileItem, type Issue, type Issues, type ItemField } from './codec.js';
-import { kindOf } from './layout.js';
+import { NOUN, itemKey, kindOf } from './layout.js';
 
 /** What happens to an item: Added, Modified, Renamed (a new route) or Deleted. */
 export type ChangeStatus = 'A' | 'M' | 'R' | 'D';
@@ -54,8 +54,6 @@ export interface Change {
 /** Which file an item was written to, and the file's SHA-256 then: `.pb/state.json`'s `items`, by `<kind>/<id>`. */
 export type TrackedItems = Readonly<Record<string, { path: string; sha256: string }>>;
 
-export const itemKey = (kind: ContentKind, id: string): string => `${kind}/${id}`;
-
 export interface Applied extends Issues {
   doc: SiteDocument;
   changes: Change[];
@@ -64,8 +62,6 @@ export interface Applied extends Issues {
   /** The ids given to new items, by the path of their file, to be written into it. */
   assigned: Map<string, string>;
 }
-
-const NOUN: Record<ContentKind, string> = { posts: 'post', projects: 'project' };
 
 /** `item` with `fields` taken from `from`; a field `from` leaves out is removed. */
 function withFields(item: ContentItem, from: Partial<ContentItem>, fields: readonly ItemField[]): ContentItem {
@@ -175,7 +171,8 @@ export function applyFiles(
     out.changes.push(...gone);
     const waiting = gone.filter((change) => change.needsDelete).length;
     if (waiting > 0) {
-      out.warnings.push({ path: kind, code: 'no-file', message: `${waiting} ${waiting === 1 ? NOUN[kind] : kind} ${waiting === 1 ? 'has' : 'have'} no file; pass --delete to remove ${waiting === 1 ? 'it' : 'them'}` });
+      const [noun, has, it] = waiting === 1 ? [NOUN[kind], 'has', 'it'] : [kind, 'have', 'them'];
+      out.warnings.push({ path: kind, code: 'no-file', message: `${waiting} ${noun} ${has} no file; pass --delete to remove ${it}` });
     }
     lists[kind] = [...kept, ...added];
     changed ||= out.changes.some((change) => change.kind === kind && !change.needsDelete);

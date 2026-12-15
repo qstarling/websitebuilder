@@ -16,7 +16,7 @@ import { ContentError, kindAt, readCapped, requireFolder } from './files.js';
 import { isStatePath } from './layout.js';
 import type { TrackedItems } from './merge.js';
 
-export const STATE_DIR = '.pb';
+const STATE_DIR = '.pb';
 export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 
 export type Source =
@@ -59,7 +59,7 @@ function validItems(items: unknown): items is TrackedItems {
 }
 
 /** Reads `state.json`'s text; anything this CLI would not have written is refused. */
-export function parseState(json: string): ContentState {
+function parseState(json: string): ContentState {
   let data: unknown;
   try {
     data = JSON.parse(json);
@@ -90,7 +90,7 @@ export async function readState(root: string): Promise<{ state: ContentState; ba
 }
 
 /** The document's assets by id, with what an offline check or a preview needs. */
-export function assetIndex(doc: SiteDocument): Record<string, Pick<AssetRef, 'type' | 'url' | 'width' | 'height' | 'mimeType'>> {
+function assetIndex(doc: SiteDocument): Record<string, Pick<AssetRef, 'type' | 'url' | 'width' | 'height' | 'mimeType'>> {
   return Object.fromEntries(
     Object.values(doc.assets ?? {}).map(({ id, type, url, width, height, mimeType }) => [id, { type, url, width, height, mimeType }]),
   );

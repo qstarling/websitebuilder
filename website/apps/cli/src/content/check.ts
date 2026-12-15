@@ -20,6 +20,7 @@ import {
 import { publishSite, routeToPath, type PublishIssueCode } from '@portfolio-blog/publisher';
 import { tagSlug } from '@portfolio-blog/renderer';
 import type { Issue, Issues } from './codec.js';
+import { NOUN, itemKey } from './layout.js';
 
 /** An item that came from a file: where to point at it. */
 export interface Located {
@@ -29,7 +30,6 @@ export interface Located {
   lines: Readonly<Record<string, number>>;
 }
 
-const NOUN: Record<ContentKind, string> = { posts: 'post', projects: 'project' };
 /** The publisher's errors that are about routes, which an import can cause. */
 const PUBLISH_ERRORS: ReadonlySet<PublishIssueCode> = new Set(['invalid-route', 'duplicate-route', 'path-conflict']);
 /** An image in Markdown and its destination; the alt text holds no brackets, which keeps the scan linear. */
@@ -37,16 +37,16 @@ const MARKDOWN_IMAGE = /!\[[^[\]\n]*\]\(\s*<?([^\s)>]*)/g;
 
 /** Says where an issue is: the item's file and key line, or `<kind>/<id>` for an item without a file here. */
 function locator(files: readonly Located[]) {
-  const byItem = new Map(files.map((file) => [`${file.kind}/${file.id}`, file]));
+  const byItem = new Map(files.map((file) => [itemKey(file.kind, file.id), file]));
   return (kind: ContentKind, id: string, key?: string): Pick<Issue, 'path' | 'line'> => {
-    const file = byItem.get(`${kind}/${id}`);
+    const file = byItem.get(itemKey(kind, id));
     const line = key === undefined ? undefined : file?.lines[key];
-    return { path: file?.path ?? `${kind}/${id}`, ...(line === undefined ? {} : { line }) };
+    return { path: file?.path ?? itemKey(kind, id), ...(line === undefined ? {} : { line }) };
   };
 }
 
 /** Ids are unique per collection; every route is valid and used once. Clashes are told at changed items when they can be. */
-function checkRoutes(doc: SiteDocument, files: readonly Located[], at: ReturnType<typeof locator>, errors: Issue[]): void {
+function checkRoutes(doc: SiteDocument, touched: ReadonlySet<string>, at: ReturnType<typeof locator>, errors: Issue[]): void {
   const content = getContent(doc);
   const owners = new Map<string, string>();
   for (const page of Object.values(doc.pages)) owners.set(routeKey(page.route), `page "${page.id}"`);
@@ -59,9 +59,8 @@ function checkRoutes(doc: SiteDocument, files: readonly Located[], at: ReturnTyp
       ids.add(id);
     }
   }
-  const changed = new Set(files.map((file) => `${file.kind}/${file.id}`));
-  const items = CONTENT_KINDS.flatMap((kind) => content[kind].map((item) => ({ kind, item, changed: changed.has(`${kind}/${item.id}`) })));
-  for (const { kind, item } of [...items.filter((entry) => !entry.changed), ...items.filter((entry) => entry.changed)]) {
+  const items = CONTENT_KINDS.flatMap((kind) => content[kind].map((item) => ({ kind, item, changed: touched.has(itemKey(kind, item.id)) })));
+  for (const { kind, item } of items.sort((a, b) => Number(a.changed) - Number(b.changed))) {
     const result = routeToPath(item.route);
     const owner = owners.get(routeKey(item.route));
     if (!result.ok) errors.push({ ...at(kind, item.id, 'route'), code: 'invalid-route', message: `"${item.route}": ${result.reason}` });
@@ -102,16 +101,15 @@ function tagSpellings(items: readonly ContentItem[]): Map<string, Set<string>> {
 }
 
 function checkImages(doc: SiteDocument, item: ContentItem, at: (key?: string) => Pick<Issue, 'path' | 'line'>, issues: Issues): void {
-  const coverId = (item.coverImage as { assetId?: string } | undefined)?.assetId;
+  const cover = item.coverImage as { assetId?: string; url?: string } | undefined;
   for (const id of new Set(contentItemAssetIds(item))) {
-    const where = at(id === coverId ? 'coverImage' : undefined);
+    const where = at(id === cover?.assetId ? 'coverImage' : undefined);
     const asset = doc.assets?.[id];
     if (!asset) issues.errors.push({ ...where, code: 'missing-asset', message: `the image asset:${id} is not in the document's assets` });
     else if (asset.type !== 'image') issues.errors.push({ ...where, code: 'not-image', message: `asset:${id} is a ${asset.type}, not an image` });
   }
   const images = Array.from(item.body.matchAll(MARKDOWN_IMAGE), (match): [url: string, key?: string] => [match[1]!]);
-  const coverUrl = (item.coverImage as { url?: string } | undefined)?.url;
-  if (coverUrl !== undefined) images.push([coverUrl, 'coverImage']);
+  if (cover?.url !== undefined) images.push([cover.url, 'coverImage']);
   for (const [url, key] of images) {
     if (/^asset\\?:/i.test(url)) continue;
     const where = at(key);
@@ -147,13 +145,13 @@ export function checkContent(doc: SiteDocument, files: readonly Located[]): Issu
     checkTags(item, spellings.get(kind)!, at(kind, item.id, 'tags'), issues);
     checkImages(doc, item, (key) => at(kind, item.id, key), issues);
   }
-  checkRoutes(doc, files, at, issues.errors);
+  const touched = new Set(files.map((file) => itemKey(file.kind, file.id)));
+  checkRoutes(doc, touched, at, issues.errors);
   if (issues.errors.length > 0) return issues;
   for (const issue of getDocumentErrors(doc)) issues.errors.push({ path: 'document', code: 'invalid-document', message: `${issue.path || '/'}: ${issue.message}` });
   if (issues.errors.length > 0) return issues;
   // Its route errors may be about a generated page (a tag's), so they are kept even when no item is named.
   const result = publishSite(doc);
-  const touched = new Set(files.map((file) => `${file.kind}/${file.id}`));
   for (const issue of result.errors) {
     if (!PUBLISH_ERRORS.has(issue.code)) continue;
     const where = issue.collection && issue.contentId !== undefined ? at(issue.collection, issue.contentId) : { path: 'document' };
@@ -161,7 +159,7 @@ export function checkContent(doc: SiteDocument, files: readonly Located[]): Issu
   }
   // Its warnings about the changed items; `scheduled` is in the list of changes already.
   for (const issue of result.warnings) {
-    if (issue.code === 'scheduled' || !issue.collection || !touched.has(`${issue.collection}/${issue.contentId}`)) continue;
+    if (issue.code === 'scheduled' || !issue.collection || !touched.has(itemKey(issue.collection, issue.contentId!))) continue;
     issues.warnings.push({ ...at(issue.collection, issue.contentId!), code: issue.code, message: issue.message });
   }
   return issues;

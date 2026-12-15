@@ -16,7 +16,7 @@ export type Scalar = string | boolean | null;
 export type Value = Scalar | Scalar[] | { [key: string]: Scalar };
 export type Fields = Record<string, Value>;
 
-export const MAX_FRONT_MATTER_BYTES = 16 * 1024;
+const MAX_FRONT_MATTER_BYTES = 16 * 1024;
 export const MAX_FRONT_MATTER_LINES = 200;
 
 /** A front matter that cannot be read; `line` is 1-based, in the whole file. */

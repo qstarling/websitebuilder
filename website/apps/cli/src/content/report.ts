@@ -49,13 +49,9 @@ export const formatIssues = (issues: Issues): string =>
 
 /** "2 changed, 1 added": what the changes do, or "no changes". */
 export function summarize(changes: readonly Change[]): string {
-  const counts: [string, number][] = [
-    ['changed', changes.filter((change) => change.status === 'M').length],
-    ['added', changes.filter((change) => change.status === 'A').length],
-    ['renamed', changes.filter((change) => change.status === 'R').length],
-    ['deleted', changes.filter((change) => change.status === 'D' && !change.needsDelete).length],
-  ];
-  return counts.filter(([, n]) => n > 0).map(([word, n]) => `${n} ${word}`).join(', ') || 'no changes';
+  const words = { M: 'changed', A: 'added', R: 'renamed', D: 'deleted' } as const;
+  const counted = Object.entries(words).map(([status, word]) => [changes.filter((change) => change.status === status && !change.needsDelete).length, word] as const);
+  return counted.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`).join(', ') || 'no changes';
 }
 
 /** The report as `--json` prints it. */

@@ -52,7 +52,7 @@ async function nearestExisting(dir: string): Promise<string> {
  * so far) must resolve inside the output folder after following symlinks, and the file itself must not be a symlink,
  * since writing to a link writes to whatever it points at. This is the write-side twin of `isReallyInside`.
  */
-export async function assertSafeWrite(root: string, abs: string, label: string): Promise<void> {
+async function assertSafeWrite(root: string, abs: string, label: string): Promise<void> {
   const realRoot = await realpath(root);
   const existing = await nearestExisting(dirname(abs));
   let realExisting: string;

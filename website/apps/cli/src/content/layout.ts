@@ -15,6 +15,12 @@ const STATE_PATH = /^(?:posts|projects)\/[a-z0-9-]{1,63}(?:\.remote)?\.md$/;
 
 export const isStatePath = (value: unknown): value is string => typeof value === 'string' && STATE_PATH.test(value);
 
+/** An item's key, `<kind>/<id>`: in `.pb/state.json`, and wherever items of both collections are listed together. */
+export const itemKey = (kind: ContentKind, id: string): string => `${kind}/${id}`;
+
+/** One item of each collection, in messages. */
+export const NOUN: Record<ContentKind, string> = { posts: 'post', projects: 'project' };
+
 /** The collection of a content path (`posts/x.md`), if it is in one. */
 export const kindOf = (posix: string): ContentKind | undefined => CONTENT_KINDS.find((kind) => posix.startsWith(`${kind}/`));
 

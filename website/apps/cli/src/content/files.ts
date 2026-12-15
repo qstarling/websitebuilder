@@ -14,8 +14,8 @@ import { isStatePath, toNative } from './layout.js';
 /** A content folder, a state file or a document that cannot be used: exit 1, with this message. */
 export class ContentError extends Error {}
 
-export const MAX_FILE_BYTES = 1024 * 1024;
-export const MAX_FILES = 5000;
+const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_FILES = 5000;
 const NAME = /^[a-z0-9-]{1,63}\.md$/;
 
 export interface ContentFile {

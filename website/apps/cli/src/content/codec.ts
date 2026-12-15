@@ -11,7 +11,7 @@ import { isRecord, type ContentImage, type ContentItem } from '@portfolio-blog/d
 import { FrontMatterError, emitFrontMatter, parseFrontMatter, type Fields } from './frontmatter.js';
 
 /** The front matter's keys, in the order export writes them: the schema's own names. */
-export const FIELDS = ['id', 'title', 'route', 'publishedAt', 'excerpt', 'tags', 'coverImage'] as const;
+const FIELDS = ['id', 'title', 'route', 'publishedAt', 'excerpt', 'tags', 'coverImage'] as const;
 const COVER_FIELDS = ['assetId', 'url', 'alt', 'decorative'] as const;
 
 /** Every field of an item, front matter and body. */
@@ -63,7 +63,7 @@ const orderedCover = (cover: ContentImage): Record<string, string | boolean> =>
   Object.fromEntries(COVER_FIELDS.flatMap((key) => (key in cover ? [[key, (cover as Record<string, string | boolean>)[key]!]] : [])));
 
 /** A field of an item in canonical form. */
-export function canonicalField(item: Partial<ContentItem>, field: ItemField): unknown {
+function canonicalField(item: Partial<ContentItem>, field: ItemField): unknown {
   switch (field) {
     case 'body':
       return canonicalBody(item.body ?? '');

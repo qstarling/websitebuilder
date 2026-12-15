@@ -11,8 +11,8 @@ import { writeFileAtomic } from '../write.js';
 import { checkContent, type Located } from './check.js';
 import { changedFields, fileToItem, itemToFile, type FileItem, type Issue, type Issues } from './codec.js';
 import { ContentError, readCapped, readContentFolder, removeContentFile, requireFolder, writeContentFile, type ContentFile } from './files.js';
-import { fileNameFor, toPosix } from './layout.js';
-import { applyFiles, itemKey, threeWay, type Conflict, type TrackedItems } from './merge.js';
+import { fileNameFor, itemKey, toPosix } from './layout.js';
+import { applyFiles, threeWay, type Conflict, type TrackedItems } from './merge.js';
 import { formatChanges, formatIssues, reportJson, summarize } from './report.js';
 import { MAX_DOCUMENT_BYTES, readState, sha256, writeState } from './state.js';
 
