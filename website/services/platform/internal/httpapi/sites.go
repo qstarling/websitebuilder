@@ -119,10 +119,11 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 	}
 	ctx := r.Context()
 	site := rq.res.Site
+	var u store.User
 	// writeTx holds the site's lock, so two owners demoting or removing each
 	// other at once cannot both count two owners and leave none.
-	err := s.writeTx(r, rq, func(q store.Queries) error {
-		u, err := q.GetUserByUsername(ctx, r.PathValue("username"))
+	err := s.writeTx(r, rq, func(q store.Queries) (err error) {
+		u, err = q.GetUserByUsername(ctx, r.PathValue("username"))
 		if errors.Is(err, store.ErrNotFound) {
 			return answer(http.StatusNotFound, "not-found", "There is no user with that name.")
 		} else if err != nil {
@@ -139,7 +140,7 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 		s.failTx(w, r, err)
 		return
 	}
-	s.audit(ctx, rq, "site-member-put", rq.actor.User.ID, site.ID)
+	s.audit(ctx, rq, "site-member-put", rq.actor.User.ID, memberTarget(site.ID, u.ID))
 	writeJSON(w, http.StatusOK, memberView{Username: r.PathValue("username"), Role: body.Role})
 }
 
@@ -162,25 +163,47 @@ func keepAnOwner(ctx context.Context, q store.Queries, siteID, userID string) er
 	return nil
 }
 
+// removeMember takes a user out of a site, unless they are its last owner.
+func removeMember(ctx context.Context, q store.Queries, siteID, userID string) error {
+	if err := keepAnOwner(ctx, q, siteID, userID); err != nil {
+		return err
+	}
+	return q.DeleteSiteMember(ctx, siteID, userID)
+}
+
+// memberTarget is a membership change's audit target: the site and the member.
+func memberTarget(siteID, userID string) string { return siteID + ":" + userID }
+
 func (s *Server) deleteMember(w http.ResponseWriter, r *http.Request, rq *request) {
 	ctx := r.Context()
 	site := rq.res.Site
+	var u store.User
 	// writeTx holds the site's lock, so two owners demoting or removing each
 	// other at once cannot both count two owners and leave none.
-	err := s.writeTx(r, rq, func(q store.Queries) error {
-		u, err := q.GetUserByUsername(ctx, r.PathValue("username"))
-		if err != nil {
+	err := s.writeTx(r, rq, func(q store.Queries) (err error) {
+		if u, err = q.GetUserByUsername(ctx, r.PathValue("username")); err != nil {
 			return err
 		}
-		if err := keepAnOwner(ctx, q, site.ID, u.ID); err != nil {
-			return err
-		}
-		return q.DeleteSiteMember(ctx, site.ID, u.ID)
+		return removeMember(ctx, q, site.ID, u.ID)
 	})
 	if err != nil {
 		s.failTx(w, r, err)
 		return
 	}
-	s.audit(ctx, rq, "site-member-delete", rq.actor.User.ID, site.ID)
+	s.audit(ctx, rq, "site-member-delete", rq.actor.User.ID, memberTarget(site.ID, u.ID))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// leaveSite takes the actor out of a site, whatever their role, unless they
+// are its last owner.
+func (s *Server) leaveSite(w http.ResponseWriter, r *http.Request, rq *request) {
+	ctx := r.Context()
+	site, userID := rq.res.Site, rq.actor.User.ID
+	err := s.writeTx(r, rq, func(q store.Queries) error { return removeMember(ctx, q, site.ID, userID) })
+	if err != nil {
+		s.failTx(w, r, err)
+		return
+	}
+	s.audit(ctx, rq, "site-member-leave", userID, site.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

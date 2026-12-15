@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
@@ -95,9 +96,8 @@ func TestTrashAndRestore(t *testing.T) {
 		if len(revs.Items) != 2 || len(cfgs.Items) != 2 {
 			t.Errorf("revisions %+v configurations %+v", revs.Items, cfgs.Items)
 		}
-		var target string
-		if err := h.store.DB().QueryRowContext(ctxT, "SELECT target FROM audit_events WHERE kind = 'project-restore'").Scan(&target); err != nil || target != id {
-			t.Errorf("audit target %q, %v", target, err)
+		if got := h.auditTargets("project-restore"); !slices.Equal(got, []string{id}) {
+			t.Errorf("audited %v", got)
 		}
 	})
 }

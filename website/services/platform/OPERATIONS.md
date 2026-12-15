@@ -283,6 +283,10 @@ claims its domain first, so none is checked twice. Pending claims older than 7 d
 Each service answers `GET /healthz` (the process is up) and `GET /metrics` (Prometheus text, with its token).
 pb-api also answers `GET /readyz`, which is 200 only while the database answers: use it for the load balancer.
 
+Audit events are rows of `audit_events` and log lines with `"msg":"audit"`, each with its `kind`, the user who acted
+and a `target`. A site membership change (`site-member-put`, `site-member-delete`) targets `<site ID>:<user ID>`,
+the member it changed; a member leaving (`site-member-leave`) targets the site, and the user is the one who left.
+
 | Service | Metrics |
 | --- | --- |
 | pb-api | `pb_api_http_requests_total{route,status}`, `pb_api_http_request_duration_seconds{route}`, `pb_api_rate_limited_total{bucket}`, `pb_api_auth_events_total{kind,result}`, `pb_api_revisions_created_total`, `pb_api_document_validation_seconds`, `pb_api_signed_tokens_issued_total{audience}`, `pb_api_signing_key_info{kid}`, `pb_api_db_open_connections`, `pb_api_revisions_pruned_total`, `pb_api_projects_purged_total`, `pb_api_domain_checks_total{result}`, `pb_api_domains_lapsed_total` |

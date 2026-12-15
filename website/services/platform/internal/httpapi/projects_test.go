@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -331,6 +332,22 @@ func TestSitesAndSharing(t *testing.T) {
 		// Removed from the site, bob loses it.
 		expect(t, alice.do("DELETE", api+"/sites/team-blog/members/bob", nil), http.StatusNoContent, "")
 		expect(t, bob.do("GET", api+"/projects/"+id, nil), http.StatusNotFound, "not-found")
+		// Added again, he leaves of his own accord; the last owner cannot.
+		expect(t, alice.do("PUT", api+"/sites/team-blog/members/bob", map[string]any{"role": "editor"}), http.StatusOK, "")
+		expect(t, bob.do("GET", api+"/projects/"+id, nil), http.StatusOK, "")
+		expect(t, bob.do("POST", api+"/sites/team-blog/leave", map[string]any{}), http.StatusNoContent, "")
+		expect(t, bob.do("GET", api+"/projects/"+id, nil), http.StatusNotFound, "not-found")
+		expect(t, bob.do("POST", api+"/sites/team-blog/leave", map[string]any{}), http.StatusNotFound, "not-found")
+		expect(t, alice.do("POST", api+"/sites/team-blog/leave", map[string]any{}), http.StatusConflict, "last-owner")
+		// Membership changes name the member, as <site ID>:<user ID>.
+		bobInSite := site.ID + ":" + bob.user.ID
+		for kind, want := range map[string][]string{
+			"site-member-put": {bobInSite, bobInSite}, "site-member-delete": {bobInSite}, "site-member-leave": {site.ID},
+		} {
+			if got := h.auditTargets(kind); !slices.Equal(got, want) {
+				t.Errorf("%s audited %v, want %v", kind, got, want)
+			}
+		}
 		// The owner takes it out of the site, then deletes the site.
 		expect(t, alice.do("PATCH", api+"/projects/"+id, map[string]any{"siteId": nil}), http.StatusOK, "")
 		expect(t, alice.do("PATCH", api+"/projects/"+id, map[string]any{"siteId": "site_aaaaaaaaaaaaaaaaaaaaaaaaaa"}), http.StatusNotFound, "not-found")

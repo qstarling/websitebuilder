@@ -85,6 +85,8 @@ func (s *Server) routeTable() []route {
 		{pattern: "DELETE " + api + "/sites/{site}", policy: siteOwner, handler: s.deleteSite},
 		{pattern: "PUT " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.putMember},
 		{pattern: "DELETE " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.deleteMember},
+		// Anyone added to a site, without being asked, can take themselves out.
+		{pattern: "POST " + api + "/sites/{site}/leave", policy: siteMember, handler: s.leaveSite},
 		{pattern: "GET " + api + "/sites/{site}/domains", policy: siteMember, handler: s.listDomains},
 		{pattern: "POST " + api + "/sites/{site}/domains", policy: siteOwner, handler: s.addDomain},
 		{pattern: "POST " + api + "/sites/{site}/domains/{domain}/verify", policy: siteOwner, handler: s.verifyDomain},

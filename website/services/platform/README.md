@@ -82,7 +82,9 @@ Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case",
   credential}` to the finish.
 - **Account**: `GET|PATCH /account`; `/account/passkeys` (list, `begin`/`finish` to add, rename, delete);
   `POST /account/recovery-codes`; `/account/sessions` (list, end one, or `DELETE ?others=1`).
-- **Sites**: `GET|POST /sites`, `GET|DELETE /sites/{name}`, `PUT|DELETE /sites/{name}/members/{username}`.
+- **Sites**: `GET|POST /sites`, `GET|DELETE /sites/{name}` (the detail lists the members), `PUT|DELETE
+  /sites/{name}/members/{username}` (owners), and `POST /sites/{name}/leave` (any member) → `204`. A site keeps an
+  owner: demoting, removing or the leaving of its last one is `409 last-owner`.
 - **Custom domains** (see [Custom domains](#custom-domains)): `GET /sites/{name}/domains` (members) →
   `{items: [domain]}`; `POST /sites/{name}/domains {domain}` (owners) → `201 domain`, or `400 bad-request`, `422
   domain-not-allowed`, `409 domain-taken` (this site has it), `409 domain-in-use` (another site is verified for it),
@@ -205,7 +207,8 @@ The server stores the exact bytes it was sent, and serves them back.
   lapsed), 20 configurations per project, 20 passkeys, 500 MiB per owner.
 - **Logs**: one JSON line per request (request ID, method, route pattern, status, duration, size and user ID), plus
   audit events (token creation and revocation, CLI logins approved or denied, every deploy and upload token issued,
-  custom domains added, verified, removed and lapsed).
+  custom domains added, verified, removed and lapsed, site members added, changed, removed or leaving, projects
+  deleted and restored).
   Headers, query strings and bodies are never logged; a test searches the logs of every endpoint for cookies, CSRF
   tokens, recovery codes, device codes and every API, deploy and upload token (and fails on any `pbt_` or `pbdt1.`).
 

@@ -323,6 +323,8 @@ func matrix() map[string]row {
 			want: ownerOfSite, fresh: true},
 		"DELETE /api/v1/sites/{site}/members/{username}": {call: get(api + "/sites/shared/members/bob"), want: ownerOfSite, fresh: true},
 		"GET /api/v1/sites/{site}/domains":               {call: get(api + "/sites/shared/domains"), want: memberOfSite},
+		// The sole owner leaving is 409 last-owner: not a refusal by authz.
+		"POST /api/v1/sites/{site}/leave": {call: with(api+"/sites/shared/leave", map[string]any{}), want: memberOfSite, fresh: true, loose: true},
 		"POST /api/v1/sites/{site}/domains": {call: with(api+"/sites/shared/domains", map[string]any{"domain": "new.example.org"}),
 			want: ownerOfSite},
 		"POST /api/v1/sites/{site}/domains/{domain}/verify": {call: with(api+"/sites/shared/domains/www.example.org/verify", map[string]any{}),
