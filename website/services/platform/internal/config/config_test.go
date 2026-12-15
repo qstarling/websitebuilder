@@ -224,6 +224,9 @@ func TestLimitFlag(t *testing.T) {
 	if c, err := parse(t, []string{"-dev", "-limit", "domain=5/m"}, nil); err != nil || c.Limits.DomainChecksPerUser != (Rate{5, time.Minute}) {
 		t.Errorf("domain limit: %v", err)
 	}
+	if c, err := parse(t, []string{"-dev", "-limit", "site-member=5/m"}, nil); err != nil || c.Limits.SiteMembersPerUser != (Rate{5, time.Minute}) {
+		t.Errorf("site-member limit: %v", err)
+	}
 	if c.Limits.PushesPerProject != (Rate{720, time.Hour}) || c.Limits.LoginPerIP != (Rate{5, time.Second}) ||
 		c.Limits.PerUser != DefaultLimits().PerUser {
 		t.Errorf("limits %+v", c.Limits)

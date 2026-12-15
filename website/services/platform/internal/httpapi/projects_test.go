@@ -285,6 +285,25 @@ func TestQuotasAndPushLimit(t *testing.T) {
 	})
 }
 
+// TestSiteMemberLimit checks that adding members is limited per owner,
+// names that exist or not, so usernames cannot be probed quickly.
+func TestSiteMemberLimit(t *testing.T) {
+	h := newHarness(t, storetest.OpenSQLite(t), func(c *Config) { c.Limits.SiteMembersPerUser = config.Rate{N: 2, Per: time.Hour} })
+	alice := h.signUp("alice")
+	h.signUp("bob")
+	alice.site("blog")
+	put := func(username string) response {
+		return alice.do("PUT", api+"/sites/blog/members/"+username, map[string]any{"role": "editor"})
+	}
+	expect(t, put("nobody"), http.StatusNotFound, "not-found")
+	expect(t, put("bob"), http.StatusOK, "")
+	r := put("bob")
+	expect(t, r, http.StatusTooManyRequests, "rate-limited")
+	if r.header.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+}
+
 func TestSitesAndSharing(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		alice, bob, carol := h.signUp("alice"), h.signUp("bob"), h.signUp("carol")

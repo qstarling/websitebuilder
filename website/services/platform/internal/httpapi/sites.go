@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/quota"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
 
@@ -115,6 +116,9 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 	}
 	if body.Role != store.RoleOwner && body.Role != store.RoleEditor {
 		writeError(w, http.StatusBadRequest, "bad-request", "A role is owner or editor.")
+		return
+	}
+	if !s.spend(w, ratelimit.SiteMember, rq.actor.User.ID) {
 		return
 	}
 	ctx := r.Context()

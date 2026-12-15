@@ -76,6 +76,7 @@ or repeated bucket stops pb-api at startup. The limits are per node (see Deploy)
 | `cli-poll` | 60/m | client address | `pb login` waiting for approval |
 | `cli-code` | 30/h | client address, and user | looking up and approving a `pb login` code |
 | `domain` | 30/h | user | adding custom domains and checking their TXT records |
+| `site-member` | 60/h | user | adding site members and changing their roles, found or not |
 
 Why the defaults are what they are:
 

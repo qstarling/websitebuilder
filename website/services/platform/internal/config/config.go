@@ -132,6 +132,8 @@ type Limits struct {
 	CLICodeLookups Rate
 	// DomainChecksPerUser bounds adding and checking domains, which ask DNS.
 	DomainChecksPerUser Rate
+	// SiteMembersPerUser bounds adding site members, which says whether a username exists.
+	SiteMembersPerUser Rate
 }
 
 // Rate is N events per Per.
@@ -164,6 +166,7 @@ func DefaultLimits() Limits {
 		CLIPollPerIP:        Rate{60, time.Minute},
 		CLICodeLookups:      Rate{30, time.Hour},
 		DomainChecksPerUser: Rate{30, time.Hour},
+		SiteMembersPerUser:  Rate{60, time.Hour},
 	}
 }
 

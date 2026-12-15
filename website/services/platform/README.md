@@ -190,7 +190,8 @@ The server stores the exact bytes it was sent, and serves them back.
   added beside the old one.
 - **Authorization** is in one place (`internal/authz`): every route declares who may use it, and a test fails if a
   route is missing from the authorization matrix.
-  - A project is reached by its owner and its site's members; a site by its members.
+  - A project is reached by its owner and its site's members, and once deleted by its owner only; a site by its
+    members.
   - Something you cannot see is `404`, never `403`.
 - **Limits**:
   - sign-up 5 an hour per IP;
@@ -201,7 +202,9 @@ The server stores the exact bytes it was sent, and serves them back.
   - CLI logins 10 an hour per IP; polls 60 a minute per IP, and one per 5 seconds per login (`429 slow-down`);
     looking up or answering a login by its user code 30 an hour per IP and per account, found or not;
   - adding and checking custom domains 30 an hour per account, and one check per 10 seconds per domain; at most 8
-    DNS lookups at once per node, each given 5 seconds.
+    DNS lookups at once per node, each given 5 seconds;
+  - adding site members or changing their roles 60 an hour per account, the username found or not (`404` says
+    there is no such user, as sign-up's `409 username-taken` already does).
 
   Each limit holds per node, in memory. Quotas: 100 projects, 10 sites, 5 domains per site (pending, verified or
   lapsed), 20 configurations per project, 20 passkeys, 500 MiB per owner.
