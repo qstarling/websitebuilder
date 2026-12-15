@@ -11,6 +11,7 @@ import { createApiClient } from './api/client';
 import { MAIN_CONFIGURATION, createRemoteProjects } from './api/remote-projects';
 import type { AccountSite } from './account-hosting';
 import { createAccountState, type Session } from './account-state';
+import { dialogOf } from './account-ui';
 import { createAccountHosting } from './api-tokens';
 import { AccountMenu } from './AccountMenu';
 import { ConfigurationsMenu } from './ConfigurationsMenu';
@@ -89,10 +90,7 @@ export function startPlatform(deps: PlatformDeps) {
   /** The deploy and upload tokens of the signed-in account, for publishing and uploads (account-hosting.ts). */
   const hosting = createAccountHosting(api, (site, returnFocus) => setDialog({ siteDomains: site, returnFocus }));
   /** The site whose domains are open, and where closing them goes. */
-  const domainsShown = () => {
-    const shown = dialog();
-    return typeof shown === 'object' && shown !== null && 'siteDomains' in shown ? shown : null;
-  };
+  const domainsShown = () => dialogOf(dialog(), 'siteDomains');
   /** The site whose domains were closed back to the account dialog, until its Sites section takes it. */
   let sitesReturn: string | null = null;
   function closeDomains(shown: { siteDomains: AccountSite; back?: 'account' }) {

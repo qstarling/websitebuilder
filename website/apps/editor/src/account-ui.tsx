@@ -2,6 +2,12 @@
 
 import { Show, createSignal, type JSX } from 'solid-js';
 import { describeError } from './api/client';
+import type { PlatformDialog } from './platform';
+
+/** The open dialog when it is the object kind with `key` (`'recoveryCodes'`, say), else null. */
+export function dialogOf<K extends string>(shown: PlatformDialog | null, key: K): Extract<PlatformDialog, Record<K, unknown>> | null {
+  return typeof shown === 'object' && shown !== null && key in shown ? (shown as Extract<PlatformDialog, Record<K, unknown>>) : null;
+}
 
 /**
  * A form's requests: `run` runs one while `busy` says so, putting what went wrong in `error` (null when it worked),

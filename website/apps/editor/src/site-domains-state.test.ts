@@ -56,10 +56,9 @@ describe('statusText', () => {
   });
 
   it('says since when a lapsed domain has not been served', () => {
-    expect(statusText(view({ status: 'lapsed', lapsedAt: '2026-12-04T10:00:00Z', failingSince: since })))
-      .toBe(`Lapsed: the TXT record has not been found since ${day}, so the domain is no longer served. Put the record back, then check again.`);
-    expect(statusText(view({ status: 'lapsed', lapsedAt: since })))
-      .toBe(`Lapsed: the TXT record has not been found since ${day}, so the domain is no longer served. Put the record back, then check again.`);
+    const lapsed = `Lapsed: the TXT record has not been found since ${day}, so the domain is no longer served. Put the record back, then check again.`;
+    expect(statusText(view({ status: 'lapsed', lapsedAt: '2026-12-04T10:00:00Z', failingSince: since }))).toBe(lapsed);
+    expect(statusText(view({ status: 'lapsed', lapsedAt: since }))).toBe(lapsed);
   });
 });
 

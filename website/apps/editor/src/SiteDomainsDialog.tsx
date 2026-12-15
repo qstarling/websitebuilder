@@ -27,7 +27,7 @@ async function copyOrSelect(text: string, shown: HTMLElement): Promise<boolean> 
 }
 
 /** One part of a TXT record, with a button that copies it. */
-function RecordValue(props: { term: string; value: string; domain: string; class: string; announce(message: string): void }): JSX.Element {
+function RecordValue(props: { term: 'Name' | 'Value'; value: string; domain: string; announce(message: string): void }): JSX.Element {
   let shown!: HTMLElement;
   const what = () => `${props.term.toLowerCase()} of the TXT record for ${props.domain}`;
   const copy = async () => {
@@ -41,7 +41,7 @@ function RecordValue(props: { term: string; value: string; domain: string; class
       <dt>{props.term}</dt>
       <dd>
         <code ref={shown}>{props.value}</code>
-        <button type="button" class={`button small ghost ${props.class}`} aria-label={`Copy ${what()}`} onClick={() => void copy()}>Copy</button>
+        <button type="button" class={`button small ghost copy-${props.term.toLowerCase()}`} aria-label={`Copy ${what()}`} onClick={() => void copy()}>Copy</button>
       </dd>
     </>
   );
@@ -75,8 +75,8 @@ function DomainRow(props: {
         <dl class="domain-record">
           <dt>Type</dt>
           <dd>TXT</dd>
-          <RecordValue term="Name" value={view().txt.name} domain={view().domain} class="copy-name" announce={props.announce} />
-          <RecordValue term="Value" value={view().txt.value} domain={view().domain} class="copy-value" announce={props.announce} />
+          <RecordValue term="Name" value={view().txt.name} domain={view().domain} announce={props.announce} />
+          <RecordValue term="Value" value={view().txt.value} domain={view().domain} announce={props.announce} />
         </dl>
       </Show>
       <Show when={pointingText(view())}>{(text) => <p class="account-note">{text()}</p>}</Show>

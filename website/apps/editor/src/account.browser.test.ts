@@ -163,6 +163,13 @@ const headings = async (page: Page) => Object.values((await savedDocument(page))
 const status = (page: Page) => page.locator('.status').textContent();
 const addHeading = (page: Page) => page.getByRole('button', { name: '+ heading' }).click();
 const dialog = (page: Page) => page.locator('dialog[open]');
+/** Holds the page's requests to `url` until the function it answers is called. */
+async function hold(page: Page, url: RegExp): Promise<() => void> {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(url, async (route) => { await held; await route.continue(); });
+  return release;
+}
 
 let laptop: Device;
 let recoveryCodes: string[] = [];
@@ -599,9 +606,7 @@ describe('the editor with an account server', () => {
     await page.keyboard.press('Escape');
 
     // Nothing can be added before the list is read.
-    let readList!: () => void;
-    const listHeld = new Promise<void>((resolve) => { readList = resolve; });
-    await page.route(/\/sites\/avery-blog\/domains$/, async (route) => { await listHeld; await route.continue(); });
+    const readList = await hold(page, /\/sites\/avery-blog\/domains$/);
     await account.getByRole('button', { name: 'Domains… of avery-blog' }).click();
     await domains.getByText('Reading the domains…').waitFor();
     expect(await domains.getByLabel('Domain', { exact: true }).count()).toBe(0);
@@ -610,9 +615,7 @@ describe('the editor with an account server', () => {
     await page.unrouteAll();
 
     // Removing one moves focus to its neighbour, and a check of it that answers afterwards is ignored.
-    let answerCheck!: () => void;
-    const checkHeld = new Promise<void>((resolve) => { answerCheck = resolve; });
-    await page.route(/\/domains\/www\.example\.org\/verify$/, async (route) => { await checkHeld; await route.continue(); });
+    const answerCheck = await hold(page, /\/domains\/www\.example\.org\/verify$/);
     await row('www.example.org').getByRole('button', { name: 'Check now: www.example.org' }).click();
     await row('www.example.org').getByRole('button', { name: 'Delete www.example.org' }).click();
     await row('www.example.org').getByRole('button', { name: 'Delete for good: www.example.org' }).click();
