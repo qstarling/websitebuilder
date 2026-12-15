@@ -21,10 +21,5 @@ export type KeyFile = Watched<DeployKeys>;
 export const fixedKeys = (keys: DeployKeys): KeySource => ({ current: () => keys });
 
 /** Reads the key file, throwing a message to show when it cannot, then keeps it current. */
-export async function watchKeyFile(path: string, options: WatchOptions = {}): Promise<KeyFile> {
-  try {
-    return await watchFile(path, parseDeployKeys, options);
-  } catch (error) {
-    throw new Error(`Cannot use the deploy keys ${path}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
+export const watchKeyFile = (path: string, options: WatchOptions = {}): Promise<KeyFile> =>
+  watchFile('the deploy keys', path, parseDeployKeys, options);

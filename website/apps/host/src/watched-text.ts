@@ -77,11 +77,17 @@ function poll<T>(
   return { watched: { current: () => value, reloadFailures: () => failures, close: () => clearInterval(timer) }, check };
 }
 
-/** Reads and parses the file, throwing when it cannot, then keeps it current. */
-export async function watchFile<T>(path: string, parse: (text: string) => T, options: WatchOptions = {}): Promise<Watched<T>> {
+/** Reads and parses the file of `what`, throwing a message to show when it cannot, then keeps it current. */
+export async function watchFile<T>(what: string, path: string, parse: (text: string) => T, options: WatchOptions = {}): Promise<Watched<T>> {
   const read = () => readFile(path, 'utf8');
-  const text = await read();
-  return poll(read, parse, { text, value: parse(text) }, options).watched;
+  let start: { text: string; value: T };
+  try {
+    const text = await read();
+    start = { text, value: parse(text) };
+  } catch (error) {
+    throw new Error(`Cannot use ${what} ${path}: ${message(error)}`);
+  }
+  return poll(read, parse, start, options).watched;
 }
 
 /** Reads a response's body as text, refusing one over `MAX_BYTES`. */
