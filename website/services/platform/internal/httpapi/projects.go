@@ -26,6 +26,7 @@ type projectSummaryView struct {
 	ID             string     `json:"id"`
 	Name           string     `json:"name"`
 	SiteID         *string    `json:"siteId"`
+	Owner          bool       `json:"owner"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
 	Configurations []headView `json:"configurations"`
 }
@@ -75,7 +76,8 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request, rq *reques
 		for j, c := range it.Configurations {
 			heads[j] = headView{Name: c.Name, RevisionID: c.RevisionID, UpdatedAt: c.UpdatedAt}
 		}
-		out.Items = append(out.Items, projectSummaryView{ID: it.ID, Name: it.Name, SiteID: optional(it.SiteID), UpdatedAt: it.UpdatedAt, Configurations: heads})
+		out.Items = append(out.Items, projectSummaryView{ID: it.ID, Name: it.Name, SiteID: optional(it.SiteID),
+			Owner: it.OwnerID == rq.actor.User.ID, UpdatedAt: it.UpdatedAt, Configurations: heads})
 	}
 	out.NextCursor = pagination.Next(p, len(items), func() pagination.Cursor {
 		last := items[len(items)-1]

@@ -319,10 +319,14 @@ func TestSitesAndSharing(t *testing.T) {
 		expect(t, bob.do("PATCH", api+"/projects/"+id, map[string]any{"name": "Shared 2"}), http.StatusOK, "")
 		expect(t, bob.do("PATCH", api+"/projects/"+id, map[string]any{"siteId": nil}), http.StatusForbidden, "forbidden")
 		expect(t, bob.do("DELETE", api+"/projects/"+id, nil), http.StatusForbidden, "forbidden")
-		var bobs list[projectSummaryView]
+		var bobs, alices list[projectSummaryView]
 		bob.do("GET", api+"/projects", nil).decode(t, &bobs)
-		if len(bobs.Items) != 1 {
-			t.Errorf("bob sees %d projects", len(bobs.Items))
+		if len(bobs.Items) != 1 || bobs.Items[0].Owner {
+			t.Errorf("bob sees %+v", bobs.Items)
+		}
+		alice.do("GET", api+"/projects", nil).decode(t, &alices)
+		if len(alices.Items) != 1 || !alices.Items[0].Owner {
+			t.Errorf("alice sees %+v", alices.Items)
 		}
 		// Removed from the site, bob loses it.
 		expect(t, alice.do("DELETE", api+"/sites/team-blog/members/bob", nil), http.StatusNoContent, "")

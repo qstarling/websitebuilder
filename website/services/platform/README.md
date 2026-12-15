@@ -96,7 +96,8 @@ Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case",
   site, `{items: [{domain, site}]}`, each site's primary domain first, with a strong `ETag` (`304` for a matching
   `If-None-Match`). pb-host polls it.
 - **Projects**:
-  - `GET|POST /projects` and `GET|PATCH|DELETE /projects/{id}`;
+  - `GET|POST /projects` and `GET|PATCH|DELETE /projects/{id}`; each listed project says whether you own it
+    (`owner`);
   - the trash, for browser sessions only: `GET /projects/deleted` lists your deleted projects, latest deleted first,
     as `{id, name, siteId, deletedAt, purgeAt, bytesUsed}` (`purgeAt` is null when retention never purges), and
     `POST /projects/{id}/restore` (the owner only; anyone else gets `404`) → `200 project`, or `403 quota-exceeded`
