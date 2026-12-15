@@ -2,6 +2,12 @@
 
 import { Show, createSignal, type JSX } from 'solid-js';
 import { describeError } from './api/client';
+import type { PlatformDialog } from './platform';
+
+/** The open dialog when it is the object kind with `key` (`'recoveryCodes'`, say), else null. */
+export function dialogOf<K extends string>(shown: PlatformDialog | null, key: K): Extract<PlatformDialog, Record<K, unknown>> | null {
+  return typeof shown === 'object' && shown !== null && key in shown ? (shown as Extract<PlatformDialog, Record<K, unknown>>) : null;
+}
 
 /**
  * A form's requests: `run` runs one while `busy` says so, putting what went wrong in `error` (null when it worked),
@@ -33,9 +39,9 @@ export function readForm(event: SubmitEvent): (name: string) => string {
   return (name) => String(form.get(name) ?? '').trim();
 }
 
-/** An error message for a form, read out when it appears. */
-export function FormError(props: { error: string | null }): JSX.Element {
-  return <Show when={props.error}>{(message) => <p class="import-error account-error" role="alert">{message()}</p>}</Show>;
+/** An error message for a form, read out when it appears; `id` lets a field name it in aria-describedby. */
+export function FormError(props: { error: string | null; id?: string }): JSX.Element {
+  return <Show when={props.error}>{(message) => <p class="import-error account-error" role="alert" id={props.id}>{message()}</p>}</Show>;
 }
 
 /** A Delete button that asks for a second press ("Delete for good") while `confirming`. */

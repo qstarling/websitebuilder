@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
@@ -51,6 +53,16 @@ type Config struct {
 	// returned with the tokens for them.
 	HostURL   string
 	AssetsURL string
+	// DomainPolicy is which custom domains sites may claim; nil turns
+	// custom domains off (503 not-configured).
+	DomainPolicy *domains.Policy
+	// DomainTarget is what owners are told to point their domains at.
+	DomainTarget DomainTarget
+	// Resolver looks up the TXT records that prove domain claims; nil is
+	// the system's.
+	Resolver domains.Resolver
+	// HostToken is the bearer token GET /host/domains needs; "" turns it off (404).
+	HostToken string
 	Logger    *slog.Logger
 	// Now is the clock (tests move it); nil is time.Now.
 	Now func() time.Time
@@ -67,6 +79,10 @@ type Server struct {
 	api      *http.ServeMux
 	routes   []route
 	editor   http.Handler
+	// verifier checks domain claims, for requests and rechecks alike, so
+	// both share its bound on concurrent lookups.
+	verifier  *domains.Verifier
+	rechecker *domains.Rechecker
 	// hasUsers is set once an account is known to exist: accounts are never
 	// deleted (only disabled), so a signed-out GET /session stops counting them.
 	hasUsers atomic.Bool
@@ -89,6 +105,9 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.Resolver == nil {
+		cfg.Resolver = net.DefaultResolver
+	}
 	if cfg.Limits.MaxDocumentBytes == 0 {
 		cfg.Limits = config.DefaultLimits()
 	}
@@ -98,10 +117,12 @@ func New(cfg Config) (*Server, error) {
 		sessions: &auth.Sessions{
 			Store: cfg.Store, Secret: cfg.Secret, Secure: cfg.CookieSecure, Now: cfg.Now,
 		},
-		limits: ratelimit.New(ratelimit.Config{Limits: cfg.Limits, Now: cfg.Now}),
-		log:    cfg.Logger,
-		api:    http.NewServeMux(),
+		limits:   ratelimit.New(ratelimit.Config{Limits: cfg.Limits, Now: cfg.Now}),
+		log:      cfg.Logger,
+		api:      http.NewServeMux(),
+		verifier: domains.NewVerifier(cfg.Resolver),
 	}
+	s.rechecker = &domains.Rechecker{Store: cfg.Store, Verifier: s.verifier}
 	cfg.Passkeys.Now = cfg.Now
 	s.metrics = newMetrics(s)
 	s.routes = s.routeTable()

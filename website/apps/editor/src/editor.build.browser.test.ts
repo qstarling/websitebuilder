@@ -146,7 +146,7 @@ describe('editor build', () => {
     await page.context().close();
   });
 
-  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code, the Timeline dock and the Site tab in chunks of their own', async (context) => {
+  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code, the Timeline dock, the Site tab and the domains dialog in chunks of their own', async (context) => {
     if (!browser) return context.skip();
     const html = await readFile(join(outDir, 'index.html'), 'utf8');
     const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
@@ -171,6 +171,9 @@ describe('editor build', () => {
     const picker = chunks.find((name) => /^ImagePicker-.*\.js$/.test(name));
     expect(picker).toBeDefined();
     expect(startup.has(picker!)).toBe(false);
+    const domains = chunks.find((name) => /^SiteDomainsDialog-.*\.js$/.test(name));
+    expect(domains).toBeDefined();
+    expect(startup.has(domains!)).toBe(false);
     // Not loaded at start: three.js, the publishing engine (publishSite's errors name this code), the publish
     // dialog (its deploy buttons), the account side, and the motion code (the canvas renders still, with
     // renderPageStill: the Animation panel's chunk brings the rest).
@@ -183,7 +186,11 @@ describe('editor build', () => {
       const site = ['Repeat the navigation', 'Make a custom header'];
       // The share metadata (renderer head.ts, which only publishing uses) and the image picker load when needed.
       const images = ['og:site_name', 'Images in this site'];
-      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site, ...images]) expect(code).not.toContain(absent);
+      // The account's sites, and a site's domains, load with the account side and the domains dialog.
+      const domains = ['Create site', 'Check now', 'Waiting for the TXT record'];
+      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site, ...images, ...domains]) {
+        expect(code).not.toContain(absent);
+      }
     }
     // It is still built, in a chunk loaded later (shared by the Animation panel and publishing).
     const scripts = await Promise.all(chunks.filter((name) => name.endsWith('.js')).map((chunk) => readFile(join(outDir, 'assets', chunk), 'utf8')));

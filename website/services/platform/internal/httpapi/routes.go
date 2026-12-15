@@ -8,7 +8,8 @@ import (
 // Policies used by the route table.
 var (
 	public = authz.Policy{Auth: authz.Public}
-	// preSession is for sign-up, sign-in and recovery: no session cookie is read.
+	// preSession is for sign-up, sign-in and recovery, and for the routes that
+	// check a bearer token of their own: no session cookie or API token is read.
 	preSession = authz.Policy{Auth: authz.Public, IgnoreSession: true}
 	signedIn   = authz.Policy{Auth: authz.Session}
 	anySession = authz.Policy{Auth: authz.Session, Recovery: true}
@@ -37,7 +38,7 @@ func (s *Server) routeTable() []route {
 	return []route{
 		{pattern: "GET /healthz", policy: public, handler: s.healthz},
 		{pattern: "GET /readyz", policy: public, handler: s.readyz},
-		{pattern: "GET /metrics", policy: public, handler: s.serveMetrics},
+		{pattern: "GET /metrics", policy: preSession, handler: s.serveMetrics},
 
 		// Public: signed out it answers 200 with no user, so the editor can ask without a failed request.
 		{pattern: "GET " + api + "/session", policy: public, handler: s.getSession},
@@ -82,6 +83,12 @@ func (s *Server) routeTable() []route {
 		{pattern: "DELETE " + api + "/sites/{site}", policy: siteOwner, handler: s.deleteSite},
 		{pattern: "PUT " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.putMember},
 		{pattern: "DELETE " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.deleteMember},
+		{pattern: "GET " + api + "/sites/{site}/domains", policy: siteMember, handler: s.listDomains},
+		{pattern: "POST " + api + "/sites/{site}/domains", policy: siteOwner, handler: s.addDomain},
+		{pattern: "POST " + api + "/sites/{site}/domains/{domain}/verify", policy: siteOwner, handler: s.verifyDomain},
+		{pattern: "DELETE " + api + "/sites/{site}/domains/{domain}", policy: siteOwner, handler: s.removeDomain},
+		// pb-host's domain map, with PB_API_HOST_TOKEN checked by the handler, as /metrics does.
+		{pattern: "GET " + api + "/host/domains", policy: preSession, handler: s.hostDomains},
 
 		{pattern: "GET " + api + "/projects", policy: readProjects, handler: s.listProjects},
 		{pattern: "POST " + api + "/projects", policy: signedIn, handler: s.createProject},

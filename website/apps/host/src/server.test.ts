@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parseDomainMap, type DomainMap } from './domain-map.js';
 import { HostStore } from './store.js';
 import { createHost, hostName } from './server.js';
 import { TOKEN, sha256, startTestHost, tempDir, type TestHost } from './test/helpers.js';
@@ -232,5 +233,100 @@ describe('addresses', () => {
     expect(make('https://example.com/sub')).toThrow('without a path');
     expect(make('https://sites.example', { customDomains: { 'x.sites.example': 'blog' } })).toThrow('overlaps');
     expect(make('https://sites.example', { customDomains: { 'www.example.com': 'Bad Name' } })).toThrow('not a valid site name');
+    // An IP address or a name without a dot is one of the host's internal names, never a site's.
+    expect(make('https://sites.example', { customDomains: { intranet: 'blog' } })).toThrow('internal');
+    expect(make('https://sites.example', { customDomains: { '10.0.0.1': 'blog' } })).toThrow('internal');
+  });
+});
+
+/** A domain map that a test changes, as pb-api's would between polls. */
+function domainMap(...items: [string, string][]) {
+  let map: DomainMap = parseDomainMap('{"items":[]}');
+  const source = {
+    current: () => map,
+    reloadFailures: () => 2,
+    set: (...next: [string, string][]) => {
+      map = parseDomainMap(JSON.stringify({ items: next.map(([domain, site]) => ({ domain, site })) }));
+    },
+  };
+  source.set(...items);
+  return source;
+}
+
+describe('custom domains from pb-api', () => {
+  const metrics = async () => (await t.api('GET', '/metrics')).text;
+
+  it('serves a mapped domain until it leaves the map, with its first domain as the address', async () => {
+    const domains = domainMap(['www.example.org', 'blog'], ['example.org', 'blog']);
+    await t.close();
+    t = await startTestHost({ domains });
+    await t.deploy('blog', site, true);
+    expect((await t.request('GET', '/about', { host: 'example.org' })).text).toBe('<h1>about</h1>');
+    expect((await t.request('GET', '/', { host: 'www.example.org:443' })).status).toBe(200);
+    expect((await t.api('GET', '/v1/sites/blog')).json().productionUrl).toBe('http://www.example.org');
+    expect(t.host.productionUrl('other')).toBe('http://other.localhost:8790');
+
+    domains.set(['example.org', 'blog']);
+    expect((await t.request('GET', '/', { host: 'www.example.org' })).status).toBe(421);
+    expect(t.host.productionUrl('blog')).toBe('http://example.org');
+    expect(await metrics()).toContain('pb_host_domains 1\n');
+    expect(await metrics()).toContain('pb_host_domains_reload_failures_total 2\n');
+  });
+
+  it('lets a static custom domain win, and skips entries that overlap the host\'s own names', async () => {
+    const domains = domainMap(['www.example.com', 'other'], ['blog.localhost', 'other'], ['a.b.localhost', 'other'], ['example.net', 'other'], ['Bad.example', 'other']);
+    await t.close();
+    t = await startTestHost({ customDomains: { 'www.example.com': 'blog' }, domains });
+    await t.deploy('blog', { 'index.html': 'blog' }, true);
+    await t.deploy('other', { 'index.html': 'other' }, true);
+    expect((await t.request('GET', '/', { host: 'www.example.com' })).text).toBe('blog');
+    expect((await t.request('GET', '/', { host: 'example.net' })).text).toBe('other');
+    expect((await t.request('GET', '/', { host: 'a.b.localhost' })).status).toBe(421);
+    expect(t.host.productionUrl('blog')).toBe('http://www.example.com');
+    expect(t.host.productionUrl('other')).toBe('http://example.net');
+    // One bad name, one static conflict, two overlaps; counted once per map, however often it is used.
+    expect(await metrics()).toContain('pb_host_domains_rejected_total 4\n');
+    expect(await metrics()).toContain('pb_host_domains_rejected_total 4\n');
+    domains.set(['blog.localhost', 'other']);
+    expect((await t.request('GET', '/', { host: 'example.net' })).status).toBe(421);
+    expect(await metrics()).toContain('pb_host_domains_rejected_total 5\n');
+  });
+
+  it('answers a TLS certificate\'s ask for the names it serves, and no others', async () => {
+    await t.close();
+    t = await startTestHost({ customDomains: { 'www.example.com': 'blog' }, domains: domainMap(['example.org', 'shop']) });
+    const live = await t.deploy('live', site, true);
+    await t.deploy('draft', site);
+    const ask = async (domain: string | undefined, host = 'localhost:8790') =>
+      (await t.request('GET', domain === undefined ? '/tls/ask' : `/tls/ask?domain=${encodeURIComponent(domain)}`, { host })).status;
+    for (const host of ['localhost:8790', 'pb-host:8790', '10.1.2.3']) {
+      expect(await ask('www.example.com', host)).toBe(200);
+      expect(await ask('example.org', host)).toBe(200);
+      expect(await ask('LIVE.localhost', host)).toBe(200);
+    }
+    expect(await ask('draft.localhost')).toBe(404);
+    expect(await ask('missing.localhost')).toBe(404);
+    expect(await ask(`${live.id}--live.localhost`)).toBe(404);
+    expect(await ask('evil.example')).toBe(404);
+    expect(await ask('localhost')).toBe(404);
+    expect(await ask('pb-host')).toBe(404);
+    expect(await ask(undefined)).toBe(404);
+    // Not on a site's address.
+    expect((await t.request('GET', '/tls/ask?domain=live.localhost', { host: 'live.localhost' })).status).toBe(404);
+    expect(await metrics()).toContain('pb_host_tls_ask_total{answer="yes"} 9\n');
+    expect(await metrics()).toContain('pb_host_tls_ask_total{answer="no"} 7\n');
+  });
+
+  it('answers only health checks, asks and metrics at an internal name or an IP address', async () => {
+    await t.deploy('blog', site, true);
+    for (const host of ['pb-host:8790', 'pb-host', '10.1.2.3:8790', '[fd00::1]:8790']) {
+      expect((await t.request('GET', '/healthz', { host })).text).toBe('ok\n');
+      expect((await t.request('GET', '/metrics', { host })).status).toBe(401);
+      expect((await t.request('GET', '/metrics', { host, headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(200);
+      expect((await t.request('GET', '/v1/sites/blog', { host, headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
+      expect((await t.request('GET', '/', { host })).status).toBe(404);
+      expect((await t.request('POST', '/tls/ask?domain=blog.localhost', { host })).status).toBe(404);
+    }
+    expect(await metrics()).toMatch(/pb_host_http_requests_total\{route="internal",status="404"\} 12/);
   });
 });

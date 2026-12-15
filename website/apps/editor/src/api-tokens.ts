@@ -45,6 +45,10 @@ export async function listSites(api: ApiClient): Promise<AccountSite[]> {
   return (await api.get<{ items: AccountSite[] }>('/sites')).data?.items ?? [];
 }
 
+export async function createSite(api: ApiClient, name: string): Promise<AccountSite> {
+  return (await api.request<AccountSite>('POST', '/sites', { body: { name } })).data!;
+}
+
 export async function listTokens(api: ApiClient): Promise<ApiToken[]> {
   return (await api.get<{ items: ApiToken[] }>('/account/tokens')).data?.items ?? [];
 }
@@ -67,10 +71,12 @@ export async function answerLogin(api: ApiClient, userCode: string, answer: Gran
   await api.request('POST', '/cli/login/approve', { body: { userCode, ...(answer === 'deny' ? { deny: true } : grantBody(answer)) } });
 }
 
-/** Publishing's and uploads' view of the account (see account-hosting.ts). */
-export function createAccountHosting(api: ApiClient): AccountHosting {
+/** Publishing's and uploads' view of the account (see account-hosting.ts); `openDomains` shows a site's domains. */
+export function createAccountHosting(api: ApiClient, openDomains: AccountHosting['openDomains']): AccountHosting {
   return {
+    openDomains,
     sites: () => listSites(api),
+    createSite: (name: string) => createSite(api, name),
     async deployToken(site: string, access: DeployAccess) {
       return (await api.request<{ token: string; hostUrl: string }>('POST', `/sites/${encodeURIComponent(site)}/deploy-tokens`, { body: { access } })).data!;
     },

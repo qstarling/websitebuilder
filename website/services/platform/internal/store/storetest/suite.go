@@ -28,6 +28,7 @@ func Run(t *testing.T, open func(testing.TB) TestStore) {
 		{"Sessions", testSessions},
 		{"Invites", testInvites},
 		{"SitesAndMembers", testSites},
+		{"SiteDomains", testSiteDomains},
 		{"ProjectAccessAndCursor", testProjects},
 		{"BlobsAreDeduplicatedPerProject", testBlobs},
 		{"RevisionsAndIdempotencyKeys", testRevisions},

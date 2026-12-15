@@ -1,7 +1,7 @@
 // Package quota checks the per-account limits: projects owned, sites
-// created, configurations per project, and the storage an owner's documents
-// take. Each check reads counts in the caller's transaction, so the decision
-// and the write that follows it commit together.
+// created, domains per site, configurations per project, and the storage an
+// owner's documents take. Each check reads counts in the caller's
+// transaction, so the decision and the write that follows it commit together.
 package quota
 
 import (
@@ -46,6 +46,18 @@ func NewSite(ctx context.Context, q store.Queries, l config.Limits, userID strin
 	}
 	if n >= int64(l.MaxSites) {
 		return exceeded("An account can create at most %d sites.", l.MaxSites)
+	}
+	return nil
+}
+
+// NewDomain checks that the site may have one more domain.
+func NewDomain(ctx context.Context, q store.Queries, l config.Limits, siteID string) error {
+	n, err := q.CountSiteDomains(ctx, siteID)
+	if err != nil {
+		return err
+	}
+	if n >= int64(l.MaxDomainsPerSite) {
+		return exceeded("A site can have at most %d domains; remove one first.", l.MaxDomainsPerSite)
 	}
 	return nil
 }

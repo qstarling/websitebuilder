@@ -3,10 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains/dnstest"
 )
 
 const testSecret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
@@ -57,8 +62,24 @@ func TestCommands(t *testing.T) {
 		!strings.Contains(stderr, "same site") {
 		t.Errorf("same-site guard: %d %s", code, stderr)
 	}
+	if code, _, stderr := runCmd(t, env, "serve", "-dev", "-dns-resolver", "nonsense"); code != 2 || !strings.Contains(stderr, "-dns-resolver") {
+		t.Errorf("bad resolver: %d %s", code, stderr)
+	}
 	bad := map[string]string{"PB_API_DATABASE_URL": "mysql://u:secretpw@x/db", "PB_API_SECRET": testSecret}
 	if code, _, stderr := runCmd(t, bad, "migrate", "up"); code != 1 || strings.Contains(stderr, "secretpw") {
 		t.Errorf("bad URL: %d %s", code, stderr)
+	}
+}
+
+// -dns-resolver sends domain checks to that server; without it they use the system's.
+func TestResolver(t *testing.T) {
+	dns := dnstest.Start(t)
+	dns.SetTXT("_pb-verify.www.example.org", "pb-verify=abc")
+	if resolver(&config.Config{}) != net.DefaultResolver {
+		t.Error("no -dns-resolver should be the system's resolver")
+	}
+	got, err := resolver(&config.Config{DNSResolver: dns.Addr}).LookupTXT(context.Background(), "_pb-verify.www.example.org")
+	if err != nil || !slices.Equal(got, []string{"pb-verify=abc"}) {
+		t.Errorf("records %v %v", got, err)
 	}
 }

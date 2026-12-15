@@ -6,7 +6,7 @@
 
 import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
 import type { Session } from './account-state';
-import { FormError, closeOnOutside, createRunner, readForm } from './account-ui';
+import { FormError, closeOnOutside, createRunner, dialogOf, readForm } from './account-ui';
 import { AccountDialog } from './AccountDialog';
 import { CliLoginDialog } from './ApiTokens';
 import { ModalDialog } from './ModalDialog';
@@ -21,15 +21,9 @@ export function AccountMenu(props: { platform: PlatformContext }): JSX.Element {
   onCleanup(closeOnOutside(() => menu, open, () => setOpen(false)));
 
   /** The recovery codes dialog, while it is the one open. */
-  const codesShown = () => {
-    const shown = platform.dialog();
-    return typeof shown === 'object' && shown !== null && 'recoveryCodes' in shown ? shown : null;
-  };
+  const codesShown = () => dialogOf(platform.dialog(), 'recoveryCodes');
   /** The code of the `pb login` being approved, while that dialog is open. */
-  const cliLogin = () => {
-    const shown = platform.dialog();
-    return typeof shown === 'object' && shown !== null && 'cliLogin' in shown ? shown.cliLogin : null;
-  };
+  const cliLogin = () => dialogOf(platform.dialog(), 'cliLogin')?.cliLogin ?? null;
   /** After a new account's codes: signed in, which may offer to upload this device's projects. */
   const closeCodes = (after: Session | undefined) => (after ? platform.signedIn(after) : platform.setDialog(null));
 
@@ -59,7 +53,7 @@ export function AccountMenu(props: { platform: PlatformContext }): JSX.Element {
             <Show when={open()}>
               <div class="account-menu-list" id="account-menu-list">
                 <p class="account-who">Signed in as <strong>{user().displayName}</strong> (@{user().username})</p>
-                <button class="button small ghost" onClick={choose(() => platform.setDialog('account'))}>Passkeys and sessions…</button>
+                <button class="button small ghost" onClick={choose(() => platform.setDialog('account'))}>Account…</button>
                 <Show when={platform.account.state().kind === 'signedIn' && platform.unlinked().length > 0}>
                   <button class="button small ghost" onClick={choose(() => platform.setDialog('upload'))}>Upload projects from this device…</button>
                 </Show>
@@ -73,7 +67,7 @@ export function AccountMenu(props: { platform: PlatformContext }): JSX.Element {
         <SignInDialog platform={platform} />
       </Show>
       <Show when={platform.dialog() === 'account'}>
-        <AccountDialog platform={platform} />
+        <AccountDialog platform={platform} returnFocus={() => menu?.querySelector<HTMLElement>('.account-button') ?? undefined} />
       </Show>
       <Show when={cliLogin()} keyed>
         {(code) => <CliLoginDialog platform={platform} code={code} onDone={platform.cliLoginDone} />}

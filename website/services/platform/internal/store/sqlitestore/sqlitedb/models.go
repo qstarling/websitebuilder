@@ -145,6 +145,20 @@ type Site struct {
 	CreatedAt int64
 }
 
+type SiteDomain struct {
+	ID           string
+	SiteID       string
+	Domain       string
+	Token        string
+	CreatedBy    string
+	CreatedAt    int64
+	VerifiedAt   sql.NullInt64
+	CheckedAt    sql.NullInt64
+	FailingSince sql.NullInt64
+	LapsedAt     sql.NullInt64
+	Problem      sql.NullString
+}
+
 type SiteMember struct {
 	SiteID string
 	UserID string

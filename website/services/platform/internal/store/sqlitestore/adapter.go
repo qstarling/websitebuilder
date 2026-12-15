@@ -361,6 +361,83 @@ func (q queries) DeleteSiteMember(ctx context.Context, siteID, userID string) er
 	return affected(q.q.DeleteSiteMember(ctx, db.DeleteSiteMemberParams{SiteID: siteID, UserID: userID}))
 }
 
+// Site domains
+
+func (q queries) CreateSiteDomain(ctx context.Context, d store.SiteDomain) error {
+	return mapErr(q.q.CreateSiteDomain(ctx, db.CreateSiteDomainParams{
+		ID: d.ID, SiteID: d.SiteID, Domain: d.Domain, Token: d.Token, CreatedBy: d.CreatedBy, CreatedAt: toTime(d.CreatedAt),
+	}))
+}
+
+func siteDomainFrom(d db.SiteDomain) store.SiteDomain {
+	return store.SiteDomain{
+		ID: d.ID, SiteID: d.SiteID, Domain: d.Domain, Token: d.Token, CreatedBy: d.CreatedBy, CreatedAt: fromTime(d.CreatedAt),
+		VerifiedAt: fromNullTime(d.VerifiedAt), CheckedAt: fromNullTime(d.CheckedAt), FailingSince: fromNullTime(d.FailingSince),
+		LapsedAt: fromNullTime(d.LapsedAt), Problem: d.Problem.String,
+	}
+}
+
+func (q queries) ListSiteDomains(ctx context.Context, siteID string) ([]store.SiteDomain, error) {
+	rows, err := q.q.ListSiteDomains(ctx, siteID)
+	return mapRows(rows, err, siteDomainFrom)
+}
+
+func (q queries) GetSiteDomain(ctx context.Context, siteID, domain string) (store.SiteDomain, error) {
+	d, err := one(q.q.GetSiteDomain(ctx, db.GetSiteDomainParams{SiteID: siteID, Domain: domain}))
+	return siteDomainFrom(d), err
+}
+
+func (q queries) GetVerifiedSiteDomain(ctx context.Context, domain string) (store.SiteDomain, error) {
+	d, err := one(q.q.GetVerifiedSiteDomain(ctx, domain))
+	return siteDomainFrom(d), err
+}
+
+func (q queries) CountSiteDomains(ctx context.Context, siteID string) (int64, error) {
+	return one(q.q.CountSiteDomains(ctx, siteID))
+}
+
+func (q queries) DeleteSiteDomain(ctx context.Context, siteID, domain string) error {
+	return affected(q.q.DeleteSiteDomain(ctx, db.DeleteSiteDomainParams{SiteID: siteID, Domain: domain}))
+}
+
+func (q queries) SetSiteDomainChecked(ctx context.Context, id string, at, notAfter time.Time) error {
+	return affected(q.q.SetSiteDomainChecked(ctx, db.SetSiteDomainCheckedParams{
+		CheckedAt: toNullTime(at), ID: id, CheckedBefore: toNullTime(notAfter),
+	}))
+}
+
+func (q queries) MarkSiteDomainVerified(ctx context.Context, id string, at time.Time) error {
+	return affected(q.q.MarkSiteDomainVerified(ctx, db.MarkSiteDomainVerifiedParams{Now: toNullTime(at), ID: id}))
+}
+
+func (q queries) MarkSiteDomainProblem(ctx context.Context, id string, at time.Time, problem string, failing bool) error {
+	p := db.MarkSiteDomainProblemParams{Problem: nullString(problem), ID: id, Now: toNullTime(at)}
+	if failing {
+		p.FailingSince = toNullTime(at)
+	}
+	return affected(q.q.MarkSiteDomainProblem(ctx, p))
+}
+
+func (q queries) LapseSiteDomain(ctx context.Context, id string, at, failingBefore time.Time) error {
+	return affected(q.q.LapseSiteDomain(ctx, db.LapseSiteDomainParams{Now: toNullTime(at), ID: id, FailingBefore: toNullTime(failingBefore)}))
+}
+
+func (q queries) ListDomainsToRecheck(ctx context.Context, checkedBefore time.Time, limit int) ([]store.SiteDomain, error) {
+	rows, err := q.q.ListDomainsToRecheck(ctx, db.ListDomainsToRecheckParams{CheckedBefore: toNullTime(checkedBefore), RowLimit: dbLimit(limit)})
+	return mapRows(rows, err, siteDomainFrom)
+}
+
+func (q queries) DeleteStalePendingDomains(ctx context.Context, createdBefore time.Time) error {
+	return mapErr(q.q.DeleteStalePendingDomains(ctx, toTime(createdBefore)))
+}
+
+func (q queries) ListVerifiedDomainMap(ctx context.Context) ([]store.DomainMapEntry, error) {
+	rows, err := q.q.ListVerifiedDomainMap(ctx)
+	return mapRows(rows, err, func(r db.ListVerifiedDomainMapRow) store.DomainMapEntry {
+		return store.DomainMapEntry{Domain: r.Domain, Site: r.Site}
+	})
+}
+
 // Projects
 
 func (q queries) CreateProject(ctx context.Context, p store.Project) error {

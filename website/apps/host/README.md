@@ -82,6 +82,7 @@ node apps/host/dist/bin.js serve \
 | `--keep-deploys` | `20` | Finished deploys kept per site, besides production; older ones are deleted |
 | `--max-file-mb` / `--max-deploy-mb` | `100` / `1024` | Largest file, and largest deploy |
 | `--deploy-keys` | `$PB_HOST_DEPLOY_KEYS` | pb-api's public keys, `[{ "kid", "publicKey" }]` as `pb-api keys generate` or `keys public` prints them, or `GET /api/v1/deploy-keys`' `{ "items": [...] }`: accept its deploy tokens. Each kid must be its key's. The file is read every 30 seconds and used again when its content changes, so a key rotation needs no restart; a file that cannot be read or parsed keeps the last keys, and is counted once per broken content or error |
+| `--domains` | `$PB_HOST_DOMAINS` | The custom domains pb-api has verified: its `GET /api/v1/host/domains`, or a file of the same JSON. See [Custom domains from pb-api](#custom-domains-from-pb-api) |
 | `--allow-no-token` | | Listen beyond this computer without a token or deploy keys (when a proxy in front checks who deploys) |
 
 What you set up around it, with any provider:
@@ -95,6 +96,60 @@ What you set up around it, with any provider:
   the asset server's token. `$PB_HOST_METRICS_TOKEN`, when set, also reads `/metrics`; with deploy keys and no legacy
   token it is the only way to.
 - **The API on its own domain** (`--api-url`) is a good idea: no site can then share a parent domain with it.
+
+### Custom domains from pb-api
+
+Site owners add their own domains in the editor, and pb-api verifies them by DNS. The host serves them by polling
+pb-api's map, every 30 seconds, with the host token pb-api was given in `$PB_API_HOST_TOKEN`:
+
+```sh
+export PB_HOST_DOMAINS_TOKEN="…"     # pb-api's $PB_API_HOST_TOKEN; never on the command line
+node apps/host/dist/bin.js serve --domains https://deploy.example.com/api/v1/host/domains …
+```
+
+- The URL must be `https`, unless pb-api is on this computer or at an internal name without a dot (`http://pb-api:8080`,
+  in a container network): the token travels with every request.
+- Each poll sends the last answer's ETag, so an unchanged map costs pb-api a `304`. An answer must come within 10
+  seconds and be at most 1 MiB.
+- When pb-api cannot be reached, or answers something that is not a map, the last good map stays in use, and the
+  failure is logged and counted once. The last good map is also kept in `<root>/domains-cache.json`, so a host that
+  starts while pb-api is down serves the domains it served before (or none, logging why).
+- `--domains` also takes a file of the same JSON (`{"items":[{"domain":"www.example.com","site":"blog"}]}`), read
+  like `--deploy-keys`; it must be readable at the start.
+- A domain becomes the site's production address when it is the site's first in the map (its primary domain), unless
+  the site has a `--custom-domain`. A `--custom-domain` wins over the map's entry for the same name.
+- Each entry is checked again: a domain name in lowercase A-labels and a valid site name, and not the sites domain,
+  one of its subdomains, or the API's address. Entries that fail are skipped and counted.
+
+### Certificates on demand: `/tls/ask`
+
+A proxy that gets certificates as names are first visited (Caddy's on-demand TLS) must ask first, or anyone could
+make it request certificates for any name pointed at it. `GET /tls/ask?domain=<host>` answers `200` for a name the
+host serves at a fixed address: a `--custom-domain`, a domain in the map, and `<site>.<sites domain>` once the site
+has a production deploy. Everything else gets `404`, previews included: there is no bound on them, and a certificate
+each would soon reach Let's Encrypt's rate limits, so they need the wildcard certificate.
+
+The ask is answered on the API address, and at the host's **internal** names: any IP address or name without a dot
+(`pb-host`, as another container reaches it). Those answer only `/healthz`, `/tls/ask` and `/metrics` (with its
+token), and `404` to anything else; sites' names always have a dot. With Caddy in the same container network:
+
+```
+{
+	on_demand_tls {
+		ask http://pb-host:8790/tls/ask
+	}
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy pb-host:8790
+}
+```
+
+The ask refuses the API address and previews, so those need certificates of their own: a site block for the API
+address, and one for `*.<sites domain>` with a wildcard certificate (DNS challenge).
 
 Nothing here is specific to a provider. Deploying to a static hosting service instead stays possible with
 `pb publish --out <dir>` and that service's own tools.
@@ -153,6 +208,7 @@ reach the API.
 | `POST /v1/sites/{site}/production` with `{ deploy }` | the site, now serving that deploy |
 | `GET /healthz` | `ok` |
 | `GET /metrics` | Prometheus metrics (below) |
+| `GET /tls/ask?domain=<host>` | `ok`, or `404` for a name the host does not serve at a fixed address ([above](#certificates-on-demand-tlsask)); needs no token |
 
 A deploy lists its files by content hash first, and only the files the host does not have are uploaded, so an
 unchanged image is never sent twice. Each upload must have exactly the size and SHA-256 the deploy listed, and only
@@ -175,10 +231,12 @@ never hold a token, other headers or query strings.
 `GET /metrics` on the API address answers in the Prometheus text format, and needs the token like the rest of the API:
 `pb_host_http_requests_total` by route and status, `pb_host_http_request_duration_seconds`, a histogram by route,
 `pb_host_auth_failures_total` by reason (`expired`, `unknown-key`, `bad-signature`, `wrong-site`, `not-allowed`,
-`missing`, …), and with deploy keys, `pb_host_deploy_keys` (the keys in use) and
-`pb_host_deploy_keys_reload_failures_total`.
-A route is a fixed name (`GET /v1/sites/:site/deploys`, `site` for every site file, `unknown-host`, `api` for an
-unknown API path), so no client can add labels. It is written by hand (`src/observe.ts`), as the host has no runtime
+`missing`, …), `pb_host_tls_ask_total` by answer (`yes`, `no`), with deploy keys, `pb_host_deploy_keys` (the keys in
+use) and `pb_host_deploy_keys_reload_failures_total`, and with `--domains`, `pb_host_domains` (the map's domains
+served), `pb_host_domains_reload_failures_total` and `pb_host_domains_rejected_total` (entries skipped, counted once
+per map).
+A route is a fixed name (`GET /v1/sites/:site/deploys`, `GET /tls/ask`, `site` for every site file, `unknown-host`,
+`api` for an unknown API path, `internal` for any other path at an internal name), so no client can add labels. It is written by hand (`src/observe.ts`), as the host has no runtime
 dependencies.
 
 ## Storage

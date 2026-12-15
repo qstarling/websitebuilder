@@ -1,9 +1,10 @@
 /** The publish report: what would be published or why it cannot be, the site address, the download, and deploying to a host. */
 
-import { For, Show, untrack, type Accessor, type JSX } from 'solid-js';
+import { For, Show, createSignal, untrack, type Accessor, type JSX } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { isSiteName, normalizeHostUrl } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
+import { SITE_NAME_RULE } from './account-hosting';
 import { groupAltWarnings, type PublishState } from './publish-state';
 
 /** Scrolls a message that just appeared into view, since the dialog's body scrolls. */
@@ -49,9 +50,44 @@ function LegacyHost(props: { state: PublishState }): JSX.Element {
   );
 }
 
+/** Creates a site in the account, starting from `initial`; the new site is then the one deploys go to. */
+function NewSiteForm(props: { state: PublishState; initial: string; onCreated: () => void }): JSX.Element {
+  const state = props.state;
+  const [name, setName] = createSignal(untrack(() => props.initial));
+  /** Whether submitting was refused for an empty name. */
+  const [refused, setRefused] = createSignal(false);
+  return (
+    <form
+      class="new-site"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void state.createSite(name().trim()).then((created) => created && props.onCreated());
+      }}
+    >
+      <label>New site name
+        <input
+          name="new-site"
+          value={name()}
+          aria-describedby="new-site-hint"
+          required
+          aria-invalid={(name() !== '' || refused()) && !isSiteName(name().trim())}
+          onInvalid={() => setRefused(true)}
+          onInput={(event) => setName(event.currentTarget.value)}
+        />
+      </label>
+      <small id="new-site-hint">{SITE_NAME_RULE} It is part of the site's address.</small>
+      <Show when={state.siteError()}>{(message) => <p class="import-error" role="alert">{message()}</p>}</Show>
+      <button class="button ghost" type="submit" disabled={state.creatingSite()}>{state.creatingSite() ? 'Creating…' : 'Create site'}</button>
+    </form>
+  );
+}
+
 export function PublishDialog(props: { publish: PublishState; document: Accessor<SiteDocument> }) {
   const state = props.publish;
   const warnings = () => groupAltWarnings(props.document(), state.report()?.warnings ?? []);
+  let siteSelect: HTMLSelectElement | undefined;
+  /** After a site is made, focus goes to the select naming it: the form that had it may be gone. */
+  const focusSite = () => siteSelect?.focus();
   return (
     <Show when={state.report()}>
       {(report) => (
@@ -123,13 +159,28 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                   <Show when={state.viaAccount()} fallback={<LegacyHost state={state} />}>
                   <Show when={state.sites()} fallback={<p class="publish-note">Reading your account's sites…</p>}>
                     {(sites) => (
-                      <Show when={sites().length > 0} fallback={<p class="publish-note">Your account has no sites yet: deploys go to one of your account's sites.</p>}>
+                      <Show
+                        when={sites().length > 0}
+                        fallback={
+                          <>
+                            <p class="publish-note">Your account has no sites yet. Create one to deploy to.</p>
+                            <NewSiteForm state={state} initial={untrack(state.siteName)} onCreated={focusSite} />
+                          </>
+                        }
+                      >
                         <label>Site
-                          <select name="site-name" value={state.siteName()} onChange={(event) => state.changeSiteName(event.currentTarget.value)}>
+                          <select ref={siteSelect} name="site-name" value={state.siteName()} onChange={(event) => state.changeSiteName(event.currentTarget.value)}>
                             <For each={sites()}>{(site) => <option value={site.name}>{site.name}{site.role === 'owner' ? '' : ' (editor: previews only)'}</option>}</For>
                           </select>
                         </label>
+                        <Show when={state.ownsSite()}>
+                          <button type="button" class="button ghost" aria-label={`Domains… of ${state.siteName()}`} onClick={state.openDomains}>Domains…</button>
+                        </Show>
                         <small>Deploys use short-lived tokens from your account. Every deploy gets a preview address of its own; "Deploy live" also makes it the site.</small>
+                        <details class="new-site-disclosure">
+                          <summary>New site…</summary>
+                          <NewSiteForm state={state} initial="" onCreated={focusSite} />
+                        </details>
                       </Show>
                     )}
                   </Show>

@@ -262,8 +262,9 @@ The editor works without any server: projects live in the browser's storage. Ser
 you upload in your account, with its history and named configurations:
 
 - **Sign in** (top right) with a passkey, create an account, or use a recovery code. A new account's ten recovery
-  codes are shown once. The account menu opens **Passkeys and sessions** (add, rename and delete passkeys, new
-  recovery codes, sign out other sessions) and **Sign out**; the editor keeps working on the device after that.
+  codes are shown once. The account menu opens **Account** (add, rename and delete passkeys, new recovery codes,
+  sign out other sessions, the account's sites and their domains) and **Sign out**; the editor keeps working on the
+  device after that.
 - After signing in, the editor offers to upload the projects on this device. Uploaded projects sync: a moment after
   you stop typing, the project is sent to your account, and the status line says **Synced**. Offline, it waits and
   sends what is left when the connection is back, or the next time the editor starts. The **Projects** dialog marks
@@ -305,7 +306,7 @@ pb-api site claim -name blog -owner alice      # a site that already exists on p
 ```
 
 - **The editor**, signed in, deploys to the account's sites and uploads to the account's asset server; the tokens
-  stay in memory. **Passkeys and sessions** also lists **API tokens**: make one (its secret is shown once), choose
+  stay in memory. **Account** also lists **API tokens**: make one (its secret is shown once), choose
   what it may do (deploy, promote, read projects) and on which sites, or revoke it.
 - **The CLI**: `pb login --api https://builder.example.com` prints an address of the editor and a code; check the
   code there and approve, choosing the token's sites and scopes. `pb login --with-token` reads a token made in the

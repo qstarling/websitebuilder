@@ -6,7 +6,7 @@
 
 import { createSignal, type Accessor } from 'solid-js';
 import { getContentItem, slugify, type SiteDocument } from '@portfolio-blog/document';
-import type { DeployInfo, Fetcher, PublishIssue, PublishResult } from '@portfolio-blog/publisher';
+import { isSiteName, type DeployInfo, type Fetcher, type PublishIssue, type PublishResult } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
 import { sceneRuntimeOptions } from './scene-runtime.js';
 import {
@@ -21,7 +21,7 @@ import {
 import { downloadBlob } from './import-export';
 import type { StorageLike } from './projects';
 import { SITE_URL_KEY_PREFIX } from './publish-keys';
-import type { AccountHosting, AccountSite } from './account-hosting';
+import { SITE_NAME_RULE, type AccountHosting, type AccountSite } from './account-hosting';
 
 /**
  * The publishing engine (pages, feeds, the zip), fetched the first time the site is published: the editor's first
@@ -65,6 +65,8 @@ export function groupAltWarnings(doc: SiteDocument, warnings: PublishIssue[]): {
   };
 }
 
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /** The last deploy of the open project, and the site's own address. */
 export interface LastDeploy {
   deploy: DeployInfo;
@@ -79,6 +81,8 @@ export interface PublishDeps {
   setStatus(status: string): void;
   /** The signed-in account: deploys go to its sites, with its deploy tokens, and no token is asked for or kept. */
   account?: Accessor<AccountHosting | null>;
+  /** The top bar's Publish button: where focus goes when a dialog that replaced the report closes. */
+  publishButton?: () => HTMLElement | undefined;
 }
 
 export type PublishState = ReturnType<typeof createPublishState>;
@@ -109,18 +113,69 @@ export function createPublishState(deps: PublishDeps) {
   const account = () => deps.account?.() ?? null;
   /** The signed-in account's sites, read each time the dialog opens; null when signed out or not read yet. */
   const [sites, setSites] = createSignal<AccountSite[] | null>(null);
+  const [creatingSite, setCreatingSite] = createSignal(false);
+  /** Why the last site could not be created. */
+  const [siteError, setSiteError] = createSignal<string | null>(null);
 
-  /** Reads the account's sites, and picks one when the project's site name is none of them. */
+  /** Counts reads of the sites, so an older one's answer or failure never replaces a newer one's. */
+  let sitesRead = 0;
+
+  /** Reads the account's sites, and picks one when the project's site name is none of them. A failed read keeps the sites known. */
   async function loadSites(from: AccountHosting) {
+    const read = ++sitesRead;
+    const current = () => read === sitesRead && account() === from;
     try {
       const list = await from.sites();
-      if (account() !== from) return;
+      if (!current()) return;
       setSites(list);
       if (list.length > 0 && !list.some((site) => site.name === siteName())) setSiteName(list[0]!.name);
     } catch (error) {
-      setSites([]);
-      setDeployError(`Your account's sites could not be read: ${error instanceof Error ? error.message : String(error)}`);
+      if (!current()) return;
+      setSites((known) => known ?? []);
+      setDeployError(`Your account's sites could not be read: ${messageOf(error)}`);
     }
+  }
+
+  /**
+   * Creates a site in the account and deploys go to it from then on; true once it is made. An answer that comes after
+   * another project opened, or the account changed, is not this project's and is dropped.
+   */
+  async function createSite(name: string): Promise<boolean> {
+    const from = account();
+    if (!from || creatingSite()) return false;
+    if (!isSiteName(name)) {
+      setSiteError(SITE_NAME_RULE);
+      return false;
+    }
+    const projectId = deps.project().id;
+    const current = () => deps.project().id === projectId && account() === from;
+    setSiteError(null);
+    setCreatingSite(true);
+    try {
+      const site = await from.createSite(name);
+      if (!current()) return false;
+      setSites((known) => [...(known ?? []).filter((other) => other.name !== site.name), site]);
+      changeSiteName(site.name);
+      await loadSites(from);
+      return true;
+    } catch (error) {
+      if (current()) setSiteError(messageOf(error));
+      return false;
+    } finally {
+      setCreatingSite(false);
+    }
+  }
+
+  /** The selected site when the account owns it: only owners change a site's domains. */
+  const ownedSite = () => sites()?.find((site) => site.name === siteName() && site.role === 'owner') ?? null;
+
+  /** Opens the selected site's domains, closing the report first so two dialogs are never open at once. */
+  function openDomains() {
+    const site = ownedSite();
+    const from = account();
+    if (!site || !from) return;
+    setReport(null);
+    from.openDomains(site, deps.publishButton);
   }
 
   /** Counts publishes, so one that waited for the scene runtime does not overwrite a newer one's report. */
@@ -129,6 +184,7 @@ export function createPublishState(deps: PublishDeps) {
   async function publish() {
     const run = ++publishRun;
     setDeployError(null);
+    setSiteError(null);
     const signedIn = account();
     if (signedIn) void loadSites(signedIn);
     else setSites(null);
@@ -283,6 +339,11 @@ export function createPublishState(deps: PublishDeps) {
     viaAccount: () => account() !== null,
     /** The account's sites; null until they are read. */
     sites,
+    createSite,
+    creatingSite,
+    siteError,
+    ownsSite: () => ownedSite() !== null,
+    openDomains,
     siteName,
     changeSiteName,
     deploying,

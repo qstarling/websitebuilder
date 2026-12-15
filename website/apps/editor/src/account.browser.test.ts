@@ -3,7 +3,8 @@
  * temporary folder, behind the Vite dev server's /api proxy (PB_API_URL, which also writes the page's pb-api meta).
  * Passkeys come from Chromium's virtual authenticator (the DevTools protocol's WebAuthn domain), so no person or
  * device is needed. It covers creating an account, uploading and syncing a project, a second browser's conflict
- * with the account's newer version, configurations and history, and signing out.
+ * with the account's newer version, configurations and history, the account's sites and their custom domains
+ * (verified against a DNS stub pb-api asks, test/dns-stub.ts), and signing out.
  *
  * It needs Go to build pb-api: without Go it skips, saying so, unless PB_REQUIRE_GO=1 (as in CI's verify job,
  * which installs Go for it) makes that a failure. Like the other browser tests it needs Chromium, or
@@ -21,6 +22,7 @@ import { chromium, type Browser, type BrowserContext, type CDPSession, type Page
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { markSkipped, startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
+import { startDnsStub, type DnsStub } from '../test/dns-stub';
 import { axeViolations } from './test/axe';
 import { throttle } from './test/browser-throttle';
 
@@ -28,6 +30,8 @@ const platformDir = fileURLToPath(new URL('../../../services/platform', import.m
 let browser: Browser | undefined;
 let server: ViteDevServer | undefined;
 let api: ChildProcess | undefined;
+/** The DNS server pb-api asks for domains' TXT records. */
+let dns: DnsStub | undefined;
 let workDir = '';
 let url = '';
 /** Why the suite cannot run here, shown as each test skips. */
@@ -92,9 +96,13 @@ beforeAll(async () => {
   url = server.resolvedUrls!.local[0]!.replace('127.0.0.1', 'localhost');
   const origin = new URL(url).origin;
 
+  dns = await startDnsStub();
+  // Sites under localhost, as the editor is: same-site, which only a test allows.
+  const sitesUrl = `http://localhost:${await freePort()}`;
   api = spawn(binary, [
     'serve', '-dev', '-migrate', '-addr', `127.0.0.1:${apiPort}`, '-public-url', `http://localhost:${apiPort}`,
     '-rp-id', 'localhost', '-allow-origin', origin, '-signup', 'open', '-log-level', 'warn',
+    '-sites-url', sitesUrl, '-allow-same-site-sites', '-dns-resolver', dns.address, '-domain-cname', 'sites.example.net',
   ], {
     env: { ...process.env, PB_API_SECRET: randomBytes(32).toString('hex'), PB_API_DATABASE_URL: `sqlite:${join(workDir, 'pb-api.db')}` },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -109,6 +117,7 @@ afterAll(async () => {
   await browser?.close();
   await server?.close();
   api?.kill();
+  await dns?.close();
   delete process.env.PB_API_URL;
   if (workDir) await rm(workDir, { recursive: true, force: true });
 });
@@ -154,6 +163,13 @@ const headings = async (page: Page) => Object.values((await savedDocument(page))
 const status = (page: Page) => page.locator('.status').textContent();
 const addHeading = (page: Page) => page.getByRole('button', { name: '+ heading' }).click();
 const dialog = (page: Page) => page.locator('dialog[open]');
+/** Holds the page's requests to `url` until the function it answers is called. */
+async function hold(page: Page, url: RegExp): Promise<() => void> {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(url, async (route) => { await held; await route.continue(); });
+  return release;
+}
 
 let laptop: Device;
 let recoveryCodes: string[] = [];
@@ -364,7 +380,7 @@ describe('the editor with an account server', () => {
     await page.getByRole('button', { name: 'Account: Avery' }).waitFor();
     expect(await page.locator('button.account-warning').count()).toBe(0);
     await page.getByRole('button', { name: 'Account: Avery' }).click();
-    await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await page.getByRole('button', { name: 'Account…' }).click();
     await dialog(page).getByRole('button', { name: 'Make new recovery codes' }).click();
     await expect.poll(() => dialog(page).getByRole('list', { name: 'Recovery codes' }).locator('li').count()).toBe(10);
     await dialog(page).getByRole('button', { name: 'I have saved them' }).click();
@@ -373,7 +389,7 @@ describe('the editor with an account server', () => {
     // On the laptop, a full session: its sessions, and its passkeys, of which the last cannot go.
     const laptopPage = laptop.page;
     await laptopPage.getByRole('button', { name: 'Account: Avery' }).click();
-    await laptopPage.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await laptopPage.getByRole('button', { name: 'Account…' }).click();
     const settings = dialog(laptopPage);
     await settings.getByText('This browser').waitFor();
     expect(await axeViolations(laptopPage, 'dialog[open]')).toBe('');
@@ -393,16 +409,47 @@ describe('the editor with an account server', () => {
     await expect.poll(() => dialog(laptopPage).count()).toBe(0);
   });
 
+  it('creates a site from the publish dialog, and says why a taken name is refused', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    await page.getByRole('button', { name: 'Publish', exact: true }).click();
+    const modal = page.locator('.modal');
+    await modal.getByText('Host', { exact: true }).click();
+    await modal.getByText('Your account has no sites yet').waitFor();
+    const name = modal.getByLabel('New site name');
+    // It starts from the project's name.
+    expect(await name.inputValue()).toMatch(/^my-site/);
+    await name.fill('Avery Blog');
+    expect(await name.getAttribute('aria-invalid')).toBe('true');
+    await name.fill('avery-blog');
+    expect(await axeViolations(page, '.modal')).toBe('');
+    await modal.getByRole('button', { name: 'Create site' }).click();
+    const site = modal.locator('select[name="site-name"]');
+    await expect.poll(() => site.inputValue()).toBe('avery-blog');
+    // The form is gone, so focus moves to the site it made rather than being lost.
+    expect(await site.evaluate((element) => element === document.activeElement)).toBe(true);
+
+    // Another site of the same name is refused, in pb-api's words.
+    await modal.getByText('New site…').click();
+    // An empty name is required, and marked invalid once it is refused.
+    const newName = modal.getByLabel('New site name');
+    expect(await newName.evaluate((element: HTMLInputElement) => [element.required, element.getAttribute('aria-invalid')])).toEqual([true, 'false']);
+    await modal.getByRole('button', { name: 'Create site' }).click();
+    expect(await newName.getAttribute('aria-invalid')).toBe('true');
+    await newName.fill('avery-blog');
+    await modal.getByRole('button', { name: 'Create site' }).click();
+    await modal.getByRole('alert').getByText('A site with that name exists.').waitFor();
+    expect(await axeViolations(page, '.modal')).toBe('');
+    expect(await site.inputValue()).toBe('avery-blog');
+    await modal.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await expect.poll(() => modal.count()).toBe(0);
+  });
+
   it('makes an API token, shown once and never stored, and revokes it', async (context) => {
     if (!laptop) return context.skip(unavailable ?? 'no account');
     const { page } = laptop;
-    // A site, so the token can name one.
-    await page.evaluate(async () => {
-      const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string };
-      await fetch('/api/v1/sites', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-PB-CSRF': session.csrfToken }, body: JSON.stringify({ name: 'avery-blog' }) });
-    });
     await page.getByRole('button', { name: 'Account: Avery' }).click();
-    await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await page.getByRole('button', { name: 'Account…' }).click();
     const settings = dialog(page);
     await settings.getByRole('button', { name: 'Make a token…' }).click();
     await settings.getByLabel('Token name').fill('CI deploys');
@@ -477,6 +524,127 @@ describe('the editor with an account server', () => {
     await dialog(page).getByRole('button', { name: 'Close' }).last().click();
     await expect.poll(() => dialog(page).count()).toBe(0);
     await closeDevice(desk);
+  });
+
+  it('lists the account’s sites, makes one, and adds, checks and removes a site’s domains', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    await page.getByRole('button', { name: 'Account: Avery' }).click();
+    await page.getByRole('button', { name: 'Account…' }).click();
+    const sites = dialog(page).getByRole('region', { name: 'Sites' });
+    await sites.getByText('avery-blog').waitFor();
+    await sites.getByLabel('New site name').fill('avery-notes');
+    await sites.getByRole('button', { name: 'Create site' }).click();
+    await sites.getByRole('button', { name: 'Domains… of avery-notes' }).waitFor();
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+
+    // The domains replace the account dialog rather than stacking on it.
+    await sites.getByRole('button', { name: 'Domains… of avery-blog' }).click();
+    const domains = dialog(page);
+    await domains.getByRole('heading', { name: 'Domains of avery-blog' }).waitFor();
+    await domains.getByText('No domains yet.').waitFor();
+    expect(await dialog(page).count()).toBe(1);
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+
+    // A pasted address is read as its host, and www is offered too.
+    await domains.getByLabel('Domain', { exact: true }).fill('https://example.org/');
+    await domains.getByRole('checkbox', { name: 'Also add www.example.org' }).check();
+    await domains.getByRole('button', { name: 'Add domain' }).click();
+    const row = (name: string) => domains.locator(`li[data-domain="${name}"]`);
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    await row('www.example.org').waitFor();
+    await expect.poll(() => domains.getByRole('status').textContent()).toContain('Added example.org and www.example.org.');
+    // Focus moves to what comes next: copying the first one's record.
+    expect(await focused()).toBe('Copy value of the TXT record for example.org');
+    expect(await row('www.example.org').locator('dd code').first().textContent()).toBe('_pb-verify.www.example.org');
+    const value = (await row('www.example.org').locator('dd code').nth(1).textContent())!;
+    expect(value).toMatch(/^pb-verify=[a-z2-7]{26}$/);
+    expect(await row('www.example.org').textContent()).toContain('Point www.example.org at sites.example.net with a CNAME record.');
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    // Copying works with or without clipboard access: without it, the value is selected to copy by hand. The status
+    // is emptied as each action starts, so the same message twice is read out twice.
+    await domains.getByRole('status').evaluate((status) => {
+      const seen: string[] = [];
+      new MutationObserver(() => seen.push(status.textContent ?? '')).observe(status, { childList: true, characterData: true, subtree: true });
+      Object.assign(window, { statusSeen: seen });
+    });
+    const copyValue = row('www.example.org').getByRole('button', { name: 'Copy value of the TXT record for www.example.org' });
+    await copyValue.click();
+    await expect.poll(() => domains.getByRole('status').textContent()).toMatch(/^(Copied|Selected) the value of the TXT record for www\.example\.org/);
+    await copyValue.click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { statusSeen: string[] }).statusSeen.filter(Boolean).length)).toBe(2);
+
+    await row('example.org').getByRole('button', { name: 'Check now: example.org' }).click();
+    await expect.poll(() => domains.getByRole('status').textContent()).toBe('example.org: Waiting for the TXT record: none was found yet.');
+    dns!.setTxt('_pb-verify.www.example.org', value);
+    await row('www.example.org').getByRole('button', { name: 'Check now: www.example.org' }).click();
+    await expect.poll(() => row('www.example.org').textContent()).toContain('Verified: the site is served at https://www.example.org.');
+    expect(await row('www.example.org').textContent()).toContain('primary');
+    expect(await row('www.example.org').locator('dl').count()).toBe(0);
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+
+    // An editor of the site sees its domains without changing them; and a domain whose record went away has lapsed.
+    // pb-api lapses one only after days, and makes editors through another account, so its answers are edited here.
+    await page.route(/\/api\/v1\/sites$/, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { items: { name: string; role: string }[] };
+      await route.fulfill({ response, json: { items: body.items.map((site) => ({ ...site, role: 'editor' })) } });
+    });
+    await page.route(/\/sites\/avery-blog\/domains$/, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { items: Record<string, unknown>[] };
+      const lapsed = { status: 'lapsed', verifiedAt: null, failingSince: '2026-12-01T10:00:00Z', lapsedAt: '2026-12-04T10:00:00Z', primary: false };
+      await route.fulfill({ response, json: { items: body.items.map((view) => (view.domain === 'www.example.org' ? { ...view, ...lapsed } : view)) } });
+    });
+    // Closing the domains goes back to the account dialog, on the button that opened them.
+    await page.keyboard.press('Escape');
+    const account = dialog(page);
+    await account.getByRole('heading', { name: 'Your account' }).waitFor();
+    await expect.poll(focused).toBe('Domains… of avery-blog');
+    await account.getByRole('button', { name: 'Domains… of avery-blog' }).click();
+    await domains.getByText('Only the site\'s owners can change its domains.').waitFor();
+    await expect.poll(() => row('www.example.org').textContent()).toContain('Lapsed: the TXT record has not been found since');
+    expect(await domains.getByRole('button', { name: /^Check now|^Delete/ }).count()).toBe(0);
+    expect(await domains.getByLabel('Domain', { exact: true }).count()).toBe(0);
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await page.unrouteAll();
+    await page.keyboard.press('Escape');
+
+    // Nothing can be added before the list is read.
+    const readList = await hold(page, /\/sites\/avery-blog\/domains$/);
+    await account.getByRole('button', { name: 'Domains… of avery-blog' }).click();
+    await domains.getByText('Reading the domains…').waitFor();
+    expect(await domains.getByLabel('Domain', { exact: true }).count()).toBe(0);
+    readList();
+    await row('www.example.org').waitFor();
+    await page.unrouteAll();
+
+    // Removing one moves focus to its neighbour, and a check of it that answers afterwards is ignored.
+    const answerCheck = await hold(page, /\/domains\/www\.example\.org\/verify$/);
+    await row('www.example.org').getByRole('button', { name: 'Check now: www.example.org' }).click();
+    await row('www.example.org').getByRole('button', { name: 'Delete www.example.org' }).click();
+    await row('www.example.org').getByRole('button', { name: 'Delete for good: www.example.org' }).click();
+    await expect.poll(() => row('www.example.org').count()).toBe(0);
+    expect(await focused()).toBe('Check now: example.org');
+    await expect.poll(() => domains.getByRole('status').textContent()).toContain('Removed www.example.org.');
+    const checked = page.waitForResponse(/\/verify$/);
+    answerCheck();
+    await (await checked).finished();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await domains.getByRole('alert').count()).toBe(0);
+    expect(await domains.getByRole('status').textContent()).toContain('Removed www.example.org.');
+    await page.unrouteAll();
+
+    // Removing the last moves focus to the form.
+    await row('example.org').getByRole('button', { name: 'Delete example.org' }).click();
+    await row('example.org').getByRole('button', { name: 'Delete for good: example.org' }).click();
+    await domains.getByText('No domains yet.').waitFor();
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('name'))).toBe('domain');
+    await page.keyboard.press('Escape');
+    await account.getByRole('heading', { name: 'Your account' }).waitFor();
+    await page.keyboard.press('Escape');
+    await expect.poll(() => dialog(page).count()).toBe(0);
+    await expect.poll(focused).toBe('Account: Avery');
   });
 
   it('signs out, and the editor keeps working on this device', async (context) => {

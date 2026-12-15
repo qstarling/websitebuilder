@@ -91,10 +91,11 @@ export default function App() {
   const [publishing, setPublishing] = createSignal<{ state: PublishState; Dialog: typeof PublishDialog } | null>(null);
   /** The signed-in account's sites and tokens, for publishing and uploads (account-hosting.ts). */
   const account = () => platform()?.hosting() ?? null;
+  let publishButton: HTMLButtonElement | undefined;
   let publishingLoad: Promise<{ state: PublishState; Dialog: typeof PublishDialog }> | null = null;
   function loadPublishing() {
     publishingLoad ??= Promise.all([import('./publish-state'), import('./PublishDialog')]).then(([state, dialog]) => {
-      const loaded = { state: runWithOwner(owner, () => state.createPublishState({ storage, document, project, setStatus, account }))!, Dialog: dialog.PublishDialog };
+      const loaded = { state: runWithOwner(owner, () => state.createPublishState({ storage, document, project, setStatus, account, publishButton: () => publishButton }))!, Dialog: dialog.PublishDialog };
       setPublishing(loaded);
       return loaded;
     });
@@ -349,7 +350,7 @@ export default function App() {
           <span class="top-divider" aria-hidden="true" />
           <button class="button ghost" onClick={importing.open}>Import</button>
           <button class="button ghost" onClick={exportProject}>Export</button>
-          <button class="button primary" onClick={() => void publish()}>Publish</button>
+          <button class="button primary" ref={publishButton} onClick={() => void publish()}>Publish</button>
         </div>
       </header>
       {/* Outside the workspace, so it shows whether a page, a post or a project is open. */}

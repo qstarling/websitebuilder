@@ -1,10 +1,11 @@
 /**
  * The whole publishing stack with accounts: pb-api (built from website/services/platform, with a signing key), pb-host
  * (in this process, with pb-api's public keys), pb-assets (built from website/services/asset-pipeline, with the same
- * keys) and the editor on the Vite dev server. It uploads an image with an upload token, deploys a preview with a
- * deploy token, checks the preview's HTML, makes it live, shows another user's deploy token refused for this site,
- * and signs the CLI in with `pb login --with-token` to `pb deploy` to the same stack. No token is set by hand anywhere:
- * every one comes from pb-api.
+ * keys and pb-api's domain map) and the editor on the Vite dev server. It creates a site in the publish dialog, uploads
+ * an image with an upload token, deploys a preview with a deploy token, checks the preview's HTML, makes it live, serves
+ * it at a custom domain verified against a DNS stub (test/dns-stub.ts) until the domain is removed, shows another
+ * user's deploy token refused for this site, and signs the CLI in with `pb login --with-token` to `pb deploy` to the
+ * same stack. No token is set by hand anywhere: every one comes from pb-api.
  *
  * It needs Go, like account.browser.test.ts: without it, it skips unless PB_REQUIRE_GO=1; and Chromium, or
  * SKIP_BROWSER=1 to skip.
@@ -23,8 +24,9 @@ import { chromium, type Browser, type BrowserContext, type CDPSession, type Page
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createEmptyDocument } from '@portfolio-blog/document';
-import { HostStore, createHost, fixedKeys, parseDeployKeys } from '@portfolio-blog/host';
+import { HostStore, createHost, fixedKeys, parseDeployKeys, watchDomains } from '@portfolio-blog/host';
 import { markSkipped, startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
+import { startDnsStub, type DnsStub } from '../test/dns-stub';
 
 const websiteDir = fileURLToPath(new URL('../../..', import.meta.url));
 const run = promisify(execFile);
@@ -32,6 +34,10 @@ let browser: Browser | undefined;
 let editor: ViteDevServer | undefined;
 const children: ChildProcess[] = [];
 let host: Server | undefined;
+/** pb-host's domain map, read from pb-api. */
+let domains: Awaited<ReturnType<typeof watchDomains>> | undefined;
+/** The DNS server pb-api asks for domains' TXT records. */
+let dns: DnsStub | undefined;
 let workDir = '';
 let editorUrl = '';
 let apiUrl = '';
@@ -142,19 +148,28 @@ beforeAll(async () => {
   editorUrl = editor.resolvedUrls!.local[0]!.replace('127.0.0.1', 'localhost');
   const origin = new URL(editorUrl).origin;
 
-  // pb-host, with the keys pb-api printed: deploys need pb-api's deploy tokens.
-  const store = await HostStore.open(join(workDir, 'host'));
-  host = createHttpServer(createHost({ store, sitesUrl: `http://localhost:${hostPort}`, allowedOrigins: [origin], deployKeys: fixedKeys(parseDeployKeys(publicKeys)) }).handle);
-  await new Promise<void>((resolve) => host!.listen(hostPort, '127.0.0.1', resolve));
-
+  dns = await startDnsStub();
+  const hostToken = randomBytes(32).toString('hex');
   const assets = start(assetsBinary, ['serve', '-addr', `127.0.0.1:${assetsPort}`, '-store', join(workDir, 'assets'),
     '-allow-origin', origin, '-deploy-keys', keysFile, '-widths', '32,64', '-formats', 'webp'], {});
   const api = start(apiBinary, ['serve', '-dev', '-migrate', '-addr', `127.0.0.1:${apiPort}`, '-public-url', `http://localhost:${apiPort}`,
     '-rp-id', 'localhost', '-allow-origin', origin, '-signup', 'open', '-log-level', 'warn',
-    '-host-url', `http://127.0.0.1:${hostPort}`, '-assets-url', `http://127.0.0.1:${assetsPort}`], {
+    '-host-url', `http://127.0.0.1:${hostPort}`, '-assets-url', `http://127.0.0.1:${assetsPort}`,
+    // Sites under localhost, as the editor is: same-site, which only a test allows.
+    '-sites-url', `http://localhost:${hostPort}`, '-allow-same-site-sites', '-dns-resolver', dns.address], {
     PB_API_SECRET: randomBytes(32).toString('hex'), PB_API_DATABASE_URL: `sqlite:${join(workDir, 'pb-api.db')}`, PB_API_SIGNING_KEY_FILE: keyFile,
+    PB_API_HOST_TOKEN: hostToken,
   });
   await Promise.all([waitFor(`${apiUrl}/healthz`, api), waitFor(`http://127.0.0.1:${assetsPort}/healthz`, assets)]);
+
+  // pb-host, with the keys pb-api printed (deploys need pb-api's deploy tokens) and pb-api's domain map, polled often
+  // so a verified or removed domain shows within the test's polls.
+  domains = await watchDomains(`${apiUrl}/api/v1/host/domains`, { token: hostToken, cachePath: join(workDir, 'domains-cache.json'), intervalMs: 200 });
+  const store = await HostStore.open(join(workDir, 'host'));
+  host = createHttpServer(createHost({
+    store, sitesUrl: `http://localhost:${hostPort}`, allowedOrigins: [origin], deployKeys: fixedKeys(parseDeployKeys(publicKeys)), domains,
+  }).handle);
+  await new Promise<void>((resolve) => host!.listen(hostPort, '127.0.0.1', resolve));
 }, 300_000);
 
 afterAll(async () => {
@@ -162,6 +177,8 @@ afterAll(async () => {
   await browser?.close();
   await editor?.close();
   for (const child of children) child.kill();
+  domains?.close();
+  await dns?.close();
   if (host) {
     host.closeAllConnections();
     await new Promise((resolve) => host!.close(resolve));
@@ -175,8 +192,8 @@ interface Device {
   page: Page;
 }
 
-/** A new browser that signs up as `username`, and creates the site `site`. */
-async function signUp(username: string, site: string): Promise<Device> {
+/** A new browser that signs up as `username`. */
+async function signUp(username: string): Promise<Device> {
   const context = await browser!.newContext();
   const page = await context.newPage();
   await startCoverage(page);
@@ -195,7 +212,6 @@ async function signUp(username: string, site: string): Promise<Device> {
   await dialog.getByRole('button', { name: 'I have saved them' }).click();
   await page.locator('dialog[open]').getByRole('button', { name: 'Not now' }).click();
   await expect.poll(() => page.locator('dialog[open]').count()).toBe(0);
-  expect(await call(page, 'POST', '/sites', { name: site })).toMatchObject({ status: 201 });
   return { context, page };
 }
 
@@ -231,7 +247,7 @@ describe('publishing with an account', () => {
   it('uploads an image with an upload token, deploys a preview with a deploy token, and makes it live', async (context) => {
     if (!browser) return context.skip();
     if (unavailable) return context.skip(unavailable);
-    alice = await signUp('alice', 'alice-blog');
+    alice = await signUp('alice');
     const { page } = alice;
 
     // The image goes to the account's asset server, with an upload token: no address or token to fill in.
@@ -243,6 +259,9 @@ describe('publishing with an account', () => {
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     const modal = page.locator('.modal');
     await modal.getByText('Host').click();
+    // Her account has no site yet: she creates one here.
+    await modal.getByLabel('New site name').fill('alice-blog');
+    await modal.getByRole('button', { name: 'Create site' }).click();
     const site = modal.locator('select[name="site-name"]');
     await expect.poll(() => site.inputValue()).toBe('alice-blog');
     expect(await modal.locator('[name="host-token"]').count()).toBe(0);
@@ -268,9 +287,44 @@ describe('publishing with an account', () => {
     expect(stored).not.toContain('pbt_');
   });
 
+  it('serves the live site at a custom domain once its TXT record is found, and stops when the domain is removed', async (context) => {
+    if (!alice) return context.skip(unavailable ?? 'no account');
+    const { page } = alice;
+    const live = (await visit(`alice-blog.localhost:${hostPort}`)).text;
+    const ask = async (name: string) => (await fetch(`http://127.0.0.1:${hostPort}/tls/ask?domain=${name}`)).status;
+    expect(await ask('www.example.org')).toBe(404);
+    // The publish dialog is still open from the deploy; its domains replace it rather than stacking on it.
+    const publish = page.getByRole('dialog', { name: 'Publish report' });
+    await publish.getByRole('button', { name: 'Domains… of alice-blog' }).click();
+    const dialog = page.locator('dialog[open]');
+    await dialog.getByRole('heading', { name: 'Domains of alice-blog' }).waitFor();
+    expect(await publish.count()).toBe(0);
+    await dialog.getByLabel('Domain', { exact: true }).fill('www.example.org');
+    await dialog.getByRole('button', { name: 'Add domain' }).click();
+    const row = dialog.locator('li[data-domain="www.example.org"]');
+    const value = (await row.locator('dd code').nth(1).textContent())!;
+    dns!.setTxt('_pb-verify.www.example.org', value);
+    await row.getByRole('button', { name: 'Check now: www.example.org' }).click();
+    await expect.poll(() => row.textContent()).toContain('Verified: the site is served at https://www.example.org.');
+    // pb-host reads the verified domain from pb-api's map, and allows it a certificate.
+    await expect.poll(async () => (await visit('www.example.org')).status).toBe(200);
+    expect((await visit('www.example.org')).text).toBe(live);
+    expect(await ask('www.example.org')).toBe(200);
+
+    await row.getByRole('button', { name: 'Delete www.example.org' }).click();
+    await row.getByRole('button', { name: 'Delete for good: www.example.org' }).click();
+    await expect.poll(async () => (await visit('www.example.org')).status).toBe(421);
+    expect(await ask('www.example.org')).toBe(404);
+    // Closing them goes back to the top bar's Publish button, which opened the report they replaced.
+    await page.keyboard.press('Escape');
+    await expect.poll(() => dialog.count()).toBe(0);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Publish');
+  });
+
   it('refuses another user\'s deploy token for this site', async (context) => {
     if (!alice) return context.skip(unavailable ?? 'no account');
-    const bob = await signUp('bob', 'bob-blog');
+    const bob = await signUp('bob');
+    expect(await call(bob.page, 'POST', '/sites', { name: 'bob-blog' })).toMatchObject({ status: 201 });
     const own = await call(bob.page, 'POST', '/sites/bob-blog/deploy-tokens', {});
     expect(own.status).toBe(201);
     const token = own.data.token as string;

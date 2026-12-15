@@ -17,7 +17,8 @@
 //	                                     give an existing pb-host site an owner
 //
 // Secrets come from the environment: PB_API_DATABASE_URL, PB_API_SECRET (or
-// PB_API_SECRET_FILE), PB_API_METRICS_TOKEN and PB_API_SIGNING_KEY_FILE.
+// PB_API_SECRET_FILE), PB_API_METRICS_TOKEN, PB_API_HOST_TOKEN and
+// PB_API_SIGNING_KEY_FILE.
 package main
 
 import (
@@ -28,6 +29,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -37,6 +39,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/httpapi"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ops"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
@@ -200,19 +203,33 @@ func newServer(cfg *config.Config, st store.Store, log *slog.Logger) (*httpapi.S
 	if cfg.SigningKey != nil {
 		signer = tokens.NewSigner(cfg.SigningKey)
 	}
+	target := httpapi.DomainTarget{CNAME: cfg.DomainCNAME}
+	for _, addr := range cfg.DomainAddresses {
+		target.Addresses = append(target.Addresses, addr.String())
+	}
 	return httpapi.New(httpapi.Config{
 		Store: st, Validator: validator, Passkeys: passkeys, Secret: cfg.Secret,
 		PublicURL: cfg.PublicURL.String(), AllowedOrigins: cfg.AllowedOrigins, CookieSecure: cfg.CookieSecure(),
 		Signup: cfg.Signup, Limits: cfg.Limits, TrustedProxies: cfg.TrustedProxies, MetricsToken: cfg.MetricsToken,
 		Editor: httpapi.EditorConfig{Dir: cfg.EditorDir, AssetsURL: cfg.AssetsURL, HostURL: cfg.HostURL, Dev: cfg.Dev},
 		Signer: signer, PublishKeys: cfg.PublishKeys, HostURL: cfg.HostURL, AssetsURL: cfg.AssetsURL,
+		DomainPolicy: cfg.DomainPolicy(), DomainTarget: target, Resolver: resolver(cfg), HostToken: cfg.HostToken,
 		Logger: log,
 	})
 }
 
+// resolver is where domain checks look up TXT records: -dns-resolver, or the system's resolver.
+func resolver(cfg *config.Config) domains.Resolver {
+	if cfg.DNSResolver == "" {
+		return net.DefaultResolver
+	}
+	return domains.NewResolver(cfg.DNSResolver)
+}
+
 // sweep, every few minutes, deletes expired sessions, ceremonies, API
-// tokens and CLI logins, so abandoned ones do not pile up, and applies the
-// retention policy to the next batch of projects.
+// tokens and CLI logins, so abandoned ones do not pile up, applies the
+// retention policy to the next batch of projects, and rechecks the next
+// verified custom domains.
 func sweep(ctx context.Context, st store.Store, r *retention.Sweeper, srv *httpapi.Server, log *slog.Logger) {
 	every(ctx, 5*time.Minute, func() {
 		now := store.Now()
@@ -225,7 +242,14 @@ func sweep(ctx context.Context, st store.Store, r *retention.Sweeper, srv *httpa
 		if len(res.Pruned) > 0 || len(res.Purged) > 0 {
 			log.Info("retention", "revisionsPruned", res.Revisions(), "projectsPurged", res.Purged)
 		}
+		recheckDomains(ctx, srv, now, log)
 	})
+}
+
+func recheckDomains(ctx context.Context, srv *httpapi.Server, now time.Time, log *slog.Logger) {
+	if _, err := srv.RecheckDomains(ctx, now); err != nil {
+		log.Warn("domain recheck failed", "error", err.Error())
+	}
 }
 
 // checkpoint truncates SQLite's WAL every period: under steady load its own

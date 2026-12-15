@@ -33,6 +33,8 @@ const (
 	CLIPoll     = "cli-poll"
 	// CLICode limits guesses at user codes, per IP and per user.
 	CLICode = "cli-code"
+	// Domain limits adding and checking custom domains, per user.
+	Domain = "domain"
 )
 
 // DefaultKeys is how many keys a bucket remembers by default.

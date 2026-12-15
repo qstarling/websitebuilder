@@ -13,6 +13,7 @@ const (
 	PrefixRevision      = "rev_"
 	PrefixConfiguration = "cfg_"
 	PrefixSite          = "site_"
+	PrefixDomain        = "dom_"
 	PrefixSession       = "ses_"
 	PrefixRecoveryCode  = "rcv_"
 	PrefixCeremony      = "cer_"
