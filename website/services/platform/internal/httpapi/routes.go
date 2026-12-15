@@ -19,6 +19,8 @@ var (
 	projectOwn = authz.Policy{Auth: authz.Session, Resource: authz.Project, Need: authz.Own}
 	siteMember = authz.Policy{Auth: authz.Session, Resource: authz.Site, Need: authz.Use}
 	siteOwner  = authz.Policy{Auth: authz.Session, Resource: authz.Site, Need: authz.Own}
+	// projectRestore is for a project in the trash, which only its owner reaches.
+	projectRestore = authz.Policy{Auth: authz.Session, Resource: authz.TrashedProject, Need: authz.Own}
 
 	// API tokens reach only the routes whose policy names a scope they have.
 	signedInOrToken = authz.Policy{Auth: authz.Session, Token: authz.AnyToken}
@@ -92,6 +94,8 @@ func (s *Server) routeTable() []route {
 
 		{pattern: "GET " + api + "/projects", policy: readProjects, handler: s.listProjects},
 		{pattern: "POST " + api + "/projects", policy: signedIn, handler: s.createProject},
+		{pattern: "GET " + api + "/projects/deleted", policy: signedIn, handler: s.listDeletedProjects},
+		{pattern: "POST " + api + "/projects/{id}/restore", policy: projectRestore, handler: s.restoreProject},
 		{pattern: "GET " + api + "/projects/{id}", policy: projectRead, handler: s.getProject},
 		{pattern: "PATCH " + api + "/projects/{id}", policy: projectUse, handler: s.patchProject},
 		{pattern: "DELETE " + api + "/projects/{id}", policy: projectOwn, handler: s.deleteProject},

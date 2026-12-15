@@ -24,6 +24,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ratelimit"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
 )
@@ -63,6 +64,8 @@ type Config struct {
 	Resolver domains.Resolver
 	// HostToken is the bearer token GET /host/domains needs; "" turns it off (404).
 	HostToken string
+	// Retention is the policy the sweep applies, which says when the trash is purged.
+	Retention retention.Policy
 	Logger    *slog.Logger
 	// Now is the clock (tests move it); nil is time.Now.
 	Now func() time.Time

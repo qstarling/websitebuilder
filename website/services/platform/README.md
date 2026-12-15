@@ -97,6 +97,11 @@ Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case",
   `If-None-Match`). pb-host polls it.
 - **Projects**:
   - `GET|POST /projects` and `GET|PATCH|DELETE /projects/{id}`;
+  - the trash, for browser sessions only: `GET /projects/deleted` lists your deleted projects, latest deleted first,
+    as `{id, name, siteId, deletedAt, purgeAt, bytesUsed}` (`purgeAt` is null when retention never purges), and
+    `POST /projects/{id}/restore` (the owner only; anyone else gets `404`) → `200 project`, or `403 quota-exceeded`
+    when the project limit is full. A project whose site is gone, or whose owner has left the site, comes back as
+    the owner's own (`siteId: null`). Deleted projects still count toward storage until they are purged;
   - `/projects/{id}/configurations[/{name}]`;
   - `GET …/configurations/{name}/document`, with `ETag: "rev_…"`;
   - `POST …/configurations/{name}/revisions` and `…/restore`;

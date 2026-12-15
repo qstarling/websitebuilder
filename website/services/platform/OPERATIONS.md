@@ -239,7 +239,10 @@ opening or restoring it answers `410 revision-pruned`, and the editor shows it a
 again brings it back, and its owner's quota is charged again. The quota counts unpruned documents only.
 
 Deleted projects are purged, with all their configurations, revisions and documents, 30 days after their deletion
-(`-purge-deleted-after 30d`); each purge is an audit event `project-purge`.
+(`-purge-deleted-after 30d`); each purge is an audit event `project-purge`. Until then the owner can restore one
+from the editor's trash (`POST /projects/{id}/restore`, an audit event `project-restore`), even past its purge time
+if the sweep has not reached it yet; the trash shows when each will be purged. A deleted project's documents still
+count toward its owner's storage quota.
 
 `serve` does this in the background, 50 projects every 5 minutes, one transaction per project. To see what it would
 do, or to do it at once:
