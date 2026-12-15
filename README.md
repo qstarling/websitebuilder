@@ -22,7 +22,7 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/packages/scene-runtime/` | `@portfolio-blog/scene-runtime` | What a published page with a 3D scene loads: a 1 KB boot script, the viewer (three.js and its glTF loader) and the scene-interaction Wasm, each named by its hash. Also three.js, the module and the viewer's lights for the editor. |
 | `website/packages/publisher/` | `@portfolio-blog/publisher` | Turns a document into the files of a static site (pages, published posts and projects, listing and tag pages, sitemap, RSS feed, robots.txt) and packs them into a zip. Adds the small motion script, and the 3D scene runtime, only to sites that use them. |
 | `website/apps/editor/` | `@portfolio-blog/editor` | The visual editor (SolidJS + Vite): keep several projects in the browser, edit pages, layout, styles (fonts, colors, spacing, borders, shadows; per breakpoint), the theme (every design token group, with a live canvas) and reusable components, animations (timelines, keyframes and what starts them, played on the canvas), vector drawings (shapes, the pen and point editing), 3D scenes (models, hotspots, the camera, lights and keys, in a live 3D view), write blog posts and portfolio projects, preview, and download the published site. Served by pb-api, it also signs in with passkeys and syncs projects to your account, with their history and configurations (see [Accounts and sync](#accounts-and-sync)). |
-| `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host; `pb login`, `pb logout` and `pb whoami` sign it in to an account. |
+| `website/apps/cli/` | `@portfolio-blog/cli` | The `pb` command: `pb publish <document.json> --out <dir>` writes a site to disk; `pb deploy`, `pb deploys` and `pb promote` send it to a host; `pb login`, `pb logout` and `pb whoami` sign it in to an account; `pb content export` and `pb content import` write a document's posts and projects as Markdown files and read them back, and `pb pull` and `pb push` sync such a folder with a project on the account (see [Posts and projects](#posts-and-projects)). |
 | `website/apps/host/` | `@portfolio-blog/host` | `pb-host`: hosts published sites, each at its own subdomain, with a preview address for every deploy, and promotes or rolls back production. See its [README](website/apps/host/README.md). |
 | `website/services/asset-pipeline/` | (Go module) | `pb-assets`: turns uploaded images into responsive AVIF, WebP and JPEG/PNG variants named by their content hash, validates uploaded glTF/GLB models and optimises them into one meshopt-compressed GLB, and serves the upload API the editor uses. See its [README](website/services/asset-pipeline/README.md). |
 | `website/services/platform/` | (Go module) | `pb-api`: accounts that sign in with passkeys (with recovery codes and sessions), sites and their members, and projects whose documents are kept as an append-only history of revisions with named configurations. Checks documents exactly as the editor does. Issues API tokens for the CLI, and the short-lived signed deploy and upload tokens pb-host and pb-assets check. SQLite or PostgreSQL. See its [README](website/services/platform/README.md). |
@@ -103,6 +103,31 @@ in case or punctuation share a page). Tags on posts link to their pages. Tags us
 When the site's address is known (`--site-url` on the CLI, or "Site address" in the editor's publish dialog) and the
 posts have a listing page, the publisher also writes `feed.xml`, an RSS 2.0 feed of the 20 newest posts with their
 excerpts and tags, and every page links to it from its `<head>`.
+
+### Writing posts as Markdown files
+
+The CLI keeps posts and projects as one Markdown file each, `posts/<name>.md` and `projects/<name>.md`, so they can
+be written in any editor and kept in git. Each file is YAML front matter with the item's fields under their schema
+names (`id`, `title`, `route`, `publishedAt`, `excerpt`, `tags`, `coverImage`), then the body:
+
+```sh
+pb content export my-site.json --dir site      # writes site/posts/*.md, site/projects/*.md and site/.pb/
+pb content import my-site.json --dir site --dry-run   # what would change: M, A, R (new route), D lines
+pb content import my-site.json --dir site      # checks everything, then writes my-site.json
+```
+
+- A file without an `id` is matched to an item by its route, or is a new item; import writes the id into it. Renaming
+  a file changes nothing; a deleted file deletes its item only with `--delete`. Unknown front matter keys are
+  errors (`--ignore-unknown` drops them), and `publishedAt` needs a time and an offset (`2026-01-05T09:00:00+01:00`);
+  a future date schedules the item.
+- Before anything is written, import checks the result as the publisher would: each item against the schema, unique
+  ids, every route (drafts too) against pages, listings, other items and tag pages, and every `asset:<id>` image and
+  cover `assetId` against the document's images. Images stay `asset:<id>` references: upload them in the editor.
+- `<dir>/.pb/` (ignored by git) remembers what the files were made from, so an import merges with a document that
+  changed meanwhile, field by field, and refuses a field changed on both sides. `--json` prints the changes, warnings
+  and errors for scripts.
+- `pb pull` and `pb push` do the same with a project on an account server instead of a file; see
+  [Accounts and sync](#accounts-and-sync).
 
 ## Animations
 
@@ -307,13 +332,23 @@ pb-api site claim -name blog -owner alice      # a site that already exists on p
 
 - **The editor**, signed in, deploys to the account's sites and uploads to the account's asset server; the tokens
   stay in memory. **Account** also lists **API tokens**: make one (its secret is shown once), choose
-  what it may do (deploy, promote, read projects) and on which sites, or revoke it.
+  what it may do (deploy, promote, read projects, change projects' content) and on which sites, or revoke it.
 - **The CLI**: `pb login --api https://builder.example.com` prints an address of the editor and a code; check the
   code there and approve, choosing the token's sites and scopes. `pb login --with-token` reads a token made in the
   editor from standard input instead. The token is kept in `~/.config/pb/credentials.json`, readable only by you
   (`$PB_API_TOKEN` and `$PB_API_URL` replace it, for CI). Then `pb deploy`, `pb deploys` and `pb promote` get a deploy
   token per command, read-only for `pb deploys`; `pb whoami` and `pb logout` (which revokes the token) do the rest.
-  Tokens are never taken as arguments.
+  Tokens are never taken as arguments. `pb login --scope projects:read --scope projects:write` asks the approval to
+  pre-check those scopes (you still choose).
+- **Posts as files**: `pb pull --project <id|name> --dir blog` writes a project's posts and projects as Markdown files
+  (as `pb content export` does; [Writing posts as Markdown files](#writing-posts-as-markdown-files)) and needs
+  `projects:read`; `pb push` (in that folder, or `--dir`) checks the files and sends them as the configuration's next
+  revision, kind `import`, which history keeps and the editor can restore; it needs `projects:write`. A later
+  `pb pull` merges the project's changes with the folder's, field by field. A field changed on both sides keeps the
+  file's value and writes the project's version beside it as `<name>.remote.md`; `pb push` refuses until each one is
+  deleted. If someone pushed since the last pull, `pb push` sends nothing and says who, when and which revision: pull,
+  then push again. `--dry-run` and `--json` show what either would do. The folder's `.pb/` names its account server,
+  but the token only ever goes to the one `pb login` signed in to.
 - Without pb-api, `$PB_HOST_TOKEN` and the editor's token fields work as before.
 
 ## When something goes wrong in the editor
