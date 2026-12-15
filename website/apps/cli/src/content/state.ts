@@ -1,0 +1,108 @@
+/**
+ * @fileoverview `<dir>/.pb/`: what the folder's files were made from, so the next import knows what changed here.
+ *
+ * - `state.json`: where the document came from (a file, or a configuration on an account server), the SHA-256 of
+ *   `base.json`, the file each item was written to with the file's SHA-256 then, and files in conflict. A cloned
+ *   repository can carry a hostile one, so it is checked strictly: its paths must be ones the CLI writes.
+ * - `base.json`: the document's exact bytes. `assets.json`: its assets by id, to look up `asset:` images offline.
+ * - `.gitignore`: `*`, so none of it is committed.
+ */
+
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { isRecord, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { writeFileAtomic } from '../write.js';
+import { ContentError, kindAt, readCapped, requireFolder } from './files.js';
+import { isStatePath } from './layout.js';
+import type { TrackedItems } from './merge.js';
+
+export const STATE_DIR = '.pb';
+export const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
+
+export type Source =
+  | { kind: 'file'; document: string }
+  | { kind: 'api'; api: string; projectId: string; configuration: string; revision: string };
+
+export interface ContentState {
+  version: 1;
+  source: Source;
+  baseSha256: string;
+  items: TrackedItems;
+  conflicts: string[];
+}
+
+export const sha256 = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
+
+const SHA256 = /^[0-9a-f]{64}$/;
+const ITEM_KEY = /^(?:posts|projects)\/\P{Cc}{1,256}$/u;
+
+const text = (value: unknown, pattern = /^\P{Cc}{1,2048}$/u): value is string => typeof value === 'string' && pattern.test(value);
+const hasKeys = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
+  isRecord(value) && Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+
+function validSource(source: unknown): source is Source {
+  if (hasKeys(source, ['kind', 'document'])) return source.kind === 'file' && text(source.document);
+  return (
+    hasKeys(source, ['kind', 'api', 'projectId', 'configuration', 'revision']) && source.kind === 'api' && text(source.api, /^https?:\/\/[^\s]{1,2040}$/) &&
+    text(source.projectId, /^prj_[A-Za-z0-9]{1,64}$/) && text(source.configuration, /^[^/\p{Cc}]{1,100}$/u) && text(source.revision, /^rev_[A-Za-z0-9]{1,64}$/)
+  );
+}
+
+function validItems(items: unknown): items is TrackedItems {
+  if (!isRecord(items)) return false;
+  const entries = Object.entries(items);
+  const paths = new Set<string>();
+  return entries.every(([key, item]) =>
+    ITEM_KEY.test(key) && hasKeys(item, ['path', 'sha256']) && isStatePath(item.path) && !item.path.endsWith('.remote.md') &&
+    item.path.startsWith(key.slice(0, key.indexOf('/') + 1)) && text(item.sha256, SHA256) && !paths.has(item.path) && paths.add(item.path),
+  );
+}
+
+/** Reads `state.json`'s text; anything this CLI would not have written is refused. */
+export function parseState(json: string): ContentState {
+  let data: unknown;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    data = undefined;
+  }
+  if (
+    !hasKeys(data, ['version', 'source', 'baseSha256', 'items', 'conflicts']) || data.version !== 1 || !validSource(data.source) ||
+    !text(data.baseSha256, SHA256) || !validItems(data.items) || !Array.isArray(data.conflicts) || !data.conflicts.every(isStatePath)
+  ) {
+    throw new ContentError(`${STATE_DIR}/state.json is not one pb wrote; remove ${STATE_DIR}/ and export again`);
+  }
+  return data as unknown as ContentState;
+}
+
+/** The folder's state and the bytes of its base document, or null for a folder pb has not written to. */
+export async function readState(root: string): Promise<{ state: ContentState; base: Uint8Array } | null> {
+  const dir = join(root, STATE_DIR);
+  if ((await kindAt(dir)) === null) return null;
+  await requireFolder(dir, `${STATE_DIR}/`);
+  // State is written last: without it, nothing else there counts.
+  if ((await kindAt(join(dir, 'state.json'))) === null) return null;
+  const label = `${STATE_DIR}/state.json`;
+  const state = parseState(new TextDecoder().decode(await readCapped(join(dir, 'state.json'), MAX_DOCUMENT_BYTES, label)));
+  const base = await readCapped(join(dir, 'base.json'), MAX_DOCUMENT_BYTES, `${STATE_DIR}/base.json`);
+  if (sha256(base) !== state.baseSha256) throw new ContentError(`${STATE_DIR}/base.json is not the document ${label} names; export again`);
+  return { state, base };
+}
+
+/** The document's assets by id, with what an offline check or a preview needs. */
+export function assetIndex(doc: SiteDocument): Record<string, Pick<AssetRef, 'type' | 'url' | 'width' | 'height' | 'mimeType'>> {
+  return Object.fromEntries(
+    Object.values(doc.assets ?? {}).map(({ id, type, url, width, height, mimeType }) => [id, { type, url, width, height, mimeType }]),
+  );
+}
+
+/** Writes `.pb/`: the base document and its assets first, the state that names them last. */
+export async function writeState(root: string, state: ContentState, base: Uint8Array, doc: SiteDocument): Promise<void> {
+  const dir = join(root, STATE_DIR);
+  await requireFolder(dir, `${STATE_DIR}/`, true);
+  const write = (name: string, content: string | Uint8Array) => writeFileAtomic(join(dir, name), content, root, `${STATE_DIR}/${name}`);
+  await write('.gitignore', '*\n');
+  await write('base.json', base);
+  await write('assets.json', `${JSON.stringify(assetIndex(doc), null, 2)}\n`);
+  await write('state.json', `${JSON.stringify(state, null, 2)}\n`);
+}

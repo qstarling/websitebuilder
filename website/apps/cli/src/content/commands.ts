@@ -1,0 +1,242 @@
+/**
+ * @fileoverview `pb content export` and `pb content import`: a document's posts and projects as Markdown files in a
+ * folder, and back. Export records in `<dir>/.pb/` what it wrote; import applies the files to that base, merges
+ * the result with the document as it is now if that changed meanwhile, checks it, and only then writes anything.
+ */
+
+import { relative, resolve } from 'node:path';
+import { CONTENT_KINDS, getContent, migrateDocument, type SiteDocument } from '@portfolio-blog/document';
+import type { Io } from '../run.js';
+import { writeFileAtomic } from '../write.js';
+import { checkContent, type Located } from './check.js';
+import { changedFields, fileToItem, itemToFile, type FileItem, type Issue, type Issues } from './codec.js';
+import { ContentError, readCapped, readContentFolder, removeContentFile, requireFolder, writeContentFile, type ContentFile } from './files.js';
+import { fileNameFor, toPosix } from './layout.js';
+import { applyFiles, itemKey, threeWay, type Conflict, type TrackedItems } from './merge.js';
+import { formatChanges, formatIssues, reportJson, summarize } from './report.js';
+import { MAX_DOCUMENT_BYTES, readState, sha256, writeState, type ContentState } from './state.js';
+
+export interface ExportOptions {
+  dir: string;
+  /** Write beside files the folder's state does not know, and over files changed since they were written. */
+  force?: boolean;
+}
+
+export interface ImportOptions {
+  dir: string;
+  /** Where to write the document; the document itself by default. */
+  out?: string;
+  /** Delete the items whose files were deleted. */
+  delete?: boolean;
+  ignoreUnknown?: boolean;
+  dryRun?: boolean;
+  json?: boolean;
+  /** The time that decides which items are scheduled, in ms (now by default). */
+  now?: number;
+}
+
+interface LoadedDocument {
+  bytes: Uint8Array;
+  text: string;
+  doc: SiteDocument;
+}
+
+function parseDocument(bytes: Uint8Array, label: string): LoadedDocument {
+  const text = new TextDecoder().decode(bytes);
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new ContentError(`${label} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const doc = migrateDocument(data);
+  if (!doc) throw new ContentError(`${label} is not a valid site document (or is from an unsupported schema version).`);
+  return { bytes, text, doc };
+}
+
+const readDocument = async (path: string) => parseDocument(await readCapped(resolve(path), MAX_DOCUMENT_BYTES, path), path);
+
+/** The document as JSON, indented as `like` was (compact when it was not), and ending as it did. */
+function formatLike(like: string, doc: SiteDocument): string {
+  const indent = /^\{\r?\n([ \t]+)"/.exec(like)?.[1];
+  return `${JSON.stringify(doc, null, indent)}${like.endsWith('\n') ? '\n' : ''}`;
+}
+
+/** Runs `write`, turning a refused or failed write into a ContentError (exit 1). */
+async function writing<T>(what: string, write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (error instanceof ContentError) throw error;
+    throw new ContentError(`Cannot write ${what}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** The folder's state, when an export or import made it: one synced with an account server is pull's and push's. */
+async function readFileState(root: string, dir: string): ReturnType<typeof readState> {
+  const previous = await readState(root);
+  if (previous?.state.source.kind === 'api') throw new ContentError(`${dir} is synced with ${previous.state.source.api}: use pb pull and pb push.`);
+  return previous;
+}
+
+const fileSource = (root: string, document: string): ContentState['source'] => ({ kind: 'file', document: toPosix(relative(root, resolve(document))) });
+
+export async function contentExport(document: string, options: ExportOptions, io: Io): Promise<number> {
+  const { bytes, doc } = await readDocument(document);
+  const root = resolve(options.dir);
+  await requireFolder(root, options.dir, true);
+  const previous = await readFileState(root, options.dir);
+  const folder = await readContentFolder(root);
+  const tracked = previous?.state.items ?? {};
+  const known = new Set(Object.values(tracked).map((item) => item.path));
+  const onDisk = new Map(folder.files.map((file) => [file.path, file.text]));
+  const strangers = [...folder.files.map((file) => file.path), ...folder.errors.map((issue) => issue.path)].filter((path) => !known.has(path));
+  if (strangers.length > 0 && !options.force) {
+    throw new ContentError(`${options.dir} has files it was not exported to: ${strangers.join(', ')}. Move them away, or pass --force to export beside them.`);
+  }
+
+  const taken = new Set([...onDisk.keys(), ...known].map((path) => path.toLowerCase()));
+  const items: Record<string, TrackedItems[string]> = {};
+  const writes: { path: string; text: string }[] = [];
+  /** Files changed here since export wrote them, which this export would overwrite or remove. */
+  const edited: string[] = [];
+  const editedHere = (path: string, key: string) => onDisk.has(path) && sha256(onDisk.get(path)!) !== tracked[key]?.sha256;
+  for (const kind of CONTENT_KINDS) {
+    for (const item of getContent(doc)[kind]) {
+      const key = itemKey(kind, item.id);
+      let path = tracked[key]?.path;
+      if (path === undefined) taken.add((path = fileNameFor(kind, item, taken)));
+      const text = itemToFile(item);
+      items[key] = { path, sha256: sha256(text) };
+      if (onDisk.get(path) === text) continue;
+      if (tracked[key] && editedHere(path, key)) edited.push(path);
+      writes.push({ path, text });
+    }
+  }
+  const stale = Object.entries(tracked).filter(([key]) => !items[key]);
+  edited.push(...stale.filter(([key, item]) => editedHere(item.path, key)).map(([, item]) => item.path));
+  if (edited.length > 0 && !options.force) {
+    throw new ContentError(`These files changed since they were exported: ${edited.join(', ')}. Import them first, or pass --force to overwrite them.`);
+  }
+
+  await writing(options.dir, async () => {
+    for (const { path, text } of writes) await writeContentFile(root, path, text);
+    for (const [, item] of stale) await removeContentFile(root, item.path);
+    await writeState(root, { version: 1, source: fileSource(root, document), baseSha256: sha256(bytes), items, conflicts: [] }, bytes, doc);
+  });
+  const content = getContent(doc);
+  io.stdout(
+    `Exported ${content.posts.length} post(s) and ${content.projects.length} project(s) to ${options.dir} ` +
+      `(${writes.length} file(s) written, ${stale.length} removed).\n`,
+  );
+  return 0;
+}
+
+/** A conflict between the files and the document as it is now, as an error at the item's file. */
+function conflictIssue(conflict: Conflict, path: string, document: string): Issue {
+  const what = conflict.deleted === 'ours'
+    ? `was deleted here, but ${document} changed its ${conflict.fields.join(', ')}`
+    : conflict.deleted === 'theirs'
+      ? `was deleted from ${document}, but its ${conflict.fields.join(', ')} changed here`
+      : `${conflict.fields.join(', ')} changed both here and in ${document}`;
+  return { path, code: 'conflict', message: `${conflict.kind}/${conflict.id} ${what}` };
+}
+
+export async function contentImport(document: string, options: ImportOptions, io: Io): Promise<number> {
+  const target = await readDocument(document);
+  const root = resolve(options.dir);
+  const previous = await readFileState(root, options.dir);
+  // The base is what the files were made from; when the document has changed since, the two are merged below.
+  const base = previous && sha256(target.bytes) !== previous.state.baseSha256 ? parseDocument(previous.base, '.pb/base.json') : target;
+  const folder = await readContentFolder(root);
+  const issues: Issues = { errors: [...folder.errors], warnings: [...folder.warnings] };
+  const fileItems: FileItem[] = [];
+  for (const result of folder.files.map((file) => fileToItem(file.text, file.path, { ignoreUnknown: options.ignoreUnknown === true }))) {
+    issues.errors.push(...result.errors);
+    issues.warnings.push(...result.warnings);
+    if (result.file) fileItems.push(result.file);
+  }
+  const applied = applyFiles(base.doc, fileItems, previous?.state.items ?? {}, {
+    delete: options.delete === true,
+    ...(options.now === undefined ? {} : { now: options.now }),
+  });
+  issues.errors.push(...applied.errors);
+  issues.warnings.push(...applied.warnings);
+  let doc = applied.doc;
+  if (base !== target) {
+    const merged = threeWay(base.doc, applied.doc, target.doc);
+    doc = merged.doc;
+    for (const conflict of merged.conflicts) {
+      const path = applied.located.find((entry) => entry.kind === conflict.kind && entry.id === conflict.id)?.path ?? itemKey(conflict.kind, conflict.id);
+      issues.errors.push(conflictIssue(conflict, path, document));
+    }
+  }
+  const changed = new Set(applied.changes.filter((change) => change.status !== 'D').map((change) => itemKey(change.kind, change.id)));
+  if (issues.errors.length === 0) {
+    const checked = checkContent(doc, applied.located.filter((entry) => changed.has(itemKey(entry.kind, entry.id))));
+    issues.errors.push(...checked.errors);
+    issues.warnings.push(...checked.warnings);
+  }
+
+  const report = { changes: applied.changes, ...issues };
+  const notes = (text: string) => (options.json ? io.stderr(text) : io.stdout(text));
+  if (options.json) io.stdout(reportJson(report));
+  else {
+    io.stdout(formatChanges(report.changes));
+    io.stderr(formatIssues(issues));
+  }
+  const out = options.out ?? document;
+  if (issues.errors.length > 0) {
+    io.stderr(`${issues.errors.length} error(s). Nothing was written.\n`);
+    return 1;
+  }
+  if (options.dryRun) {
+    notes(`Would import ${summarize(applied.changes)} into ${out}. Nothing was written.\n`);
+    return 0;
+  }
+  const bytes = doc === target.doc ? target.bytes : new TextEncoder().encode(formatLike(target.text, doc));
+  if (doc !== target.doc || out !== document) await writing(out, () => writeFileAtomic(resolve(out), bytes));
+  await writing(options.dir, async () => {
+    const items = await syncFiles(root, doc, applied.located, fileItems, folder.files);
+    // Items deleted here stay tracked until --delete deletes them, so that a later import can.
+    for (const change of applied.changes.filter((candidate) => candidate.needsDelete)) {
+      const key = itemKey(change.kind, change.id);
+      items[key] = previous!.state.items[key]!;
+    }
+    await writeState(root, { version: 1, source: fileSource(root, out), baseSha256: sha256(bytes), items, conflicts: [] }, bytes, doc);
+  });
+  notes(doc === target.doc ? `Nothing to import: ${out} is up to date.\n` : `Imported ${summarize(applied.changes)} into ${out}.\n`);
+  return 0;
+}
+
+/**
+ * Brings the files in line with the imported document: a file without its item's id gets it, a file whose item the
+ * document changed meanwhile is written again, and one whose item it deleted is removed. Returns what the state
+ * tracks: each item's file, and the file's SHA-256.
+ */
+async function syncFiles(
+  root: string,
+  doc: SiteDocument,
+  located: readonly Located[],
+  fileItems: readonly FileItem[],
+  files: readonly ContentFile[],
+): Promise<Record<string, TrackedItems[string]>> {
+  const texts = new Map(files.map((file) => [file.path, file.text]));
+  const fields = new Map(fileItems.map((file) => [file.path, file.item]));
+  const items = new Map(CONTENT_KINDS.flatMap((kind) => getContent(doc)[kind].map((item) => [itemKey(kind, item.id), item] as const)));
+  const tracked: Record<string, TrackedItems[string]> = {};
+  for (const { kind, id, path } of located) {
+    const key = itemKey(kind, id);
+    const item = items.get(key);
+    if (!item) {
+      await removeContentFile(root, path);
+      continue;
+    }
+    if (changedFields(fields.get(path)!, item).length > 0) {
+      texts.set(path, itemToFile(item));
+      await writeContentFile(root, path, texts.get(path)!);
+    }
+    tracked[key] = { path, sha256: sha256(texts.get(path)!) };
+  }
+  return tracked;
+}
