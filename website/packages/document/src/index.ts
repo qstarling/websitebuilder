@@ -40,6 +40,7 @@ export {
   isPublished,
   publishedTime,
   removeContentItem,
+  routeKey,
   setContentListing,
   slugify,
   trimTrailingSlashes,

@@ -50,6 +50,9 @@ importers:
       '@portfolio-blog/publisher':
         specifier: workspace:*
         version: link:../../packages/publisher
+      '@portfolio-blog/renderer':
+        specifier: workspace:*
+        version: link:../../packages/renderer
       '@portfolio-blog/scene-runtime':
         specifier: workspace:*
         version: link:../../packages/scene-runtime

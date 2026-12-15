@@ -97,7 +97,7 @@ export function trimTrailingSlashes(value: string): string {
 }
 
 /** A route as the publisher compares it: case and repeated or trailing slashes do not matter. */
-function routeKey(route: string): string {
+export function routeKey(route: string): string {
   return `/${route.split('/').filter(Boolean).join('/')}`.toLowerCase();
 }
 
