@@ -82,11 +82,11 @@ func mapRows[R, T any](rows []R, err error, convert func(R) T) ([]T, error) {
 
 // before is the keyset position a page starts after; the zero cursor is
 // later than every row.
-func before(c store.Cursor) (dbTime, string) {
+func before(c store.Cursor) (time.Time, string) {
 	if c.ID == "" {
-		return toTime(time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)), "~"
+		return time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), "~"
 	}
-	return toTime(c.CreatedAt), c.ID
+	return c.CreatedAt, c.ID
 }
 
 // Users
@@ -448,12 +448,16 @@ func (q queries) CreateProject(ctx context.Context, p store.Project) error {
 	}))
 }
 
-func (q queries) GetProject(ctx context.Context, id string) (store.Project, error) {
-	p, err := one(q.q.GetProject(ctx, id))
+func projectFrom(p db.Project) store.Project {
 	return store.Project{
 		ID: p.ID, OwnerID: p.OwnerID, SiteID: p.SiteID.String, Name: p.Name, CreatedAt: fromTime(p.CreatedAt),
 		UpdatedAt: fromTime(p.UpdatedAt), DeletedAt: fromNullTime(p.DeletedAt), BytesUsed: p.BytesUsed,
-	}, err
+	}
+}
+
+func (q queries) GetProject(ctx context.Context, id string) (store.Project, error) {
+	p, err := one(q.q.GetProject(ctx, id))
+	return projectFrom(p), err
 }
 
 // jsonHead is a configuration head as the project list's query aggregates it.
@@ -484,7 +488,7 @@ func headsFrom(aggregated string) ([]store.ConfigurationHead, error) {
 func (q queries) ListProjectsForUser(ctx context.Context, userID string, page store.Page) ([]store.ProjectSummary, error) {
 	at, id := before(page.After)
 	rows, err := q.q.ListProjectsForUser(ctx, db.ListProjectsForUserParams{
-		UserID: userID, BeforeCreatedAt: at, BeforeID: id, RowLimit: dbLimit(page.Limit),
+		UserID: userID, BeforeCreatedAt: toTime(at), BeforeID: id, RowLimit: dbLimit(page.Limit),
 	})
 	if err != nil {
 		return nil, mapErr(err)
@@ -528,6 +532,23 @@ func (q queries) MoveProject(ctx context.Context, id, siteID string, at time.Tim
 
 func (q queries) DeleteProject(ctx context.Context, id string, at time.Time) error {
 	return affected(q.q.DeleteProject(ctx, db.DeleteProjectParams{DeletedAt: toNullTime(at), ID: id}))
+}
+
+func (q queries) GetDeletedProject(ctx context.Context, id string) (store.Project, error) {
+	p, err := one(q.q.GetDeletedProject(ctx, id))
+	return projectFrom(p), err
+}
+
+func (q queries) ListDeletedProjects(ctx context.Context, ownerID string, page store.Page) ([]store.Project, error) {
+	at, id := before(page.After)
+	rows, err := q.q.ListDeletedProjects(ctx, db.ListDeletedProjectsParams{
+		OwnerID: ownerID, BeforeDeletedAt: toNullTime(at), BeforeID: id, RowLimit: dbLimit(page.Limit),
+	})
+	return mapRows(rows, err, projectFrom)
+}
+
+func (q queries) RestoreProject(ctx context.Context, id, siteID string, at time.Time) error {
+	return affected(q.q.RestoreProject(ctx, db.RestoreProjectParams{SiteID: nullString(siteID), UpdatedAt: toTime(at), ID: id}))
 }
 
 func (q queries) AddProjectBytes(ctx context.Context, id string, delta int64) error {
@@ -599,7 +620,7 @@ func (q queries) GetCreationByIdempotencyKey(ctx context.Context, ownerID, key s
 func (q queries) ListRevisions(ctx context.Context, projectID, configurationID string, page store.Page) ([]store.Revision, error) {
 	at, id := before(page.After)
 	rows, err := q.q.ListRevisions(ctx, db.ListRevisionsParams{
-		ProjectID: projectID, ConfigurationID: configurationID, BeforeCreatedAt: at, BeforeID: id,
+		ProjectID: projectID, ConfigurationID: configurationID, BeforeCreatedAt: toTime(at), BeforeID: id,
 		RowLimit: dbLimit(page.Limit),
 	})
 	return mapRows(rows, err, func(r db.ListRevisionsRow) store.Revision { return prunedRevision(r.Revision, r.PrunedAt) })
