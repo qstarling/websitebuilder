@@ -5,14 +5,16 @@
  * an image with an upload token, deploys a preview with a deploy token, checks the preview's HTML, makes it live, serves
  * it at a custom domain verified against a DNS stub (test/dns-stub.ts) until the domain is removed, shows another
  * user's deploy token refused for this site, and signs the CLI in with `pb login --with-token` to `pb deploy` to the
- * same stack. No token is set by hand anywhere: every one comes from pb-api.
+ * same stack. Then the content CLI: `pb pull` a project's posts into Markdown files, `pb push` edits back, a push
+ * refused because a site editor pushed meanwhile, and the merge that follows. No token is set by hand anywhere:
+ * every one comes from pb-api.
  *
  * It needs Go, like account.browser.test.ts: without it, it skips unless PB_REQUIRE_GO=1; and Chromium, or
  * SKIP_BROWSER=1 to skip.
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, request as httpRequest, type Server } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -23,7 +25,7 @@ import { deflateSync } from 'node:zlib';
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright';
 import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createEmptyDocument } from '@portfolio-blog/document';
+import { createEmptyDocument, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
 import { HostStore, createHost, fixedKeys, parseDeployKeys, watchDomains } from '@portfolio-blog/host';
 import { markSkipped, startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 import { startDnsStub, type DnsStub } from '../test/dns-stub';
@@ -215,17 +217,30 @@ async function signUp(username: string): Promise<Device> {
   return { context, page };
 }
 
-/** Calls pb-api from the page, as the signed-in user. */
-function call(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; data: Record<string, unknown> }> {
-  return page.evaluate(async ([method, path, body]) => {
+/** Calls pb-api from the page, as the signed-in user, with any extra `headers` (If-Match, say). */
+function call(page: Page, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: Record<string, unknown> }> {
+  return page.evaluate(async ([method, path, body, headers]) => {
     const session = (await (await fetch('/api/v1/session')).json()) as { csrfToken: string };
     const response = await fetch(`/api/v1${path as string}`, {
       method: method as string,
-      headers: { 'Content-Type': 'application/json', 'X-PB-CSRF': session.csrfToken },
+      headers: { 'Content-Type': 'application/json', 'X-PB-CSRF': session.csrfToken, ...(headers as Record<string, string>) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, data: (await response.json().catch(() => ({}))) as Record<string, unknown> };
-  }, [method, path, body] as const);
+  }, [method, path, body, headers] as const);
+}
+
+/** Runs the CLI's build (apps/cli/dist), with `input` on standard input; never rejects. */
+function pb(args: string[], env: NodeJS.ProcessEnv, input = ''): Promise<{ code: number | null; out: string; err: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [join(websiteDir, 'apps/cli/dist/bin.js'), ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (chunk: Buffer) => { out += chunk.toString(); });
+    child.stderr.on('data', (chunk: Buffer) => { err += chunk.toString(); });
+    child.on('close', (code) => resolve({ code, out, err }));
+    child.stdin.end(input);
+  });
 }
 
 /** GETs `path` from pb-host as the site or preview at `hostName` would be reached. */
@@ -357,13 +372,7 @@ describe('publishing with an account', () => {
     await writeFile(docFile, JSON.stringify(doc));
     const cli = join(websiteDir, 'apps/cli/dist/bin.js');
     const env = { ...process.env, XDG_CONFIG_HOME: config, PB_HOST_TOKEN: '', PB_API_TOKEN: '' };
-    const login = spawn(process.execPath, [cli, 'login', '--with-token', '--api', apiUrl], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-    let loginOut = '';
-    login.stdout.on('data', (chunk: Buffer) => { loginOut += chunk.toString(); });
-    login.stderr.on('data', (chunk: Buffer) => { loginOut += chunk.toString(); });
-    login.stdin.end(`${token}\n`);
-    expect(await new Promise((resolve) => login.on('close', resolve))).toBe(0);
-    expect(loginOut).toContain('as alice');
+    expect(await pb(['login', '--with-token', '--api', apiUrl], env, `${token}\n`)).toMatchObject({ code: 0, out: expect.stringContaining('as alice') });
     const { stdout } = await run(process.execPath, [cli, 'deploy', docFile, '--site', 'alice-blog'], { env });
     const preview = /Preview: (\S+)/.exec(stdout)![1]!;
     expect((await visit(new URL(preview).host)).text).toContain('<title>From the CLI</title>');
@@ -371,5 +380,102 @@ describe('publishing with an account', () => {
     await expect(run(process.execPath, [cli, 'promote', /as ([a-z2-7]{12})/.exec(stdout)![1]!, '--site', 'alice-blog'], { env })).rejects.toThrow(/promote|owner|scope|forbidden/i);
     await takeCoverage(alice.page);
     await alice.context.close();
+  });
+});
+
+describe('the content CLI', () => {
+  it('pulls a project into Markdown files, pushes edits, and merges a site editor\'s push before pushing again', async (context) => {
+    if (!browser) return context.skip();
+    if (unavailable) return context.skip(unavailable);
+    // alice and bob have accounts already: an owner and an editor of a new site.
+    const owner = await signUp('ada');
+    const editor = await signUp('ben');
+    const site = await call(owner.page, 'POST', '/sites', { name: 'cli-blog' });
+    expect(site.status).toBe(201);
+    expect((await call(owner.page, 'PUT', '/sites/cli-blog/members/ben', { role: 'editor' })).status).toBe(200);
+
+    // A project with two posts, one with an uploaded image as its cover and in its body.
+    const upload = await call(owner.page, 'POST', '/upload-tokens', {});
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(png(40, 20))], { type: 'image/png' }), 'fern.png');
+    const uploaded = await fetch(`${upload.data.assetsUrl as string}/v1/assets`, {
+      method: 'POST', body: form, headers: { 'X-PB-Upload': '1', Authorization: `Bearer ${upload.data.token as string}` },
+    });
+    expect(uploaded.status).toBe(201);
+    const asset = (await uploaded.json()) as AssetRef;
+    const doc: SiteDocument = {
+      ...createEmptyDocument(),
+      assets: { [asset.id]: asset },
+      content: {
+        posts: [
+          { id: 'post-hello', route: '/blog/hello', title: 'Hello', excerpt: null, tags: ['news'], publishedAt: '2026-01-01T00:00:00Z', body: `Hi.\n\n![A fern](asset:${asset.id})`, coverImage: { assetId: asset.id, alt: 'A fern' } },
+          { id: 'post-second', route: '/blog/second', title: 'Second', excerpt: null, tags: [], publishedAt: null, body: 'A draft.' },
+        ],
+        projects: [],
+        postsListing: { route: '/blog', title: 'Blog' },
+      },
+    };
+    const project = await call(owner.page, 'POST', '/projects', { name: 'CLI blog', siteId: (site.data as { id: string }).id, document: doc });
+    expect(project.status).toBe(201);
+    const id = (project.data.project as { id: string }).id;
+    const documentPath = `/projects/${id}/configurations/main/document`;
+    const token = async (scopes: string[]) => (await call(owner.page, 'POST', '/account/tokens', { name: scopes.join(' '), sites: ['cli-blog'], scopes })).data.token as string;
+    const readWrite = await token(['projects:read', 'projects:write']);
+    const readOnly = await token(['projects:read']);
+
+    const env = { ...process.env, XDG_CONFIG_HOME: join(workDir, 'content-cli-config'), PB_API_TOKEN: '' };
+    expect((await pb(['login', '--with-token', '--api', apiUrl], env, `${readWrite}\n`)).code).toBe(0);
+    const dir = join(workDir, 'cli-blog');
+    const file = (path: string) => join(dir, path);
+    const edit = async (path: string, from: string, to: string) => writeFile(file(path), (await readFile(file(path), 'utf8')).replace(from, to));
+    expect(await pb(['pull', '--project', 'CLI blog', '--dir', dir], env)).toMatchObject({ code: 0, out: expect.stringContaining('2 added') });
+    const hello = await readFile(file('posts/hello.md'), 'utf8');
+    expect(hello).toContain(`assetId: "${asset.id}"`);
+    expect(hello).toContain(`![A fern](asset:${asset.id})`);
+
+    await edit('posts/hello.md', 'title: "Hello"', 'title: "Hello from the CLI"');
+    await writeFile(file('posts/new-idea.md'), '---\ntitle: New idea\nroute: /blog/new-idea\n---\n\nSoon.\n');
+    const dry = await pb(['push', '--dir', dir, '--dry-run', '--json'], env);
+    expect(dry.code).toBe(0);
+    expect((JSON.parse(dry.out) as { changes: { status: string; path: string }[] }).changes.map((change) => `${change.status} ${change.path}`))
+      .toEqual(['M posts/hello.md', 'A posts/new-idea.md']);
+    const pushed = await pb(['push', '--dir', dir], env);
+    expect(pushed.code).toBe(0);
+    const revision = /as (rev_[a-z2-7]+)/.exec(pushed.out)![1]!;
+    const pulled = (await call(owner.page, 'GET', documentPath)).data as unknown as SiteDocument;
+    expect(pulled.content!.posts.map((post) => post.title)).toEqual(['Hello from the CLI', 'Second', 'New idea']);
+    const revisions = (await call(owner.page, 'GET', `/projects/${id}/revisions?configuration=main`)).data.items as { id: string; kind: string }[];
+    expect(revisions.find((rev) => rev.id === revision)?.kind).toBe('import');
+
+    // The editor pushes from the head meanwhile; the CLI's push onto the old one is refused and names him.
+    const head = ((await call(editor.page, 'GET', `/projects/${id}/configurations`)).data.items as { revisionId: string }[])[0]!.revisionId;
+    expect(head).toBe(revision);
+    const theirs = { ...pulled, content: { ...pulled.content!, posts: pulled.content!.posts.map((post) => (post.id === 'post-hello' ? { ...post, excerpt: 'From ben' } : post)) } };
+    expect((await call(editor.page, 'POST', `/projects/${id}/configurations/main/revisions`, { document: theirs, kind: 'checkpoint' }, { 'If-Match': `"${head}"` })).status).toBe(201);
+    await edit('posts/second.md', 'A draft.', 'A longer draft.');
+    const moved = await pb(['push', '--dir', dir], env);
+    expect(moved.code).toBe(1);
+    expect(moved.err).toMatch(/main moved since your last pull: ben pushed rev_\S+ at /);
+
+    expect((await pb(['pull', '--dir', dir], env)).code).toBe(0);
+    expect((await pb(['push', '--dir', dir], env)).code).toBe(0);
+    const merged = ((await call(owner.page, 'GET', documentPath)).data as unknown as SiteDocument).content!.posts;
+    expect(merged.map((post) => [post.excerpt, post.body])).toEqual([['From ben', `Hi.\n\n![A fern](asset:${asset.id})`], [null, 'A longer draft.'], [null, 'Soon.']]);
+
+    // An image that is not in the document is refused before anything is sent.
+    await edit('posts/new-idea.md', 'Soon.', '![Lost](asset:nowhere)');
+    const missing = await pb(['push', '--dir', dir], env);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain('missing-asset');
+    // A token that may only read cannot push.
+    await edit('posts/new-idea.md', '![Lost](asset:nowhere)', 'Later.');
+    const readOnlyPush = await pb(['push', '--dir', dir], { ...env, PB_API_TOKEN: readOnly, PB_API_URL: apiUrl });
+    expect(readOnlyPush.code).toBe(1);
+    expect(readOnlyPush.err).toContain('Run pb login again and choose it');
+
+    for (const device of [owner, editor]) {
+      await takeCoverage(device.page);
+      await device.context.close();
+    }
   });
 });
