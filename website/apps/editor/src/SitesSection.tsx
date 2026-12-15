@@ -11,8 +11,12 @@ export function SitesSection(props: { platform: PlatformContext }): JSX.Element 
   const platform = props.platform;
   const runner = createRunner();
   const [sites, setSites] = createSignal<AccountSite[]>([]);
+  let list!: HTMLUListElement;
   const refetch = () => listSites(platform.api).then(setSites, (cause: unknown) => runner.setError(describeError(cause)));
-  void refetch();
+  const back = platform.takeSitesReturn();
+  void refetch().then(() => {
+    if (back) list.querySelector<HTMLElement>(`[data-site="${CSS.escape(back)}"]`)?.focus();
+  });
 
   function create(event: SubmitEvent) {
     const form = event.currentTarget as HTMLFormElement;
@@ -29,13 +33,14 @@ export function SitesSection(props: { platform: PlatformContext }): JSX.Element 
     <section aria-labelledby="sites-heading">
       <h3 id="sites-heading">Sites</h3>
       <FormError error={runner.error()} />
-      <ul class="account-list">
+      <ul class="account-list" ref={list}>
         <For each={sites()} fallback={<li class="account-note">No sites yet.</li>}>
           {(site) => (
             <li class="account-row">
               <span><strong>{site.name}</strong><small> · {site.role === 'owner' ? 'owner' : 'editor: previews only'}</small></span>
               <button
                 class="button small ghost"
+                data-site={site.name}
                 aria-label={`Domains… of ${site.name}`}
                 onClick={() => platform.setDialog({ siteDomains: site, back: 'account' })}
               >Domains…</button>

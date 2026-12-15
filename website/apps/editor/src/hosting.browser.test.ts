@@ -315,8 +315,10 @@ describe('publishing with an account', () => {
     await row.getByRole('button', { name: 'Delete for good: www.example.org' }).click();
     await expect.poll(async () => (await visit('www.example.org')).status).toBe(421);
     expect(await ask('www.example.org')).toBe(404);
+    // Closing them goes back to the top bar's Publish button, which opened the report they replaced.
     await page.keyboard.press('Escape');
     await expect.poll(() => dialog.count()).toBe(0);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Publish');
   });
 
   it('refuses another user\'s deploy token for this site', async (context) => {

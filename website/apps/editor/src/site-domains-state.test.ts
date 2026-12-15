@@ -25,14 +25,17 @@ function view(patch: Partial<DomainView> = {}): DomainView {
 
 describe('cleanDomainInput', () => {
   it('takes the host out of a pasted address', () => {
-    expect(cleanDomainInput('  https://www.Example.org:8443/blog?x=1#top ')).toBe('www.Example.org');
+    expect(cleanDomainInput('  https://www.Example.org:8443/blog?x=1#top ')).toBe('www.example.org');
+    expect(cleanDomainInput('https://user:secret@example.org/')).toBe('example.org');
     expect(cleanDomainInput('http://example.org')).toBe('example.org');
     expect(cleanDomainInput('example.org/about')).toBe('example.org');
     expect(cleanDomainInput('example.org?q')).toBe('example.org');
   });
 
-  it('leaves a bare name as it is, for the server to judge', () => {
-    expect(cleanDomainInput('bücher.example')).toBe('bücher.example');
+  it('lowercases a name and drops its final dot, leaving the rest for the server to judge', () => {
+    expect(cleanDomainInput('Example.ORG.')).toBe('example.org');
+    expect(cleanDomainInput('Bücher.example')).toBe('bücher.example');
+    expect(cleanDomainInput('user@example')).toBe('user@example');
     expect(cleanDomainInput('')).toBe('');
   });
 });
@@ -75,6 +78,7 @@ describe('wwwSuggestion', () => {
   it('offers www for a registered name, including under a country’s second level', () => {
     expect(wwwSuggestion('example.org')).toBe('www.example.org');
     expect(wwwSuggestion('https://example.co.uk/')).toBe('www.example.co.uk');
+    expect(wwwSuggestion('Example.org.')).toBe('www.example.org');
   });
 
   it('offers nothing for a subdomain, a www name, or a single label', () => {

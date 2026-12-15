@@ -37,7 +37,7 @@ function createList<T>(read: () => Promise<T[]>, failed: (error: unknown) => voi
   return [items, refetch] as const;
 }
 
-export function AccountDialog(props: { platform: PlatformContext }): JSX.Element {
+export function AccountDialog(props: { platform: PlatformContext; returnFocus?: () => HTMLElement | undefined }): JSX.Element {
   const platform = props.platform;
   const api = platform.api;
   const recovery = () => platform.account.state().kind === 'recovery';
@@ -78,7 +78,7 @@ export function AccountDialog(props: { platform: PlatformContext }): JSX.Element
   const signInWithNew = () => run(async () => platform.signedIn(await signIn(api)));
 
   return (
-    <ModalDialog title="Your account" onClose={() => platform.setDialog(null)} class="account-dialog">
+    <ModalDialog title="Your account" onClose={() => platform.setDialog(null)} class="account-dialog" returnFocus={props.returnFocus}>
       <Show when={recovery()}>
         <Show when={added()} fallback={
           <p class="import-warning account-warning-note" role="status">

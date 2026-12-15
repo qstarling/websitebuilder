@@ -23,6 +23,6 @@ export interface AccountHosting {
   deployToken(site: string, access: DeployAccess): Promise<{ token: string; hostUrl: string }>;
   /** An upload token, the asset server it is for, and when it expires (ISO 8601). */
   uploadToken(): Promise<{ token: string; assetsUrl: string; expiresAt: string }>;
-  /** Opens the dialog for a site's custom domains. */
-  openDomains(site: AccountSite): void;
+  /** Opens the dialog for a site's custom domains; focus goes to `returnFocus`'s element as it closes. */
+  openDomains(site: AccountSite, returnFocus?: () => HTMLElement | undefined): void;
 }

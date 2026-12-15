@@ -72,7 +72,7 @@ export async function answerLogin(api: ApiClient, userCode: string, answer: Gran
 }
 
 /** Publishing's and uploads' view of the account (see account-hosting.ts); `openDomains` shows a site's domains. */
-export function createAccountHosting(api: ApiClient, openDomains: (site: AccountSite) => void): AccountHosting {
+export function createAccountHosting(api: ApiClient, openDomains: AccountHosting['openDomains']): AccountHosting {
   return {
     openDomains,
     sites: () => listSites(api),

@@ -3,11 +3,15 @@
 import type { DomainProblem, DomainView } from './api/site-domains';
 
 /**
- * The host of a pasted address (`https://www.example.org:8443/blog` → `www.example.org`); anything else is left for
- * pb-api, which is strict, to judge.
+ * The host of a pasted address (`https://user@www.Example.org:8443/blog` → `www.example.org`), lowercased and without
+ * a final dot; anything else is left for pb-api, which is strict, to judge.
  */
 export function cleanDomainInput(raw: string): string {
-  return raw.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '');
+  return raw.trim().toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\/([^/?#@]*@)?/, '')
+    .replace(/[/?#].*$/, '')
+    .replace(/:\d+$/, '')
+    .replace(/\.$/, '');
 }
 
 const PROBLEMS: Record<DomainProblem, string> = {

@@ -30,9 +30,12 @@ async function copyOrSelect(text: string, shown: HTMLElement): Promise<boolean> 
 function RecordValue(props: { term: string; value: string; domain: string; class: string; announce(message: string): void }): JSX.Element {
   let shown!: HTMLElement;
   const what = () => `${props.term.toLowerCase()} of the TXT record for ${props.domain}`;
-  const copy = async () => props.announce(await copyOrSelect(props.value, shown)
-    ? `Copied the ${what()}.`
-    : `Selected the ${what()}: press Ctrl+C, or ⌘C on a Mac, to copy it.`);
+  const copy = async () => {
+    props.announce('');
+    props.announce(await copyOrSelect(props.value, shown)
+      ? `Copied the ${what()}.`
+      : `Selected the ${what()}: press Ctrl+C, or ⌘C on a Mac, to copy it.`);
+  };
   return (
     <>
       <dt>{props.term}</dt>
@@ -47,12 +50,17 @@ function RecordValue(props: { term: string; value: string; domain: string; class
 function DomainRow(props: {
   view: DomainView;
   owner: boolean;
-  checking: boolean;
-  check(): void;
+  check(): Promise<void>;
   remove(): void;
   announce(message: string): void;
 }): JSX.Element {
   const [confirming, setConfirming] = createSignal(false);
+  const [checking, setChecking] = createSignal(false);
+  const check = () => {
+    if (checking()) return;
+    setChecking(true);
+    void props.check().finally(() => setChecking(false));
+  };
   const view = () => props.view;
   const needsRecord = () => view().status !== 'verified' || view().failingSince !== null;
   return (
@@ -78,10 +86,10 @@ function DomainRow(props: {
           <button
             type="button"
             class="button small domain-check"
-            aria-busy={props.checking}
+            aria-busy={checking()}
             aria-label={`Check now: ${view().domain}`}
-            onClick={() => props.check()}
-          >{props.checking ? 'Checking…' : 'Check now'}</button>
+            onClick={check}
+          >{checking() ? 'Checking…' : 'Check now'}</button>
           <DeleteButton
             name={view().domain}
             confirming={confirming()}
@@ -94,13 +102,18 @@ function DomainRow(props: {
   );
 }
 
-export default function SiteDomainsDialog(props: { api: ApiClient; site: AccountSite; onClose(): void }): JSX.Element {
+export default function SiteDomainsDialog(props: {
+  api: ApiClient;
+  site: AccountSite;
+  onClose(): void;
+  /** Where focus goes as it closes, when what opened it has gone. */
+  returnFocus?: () => HTMLElement | undefined;
+}): JSX.Element {
   const api = props.api;
   const site = props.site.name;
   const owner = props.site.role === 'owner';
   const [domains, setDomains] = createSignal<DomainView[] | null>(null);
   const [status, setStatus] = createSignal('');
-  const [checking, setChecking] = createSignal<string | null>(null);
   const [typed, setTyped] = createSignal('');
   /** The list's errors (reading, checking, removing), and the add form's apart, beside its field. */
   const rows = createRunner();
@@ -108,10 +121,9 @@ export default function SiteDomainsDialog(props: { api: ApiClient; site: Account
   let list!: HTMLUListElement;
   let input: HTMLInputElement | undefined;
 
-  void listDomains(api, site).then(setDomains, (cause: unknown) => {
-    setDomains([]);
-    rows.setError(describeError(cause));
-  });
+  void listDomains(api, site).then(setDomains, (cause: unknown) => rows.setError(describeError(cause)));
+  /** Whether `domain` is still listed: what a request answers after it was removed is dropped. */
+  const listed = (domain: string) => domains()?.some((view) => view.domain === domain) ?? false;
 
   const focusIn = (domain: string, control: string) =>
     list.querySelector<HTMLElement>(`[data-domain="${CSS.escape(domain)}"] ${control}`)?.focus();
@@ -125,6 +137,7 @@ export default function SiteDomainsDialog(props: { api: ApiClient; site: Account
     const www = new FormData(form).get('add-www') === 'on' ? wwwSuggestion(name) : null;
     const names = www ? [name, www] : [name];
     const added: string[] = [];
+    setStatus('');
     void adding.run(async () => {
       for (const each of names) {
         const view = await addDomain(api, site, each);
@@ -143,17 +156,19 @@ export default function SiteDomainsDialog(props: { api: ApiClient; site: Account
   }
 
   async function check(domain: string) {
-    if (checking() !== null) return;
-    setChecking(domain);
+    setStatus('');
     await rows.run(async () => {
-      const view = await verifyDomain(api, site, domain);
+      const view = await verifyDomain(api, site, domain).catch((cause: unknown) => {
+        if (listed(domain)) throw cause;
+      });
+      if (!view || !listed(domain)) return;
       replace(view);
       setStatus(`${domain}: ${statusText(view)}`);
     });
-    setChecking(null);
   }
 
   async function remove(domain: string) {
+    setStatus('');
     const next = neighbourAfter(domains()!, domain);
     const ok = await rows.run(async () => {
       await removeDomain(api, site, domain);
@@ -166,7 +181,7 @@ export default function SiteDomainsDialog(props: { api: ApiClient; site: Account
   }
 
   return (
-    <ModalDialog title={`Domains of ${site}`} onClose={() => props.onClose()} class="domains-dialog">
+    <ModalDialog title={`Domains of ${site}`} onClose={() => props.onClose()} class="domains-dialog" returnFocus={props.returnFocus}>
       <p class="account-note">
         Serve this site at a domain of your own. Prove it is yours with a TXT record, and point it at this host. It can take
         up to an hour for DNS changes to be seen; once verified, the site is served there within a minute and HTTPS is set
@@ -175,47 +190,42 @@ export default function SiteDomainsDialog(props: { api: ApiClient; site: Account
       <Show when={!owner}><p class="account-note">Only the site's owners can change its domains.</p></Show>
       <p class="account-note" role="status">{status()}</p>
       <FormError error={rows.error()} />
-      <Show when={domains()} fallback={<p class="account-note">Reading the domains…</p>}>
+      <Show when={domains()} fallback={<Show when={!rows.error()}><p class="account-note">Reading the domains…</p></Show>}>
         {(all) => (
-          <ul class="account-list domain-list" aria-label="Domains" ref={list}>
-            <For each={all()} fallback={<li class="account-note">No domains yet.</li>}>
-              {(view) => (
-                <DomainRow
-                  view={view}
-                  owner={owner}
-                  checking={checking() === view.domain}
-                  check={() => void check(view.domain)}
-                  remove={() => void remove(view.domain)}
-                  announce={setStatus}
-                />
-              )}
-            </For>
-          </ul>
+          <>
+            <ul class="account-list" aria-label="Domains" ref={list}>
+              <For each={all()} fallback={<li class="account-note">No domains yet.</li>}>
+                {(view) => (
+                  <DomainRow view={view} owner={owner} check={() => check(view.domain)} remove={() => void remove(view.domain)} announce={setStatus} />
+                )}
+              </For>
+            </ul>
+            <Show when={owner}>
+              <form class="account-form" onSubmit={add}>
+                <label>Domain
+                  <input
+                    ref={input}
+                    name="domain"
+                    required
+                    autocomplete="off"
+                    placeholder="www.example.org"
+                    aria-describedby={adding.error() ? 'domain-hint domain-error' : 'domain-hint'}
+                    aria-invalid={adding.error() !== null}
+                    onInput={(event) => setTyped(event.currentTarget.value)}
+                  />
+                </label>
+                <small id="domain-hint">A name you own, such as www.example.org. A pasted address works too.</small>
+                <Show when={wwwSuggestion(typed())}>
+                  {(www) => <label class="checkbox"><input type="checkbox" name="add-www" />Also add {www()}</label>}
+                </Show>
+                <FormError error={adding.error()} id="domain-error" />
+                <div class="modal-actions">
+                  <button type="submit" class="button small primary">{adding.busy() ? 'Adding…' : 'Add domain'}</button>
+                </div>
+              </form>
+            </Show>
+          </>
         )}
-      </Show>
-      <Show when={owner}>
-        <form class="account-form" onSubmit={add}>
-          <label>Domain
-            <input
-              ref={input}
-              name="domain"
-              required
-              autocomplete="off"
-              placeholder="www.example.org"
-              aria-describedby={adding.error() ? 'domain-hint domain-error' : 'domain-hint'}
-              aria-invalid={adding.error() !== null}
-              onInput={(event) => setTyped(event.currentTarget.value)}
-            />
-          </label>
-          <small id="domain-hint">A name you own, such as www.example.org. A pasted address works too.</small>
-          <Show when={wwwSuggestion(typed())}>
-            {(www) => <label class="checkbox"><input type="checkbox" name="add-www" />Also add {www()}</label>}
-          </Show>
-          <FormError error={adding.error()} id="domain-error" />
-          <div class="modal-actions">
-            <button type="submit" class="button small primary">{adding.busy() ? 'Adding…' : 'Add domain'}</button>
-          </div>
-        </form>
       </Show>
     </ModalDialog>
   );

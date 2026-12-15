@@ -45,7 +45,7 @@ describe('creating a site', () => {
   function account(existing: AccountSite[], refusal?: string) {
     const sites = [...existing];
     const created: string[] = [];
-    const opened: AccountSite[] = [];
+    const opened: { site: AccountSite; returnFocus?: () => HTMLElement | undefined }[] = [];
     const hosting: AccountHosting = {
       sites: async () => [...sites],
       createSite: async (name) => {
@@ -56,11 +56,12 @@ describe('creating a site', () => {
       },
       deployToken: async () => { throw new Error('unused'); },
       uploadToken: async () => { throw new Error('unused'); },
-      openDomains: (site) => opened.push(site),
+      openDomains: (site, returnFocus) => opened.push({ site, returnFocus }),
     };
     return { hosting, created, opened };
   }
 
+  const publishButton = () => undefined;
   const withState = (hosting: AccountHosting, test: (state: ReturnType<typeof createPublishState>) => Promise<void>) =>
     createRoot(async (dispose) => {
       const state = createPublishState({
@@ -69,6 +70,7 @@ describe('creating a site', () => {
         project: () => ({ id: 'p1', name: 'My site' }),
         setStatus: () => undefined,
         account: () => hosting,
+        publishButton,
       });
       try {
         await test(state);
@@ -117,7 +119,8 @@ describe('creating a site', () => {
       expect(state.report()).not.toBeNull();
       expect(state.ownsSite()).toBe(true);
       state.openDomains();
-      expect(opened).toEqual([{ name: 'blog', role: 'owner' }]);
+      // Closing the domains goes back to the Publish button, as the report they replace has gone.
+      expect(opened).toEqual([{ site: { name: 'blog', role: 'owner' }, returnFocus: publishButton }]);
       expect(state.report()).toBeNull();
       state.changeSiteName('shared');
       expect(state.ownsSite()).toBe(false);

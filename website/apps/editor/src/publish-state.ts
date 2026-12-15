@@ -81,6 +81,8 @@ export interface PublishDeps {
   setStatus(status: string): void;
   /** The signed-in account: deploys go to its sites, with its deploy tokens, and no token is asked for or kept. */
   account?: Accessor<AccountHosting | null>;
+  /** The top bar's Publish button: where focus goes when a dialog that replaced the report closes. */
+  publishButton?: () => HTMLElement | undefined;
 }
 
 export type PublishState = ReturnType<typeof createPublishState>;
@@ -160,7 +162,7 @@ export function createPublishState(deps: PublishDeps) {
     const from = account();
     if (!site || !from) return;
     setReport(null);
-    from.openDomains(site);
+    from.openDomains(site, deps.publishButton);
   }
 
   /** Counts publishes, so one that waited for the scene runtime does not overwrite a newer one's report. */

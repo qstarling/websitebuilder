@@ -373,7 +373,7 @@ describe('the editor with an account server', () => {
     await page.getByRole('button', { name: 'Account: Avery' }).waitFor();
     expect(await page.locator('button.account-warning').count()).toBe(0);
     await page.getByRole('button', { name: 'Account: Avery' }).click();
-    await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await page.getByRole('button', { name: 'Account…' }).click();
     await dialog(page).getByRole('button', { name: 'Make new recovery codes' }).click();
     await expect.poll(() => dialog(page).getByRole('list', { name: 'Recovery codes' }).locator('li').count()).toBe(10);
     await dialog(page).getByRole('button', { name: 'I have saved them' }).click();
@@ -382,7 +382,7 @@ describe('the editor with an account server', () => {
     // On the laptop, a full session: its sessions, and its passkeys, of which the last cannot go.
     const laptopPage = laptop.page;
     await laptopPage.getByRole('button', { name: 'Account: Avery' }).click();
-    await laptopPage.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await laptopPage.getByRole('button', { name: 'Account…' }).click();
     const settings = dialog(laptopPage);
     await settings.getByText('This browser').waitFor();
     expect(await axeViolations(laptopPage, 'dialog[open]')).toBe('');
@@ -437,7 +437,7 @@ describe('the editor with an account server', () => {
     if (!laptop) return context.skip(unavailable ?? 'no account');
     const { page } = laptop;
     await page.getByRole('button', { name: 'Account: Avery' }).click();
-    await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await page.getByRole('button', { name: 'Account…' }).click();
     const settings = dialog(page);
     await settings.getByRole('button', { name: 'Make a token…' }).click();
     await settings.getByLabel('Token name').fill('CI deploys');
@@ -518,7 +518,7 @@ describe('the editor with an account server', () => {
     if (!laptop) return context.skip(unavailable ?? 'no account');
     const { page } = laptop;
     await page.getByRole('button', { name: 'Account: Avery' }).click();
-    await page.getByRole('button', { name: 'Passkeys and sessions…' }).click();
+    await page.getByRole('button', { name: 'Account…' }).click();
     const sites = dialog(page).getByRole('region', { name: 'Sites' });
     await sites.getByText('avery-blog').waitFor();
     await sites.getByLabel('New site name').fill('avery-notes');
@@ -539,18 +539,28 @@ describe('the editor with an account server', () => {
     await domains.getByRole('checkbox', { name: 'Also add www.example.org' }).check();
     await domains.getByRole('button', { name: 'Add domain' }).click();
     const row = (name: string) => domains.locator(`li[data-domain="${name}"]`);
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
     await row('www.example.org').waitFor();
     await expect.poll(() => domains.getByRole('status').textContent()).toContain('Added example.org and www.example.org.');
     // Focus moves to what comes next: copying the first one's record.
-    expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Copy value of the TXT record for example.org');
+    expect(await focused()).toBe('Copy value of the TXT record for example.org');
     expect(await row('www.example.org').locator('dd code').first().textContent()).toBe('_pb-verify.www.example.org');
     const value = (await row('www.example.org').locator('dd code').nth(1).textContent())!;
     expect(value).toMatch(/^pb-verify=[a-z2-7]{26}$/);
     expect(await row('www.example.org').textContent()).toContain('Point www.example.org at sites.example.net with a CNAME record.');
     expect(await axeViolations(page, 'dialog[open]')).toBe('');
-    // Copying works with or without clipboard access: without it, the value is selected to copy by hand.
-    await row('www.example.org').getByRole('button', { name: 'Copy value of the TXT record for www.example.org' }).click();
+    // Copying works with or without clipboard access: without it, the value is selected to copy by hand. The status
+    // is emptied as each action starts, so the same message twice is read out twice.
+    await domains.getByRole('status').evaluate((status) => {
+      const seen: string[] = [];
+      new MutationObserver(() => seen.push(status.textContent ?? '')).observe(status, { childList: true, characterData: true, subtree: true });
+      Object.assign(window, { statusSeen: seen });
+    });
+    const copyValue = row('www.example.org').getByRole('button', { name: 'Copy value of the TXT record for www.example.org' });
+    await copyValue.click();
     await expect.poll(() => domains.getByRole('status').textContent()).toMatch(/^(Copied|Selected) the value of the TXT record for www\.example\.org/);
+    await copyValue.click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { statusSeen: string[] }).statusSeen.filter(Boolean).length)).toBe(2);
 
     await row('example.org').getByRole('button', { name: 'Check now: example.org' }).click();
     await expect.poll(() => domains.getByRole('status').textContent()).toBe('example.org: Waiting for the TXT record: none was found yet.');
@@ -574,9 +584,11 @@ describe('the editor with an account server', () => {
       const lapsed = { status: 'lapsed', verifiedAt: null, failingSince: '2026-12-01T10:00:00Z', lapsedAt: '2026-12-04T10:00:00Z', primary: false };
       await route.fulfill({ response, json: { items: body.items.map((view) => (view.domain === 'www.example.org' ? { ...view, ...lapsed } : view)) } });
     });
+    // Closing the domains goes back to the account dialog, on the button that opened them.
     await page.keyboard.press('Escape');
     const account = dialog(page);
     await account.getByRole('heading', { name: 'Your account' }).waitFor();
+    await expect.poll(focused).toBe('Domains… of avery-blog');
     await account.getByRole('button', { name: 'Domains… of avery-blog' }).click();
     await domains.getByText('Only the site\'s owners can change its domains.').waitFor();
     await expect.poll(() => row('www.example.org').textContent()).toContain('Lapsed: the TXT record has not been found since');
@@ -586,13 +598,36 @@ describe('the editor with an account server', () => {
     await page.unrouteAll();
     await page.keyboard.press('Escape');
 
-    // Removing one moves focus to its neighbour; removing the last, to the form.
+    // Nothing can be added before the list is read.
+    let readList!: () => void;
+    const listHeld = new Promise<void>((resolve) => { readList = resolve; });
+    await page.route(/\/sites\/avery-blog\/domains$/, async (route) => { await listHeld; await route.continue(); });
     await account.getByRole('button', { name: 'Domains… of avery-blog' }).click();
+    await domains.getByText('Reading the domains…').waitFor();
+    expect(await domains.getByLabel('Domain', { exact: true }).count()).toBe(0);
+    readList();
+    await row('www.example.org').waitFor();
+    await page.unrouteAll();
+
+    // Removing one moves focus to its neighbour, and a check of it that answers afterwards is ignored.
+    let answerCheck!: () => void;
+    const checkHeld = new Promise<void>((resolve) => { answerCheck = resolve; });
+    await page.route(/\/domains\/www\.example\.org\/verify$/, async (route) => { await checkHeld; await route.continue(); });
+    await row('www.example.org').getByRole('button', { name: 'Check now: www.example.org' }).click();
     await row('www.example.org').getByRole('button', { name: 'Delete www.example.org' }).click();
     await row('www.example.org').getByRole('button', { name: 'Delete for good: www.example.org' }).click();
     await expect.poll(() => row('www.example.org').count()).toBe(0);
-    expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Check now: example.org');
+    expect(await focused()).toBe('Check now: example.org');
     await expect.poll(() => domains.getByRole('status').textContent()).toContain('Removed www.example.org.');
+    const checked = page.waitForResponse(/\/verify$/);
+    answerCheck();
+    await (await checked).finished();
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await domains.getByRole('alert').count()).toBe(0);
+    expect(await domains.getByRole('status').textContent()).toContain('Removed www.example.org.');
+    await page.unrouteAll();
+
+    // Removing the last moves focus to the form.
     await row('example.org').getByRole('button', { name: 'Delete example.org' }).click();
     await row('example.org').getByRole('button', { name: 'Delete for good: example.org' }).click();
     await domains.getByText('No domains yet.').waitFor();
@@ -601,6 +636,7 @@ describe('the editor with an account server', () => {
     await account.getByRole('heading', { name: 'Your account' }).waitFor();
     await page.keyboard.press('Escape');
     await expect.poll(() => dialog(page).count()).toBe(0);
+    await expect.poll(focused).toBe('Account: Avery');
   });
 
   it('signs out, and the editor keeps working on this device', async (context) => {

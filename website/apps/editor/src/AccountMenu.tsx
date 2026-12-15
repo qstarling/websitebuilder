@@ -59,7 +59,7 @@ export function AccountMenu(props: { platform: PlatformContext }): JSX.Element {
             <Show when={open()}>
               <div class="account-menu-list" id="account-menu-list">
                 <p class="account-who">Signed in as <strong>{user().displayName}</strong> (@{user().username})</p>
-                <button class="button small ghost" onClick={choose(() => platform.setDialog('account'))}>Passkeys and sessions…</button>
+                <button class="button small ghost" onClick={choose(() => platform.setDialog('account'))}>Account…</button>
                 <Show when={platform.account.state().kind === 'signedIn' && platform.unlinked().length > 0}>
                   <button class="button small ghost" onClick={choose(() => platform.setDialog('upload'))}>Upload projects from this device…</button>
                 </Show>
@@ -73,7 +73,7 @@ export function AccountMenu(props: { platform: PlatformContext }): JSX.Element {
         <SignInDialog platform={platform} />
       </Show>
       <Show when={platform.dialog() === 'account'}>
-        <AccountDialog platform={platform} />
+        <AccountDialog platform={platform} returnFocus={() => menu?.querySelector<HTMLElement>('.account-button') ?? undefined} />
       </Show>
       <Show when={cliLogin()} keyed>
         {(code) => <CliLoginDialog platform={platform} code={code} onDone={platform.cliLoginDone} />}
