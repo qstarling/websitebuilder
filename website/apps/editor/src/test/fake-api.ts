@@ -17,6 +17,8 @@ import type { Passkey } from '../passkeys';
 import { makeStarterDocument } from '../starter-documents';
 
 const AT = '2026-12-01T10:00:00Z';
+/** What pb-api says when a restore would take the account over its project limit. */
+export const QUOTA_MESSAGE = 'This account has as many projects as it may have.';
 const HEAD = 'rev_2';
 
 const session: Session = {
@@ -80,19 +82,24 @@ const revisions: Revision[] = [revision(HEAD, 'autosave'), revision('rev_1', 'im
 
 const items = <T>(list: T[]) => ({ items: list });
 
-/** What each GET answers, by its path under /api/v1. */
-const answers: [RegExp, (match: RegExpMatchArray) => unknown][] = [
-  [/^\/session$/, () => session],
-  [/^\/account\/passkeys$/, () => items(passkeys)],
-  [/^\/account\/sessions$/, () => items(sessions)],
-  [/^\/account\/tokens$/, () => items(tokens)],
-  [/^\/sites$/, () => items(sites)],
-  [/^\/sites\/([^/]+)$/, (match) => siteDetails[match[1]!]],
-  [/^\/sites\/[^/]+\/domains$/, () => items(domains)],
-  [/^\/projects$/, () => items(projects)],
-  [/^\/projects\/deleted$/, () => items(deleted)],
-  [/^\/projects\/prj_studio\/configurations$/, () => items(configurations)],
-  [/^\/projects\/prj_studio\/revisions$/, () => items(revisions)],
+/** A refusal in pb-api's shape. */
+const refusal = (code: string, message: string) => ({ error: { code, message } });
+
+/** What each request answers, by its method and path under /api/v1, and its status (200 if none). */
+const answers: [RegExp, (match: RegExpMatchArray) => unknown, number?][] = [
+  [/^GET \/session$/, () => session],
+  [/^GET \/account\/passkeys$/, () => items(passkeys)],
+  [/^GET \/account\/sessions$/, () => items(sessions)],
+  [/^GET \/account\/tokens$/, () => items(tokens)],
+  [/^GET \/sites$/, () => items(sites)],
+  [/^GET \/sites\/([^/]+)$/, (match) => siteDetails[decodeURIComponent(match[1]!)]],
+  [/^GET \/sites\/[^/]+\/domains$/, () => items(domains)],
+  [/^GET \/projects$/, () => items(projects)],
+  [/^GET \/projects\/deleted$/, () => items(deleted)],
+  [/^GET \/projects\/prj_studio\/configurations$/, () => items(configurations)],
+  [/^GET \/projects\/prj_studio\/revisions$/, () => items(revisions)],
+  // Avery is at her project limit, so Recently deleted shows how a refused restore reads.
+  [/^POST \/projects\/prj_old\/restore$/, () => refusal('quota-exceeded', QUOTA_MESSAGE), 403],
 ];
 
 const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -105,23 +112,27 @@ function studioDocument(route: Route) {
 }
 
 /**
- * Answers the page's /api/v1 requests. Anything the fixtures do not cover is answered 404 and listed in `unhandled`,
- * which a test expects to be empty, so a dialog that starts asking for more is noticed.
+ * Answers the page's /api/v1 requests, listing each in `requests`. Anything the fixtures do not cover is answered 404
+ * and listed in `unhandled`, which a test expects to be empty, so a dialog that starts asking for more is noticed.
  */
-export async function fakeAccountServer(page: Page): Promise<{ unhandled: string[] }> {
+export async function fakeAccountServer(page: Page): Promise<{ unhandled: string[]; requests: string[] }> {
   const unhandled: string[] = [];
+  const requests: string[] = [];
   await page.route('**/api/v1/**', (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace(/^\/api\/v1/, '');
-    if (request.method() === 'GET' && path === '/projects/prj_studio/configurations/main/document') return studioDocument(route);
-    for (const [pattern, answer] of request.method() === 'GET' ? answers : []) {
-      const match = pattern.exec(path);
-      if (match) return json(route, 200, answer(match));
+    const key = `${request.method()} ${path}`;
+    requests.push(key);
+    if (key === 'GET /projects/prj_studio/configurations/main/document') return studioDocument(route);
+    for (const [pattern, answer, status = 200] of answers) {
+      const match = pattern.exec(key);
+      const body = match && answer(match);
+      if (body) return json(route, status, body);
     }
-    unhandled.push(`${request.method()} ${path}`);
-    return json(route, 404, { error: { code: 'not-found', message: 'There is nothing at this address.' } });
+    unhandled.push(key);
+    return json(route, 404, refusal('not-found', 'There is nothing at this address.'));
   });
-  return { unhandled };
+  return { unhandled, requests };
 }
 
 /** Serves the editor at `url` with the meta that names its account server, as pb-api's own page would. */

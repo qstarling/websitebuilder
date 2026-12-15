@@ -11,13 +11,17 @@ export function SitesSection(props: { platform: PlatformContext }): JSX.Element 
   const platform = props.platform;
   const runner = createRunner();
   const [sites, setSites] = createSignal<AccountSite[]>([]);
+  /** What the section says, in its own status region: the notices are inert behind the modal account dialog. */
+  const [status, setStatus] = createSignal('');
   let list!: HTMLUListElement;
   let nameInput!: HTMLInputElement;
   const refetch = () => listSites(platform.api).then(setSites, (cause: unknown) => runner.setError(describeError(cause)));
   const back = platform.takeSitesReturn();
   // Back on the button that opened the site's dialog; a site the person has left has none, so the form takes it.
   void refetch().then(() => {
-    if (back) (list.querySelector<HTMLElement>(`[data-site-${back.kind}="${CSS.escape(back.name)}"]`) ?? nameInput).focus();
+    if (!back) return;
+    (list.querySelector<HTMLElement>(`[data-site-${back.kind}="${CSS.escape(back.name)}"]`) ?? nameInput).focus();
+    setStatus(back.message ?? '');
   });
 
   function create(event: SubmitEvent) {
@@ -28,12 +32,13 @@ export function SitesSection(props: { platform: PlatformContext }): JSX.Element 
       await createSite(platform.api, name);
       form.reset();
       await refetch();
-    }).then((ok) => { if (ok) platform.announce(`Site ${name} created.`); });
+    }).then((ok) => setStatus(ok ? `Site ${name} created.` : ''));
   }
 
   return (
     <section aria-labelledby="sites-heading">
       <h3 id="sites-heading">Sites</h3>
+      <p class="account-note" role="status">{status()}</p>
       <FormError error={runner.error()} />
       <ul class="account-list" ref={list}>
         <For each={sites()} fallback={<li class="account-note">No sites yet.</li>}>

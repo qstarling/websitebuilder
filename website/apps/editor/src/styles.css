@@ -304,6 +304,7 @@ button { cursor: pointer; }
 .button.danger-text { color: #a43e2d; }
 .recently-deleted { padding: 0 16px 16px; }
 .recently-deleted summary { cursor: pointer; font-size: 12px; font-weight: 700; }
+.recently-deleted h3 { margin: 12px 0 0; font-size: 12px; }
 .recently-deleted .project-list { padding: 8px 0 0; }
 .recently-deleted .layout-note { margin: 8px 0 0; }
 .confirm-delete span { margin-right: 4px; color: #a43e2d; font-size: 12px; font-weight: 600; }

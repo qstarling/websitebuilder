@@ -90,14 +90,13 @@ export function ProjectsDialog(props: { menu: ProjectsMenu; project: Accessor<Pr
               )}
             </For>
           </ul>
-          <Show when={menu.safety()}>
-            {(safety) => (
-              <OnDemandPanel
-                component={recentlyDeleted}
-                props={{ safety: safety(), menu, get account() { return props.extras?.TrashSection; } }}
-                what="recently deleted projects"
-              />
-            )}
+          {/* The device's part where its IndexedDB works, the account's once signed in: either alone. */}
+          <Show when={menu.safety() || props.extras}>
+            <OnDemandPanel
+              component={recentlyDeleted}
+              props={{ get safety() { return menu.safety(); }, menu, get account() { return props.extras?.TrashSection; } }}
+              what="recently deleted projects"
+            />
           </Show>
           <Show when={props.extras}>{(extras) => createComponent(extras().RemoteSection, {})}</Show>
         </div>

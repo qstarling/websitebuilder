@@ -129,7 +129,7 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 	err := s.writeTx(r, rq, func(q store.Queries) (err error) {
 		u, err = q.GetUserByUsername(ctx, r.PathValue("username"))
 		if errors.Is(err, store.ErrNotFound) {
-			return answer(http.StatusNotFound, "not-found", "There is no user with that name.")
+			return answer(http.StatusNotFound, "unknown-user", "There is no user with that name.")
 		} else if err != nil {
 			return err
 		}

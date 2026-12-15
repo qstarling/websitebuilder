@@ -5,13 +5,31 @@
  * Recently deleted. The local list itself stays `ProjectsMenu.tsx`'s.
  */
 
-import { For, Show, createSignal, createUniqueId, type JSX } from 'solid-js';
+import { For, Show, createEffect, createSignal, createUniqueId, on, type JSX } from 'solid-js';
 import { describeError } from './api/client';
 import type { DeletedProject } from './api/remote-projects';
 import { DeleteButton, FormError, createRunner } from './account-ui';
 import type { PlatformContext } from './platform';
 import type { ProjectMeta } from './projects';
-import { BADGE_LABELS, accountOnly, badgeOf, restoredMessage, trashNote } from './remote-list';
+import { BADGE_LABELS, accountOnly, badgeOf, latest, restoredMessage, trashNote } from './remote-list';
+
+/**
+ * Moves the focus off a row that goes: to `projectId`'s row, local or in the account, after a restore; else to
+ * Recently deleted, where a deleted project went.
+ */
+function refocus(platform: PlatformContext, projectId?: string) {
+  const local = platform.store.list().find((meta) => meta.remote?.projectId === projectId);
+  const row = projectId === undefined
+    ? null
+    : document.querySelector<HTMLElement>(local ? `[data-project-id="${CSS.escape(local.id)}"] button:not(:disabled)` : `[data-remote-id="${CSS.escape(projectId)}"] button`);
+  (row ?? document.querySelector<HTMLElement>('.recently-deleted summary'))?.focus();
+}
+
+/** After the account changed: an open copy linked to `projectId` is checked again, and the account's lists read. */
+async function accountChanged(platform: PlatformContext, projectId: string) {
+  if (platform.sync()?.linked()?.projectId === projectId) platform.sync()!.opened();
+  await platform.refreshAccountProjects().catch(() => undefined);
+}
 
 /**
  * "Delete from account", for a project the account owns: a second press moves it to the account's Recently deleted.
@@ -27,15 +45,16 @@ function DeleteFromAccount(props: { platform: PlatformContext; projectId: string
     setBusy(true);
     try {
       await platform.remote.deleteProject(props.projectId);
-      platform.announce(`Deleted ${props.name} from your account. Restore it from Recently deleted.`);
-      if (platform.sync()?.linked()?.projectId === props.projectId) platform.sync()!.opened();
-      await platform.refreshAccountProjects();
     } catch (error) {
       platform.announce(`${props.name} could not be deleted from your account: ${describeError(error)}`, 'error');
+      return;
     } finally {
       setBusy(false);
       setConfirming(false);
     }
+    platform.announce(`Deleted ${props.name} from your account. Restore it from Recently deleted.`);
+    await accountChanged(platform, props.projectId);
+    refocus(platform);
   }
 
   return (
@@ -115,7 +134,7 @@ export function RemoteProjectsSection(props: { platform: PlatformContext }): JSX
         <ul class="project-list">
           <For each={only()}>
             {(project) => (
-              <li class="project-row">
+              <li class="project-row" data-remote-id={project.id}>
                 <div class="project-info">
                   <strong>{project.name}<span class="sync-badge remote">In your account only</span></strong>
                   <small>{project.configurations.map((c) => c.name).join(', ')}</small>
@@ -142,22 +161,27 @@ export function RemoteProjectsSection(props: { platform: PlatformContext }): JSX
 
 /**
  * The account's deleted projects, in the Projects dialog's Recently deleted: when each is removed for good, and
- * Restore. A restored project that is open here, linked, is checked again, which clears its "deleted" conflict.
+ * Restore. The list is read when shown, and again whenever the account's projects are (after a delete or a restore).
+ * A restored project that is open here, linked, is checked again, which clears its "deleted" conflict.
  */
 export function AccountTrash(props: { platform: PlatformContext }): JSX.Element {
   const platform = props.platform;
   const [entries, setEntries] = createSignal<DeletedProject[] | null>(null);
-  const { busy, error, run } = createRunner();
-  const reload = () => run(async () => setEntries(await platform.remote.listDeleted()));
-  void reload();
+  const { busy, error, run, setError } = createRunner();
+  const read = latest(() => platform.remote.listDeleted());
+  // Apart from `run`, so a refused restore stays said while the list is read again.
+  const reload = () => read().then((list) => list && setEntries(list), (cause: unknown) => setError(describeError(cause)));
+  createEffect(on(platform.accountProjects, () => void reload()));
 
   async function restore(entry: DeletedProject) {
     const restored = await run(async () => platform.announce(restoredMessage(entry, await platform.remote.restoreProject(entry.id))));
-    // Read again either way: a refusal may be for one restored or removed for good meanwhile.
-    await reload();
-    if (!restored) return;
-    if (platform.sync()?.linked()?.projectId === entry.id) platform.sync()!.opened();
-    await platform.refreshAccountProjects();
+    // A refusal may be for one restored or removed for good meanwhile.
+    if (!restored) {
+      await reload();
+      return;
+    }
+    await accountChanged(platform, entry.id);
+    refocus(platform, entry.id);
   }
 
   return (
@@ -167,7 +191,7 @@ export function AccountTrash(props: { platform: PlatformContext }): JSX.Element 
       <Show when={entries()} fallback={<Show when={!error()}><p class="layout-note">Loading…</p></Show>}>
         {(list) => (
           <Show when={list().length > 0} fallback={<p class="layout-note">Nothing was deleted from your account.</p>}>
-            <ul class="project-list" aria-label="Recently deleted from your account">
+            <ul class="project-list" aria-labelledby="account-trash-heading">
               <For each={list()}>
                 {(entry) => (
                   <li class="deleted-row">

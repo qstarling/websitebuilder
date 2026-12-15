@@ -319,6 +319,8 @@ func matrix() map[string]row {
 		}, want: fullSignIn},
 		"GET /api/v1/sites/{site}":    {call: get(api + "/sites/shared"), want: memberOfSite},
 		"DELETE /api/v1/sites/{site}": {call: get(api + "/sites/shared"), want: ownerOfSite, fresh: true},
+		// A username with no account is 404 unknown-user, but only for an owner: anyone
+		// else is refused on the site first (TestSitesAndSharing).
 		"PUT /api/v1/sites/{site}/members/{username}": {call: with(api+"/sites/shared/members/dave", map[string]any{"role": "editor"}),
 			want: ownerOfSite, fresh: true},
 		"DELETE /api/v1/sites/{site}/members/{username}": {call: get(api + "/sites/shared/members/bob"), want: ownerOfSite, fresh: true},

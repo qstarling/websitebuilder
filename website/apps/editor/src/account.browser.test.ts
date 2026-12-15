@@ -556,6 +556,8 @@ describe('the editor with an account server', () => {
     await sites.getByLabel('New site name').fill('avery-notes');
     await sites.getByRole('button', { name: 'Create site' }).click();
     await sites.getByRole('button', { name: 'Domains… of avery-notes' }).waitFor();
+    // Said inside the modal dialog: the notices behind it are inert.
+    await expect.poll(() => sites.getByRole('status').textContent()).toBe('Site avery-notes created.');
     expect(await axeViolations(page, 'dialog[open]')).toBe('');
 
     // The domains replace the account dialog rather than stacking on it.
@@ -745,9 +747,12 @@ describe('the editor with an account server', () => {
     await members.getByRole('button', { name: 'Yes, leave: avery-notes' }).click();
     await dialog(page).getByRole('heading', { name: 'Your account' }).waitFor();
     await sites.getByText('avery-blog').waitFor();
-    expect(await sites.getByText('avery-notes').count()).toBe(0);
-    // The button that opened the members went with the site, so the focus goes to the new site's name.
+    expect(await sites.getByRole('listitem').filter({ hasText: 'avery-notes' }).count()).toBe(0);
+    // The button that opened the members went with the site, so the focus goes to the new site's name. That she
+    // left is said once, in the Sites section: the notices behind the modal dialog are inert.
     await expect.poll(focused).toBe('site-name');
+    await expect.poll(() => sites.getByRole('status').textContent()).toBe('You are no longer in avery-notes.');
+    expect(await page.locator('.notices').textContent()).not.toContain('no longer in');
     await page.keyboard.press('Escape');
 
     // Bob, in his own browser, sees avery-blog as its editor, and leaves it.
@@ -763,7 +768,8 @@ describe('the editor with an account server', () => {
     await bobMembers.getByRole('button', { name: 'Yes, leave: avery-blog' }).click();
     await dialog(bob.page).getByRole('heading', { name: 'Your account' }).waitFor();
     await bobSites.getByText('avery-notes').waitFor();
-    expect(await bobSites.getByText('avery-blog').count()).toBe(0);
+    expect(await bobSites.getByRole('listitem').filter({ hasText: 'avery-blog' }).count()).toBe(0);
+    await expect.poll(() => bobSites.getByRole('status').textContent()).toBe('You are no longer in avery-blog.');
     await closeDevice(bob);
   });
 
@@ -774,18 +780,25 @@ describe('the editor with an account server', () => {
     const projects = page.locator('.projects-modal');
     const open = projects.locator('.project-row.current');
     const name = (await open.locator('strong').first().textContent())!;
+    const focusedIn = (selector: string) => page.evaluate((within) => document.activeElement?.closest(within) !== null, selector);
+    // Recently deleted, open already, takes in what is deleted while it is open.
+    await projects.locator('summary', { hasText: 'Recently deleted' }).click();
+    await projects.locator('.account-trash').waitFor();
+    await expect.poll(() => projects.locator('.account-trash').textContent()).not.toContain('Loading');
     await open.getByRole('button', { name: `Delete from account ${name}` }).click();
     expect(await axeViolations(page, '.projects-modal')).toBe('');
     await open.getByRole('button', { name: `Yes, delete from account: ${name}` }).click();
-    // The open copy says at once that it is no longer synced.
+    // The open copy says at once that it is no longer synced; the button went, so focus goes where the project went.
     await page.locator('.save-conflict').getByText('This project was deleted from your account').waitFor();
+    await expect.poll(() => focusedIn('.recently-deleted summary')).toBe(true);
 
-    await projects.locator('summary', { hasText: 'Recently deleted' }).click();
     const row = projects.locator('.account-trash li', { hasText: name });
     await expect.poll(() => row.textContent()).toContain('It still counts toward your storage until it is removed for good on');
     expect(await axeViolations(page, '.projects-modal')).toBe('');
     await row.getByRole('button', { name: `Restore ${name} to your account` }).click();
     await expect.poll(() => row.count()).toBe(0);
+    // Its row went too, so focus goes to the restored project's.
+    await expect.poll(() => focusedIn('.project-row.current')).toBe(true);
     await expect.poll(() => page.locator('.save-conflict').count()).toBe(0);
     await expect.poll(() => status(page)).toBe('All changes saved · Synced');
     await projects.getByRole('button', { name: 'Close' }).click();

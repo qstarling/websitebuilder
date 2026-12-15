@@ -229,7 +229,7 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request, rq *reques
 	var p store.Project
 	// Only the fields sent are written, so a concurrent push or rename does
 	// not put back a site the owner just took the project out of.
-	err := s.writeTxLocking(r, rq, []string{siteID}, func(q store.Queries) error {
+	err := s.writeTx(r, rq, func(q store.Queries) error {
 		if move && !rq.res.ProjectOwner {
 			return authz.ErrForbidden
 		}
@@ -251,7 +251,7 @@ func (s *Server) patchProject(w http.ResponseWriter, r *http.Request, rq *reques
 		var err error
 		p, err = q.GetProject(ctx, id)
 		return err
-	})
+	}, siteID)
 	if err != nil {
 		s.fail(w, r, err)
 		return

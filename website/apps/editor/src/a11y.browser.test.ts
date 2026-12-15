@@ -16,7 +16,7 @@ import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 import { ASSET_SERVER, CUBE, CUBE_ASSET, CUBE_FILE } from '../test/cube';
-import { fakeAccountServer, withApiMeta } from './test/fake-api';
+import { QUOTA_MESSAGE, fakeAccountServer, withApiMeta } from './test/fake-api';
 import { makeStarterDocument } from './starter-documents';
 import { timelinePage } from './test-documents';
 
@@ -297,7 +297,7 @@ describe('accessibility (axe)', () => {
 });
 
 describe('accessibility (axe) with an account server', () => {
-  let server: { unhandled: string[] };
+  let server: { unhandled: string[]; requests: string[] };
   const dialog = () => page.locator('dialog[open]');
   /** Opens the account dialog, once its sites are listed. */
   async function openAccount() {
@@ -353,6 +353,34 @@ describe('accessibility (axe) with an account server', () => {
     await projects.getByRole('button', { name: 'Delete from account Studio' }).click();
     await projects.locator('summary', { hasText: 'Recently deleted' }).click();
     await projects.getByRole('button', { name: 'Restore Old portfolio to your account' }).waitFor();
+    await projects.getByText('Nothing was deleted on this device in the last 30 days.').waitFor();
+    await expectAccessible(page, '.projects-modal');
+  });
+
+  it('Recently deleted with a restore the account’s project limit refuses, which stays said', async () => {
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    const projects = page.locator('.projects-modal');
+    await projects.locator('summary', { hasText: 'Recently deleted' }).click();
+    const restore = projects.getByRole('button', { name: 'Restore Old portfolio to your account' });
+    const reads = () => server.requests.filter((key) => key === 'GET /projects/deleted').length;
+    await restore.waitFor();
+    const before = reads();
+    await restore.click();
+    // The list is read again after the refusal, and keeps the project; the refusal stays said.
+    await expect.poll(reads).toBeGreaterThan(before);
+    await restore.waitFor();
+    expect(await projects.getByRole('alert').textContent()).toBe(QUOTA_MESSAGE);
+    await expectAccessible(page, '.projects-modal');
+  });
+
+  it('Recently deleted where the browser gives no IndexedDB: the account’s deleted ones, and nothing of this device’s', async () => {
+    await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }));
+    await page.reload();
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    const projects = page.locator('.projects-modal');
+    await projects.locator('summary', { hasText: 'Recently deleted' }).click();
+    await projects.getByRole('button', { name: 'Restore Old portfolio to your account' }).waitFor();
+    expect(await projects.getByRole('heading', { name: 'Deleted on this device' }).count()).toBe(0);
     await expectAccessible(page, '.projects-modal');
   });
 

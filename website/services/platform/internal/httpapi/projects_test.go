@@ -306,7 +306,7 @@ func TestSiteMemberLimit(t *testing.T) {
 	put := func(username string) response {
 		return alice.do("PUT", api+"/sites/blog/members/"+username, map[string]any{"role": "editor"})
 	}
-	expect(t, put("nobody"), http.StatusNotFound, "not-found")
+	expect(t, put("nobody"), http.StatusNotFound, "unknown-user")
 	expect(t, put("bob"), http.StatusOK, "")
 	r := put("bob")
 	expect(t, r, http.StatusTooManyRequests, "rate-limited")
@@ -327,7 +327,10 @@ func TestSitesAndSharing(t *testing.T) {
 		alice.do("GET", api+"/sites/team-blog", nil).decode(t, &site)
 		expect(t, bob.do("GET", api+"/sites/team-blog", nil), http.StatusNotFound, "not-found")
 		expect(t, alice.do("PUT", api+"/sites/team-blog/members/bob", map[string]any{"role": "editor"}), http.StatusOK, "")
-		expect(t, alice.do("PUT", api+"/sites/team-blog/members/nobody", map[string]any{"role": "editor"}), http.StatusNotFound, "not-found")
+		// A name with no account is told apart from a site the caller cannot see.
+		expect(t, alice.do("PUT", api+"/sites/team-blog/members/nobody", map[string]any{"role": "editor"}), http.StatusNotFound, "unknown-user")
+		expect(t, alice.do("PUT", api+"/sites/no-such-site/members/bob", map[string]any{"role": "editor"}), http.StatusNotFound, "not-found")
+		expect(t, carol.do("PUT", api+"/sites/team-blog/members/nobody", map[string]any{"role": "editor"}), http.StatusNotFound, "not-found")
 		expect(t, alice.do("PUT", api+"/sites/team-blog/members/bob", map[string]any{"role": "admin"}), http.StatusBadRequest, "bad-request")
 		expect(t, bob.do("GET", api+"/sites/team-blog", nil), http.StatusOK, "")
 		expect(t, bob.do("PUT", api+"/sites/team-blog/members/carol", map[string]any{"role": "editor"}), http.StatusForbidden, "forbidden")

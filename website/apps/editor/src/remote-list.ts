@@ -46,3 +46,13 @@ export function restoredMessage(entry: DeletedProject, restored: { siteId: strin
     ? `Restored ${entry.name} as your own project: you are no longer in the site it was in, so it is no longer shared.`
     : `Restored ${entry.name} to your account.`;
 }
+
+/** Wraps a read so that only the latest call's answer is handed on: an older one, answered late, is undefined. */
+export function latest<T>(read: () => Promise<T>): () => Promise<T | undefined> {
+  let calls = 0;
+  return async () => {
+    const call = ++calls;
+    const answer = await read();
+    return call === calls ? answer : undefined;
+  };
+}

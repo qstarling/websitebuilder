@@ -19,6 +19,7 @@ import { HistoryPanel } from './HistoryPanel';
 import { NOTICE_MS, type Notices } from './notices';
 import { OnDemandPanel, onDemand } from './on-demand';
 import { AccountTrash, ProjectBadge, RemoteProjectsSection } from './ProjectsRemote';
+import { latest } from './remote-list';
 import { INDEX_KEY, type ProjectMeta, type ProjectStore, type RemoteLink, type StorageLike } from './projects';
 import type { RemoteConflictActions } from './saving';
 import { createProjectSync, type ProjectSync } from './sync';
@@ -59,10 +60,14 @@ export type PlatformDialog =
   | { siteDomains: AccountSite; back?: 'account'; returnFocus?: () => HTMLElement | undefined }
   | { siteMembers: AccountSite; back: 'account' };
 
-/** Which of a site's dialogs closed back to the account dialog, so its Sites section focuses the button that opened it. */
+/**
+ * Which of a site's dialogs closed back to the account dialog, so its Sites section focuses the button that opened it,
+ * and says `message` once: the notices are inert behind the modal account dialog.
+ */
 export interface SitesReturn {
   name: string;
   kind: 'domains' | 'members';
+  message?: string;
 }
 
 /** A site's domains, and its members, fetched the first time they are opened. */
@@ -92,6 +97,11 @@ export function startPlatform(deps: PlatformDeps) {
   const [dialog, setDialog] = createSignal<PlatformDialog | null>(null);
   /** The account's projects, as the Projects dialog last read them. */
   const [accountProjects, setAccountProjects] = createSignal<ProjectSummary[]>([]);
+  const readAccountProjects = latest(() => remote.listAllProjects());
+  const refreshAccountProjects = async () => {
+    const list = await readAccountProjects();
+    if (list) setAccountProjects(list);
+  };
   /** Bumped when a project's link changes, so what shows the link reads it again. */
   const [linkVersion, setLinkVersion] = createSignal(0);
   const [online, setOnline] = createSignal(navigator.onLine);
@@ -100,8 +110,8 @@ export function startPlatform(deps: PlatformDeps) {
   const hosting = createAccountHosting(api, (site, returnFocus) => setDialog({ siteDomains: site, returnFocus }));
   /** The site whose domains or members were closed back to the account dialog, until its Sites section takes it. */
   let sitesReturn: SitesReturn | null = null;
-  function closeSiteDialog(site: AccountSite, kind: SitesReturn['kind'], back?: 'account') {
-    if (back) sitesReturn = { name: site.name, kind };
+  function closeSiteDialog(site: AccountSite, kind: SitesReturn['kind'], back?: 'account', message?: string) {
+    if (back) sitesReturn = { name: site.name, kind, message };
     setDialog(back ?? null);
   }
 
@@ -275,9 +285,7 @@ export function startPlatform(deps: PlatformDeps) {
     unlinked,
     openRemote,
     accountProjects,
-    async refreshAccountProjects() {
-      setAccountProjects(await remote.listAllProjects());
-    },
+    refreshAccountProjects,
     store: deps.store,
     project: deps.project,
     openInEditor: deps.openInEditor,
@@ -339,10 +347,7 @@ export function startPlatform(deps: PlatformDeps) {
                   site: shown.siteMembers,
                   me: account.user()?.username ?? '',
                   onClose: () => closeSiteDialog(shown.siteMembers, 'members', shown.back),
-                  onLeft: () => {
-                    announce(`You are no longer in ${shown.siteMembers.name}.`);
-                    closeSiteDialog(shown.siteMembers, 'members', shown.back);
-                  },
+                  onLeft: () => closeSiteDialog(shown.siteMembers, 'members', shown.back, `You are no longer in ${shown.siteMembers.name}.`),
                 }}
                 what="members dialog"
               />

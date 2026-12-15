@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DeletedProject, ProjectSummary } from './api/remote-projects';
 import type { ProjectMeta, RemoteLink } from './projects';
-import { BADGE_LABELS, accountOnly, badgeOf, restoredMessage, trashNote } from './remote-list';
+import { BADGE_LABELS, accountOnly, badgeOf, latest, restoredMessage, trashNote } from './remote-list';
 
 const link = (projectId: string, userId = 'usr_a', syncedLocalRevision = 2): RemoteLink =>
   ({ userId, projectId, configuration: 'main', head: 'rev_1', syncedLocalRevision });
@@ -39,5 +39,17 @@ describe('the account’s deleted projects', () => {
     expect(restoredMessage(deleted(null, null), { siteId: null })).toBe('Restored Blog to your account.');
     expect(restoredMessage(deleted('site_1', null), { siteId: null }))
       .toBe('Restored Blog as your own project: you are no longer in the site it was in, so it is no longer shared.');
+  });
+});
+
+describe('reading a list again', () => {
+  it('hands on only the latest read’s answer, so a slow older one cannot put back what changed since', async () => {
+    const answers: ((value: number) => void)[] = [];
+    const read = latest(() => new Promise<number>((resolve) => answers.push(resolve)));
+    const [first, second] = [read(), read()];
+    answers[1]!(2);
+    answers[0]!(1);
+    expect(await second).toBe(2);
+    expect(await first).toBeUndefined();
   });
 });

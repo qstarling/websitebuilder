@@ -83,8 +83,9 @@ Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case",
 - **Account**: `GET|PATCH /account`; `/account/passkeys` (list, `begin`/`finish` to add, rename, delete);
   `POST /account/recovery-codes`; `/account/sessions` (list, end one, or `DELETE ?others=1`).
 - **Sites**: `GET|POST /sites`, `GET|DELETE /sites/{name}` (the detail lists the members), `PUT|DELETE
-  /sites/{name}/members/{username}` (owners), and `POST /sites/{name}/leave` (any member) → `204`. A site keeps an
-  owner: demoting, removing or the leaving of its last one is `409 last-owner`.
+  /sites/{name}/members/{username}` (owners; `PUT` of a username with no account is `404 unknown-user`, apart from
+  the site's own `404 not-found`), and `POST /sites/{name}/leave` (any member) → `204`. A site keeps an owner:
+  demoting, removing or the leaving of its last one is `409 last-owner`.
 - **Custom domains** (see [Custom domains](#custom-domains)): `GET /sites/{name}/domains` (members) →
   `{items: [domain]}`; `POST /sites/{name}/domains {domain}` (owners) → `201 domain`, or `400 bad-request`, `422
   domain-not-allowed`, `409 domain-taken` (this site has it), `409 domain-in-use` (another site is verified for it),
