@@ -2,7 +2,9 @@
 
 import { createServer, type Server } from 'node:http';
 import { isIP } from 'node:net';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { isUrlSource, watchDomains } from './domain-map.js';
 import { watchKeyFile } from './key-file.js';
 import { createHost, type Host, type LogEntry } from './server.js';
 import { HostStore, type StoreLimits } from './store.js';
@@ -27,6 +29,10 @@ Options:
       --custom-domain <host=site>  Also serve a site's production deploy at <host>; repeatable
       --deploy-keys <file>     pb-api's public keys (pb-api keys generate): accept its deploy tokens,
                                each for one site and user (default: $PB_HOST_DEPLOY_KEYS)
+      --domains <url|file>     Also serve the custom domains pb-api has verified: its /api/v1/host/domains,
+                               read every 30 seconds with the token in $PB_HOST_DOMAINS_TOKEN (https, unless
+                               on this computer or an internal name), or a file of the same JSON
+                               (default: $PB_HOST_DOMAINS)
       --keep-deploys <n>       Finished deploys kept per site besides production (default: 20)
       --max-file-mb <n>        Largest file in a deploy (default: 100)
       --max-deploy-mb <n>      Largest deploy, all files together (default: 1024)
@@ -49,6 +55,10 @@ export interface ServeOptions {
   token?: string;
   /** The file of pb-api's public keys, read when the host starts and again whenever it changes. */
   deployKeys?: string;
+  /** pb-api's domain map (a URL) or a file of it, read when the host starts and again whenever it changes. */
+  domains?: string;
+  /** The token pb-api's domain map needs, for a URL. */
+  domainsToken?: string;
   metricsToken?: string;
   limits: Partial<StoreLimits>;
 }
@@ -63,6 +73,17 @@ function positiveInt(value: string | undefined, flag: string): number | undefine
 
 function isLoopbackAddress(host: string): boolean {
   return host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
+}
+
+/** Checks pb-api's domain map URL, and returns the token it travels with: over https, unless it stays inside. */
+function domainsUrlToken(source: string, token: string | undefined): string {
+  const url = new URL(source);
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (url.protocol === 'http:' && !isLoopbackAddress(host) && host.includes('.')) {
+    throw new Error(`--domains must be an https URL, unless pb-api is on this computer or at an internal name (e.g. http://pb-api:8080), not ${JSON.stringify(source)}.`);
+  }
+  if (token === undefined) throw new Error('--domains with a URL needs pb-api\'s host token (PB_API_HOST_TOKEN) in $PB_HOST_DOMAINS_TOKEN.');
+  return token;
 }
 
 /** Reads `serve`'s options, or explains what is wrong with them. Never starts anything. */
@@ -83,6 +104,7 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
         'max-deploy-mb': { type: 'string' },
         'allow-no-token': { type: 'boolean' },
         'deploy-keys': { type: 'string' },
+        domains: { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -105,6 +127,8 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
     const token = env.PB_HOST_TOKEN?.trim() || undefined;
     const deployKeys = values['deploy-keys'] ?? (env.PB_HOST_DEPLOY_KEYS?.trim() || undefined);
     const metricsToken = env.PB_HOST_METRICS_TOKEN?.trim() || undefined;
+    const domains = values.domains ?? (env.PB_HOST_DOMAINS?.trim() || undefined);
+    const domainsToken = domains !== undefined && isUrlSource(domains) ? domainsUrlToken(domains, env.PB_HOST_DOMAINS_TOKEN?.trim() || undefined) : undefined;
     if (token === undefined && deployKeys === undefined && !values['allow-no-token']) {
       if (!isLoopbackAddress(host)) throw new Error(`Listening on ${host} lets other computers deploy. Pass --deploy-keys (pb-api's keys) or set $PB_HOST_TOKEN, or pass --allow-no-token if something in front of the host checks who deploys.`);
       if (allowedOrigins.includes('*')) throw new Error('--allow-origin * lets every website deploy from your browser. Pass --deploy-keys or set $PB_HOST_TOKEN, or pass --allow-no-token.');
@@ -131,6 +155,8 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
         customDomains,
         ...(token !== undefined ? { token } : {}),
         ...(deployKeys !== undefined ? { deployKeys } : {}),
+        ...(domains !== undefined ? { domains } : {}),
+        ...(domainsToken !== undefined ? { domainsToken } : {}),
         ...(metricsToken !== undefined ? { metricsToken } : {}),
         limits,
       },
@@ -150,8 +176,17 @@ export async function startHost(options: ServeOptions, io: Io): Promise<{ server
         onError: (error) => log({ msg: 'reloading the deploy keys failed; the last keys stay in use', file: keyFile, error: error.message }),
       });
   const store = await HostStore.open(options.root, options.limits);
+  const domainSource = options.domains;
+  const domains = domainSource === undefined
+    ? undefined
+    : await watchDomains(domainSource, {
+        cachePath: join(options.root, 'domains-cache.json'),
+        ...(options.domainsToken !== undefined ? { token: options.domainsToken } : {}),
+        onError: (error) => log({ msg: 'reading the domain map failed; the last good map stays in use', source: domainSource, error: error.message }),
+      });
   const host = createHost({
     ...(deployKeys !== undefined ? { deployKeys } : {}),
+    ...(domains !== undefined ? { domains } : {}),
     ...(options.metricsToken !== undefined ? { metricsToken: options.metricsToken } : {}),
     store,
     sitesUrl: options.sitesUrl,
@@ -163,7 +198,10 @@ export async function startHost(options: ServeOptions, io: Io): Promise<{ server
     log,
   });
   const server = createServer(host.handle);
-  server.once('close', () => deployKeys?.close());
+  server.once('close', () => {
+    deployKeys?.close();
+    domains?.close();
+  });
   // Slow clients must not hold connections open forever.
   server.headersTimeout = 30_000;
   server.requestTimeout = 10 * 60_000;
@@ -199,6 +237,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
         `  sites:       ${host.productionUrl('<site>')}\n` +
         `  previews:    ${host.previewUrl('<site>', '<deploy>')}\n` +
         (options.deployKeys !== undefined ? `  deploy keys: ${options.deployKeys} (deploy tokens from pb-api, one site each)\n` : '') +
+        (options.domains !== undefined ? `  domain map:  ${options.domains}\n` : '') +
         (options.token !== undefined || options.deployKeys !== undefined
           ? ''
           : isLoopbackAddress(options.host)

@@ -1,12 +1,15 @@
 /**
- * The host's HTTP server. It answers two kinds of request, told apart by the `Host` header:
+ * The host's HTTP server. It answers three kinds of request, told apart by the `Host` header:
  *
  * - **Sites**, at `<site>.<domain>` (production), `<deploy id>--<site>.<domain>` (one deploy's preview), and any
- *   custom domain mapped to a site. Read-only: GET and HEAD of the deployed files.
+ *   custom domain mapped to a site, statically or by pb-api's domain map. Read-only: GET and HEAD of the deployed files.
+ * - **Internal** names, an IP address or a single label (`pb-host`, as a proxy's container reaches it): only
+ *   `/healthz`, `/metrics` and `/tls/ask`. Public site names always have a dot.
  * - **The deploy API**, at the API address (by default the bare `<domain>`, and always the loopback names):
  *
  *       GET  /healthz                                          liveness
  *       GET  /metrics                                          Prometheus metrics (with the token, when one is set)
+ *       GET  /tls/ask?domain=<host>                            200 when a TLS proxy may get a certificate for <host>
  *       GET  /v1/sites/{site}                                  the site's addresses and production deploy
  *       GET  /v1/sites/{site}/deploys                          its deploys, newest first
  *       POST /v1/sites/{site}/deploys                          start a deploy: { files: [{ path, sha256, size }], production? }
@@ -33,6 +36,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { HOST_AUDIENCE, TOKEN_PREFIX, TokenError, authorizeClaims, verifyToken, type DeployAction, type TokenClaims } from './deploy-tokens.js';
 import type { KeySource } from './key-file.js';
+import type { DomainMap, DomainSource } from './domain-map.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { contentTypeFor, isFingerprinted } from './content-types.js';
@@ -70,6 +74,11 @@ export interface HostConfig {
   now?: () => number;
   /** Extra host names that serve a site's production deploy, e.g. `{ 'www.example.com': 'blog' }`. */
   customDomains?: Readonly<Record<string, string>>;
+  /**
+   * More custom domains, verified by pb-api, read at each request (they change while the host runs). A static custom
+   * domain wins over the map's, and entries naming the host's own addresses are skipped.
+   */
+  domains?: DomainSource;
   /** Largest JSON body the API accepts (a deploy's file list), in bytes. */
   maxJsonBytes?: number;
   /** Receives one entry per request answered, and one per deploy event or internal error. */
@@ -106,6 +115,7 @@ function who(auth: Auth | undefined): Record<string, string> {
 type Target =
   | { kind: 'api' }
   | { kind: 'site'; site: string; deploy?: string }
+  | { kind: 'internal' }
   | { kind: 'unknown' };
 
 /** The host name of a `Host` header, lowercased, without port or trailing dot. */
@@ -167,7 +177,7 @@ async function readJsonBody(req: IncomingMessage, limit: number): Promise<unknow
 export interface Host {
   /** The request handler, for `http.createServer`. */
   handle(req: IncomingMessage, res: ServerResponse): void;
-  /** The production address of `site`: its custom domain, if it has one, or its subdomain. */
+  /** The production address of `site`: its static custom domain, else its primary one in the domain map, else its subdomain. */
   productionUrl(site: string): string;
   /** The preview address of one deploy. */
   previewUrl(site: string, deploy: string): string;
@@ -183,12 +193,14 @@ export function createHost(config: HostConfig): Host {
   const api = new URL(config.apiUrl ?? config.sitesUrl);
   const apiHost = api.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   const suffix = `.${domain}`;
+  /** Whether a custom domain would take one of the host's own names: the sites domain, a subdomain, or the API's. */
+  const overlaps = (host: string) => host === domain || host.endsWith(suffix) || host === apiHost;
   const custom = new Map<string, string>();
   const customBySite = new Map<string, string>();
   for (const [name, site] of Object.entries(config.customDomains ?? {})) {
     const host = name.toLowerCase().replace(/\.$/, '');
     if (!isSiteName(site)) throw new Error(`Custom domain ${name}: ${JSON.stringify(site)} is not a valid site name.`);
-    if (host === domain || host.endsWith(suffix) || host === apiHost) throw new Error(`Custom domain ${name} overlaps the sites domain or the API address.`);
+    if (overlaps(host)) throw new Error(`Custom domain ${name} overlaps the sites domain or the API address.`);
     custom.set(host, site);
     if (!customBySite.has(site)) customBySite.set(site, host);
   }
@@ -205,19 +217,46 @@ export function createHost(config: HostConfig): Host {
     registry.sampled('pb_host_deploy_keys_reload_failures_total', 'Reloads of the deploy key file that failed; the last keys stay in use.',
       'counter', () => keys.reloadFailures?.() ?? 0);
   }
+  const asks = registry.counter('pb_host_tls_ask_total', 'Answers to TLS certificate asks (GET /tls/ask), yes or no.', ['answer']);
+
+  /** The domain map as served, worked out once per map: domain to site, and each site's primary domain. */
+  let served: { from?: DomainMap; sites: Map<string, string>; primary: Map<string, string> } = { sites: new Map(), primary: new Map() };
+  let rejected = 0;
+  function mapped(): typeof served {
+    const map = config.domains?.current();
+    if (map === undefined || map === served.from) return served;
+    const next = { from: map, sites: new Map<string, string>(), primary: new Map<string, string>() };
+    for (const [host, site] of map.sites) {
+      if (overlaps(host) || custom.has(host)) continue;
+      next.sites.set(host, site);
+      if (!next.primary.has(site)) next.primary.set(site, host);
+    }
+    rejected += map.rejected + map.sites.size - next.sites.size;
+    served = next;
+    return served;
+  }
+  const domains = config.domains;
+  if (domains !== undefined) {
+    registry.sampled('pb_host_domains', 'Custom domains served from the domain map (--domains).', 'gauge', () => mapped().sites.size);
+    registry.sampled('pb_host_domains_reload_failures_total', 'Reloads of the domain map that failed; the last map stays in use.',
+      'counter', () => domains.reloadFailures());
+    registry.sampled('pb_host_domains_rejected_total', 'Domain map entries skipped, once per map: a bad name, a static custom domain\'s, or one of the host\'s own.',
+      'counter', () => (mapped(), rejected));
+  }
   const now = config.now ?? Date.now;
   const legacyToken = config.token || undefined;
   const metricsToken = config.metricsToken || undefined;
 
   const siteOrigin = (label: string) => `${sites.protocol}//${label}.${sites.host}`;
   const productionUrl = (site: string) => {
-    const domainName = customBySite.get(site);
+    const domainName = customBySite.get(site) ?? mapped().primary.get(site);
     return domainName !== undefined ? `${sites.protocol}//${domainName}` : siteOrigin(site);
   };
   const previewUrl = (site: string, deploy: string) => siteOrigin(`${deploy}${PREVIEW_SEPARATOR}${site}`);
 
   function target(host: string): Target {
     if (host === apiHost || isLoopback(host)) return { kind: 'api' };
+    if (host !== '' && (isIP(host) !== 0 || !host.includes('.'))) return { kind: 'internal' };
     if (host.endsWith(suffix)) {
       const label = host.slice(0, -suffix.length);
       if (label.includes('.')) return { kind: 'unknown' };
@@ -227,7 +266,7 @@ export function createHost(config: HostConfig): Host {
       const site = label.slice(split + PREVIEW_SEPARATOR.length);
       return isDeployId(deploy) && isSiteName(site) ? { kind: 'site', site, deploy } : { kind: 'unknown' };
     }
-    const site = custom.get(host);
+    const site = custom.get(host) ?? mapped().sites.get(host);
     return site !== undefined ? { kind: 'site', site } : { kind: 'unknown' };
   }
 
@@ -328,22 +367,7 @@ export function createHost(config: HostConfig): Host {
       res.end();
       return;
     }
-    if (path === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
-      info.route = 'GET /healthz';
-      sendText(res, 200, 'ok\n', req.method === 'HEAD');
-      return;
-    }
-    if (path === '/metrics' && req.method === 'GET') {
-      info.route = 'GET /metrics';
-      if (!metricsAllowed(req)) {
-        sendError(res, 401, 'unauthorized', 'The metrics need the deploy token, or the metrics token.');
-        return;
-      }
-      const text = registry.text();
-      res.writeHead(200, { 'Content-Type': METRICS_CONTENT_TYPE, 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' });
-      res.end(text);
-      return;
-    }
+    if (await handleOwn(req, res, info)) return;
     if (path === '/') {
       sendText(res, 200, 'pb-host: the deploy API is under /v1. Sites are served at their own addresses.\n');
       return;
@@ -441,6 +465,46 @@ export function createHost(config: HostConfig): Host {
     }
   }
 
+  /** Whether a TLS proxy may get a certificate for `host`: a custom domain, or a live site's production subdomain. */
+  async function mayCertify(host: string): Promise<boolean> {
+    const where = target(host);
+    // Previews are unbounded, and would use up the certificate authority's rate limits: they need a wildcard certificate.
+    if (where.kind !== 'site' || where.deploy !== undefined) return false;
+    return !host.endsWith(suffix) || (await store.getSite(where.site)).production !== null;
+  }
+
+  /**
+   * Answers the routes of the host's own addresses, the API's and the internal ones: health, metrics and the TLS
+   * ask. Says whether it did.
+   */
+  async function handleOwn(req: IncomingMessage, res: ServerResponse, info: RequestInfo): Promise<boolean> {
+    const { path } = info;
+    if (path === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
+      info.route = 'GET /healthz';
+      sendText(res, 200, 'ok\n', req.method === 'HEAD');
+      return true;
+    }
+    if (path === '/metrics' && req.method === 'GET') {
+      info.route = 'GET /metrics';
+      if (!metricsAllowed(req)) {
+        sendError(res, 401, 'unauthorized', 'The metrics need the deploy token, or the metrics token.');
+        return true;
+      }
+      const text = registry.text();
+      res.writeHead(200, { 'Content-Type': METRICS_CONTENT_TYPE, 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' });
+      res.end(text);
+      return true;
+    }
+    if (path === '/tls/ask' && req.method === 'GET') {
+      info.route = 'GET /tls/ask';
+      const allowed = await mayCertify(hostName(new URL(req.url ?? '/', 'http://host.invalid').searchParams.get('domain') ?? ''));
+      asks.inc(allowed ? 'yes' : 'no');
+      sendText(res, allowed ? 200 : 404, allowed ? 'ok\n' : 'This host does not serve that name.\n');
+      return true;
+    }
+    return false;
+  }
+
   /** The file of `deploy` a URL path names: the file itself, or the folder's `index.html`. */
   function resolveFile(deploy: DeployRecord, segments: string[], trailingSlash: boolean): string | undefined {
     const has = (path: string) => Object.hasOwn(deploy.files, path);
@@ -531,6 +595,9 @@ export function createHost(config: HostConfig): Host {
     if (where.kind === 'api') {
       info.route = req.method === 'OPTIONS' ? 'preflight' : 'api';
       await handleApi(req, res, info);
+    } else if (where.kind === 'internal') {
+      info.route = 'internal';
+      if (!(await handleOwn(req, res, info))) sendError(res, 404, 'not-found', 'There is nothing here.');
     } else {
       info.route = 'site';
       await handleSite(req, res, where, info.path);
