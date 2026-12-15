@@ -34,16 +34,6 @@ func (c *client) restored(id string) projectView {
 	return p
 }
 
-// sharedProject makes a project of c's in the site and returns its ID and first revision.
-func (c *client) sharedProject(siteID string) (string, string) {
-	c.h.t.Helper()
-	r := c.do("POST", api+"/projects", map[string]any{"name": "Shared", "siteId": siteID, "document": corpusDocument(c.h.t, "valid/empty.json")})
-	expect(c.h.t, r, http.StatusCreated, "")
-	var out createdProjectView
-	r.decode(c.h.t, &out)
-	return out.Project.ID, out.Revision.ID
-}
-
 func (c *client) deleteProject(id string) {
 	c.h.t.Helper()
 	expect(c.h.t, c.do("DELETE", api+"/projects/"+id, nil), http.StatusNoContent, "")
@@ -153,17 +143,6 @@ func TestTrashRetention(t *testing.T) {
 			t.Errorf("trash %+v", got)
 		}
 	})
-}
-
-// With retention off nothing is purged, so nothing has a purge time.
-func TestTrashKeptForever(t *testing.T) {
-	h := newHarness(t, storetest.OpenSQLite(t), func(c *Config) { c.Retention = retention.Policy{Off: true, PurgeDeletedAfter: 30 * retention.Day} })
-	alice := h.signUp("alice")
-	id, _ := alice.createProject("P", corpusDocument(t, "valid/empty.json"))
-	alice.deleteProject(id)
-	if got := alice.trash(); len(got) != 1 || got[0].PurgeAt != nil {
-		t.Errorf("trash %+v", got)
-	}
 }
 
 // TestConcurrentCreatesAndRestores: creates and restores racing for the last

@@ -311,9 +311,8 @@ func TestDomainManualCheckLapses(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "custom domain lapsed") {
 		t.Error("the lapse was not logged")
 	}
-	var audits int
-	if err := h.store.DB().QueryRowContext(ctxT, "SELECT COUNT(*) FROM audit_events WHERE kind = 'domain-lapse'").Scan(&audits); err != nil || audits != 1 {
-		t.Errorf("%d domain-lapse events, %v", audits, err)
+	if got := h.auditTargets("domain-lapse"); len(got) != 1 {
+		t.Errorf("domain-lapse events %v", got)
 	}
 }
 

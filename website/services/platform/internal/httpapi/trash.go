@@ -51,15 +51,13 @@ func (s *Server) restoreProject(w http.ResponseWriter, r *http.Request, rq *requ
 	id := rq.res.Project.ID
 	var p store.Project
 	err := s.writeTx(r, rq, func(q store.Queries) error {
+		// Put back in a site its owner has left, or that is gone, it comes
+		// back as their own: the site's members get no say over it again.
 		siteID := rq.res.Project.SiteID
-		if siteID != "" {
-			// Put back in a site its owner has since left, it would be shown
-			// to that site again without their say: it comes back as their own.
-			if err := authz.SiteForProject(ctx, q, rq.actor, siteID); errors.Is(err, authz.ErrHidden) {
-				siteID = ""
-			} else if err != nil {
-				return err
-			}
+		if err := authz.SiteForProject(ctx, q, rq.actor, siteID); errors.Is(err, authz.ErrHidden) {
+			siteID = ""
+		} else if err != nil {
+			return err
 		}
 		if err := quota.NewProject(ctx, q, s.cfg.Limits, rq.actor.User.ID); err != nil {
 			return err

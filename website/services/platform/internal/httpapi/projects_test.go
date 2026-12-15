@@ -33,7 +33,18 @@ func corpusDocument(t testing.TB, name string) json.RawMessage {
 // createProject makes a project as c and returns its ID and first revision.
 func (c *client) createProject(name string, doc json.RawMessage, extra ...string) (string, string) {
 	c.h.t.Helper()
-	r := c.do("POST", api+"/projects", map[string]any{"name": name, "document": doc}, extra...)
+	return c.postProject(map[string]any{"name": name, "document": doc}, extra...)
+}
+
+// sharedProject makes a project of c's in the site and returns its ID and first revision.
+func (c *client) sharedProject(siteID string) (string, string) {
+	c.h.t.Helper()
+	return c.postProject(map[string]any{"name": "Shared", "siteId": siteID, "document": corpusDocument(c.h.t, "valid/empty.json")})
+}
+
+func (c *client) postProject(body map[string]any, extra ...string) (string, string) {
+	c.h.t.Helper()
+	r := c.do("POST", api+"/projects", body, extra...)
 	expect(c.h.t, r, http.StatusCreated, "")
 	var out createdProjectView
 	r.decode(c.h.t, &out)
