@@ -361,7 +361,7 @@ func TestSitesAndSharing(t *testing.T) {
 		// Membership changes name the member, as <site ID>:<user ID>.
 		bobInSite := site.ID + ":" + bob.user.ID
 		for kind, want := range map[string][]string{
-			"site-member-put": {bobInSite, bobInSite}, "site-member-delete": {bobInSite}, "site-member-leave": {site.ID},
+			"site-member-put": {bobInSite, bobInSite}, "site-member-delete": {bobInSite}, "site-member-leave": {bobInSite},
 		} {
 			if got := h.auditTargets(kind); !slices.Equal(got, want) {
 				t.Errorf("%s audited %v, want %v", kind, got, want)

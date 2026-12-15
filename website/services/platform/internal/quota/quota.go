@@ -26,8 +26,13 @@ func IsExceeded(err error) bool {
 
 func exceeded(format string, args ...any) error { return &Exceeded{msg: fmt.Sprintf(format, args...)} }
 
-// NewProject checks that the user may own one more project.
+// NewProject checks that the user may own one more project. It takes the
+// user's lock, after any project or site lock the caller holds, so two
+// creates or restores at once cannot both take the last place.
 func NewProject(ctx context.Context, q store.Queries, l config.Limits, userID string) error {
+	if err := q.LockKey(ctx, store.LockUser(userID)); err != nil {
+		return err
+	}
 	n, err := q.CountOwnedProjects(ctx, userID)
 	if err != nil {
 		return err

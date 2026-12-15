@@ -159,7 +159,8 @@ func Check(ctx context.Context, q store.Queries, p Policy, a Actor, id string, n
 // (writes to it and moves of it take it) and its site's (membership changes
 // take it). Check alone, before the transaction, could be answered for a
 // member who is removed before the write lands. Locks are taken project
-// first, then site, everywhere, so they cannot deadlock.
+// first, then site, then user (quota.NewProject), everywhere, so they cannot
+// deadlock.
 func CheckTx(ctx context.Context, q store.Queries, p Policy, a Actor, id string, now time.Time) (Resources, error) {
 	if err := checkAuth(p, a, now); err != nil {
 		return Resources{}, err

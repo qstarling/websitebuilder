@@ -208,6 +208,6 @@ func (s *Server) leaveSite(w http.ResponseWriter, r *http.Request, rq *request) 
 		s.failTx(w, r, err)
 		return
 	}
-	s.audit(ctx, rq, "site-member-leave", userID, site.ID)
+	s.audit(ctx, rq, "site-member-leave", userID, memberTarget(site.ID, userID))
 	w.WriteHeader(http.StatusNoContent)
 }

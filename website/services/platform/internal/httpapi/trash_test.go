@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
@@ -163,4 +164,48 @@ func TestTrashKeptForever(t *testing.T) {
 	if got := alice.trash(); len(got) != 1 || got[0].PurgeAt != nil {
 		t.Errorf("trash %+v", got)
 	}
+}
+
+// TestConcurrentCreatesAndRestores: creates and restores racing for the last
+// free place under the project limit leave the owner at the limit, not over it.
+func TestConcurrentCreatesAndRestores(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, open func(testing.TB) storetest.TestStore) {
+		h := newHarness(t, open(t), func(c *Config) { c.Limits.MaxProjects = 1 })
+		alice := h.signUp("alice")
+		doc := corpusDocument(t, "valid/empty.json")
+		var trashed []string
+		for range 8 {
+			id, _ := alice.createProject("Old", doc)
+			alice.deleteProject(id)
+			trashed = append(trashed, id)
+		}
+		start := make(chan struct{})
+		results := make([]response, 2*len(trashed))
+		var wg sync.WaitGroup
+		for i, id := range trashed {
+			wg.Go(func() {
+				<-start
+				results[2*i] = alice.do("POST", api+"/projects", map[string]any{"name": "New", "document": doc})
+			})
+			wg.Go(func() {
+				<-start
+				results[2*i+1] = alice.restore(id)
+			})
+		}
+		close(start)
+		wg.Wait()
+		won := 0
+		for _, r := range results {
+			switch {
+			case r.status == http.StatusOK || r.status == http.StatusCreated:
+				won++
+			case r.code() != "quota-exceeded":
+				t.Errorf("got %d %s", r.status, r.body)
+			}
+		}
+		n, err := h.store.CountOwnedProjects(ctxT, alice.user.ID)
+		if won != 1 || err != nil || n != 1 {
+			t.Errorf("%d won, %d owned (%v)", won, n, err)
+		}
+	})
 }
