@@ -78,6 +78,36 @@ describe('ProjectStore', () => {
     expect(storage.getItem(LAST_PROJECT_KEY)).toBeNull();
   });
 
+  it('restores a removed project as it was: its id, name, times, revision and document', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'));
+    store.save(a.id, site('A2'));
+    const meta = store.get(a.id)!;
+    const json = store.json(a.id)!;
+    store.remove(a.id);
+    expect(store.restore(meta, json)).toEqual(meta);
+    expect(store.list()).toEqual([meta]);
+    expect(store.load(a.id)?.pages.home?.title).toBe('A2');
+  });
+
+  it('restores under a unique name, and a new id when its own is taken', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'));
+    const json = store.json(a.id)!;
+    const restored = store.restore({ ...a, name: 'alpha' }, json);
+    expect(restored.name).toBe('alpha 2');
+    expect(restored.id).not.toBe(a.id);
+    expect(store.list().map((p) => p.id).sort()).toEqual([a.id, restored.id].sort());
+    expect(store.load(restored.id)?.pages.home?.title).toBe('A');
+  });
+
+  it('reads a project\'s stored text, or null when it has none', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'));
+    expect(store.json(a.id)).toBe(serializeDocument(site('A')));
+    expect(store.json('missing')).toBeNull();
+  });
+
   it('reads a damaged index as empty instead of throwing', () => {
     const { storage, store } = setup();
     storage.setItem(INDEX_KEY, '{ nope');
@@ -173,6 +203,14 @@ describe('ProjectStore remote links', () => {
     expect(meta.remote).toEqual({ ...link, syncedLocalRevision: 1 });
     expect(store.get(meta.id)?.remote).toEqual(meta.remote);
     expect(store.load(meta.id)?.pages.home?.title).toBe('Remote');
+  });
+
+  it('keeps the link of a restored project as it was, for sync to check', () => {
+    const { store } = setup();
+    const a = store.create('Alpha', site('A'), link);
+    const json = store.json(a.id)!;
+    store.remove(a.id);
+    expect(store.restore(a, json).remote).toEqual(link);
   });
 
   it('loads an index written before links existed, and keeps a project whose link is damaged, unlinked', () => {
