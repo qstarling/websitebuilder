@@ -167,7 +167,7 @@ describe('editor build', () => {
     await page.context().close();
   });
 
-  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code, the Timeline dock, the Site tab, the domains dialog, the local safety net, the earlier versions and Recently deleted in chunks of their own', async (context) => {
+  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code, the Timeline dock, the Site tab, the domains and members dialogs, the local safety net, the earlier versions and Recently deleted in chunks of their own', async (context) => {
     if (!browser) return context.skip();
     const html = await readFile(join(outDir, 'index.html'), 'utf8');
     const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
@@ -192,9 +192,11 @@ describe('editor build', () => {
     const picker = chunks.find((name) => /^ImagePicker-.*\.js$/.test(name));
     expect(picker).toBeDefined();
     expect(startup.has(picker!)).toBe(false);
-    const domains = chunks.find((name) => /^SiteDomainsDialog-.*\.js$/.test(name));
-    expect(domains).toBeDefined();
-    expect(startup.has(domains!)).toBe(false);
+    for (const dialog of ['SiteDomainsDialog', 'SiteMembersDialog']) {
+      const chunk = chunks.find((name) => name.startsWith(`${dialog}-`) && name.endsWith('.js'));
+      expect(chunk, dialog).toBeDefined();
+      expect(startup.has(chunk!), dialog).toBe(false);
+    }
     for (const lazy of ['local-safety', 'LocalHistoryDialog', 'RecentlyDeleted']) {
       const chunk = chunks.find((name) => name.startsWith(`${lazy}-`) && name.endsWith('.js'));
       expect(chunk, lazy).toBeDefined();
@@ -212,8 +214,8 @@ describe('editor build', () => {
       const site = ['Repeat the navigation', 'Make a custom header'];
       // The share metadata (renderer head.ts, which only publishing uses) and the image picker load when needed.
       const images = ['og:site_name', 'Images in this site'];
-      // The account's sites, and a site's domains, load with the account side and the domains dialog.
-      const domains = ['Create site', 'Check now', 'Waiting for the TXT record'];
+      // The account's sites, a site's domains and its members load with the account side and their dialogs.
+      const domains = ['Create site', 'Check now', 'Waiting for the TXT record', 'make someone else owner first', 'Add member'];
       // The device's IndexedDB, earlier versions and Recently deleted load after start, or when shown.
       const safety = ['portfolio-builder-local', 'Earlier versions are not', 'could not be moved to Recently deleted', 'removed for good on'];
       for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site, ...images, ...domains, ...safety]) {

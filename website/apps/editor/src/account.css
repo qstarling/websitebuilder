@@ -56,3 +56,10 @@
 .domain-row .button.small { margin: 0; }
 .domains-dialog label.checkbox { display: flex; align-items: center; gap: 6px; font-weight: 400; }
 .domains-dialog label.checkbox input { height: auto; }
+
+/* A site's members (SiteMembersDialog.tsx). */
+.member-row { flex-wrap: wrap; }
+.member-row > .account-note { flex-basis: 100%; }
+.members-dialog select { height: 28px; padding: 0 6px; border: 1px solid #d9d9d2; border-radius: 6px; background: white; font: inherit; }
+.members-dialog .account-inline-form label { font-weight: 600; }
+.members-dialog .modal-actions { display: grid; justify-items: end; gap: 6px; }

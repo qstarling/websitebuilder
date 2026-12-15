@@ -49,16 +49,25 @@ const UPLOAD_DISMISSED_KEY = 'portfolio-builder-upload-dismissed:';
 /**
  * The account dialog that is open; recovery codes, after a new account, lead on to signing it in; `cliLogin` approves
  * a `pb login`, by its code; `siteDomains` is a site's domains, going `back` to the account dialog when opened from it,
- * else focusing `returnFocus`'s element as they close.
+ * else focusing `returnFocus`'s element as they close; `siteMembers` is a site's members, opened from the account
+ * dialog and going back to it.
  */
 export type PlatformDialog =
   | 'signIn' | 'account' | 'history' | 'upload'
   | { recoveryCodes: string[]; after?: Session }
   | { cliLogin: string }
-  | { siteDomains: AccountSite; back?: 'account'; returnFocus?: () => HTMLElement | undefined };
+  | { siteDomains: AccountSite; back?: 'account'; returnFocus?: () => HTMLElement | undefined }
+  | { siteMembers: AccountSite; back: 'account' };
 
-/** A site's domains, fetched the first time they are opened. */
+/** Which of a site's dialogs closed back to the account dialog, so its Sites section focuses the button that opened it. */
+export interface SitesReturn {
+  name: string;
+  kind: 'domains' | 'members';
+}
+
+/** A site's domains, and its members, fetched the first time they are opened. */
 const siteDomainsDialog = onDemand(() => import('./SiteDomainsDialog').then((module) => module.default), 'The domains dialog');
+const siteMembersDialog = onDemand(() => import('./SiteMembersDialog').then((module) => module.default), 'The members dialog');
 
 /** The query parameter of the address `pb login` prints: `?cli-login=CODE`. */
 const CLI_LOGIN_PARAM = 'cli-login';
@@ -87,13 +96,11 @@ export function startPlatform(deps: PlatformDeps) {
 
   /** The deploy and upload tokens of the signed-in account, for publishing and uploads (account-hosting.ts). */
   const hosting = createAccountHosting(api, (site, returnFocus) => setDialog({ siteDomains: site, returnFocus }));
-  /** The site whose domains are open, and where closing them goes. */
-  const domainsShown = () => dialogOf(dialog(), 'siteDomains');
-  /** The site whose domains were closed back to the account dialog, until its Sites section takes it. */
-  let sitesReturn: string | null = null;
-  function closeDomains(shown: { siteDomains: AccountSite; back?: 'account' }) {
-    if (shown.back) sitesReturn = shown.siteDomains.name;
-    setDialog(shown.back ?? null);
+  /** The site whose domains or members were closed back to the account dialog, until its Sites section takes it. */
+  let sitesReturn: SitesReturn | null = null;
+  function closeSiteDialog(site: AccountSite, kind: SitesReturn['kind'], back?: 'account') {
+    if (back) sitesReturn = { name: site.name, kind };
+    setDialog(back ?? null);
   }
 
   /** A `pb login` waiting for approval, from the page's address, until it is shown. */
@@ -303,12 +310,35 @@ export function startPlatform(deps: PlatformDeps) {
           <Show when={dialog() === 'upload'}>
             <UploadLocalDialog platform={context} />
           </Show>
-          <Show when={domainsShown()} keyed>
+          <Show when={dialogOf(dialog(), 'siteDomains')} keyed>
             {(shown) => (
               <OnDemandPanel
                 component={siteDomainsDialog}
-                props={{ api, site: shown.siteDomains, onClose: () => closeDomains(shown), returnFocus: shown.returnFocus }}
+                props={{
+                  api,
+                  site: shown.siteDomains,
+                  onClose: () => closeSiteDialog(shown.siteDomains, 'domains', shown.back),
+                  returnFocus: shown.returnFocus,
+                }}
                 what="domains dialog"
+              />
+            )}
+          </Show>
+          <Show when={dialogOf(dialog(), 'siteMembers')} keyed>
+            {(shown) => (
+              <OnDemandPanel
+                component={siteMembersDialog}
+                props={{
+                  api,
+                  site: shown.siteMembers,
+                  me: account.user()?.username ?? '',
+                  onClose: () => closeSiteDialog(shown.siteMembers, 'members', shown.back),
+                  onLeft: () => {
+                    announce(`You are no longer in ${shown.siteMembers.name}.`);
+                    closeSiteDialog(shown.siteMembers, 'members', shown.back);
+                  },
+                }}
+                what="members dialog"
               />
             )}
           </Show>
@@ -352,6 +382,6 @@ export type PlatformContext = {
   flushSave(): void;
   linkChanged(): void;
   cliLoginDone(): void;
-  /** The site whose domains were just closed back to the account dialog, once: its Domains… button gets focus. */
-  takeSitesReturn(): string | null;
+  /** The site whose domains or members were just closed back to the account dialog, once: its button gets focus. */
+  takeSitesReturn(): SitesReturn | null;
 };

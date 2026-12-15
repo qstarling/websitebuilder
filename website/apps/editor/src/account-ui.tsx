@@ -11,9 +11,9 @@ export function dialogOf<K extends string>(shown: PlatformDialog | null, key: K)
 
 /**
  * A form's requests: `run` runs one while `busy` says so, putting what went wrong in `error` (null when it worked),
- * and answers whether it worked.
+ * as `describe` words it, and answers whether it worked.
  */
-export function createRunner() {
+export function createRunner(describe: (cause: unknown) => string = describeError) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   async function run(task: () => Promise<unknown>): Promise<boolean> {
@@ -23,7 +23,7 @@ export function createRunner() {
       await task();
       return true;
     } catch (cause) {
-      setError(describeError(cause));
+      setError(describe(cause));
       return false;
     } finally {
       setBusy(false);
@@ -44,16 +44,28 @@ export function FormError(props: { error: string | null; id?: string }): JSX.Ele
   return <Show when={props.error}>{(message) => <p class="import-error account-error" role="alert" id={props.id}>{message()}</p>}</Show>;
 }
 
-/** A Delete button that asks for a second press ("Delete for good") while `confirming`. */
-export function DeleteButton(props: { name: string; confirming: boolean; disabled: boolean; describedBy?: string; onClick(): void }): JSX.Element {
+/**
+ * A Delete button that asks for a second press ("Delete for good") while `confirming`; `verb` and `confirmVerb` word
+ * other such actions ("Remove", "Yes, remove").
+ */
+export function DeleteButton(props: {
+  name: string;
+  confirming: boolean;
+  disabled: boolean;
+  describedBy?: string;
+  verb?: string;
+  confirmVerb?: string;
+  onClick(): void;
+}): JSX.Element {
+  const verb = () => (props.confirming ? props.confirmVerb ?? 'Delete for good' : props.verb ?? 'Delete');
   return (
     <button
       class="button small ghost danger-text"
-      aria-label={props.confirming ? `Delete for good: ${props.name}` : `Delete ${props.name}`}
+      aria-label={props.confirming ? `${verb()}: ${props.name}` : `${verb()} ${props.name}`}
       aria-describedby={props.describedBy}
       disabled={props.disabled}
       onClick={() => props.onClick()}
-    >{props.confirming ? 'Delete for good' : 'Delete'}</button>
+    >{verb()}</button>
   );
 }
 

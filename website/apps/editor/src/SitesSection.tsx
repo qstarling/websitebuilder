@@ -1,4 +1,4 @@
-/** The account dialog's sites: each with the account's role in it and its domains, and a form that makes a new one. */
+/** The account dialog's sites: each with the account's role in it, its members and its domains, and a form that makes a new one. */
 
 import { For, createSignal, type JSX } from 'solid-js';
 import { describeError } from './api/client';
@@ -12,10 +12,12 @@ export function SitesSection(props: { platform: PlatformContext }): JSX.Element 
   const runner = createRunner();
   const [sites, setSites] = createSignal<AccountSite[]>([]);
   let list!: HTMLUListElement;
+  let nameInput!: HTMLInputElement;
   const refetch = () => listSites(platform.api).then(setSites, (cause: unknown) => runner.setError(describeError(cause)));
   const back = platform.takeSitesReturn();
+  // Back on the button that opened the site's dialog; a site the person has left has none, so the form takes it.
   void refetch().then(() => {
-    if (back) list.querySelector<HTMLElement>(`[data-site="${CSS.escape(back)}"]`)?.focus();
+    if (back) (list.querySelector<HTMLElement>(`[data-site-${back.kind}="${CSS.escape(back.name)}"]`) ?? nameInput).focus();
   });
 
   function create(event: SubmitEvent) {
@@ -38,18 +40,26 @@ export function SitesSection(props: { platform: PlatformContext }): JSX.Element 
           {(site) => (
             <li class="account-row">
               <span><strong>{site.name}</strong><small> · {site.role === 'owner' ? 'owner' : 'editor: previews only'}</small></span>
-              <button
-                class="button small ghost"
-                data-site={site.name}
-                aria-label={`Domains… of ${site.name}`}
-                onClick={() => platform.setDialog({ siteDomains: site, back: 'account' })}
-              >Domains…</button>
+              <span class="account-row-buttons">
+                <button
+                  class="button small ghost"
+                  data-site-members={site.name}
+                  aria-label={`Members… of ${site.name}`}
+                  onClick={() => platform.setDialog({ siteMembers: site, back: 'account' })}
+                >Members…</button>
+                <button
+                  class="button small ghost"
+                  data-site-domains={site.name}
+                  aria-label={`Domains… of ${site.name}`}
+                  onClick={() => platform.setDialog({ siteDomains: site, back: 'account' })}
+                >Domains…</button>
+              </span>
             </li>
           )}
         </For>
       </ul>
       <form class="account-inline-form" onSubmit={create}>
-        <label>New site name<input name="site-name" required maxLength={49} aria-describedby="sites-name-rule" /></label>
+        <label>New site name<input ref={nameInput} name="site-name" required maxLength={49} aria-describedby="sites-name-rule" /></label>
         <button type="submit" class="button small">Create site</button>
       </form>
       <small id="sites-name-rule" class="account-note">{SITE_NAME_RULE} It is part of the site's address.</small>
