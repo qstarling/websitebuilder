@@ -1,5 +1,5 @@
 /**
- * The editor's local safety net: earlier versions of the projects that are on this device only, and Recently deleted.
+ * The editor's local safety net: earlier versions of the projects not being synced with an account, and Recently deleted.
  * Loaded after start-up (when the editor is idle, or at the first save), so none of it is in the first chunk. Keeping
  * a version runs after the localStorage save has landed and catches all its failures, so it can never cost a save.
  */
@@ -54,9 +54,7 @@ export function createLocalSafety(vault: Vault, store: ProjectStore, options: Sa
   const prune = async () => vault.dropVersions(planVersions(await vault.listVersions(), now(), POLICY));
 
   async function keepNow(id: string, json: string, force: boolean) {
-    const meta = store.get(id);
-    // A project linked to an account has the account's history instead.
-    if (!meta || meta.remote) return;
+    if (!store.get(id)) return;
     const newest = (await vault.listVersions(id)).at(-1);
     if (!due(newest, now(), force ? 0 : options.interval)) return;
     if (newest && (await vault.getVersion(newest.key)) === json) return;
@@ -107,7 +105,8 @@ export function createLocalSafety(vault: Vault, store: ProjectStore, options: Sa
     paused,
     /**
      * Keeps `json`, the project as saved, as a version when one is due; `force` before something replaces the whole
-     * document. Never rejects.
+     * document. The editor calls it only while the project is not being synced, which has the account's history then.
+     * Never rejects.
      */
     keep: (id: string, json: string, force = false) => serial(() => keepNow(id, json, force)),
     /** The project's versions, newest first. */
@@ -144,7 +143,8 @@ export function createLocalSafety(vault: Vault, store: ProjectStore, options: Sa
     sweep: () => serial(async () => {
       const gone = (await vault.listTrash()).filter((entry) => isExpired(entry, now())).map((entry) => entry.meta.id);
       await vault.dropTrash(gone);
-      gone.forEach(options.forget);
+      // An entry whose project is back (its entry outlived a restore) leaves that project's settings be.
+      gone.filter((id) => !store.get(id)).forEach(options.forget);
       await prune();
     }),
   };

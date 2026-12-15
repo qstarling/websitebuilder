@@ -59,12 +59,19 @@ describe('earlier versions of a local project', () => {
     expect(await titles()).toEqual(['v1']);
   });
 
-  it('keeps none of a project linked to an account, or of one that is gone', async () => {
+  it('keeps versions of a linked project too, since the editor asks only while it is not syncing; none of one that is gone', async () => {
     const { store, safety, meta, titles } = setup();
     store.setRemote(meta.id, { userId: 'u', projectId: 'p', configuration: 'main', head: 'r', syncedLocalRevision: 1 });
     await safety.keep(meta.id, json('v1'), true);
-    await safety.keep('missing', json('v1'), true);
-    expect(await titles()).toEqual([]);
+    await safety.keep('missing', json('v2'), true);
+    expect(await titles()).toEqual(['v1']);
+  });
+
+  it('counts a version\'s size in bytes, not characters', async () => {
+    const { safety, meta } = setup();
+    const text = json('Café ✓');
+    await safety.keep(meta.id, text);
+    expect((await safety.versions(meta.id))[0]?.bytes).toBe(new TextEncoder().encode(text).length);
   });
 
   it('prunes by the policy after each version it keeps', async () => {

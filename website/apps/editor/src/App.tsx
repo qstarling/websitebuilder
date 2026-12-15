@@ -76,6 +76,8 @@ export default function App() {
   const notices = createNotices();
   /** The account side (platform.tsx), once loaded: only when the page names an account server. */
   const [platform, setPlatform] = createSignal<Platform | null>(null);
+  /** Whether the open project is being synced, and so has the account's history rather than the device's versions. */
+  const synced = () => platform()?.synced() === true;
   const forget = (id: string) => forgetPublishing(storage, id);
   /** Earlier versions and Recently deleted (local-safety.ts), once loaded; null where this browser cannot keep them. */
   const [safety, setSafety] = createSignal<LocalSafety | null>();
@@ -282,9 +284,11 @@ export default function App() {
 
   /**
    * Hands the open project, as saved, to the safety net, which keeps it as an earlier version when one is due; `force`,
-   * before the document is replaced, keeps it at once, with any edit still waiting for the save delay.
+   * before the document is replaced, keeps it at once, with any edit still waiting for the save delay. Not while the
+   * project is being synced: the account keeps its history then.
    */
   function keepVersion(force: boolean) {
+    if (synced()) return;
     if (force) saving.flush();
     const id = project().id;
     const json = store.json(id);
@@ -396,8 +400,8 @@ export default function App() {
         <div class="status" classList={{ warning: saving.conflict() !== null || saving.storageFull() }}><span class="status-dot" />{status()}</div>
         <div class="top-actions">
           <Show when={platform()}>{(loaded) => <PanelBoundary name="account menu">{untrack(() => loaded().TopBar())}</PanelBoundary>}</Show>
-          {/* A project linked to an account has the account's History instead. */}
-          <Show when={!platform()?.linked()}>
+          {/* A project being synced has the account's History instead. */}
+          <Show when={!synced()}>
             <button class="button ghost" title="Earlier versions of this project" onClick={() => { void loadSafety(); setHistoryOpen(true); }}>History</button>
           </Show>
           <Show when={historyOpen()}>

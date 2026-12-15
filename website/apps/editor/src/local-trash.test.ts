@@ -146,6 +146,16 @@ describe('sweeping the local trash', () => {
     expect((await vault.listTrash()).map((e) => e.meta.id)).toEqual([recent.id]);
     expect(forgotten).toEqual([old.id]);
   });
+
+  it('forgets nothing of a project that is back in the list, though its entry lingered', async () => {
+    const { store, safety, clock, vault, forgotten } = setup();
+    const meta = store.create('My site', site('A'));
+    await safety.trash(meta, store.json(meta.id)!);
+    clock.now += TRASH_DAYS * DAY;
+    await safety.sweep();
+    expect(await vault.listTrash()).toEqual([]);
+    expect(forgotten).toEqual([]);
+  });
 });
 
 /** A Projects menu that records what it is asked to show and focus. */

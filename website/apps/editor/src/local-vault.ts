@@ -64,13 +64,19 @@ function settled<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** Resolves when the transaction has committed; a full storage often shows only here, as an abort. */
-function committed(transaction: IDBTransaction): Promise<void> {
+/**
+ * Resolves when the transaction has committed. Rejects once it aborts, when its error is set: a failed request reaches
+ * `onerror` before that, and a full storage often shows only as the abort.
+ */
+export function committed(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     transaction.oncomplete = () => resolve();
-    transaction.onerror = transaction.onabort = () => reject(transaction.error ?? new DOMException('The write was aborted.', 'AbortError'));
+    transaction.onabort = () => reject(transaction.error ?? new DOMException('The write was aborted.', 'AbortError'));
   });
 }
+
+/** The size of `json` as stored, in UTF-8 bytes. */
+const byteLength = (json: string) => new TextEncoder().encode(json).length;
 
 function databaseVault(db: IDBDatabase): Vault {
   /** Runs `use` on `name` in one transaction, resolving once it has committed. */
@@ -82,7 +88,7 @@ function databaseVault(db: IDBDatabase): Vault {
   const read = (name: string) => db.transaction(name, 'readonly').objectStore(name);
 
   return {
-    addVersion: (projectId, savedAt, json) => write(VERSIONS, (store) => store.add({ projectId, savedAt, bytes: json.length, json })),
+    addVersion: (projectId, savedAt, json) => write(VERSIONS, (store) => store.add({ projectId, savedAt, bytes: byteLength(json), json })),
     listVersions: (projectId) => new Promise((resolve, reject) => {
       const range = projectId === undefined ? undefined : IDBKeyRange.bound([projectId], [projectId, []]);
       const cursor = read(VERSIONS).index(BY_PROJECT).openKeyCursor(range);
@@ -120,8 +126,9 @@ export function memoryVault(options: { quota?: number } = {}): Vault {
 
   return {
     async addVersion(projectId, savedAt, json) {
-      checkRoom(json.length);
-      versions.set(nextKey, { key: nextKey++, projectId, savedAt, bytes: json.length, json });
+      const bytes = byteLength(json);
+      checkRoom(bytes);
+      versions.set(nextKey, { key: nextKey++, projectId, savedAt, bytes, json });
     },
     async listVersions(projectId) {
       return [...versions.values()]

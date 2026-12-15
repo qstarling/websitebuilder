@@ -136,6 +136,9 @@ export function startPlatform(deps: PlatformDeps) {
     return current && user && current.userId === user.id ? current : null;
   };
 
+  /** Whether the open project is being synced with the signed-in account now. */
+  const synced = () => sync() !== null && link() !== null;
+
   /** Starts syncing as `userId`, or stops (null): a recovery session, or nobody, has no projects. */
   createEffect(on(() => {
     const state = account.state();
@@ -284,7 +287,7 @@ export function startPlatform(deps: PlatformDeps) {
       return (
         <Show when={shown()}>
           <div class="account-bar">
-            <Show when={sync() && link()}>
+            <Show when={synced() && link()}>
               {(current) => (
                 <>
                   <ConfigurationsMenu platform={context} link={current()} />
@@ -321,8 +324,8 @@ export function startPlatform(deps: PlatformDeps) {
     /** Another project opened. */
     opened: () => sync()?.opened(),
     dialogOpen: () => dialog() !== null,
-    /** Whether the open project is linked to the signed-in account, whose history it then has in place of the device's. */
-    linked: () => link() !== null,
+    /** Whether the open project is being synced now, so has the account's history (TopBar) in place of the device's. */
+    synced,
     /** Publishing's and uploads' tokens, while someone is fully signed in. */
     hosting: () => (account.state().kind === 'signedIn' ? hosting : null),
   };
