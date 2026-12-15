@@ -247,13 +247,8 @@ func sweep(ctx context.Context, st store.Store, r *retention.Sweeper, srv *httpa
 }
 
 func recheckDomains(ctx context.Context, srv *httpapi.Server, now time.Time, log *slog.Logger) {
-	res, err := srv.RecheckDomains(ctx, now)
-	if err != nil {
+	if _, err := srv.RecheckDomains(ctx, now); err != nil {
 		log.Warn("domain recheck failed", "error", err.Error())
-	}
-	for _, d := range res.Lapsed {
-		log.Warn("custom domain lapsed: its TXT record has been missing since "+d.FailingSince.Format(time.RFC3339),
-			"domain", d.Domain, "siteId", d.SiteID)
 	}
 }
 

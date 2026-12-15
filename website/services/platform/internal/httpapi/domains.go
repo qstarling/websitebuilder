@@ -228,7 +228,7 @@ func (s *Server) verifyDomain(w http.ResponseWriter, r *http.Request, rq *reques
 		s.failTx(w, r, err)
 		return
 	case lapsed:
-		s.metrics.domainsLapsed.Inc()
+		s.lapsed(d)
 	case outcome.OK && d.VerifiedAt == nil:
 		s.audit(ctx, rq, "domain-verify", rq.actor.User.ID, ascii)
 	}
@@ -303,6 +303,14 @@ func (s *Server) RecheckDomains(ctx context.Context, now time.Time) (domains.Rec
 	for label, n := range res.Checks {
 		s.metrics.domainChecks.Add(float64(n), label)
 	}
-	s.metrics.domainsLapsed.Add(float64(len(res.Lapsed)))
+	for _, d := range res.Lapsed {
+		s.lapsed(d)
+	}
 	return res, err
+}
+
+// lapsed counts and logs a domain a check has lapsed.
+func (s *Server) lapsed(d store.SiteDomain) {
+	s.metrics.domainsLapsed.Inc()
+	s.log.Warn("custom domain lapsed: its TXT record was missing for the grace period", "domain", d.Domain, "siteId", d.SiteID)
 }

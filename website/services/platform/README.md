@@ -225,10 +225,12 @@ A site's owner can publish it at domains of their own as well as `<site>.<sites 
   `pb-verify=<token>`, and "verify" looks it up (a CNAME on `_pb-verify` is followed). Any number of sites may claim
   a domain while it is pending, so a claim never blocks the domain's real owner; the first to prove it is verified,
   and the others get `409 domain-in-use`. Claims not verified within 7 days are deleted.
-- **Rechecks.** Every 5 minutes, `serve` rechecks up to 50 verified domains last checked over a day ago. A record
-  that is gone (or no longer matches) starts a 72-hour grace period; a DNS failure (timeout, SERVFAIL) counts for
-  nothing. After the grace the domain lapses: it leaves the map, so pb-host stops serving it, an audit event
-  `domain-lapse` is written, and the owner can verify it again. So an expired or sold domain is released.
+- **Rechecks.** Every 5 minutes, `serve` rechecks up to 50 verified domains last checked over a day ago. A check
+  (this recheck, or "verify") that finds the record gone (or no longer matching) starts a 72-hour grace period; a
+  DNS failure (timeout, SERVFAIL) only sets `problem`. A check that finds it gone after the grace lapses the domain:
+  it leaves the map, so pb-host stops serving it (a domain also given to pb-host with `--custom-domain` stays
+  served), an audit event `domain-lapse` is written, and the owner can verify it again. So an expired or sold domain
+  is released. Only the latest check of a domain records what it found.
 - Deleting a site deletes its domains. pb-api never fetches anything from a claimed domain; it only reads its TXT
   record.
 

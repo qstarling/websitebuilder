@@ -262,16 +262,17 @@ Owners add domains to their sites in the editor and prove them with a TXT record
 domains](README.md#custom-domains)). To turn them on:
 
 - set `-sites-url` (the refusal rules need it);
-- set `PB_API_HOST_TOKEN` to a random secret (`openssl rand -hex 32`), and give pb-host the same token to read the
-  map at `GET /api/v1/host/domains` (see Rotate);
+- set `PB_API_HOST_TOKEN` to a random secret (`openssl rand -hex 32`), and run pb-host with `--domains
+  https://<pb-api>/api/v1/host/domains` and the same token in `PB_HOST_DOMAINS_TOKEN`, so it reads the map every
+  30 s (see Rotate);
 - set `-domain-cname` and/or `-domain-address` to what owners should point their domains at;
 - optionally `-dns-resolver host:port`: a resolver with a short negative-cache TTL lets a record that was just added
   be found sooner. Otherwise a check made before the record existed can be cached as missing for up to the zone's SOA
   minimum TTL.
 
 `serve` rechecks up to 50 verified domains every 5 minutes, each about once a day, 4 at a time. A domain whose record
-has been missing for 72 hours lapses: pb-api logs a warning (`custom domain lapsed`) and writes an audit event
-`domain-lapse`, and pb-host drops it from the map on its next poll. Several nodes may recheck at once; each recheck
+has been missing for 72 hours lapses at its next check, a recheck or an owner's "Check now": pb-api logs a warning
+(`custom domain lapsed`) and writes an audit event `domain-lapse`, and pb-host drops it from the map on its next poll. Several nodes may recheck at once; each recheck
 claims its domain first, so none is checked twice. Pending claims older than 7 days are deleted by the same sweep.
 
 ## Monitor
