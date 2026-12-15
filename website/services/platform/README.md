@@ -171,13 +171,16 @@ The server stores the exact bytes it was sent, and serves them back.
   browser sends it, and must send its body as `application/json`. With a session cookie it also needs `X-PB-CSRF`,
   the `csrfToken` from `GET /session`.
 - **API tokens** are `pbt_<8-character id>_<43-character secret>`; the database keeps the id and the secret's
-  SHA-256. A token has scopes (`deploy`, `promote`, `projects:read`), its sites or `allSites` (every site its user is
-  a member of, now or later, and their projects in no site; an empty list is refused, `422 sites-required`), and an
-  expiry (90 days by default, at most 365). An account has at most 20. Sent as `Authorization: Bearer pbt_…`, it
-  replaces the session: the cookie is ignored and there is no CSRF check, since browsers never send it unasked. A
-  token reaches only the routes whose policy names one of its scopes (`403 token-not-allowed` or
-  `insufficient-scope` otherwise; never sudo routes), and only its sites: anything else is `404`. A wrong, expired
-  or revoked token is `401 invalid-token`. Its last use is recorded.
+  SHA-256. A token has scopes (`deploy`, `promote`, `projects:read`, `projects:write`), its sites or `allSites`
+  (every site its user is a member of, now or later, and their projects in no site; an empty list is refused, `422
+  sites-required`), and an expiry (90 days by default, at most 365). An account has at most 20. Sent as
+  `Authorization: Bearer pbt_…`, it replaces the session: the cookie is ignored and there is no CSRF check, since
+  browsers never send it unasked. A token reaches only the routes whose policy names one of its scopes (`403
+  token-not-allowed` or `insufficient-scope` otherwise; never sudo routes), and only its sites: anything else is
+  `404`. A wrong, expired or revoked token is `401 invalid-token`. Its last use is recorded. `projects:write` opens
+  only `POST …/configurations/{name}/revisions` (`pb push`) and does not imply `projects:read`. A token pushes
+  `kind: "import"` only (`400 bad-request` otherwise), so its pushes stay in history, and each is audited as
+  `revision-push-token` with the revision as target.
 - **Deploy and upload tokens** are `pbdt1.<base64url payload>.<base64url Ed25519 signature>`, the signature over
   `pbdt1.` and the encoded payload; the algorithm is fixed by the prefix. The payload is `{kid, iss: "pb-api", aud:
   "pb-host"|"pb-assets", sub, site?, act, iat, nbf, exp, jti, rev?, qb?}`, valid 15 minutes. `act` is `read`,
@@ -211,8 +214,8 @@ The server stores the exact bytes it was sent, and serves them back.
   lapsed), 20 configurations per project, 20 passkeys, 500 MiB per owner.
 - **Logs**: one JSON line per request (request ID, method, route pattern, status, duration, size and user ID), plus
   audit events (token creation and revocation, CLI logins approved or denied, every deploy and upload token issued,
-  custom domains added, verified, removed and lapsed, site members added, changed, removed or leaving, projects
-  deleted and restored).
+  revisions pushed with an API token, custom domains added, verified, removed and lapsed, site members added,
+  changed, removed or leaving, projects deleted and restored).
   Headers, query strings and bodies are never logged; a test searches the logs of every endpoint for cookies, CSRF
   tokens, recovery codes, device codes and every API, deploy and upload token (and fails on any `pbt_` or `pbdt1.`).
 

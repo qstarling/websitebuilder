@@ -65,6 +65,10 @@ func (s *Server) pushRevision(w http.ResponseWriter, r *http.Request, rq *reques
 		writeError(w, http.StatusBadRequest, "bad-request", "kind is autosave, checkpoint or import.")
 		return
 	}
+	if rq.actor.Token != nil && body.Kind != store.KindImport {
+		writeError(w, http.StatusBadRequest, "bad-request", "An API token pushes kind import.")
+		return
+	}
 	if !validMessage(body.Message) {
 		writeError(w, http.StatusBadRequest, "bad-request", "A message is at most 500 characters.")
 		return
@@ -141,6 +145,7 @@ func (s *Server) appendRevision(w http.ResponseWriter, r *http.Request, rq *requ
 		RestoredFrom: pr.restoredFrom, IdempotencyKey: pr.key, CreatedAt: rq.now,
 	}
 	var cfg store.Configuration
+	var event *store.AuditEvent
 	err := s.writeTx(r, rq, func(q store.Queries) error {
 		var err error
 		if cfg, err = q.GetConfiguration(ctx, p.ID, r.PathValue("name")); err != nil {
@@ -163,7 +168,15 @@ func (s *Server) appendRevision(w http.ResponseWriter, r *http.Request, rq *requ
 		} else if err != nil {
 			return err
 		}
-		return q.TouchProject(ctx, p.ID, rq.now)
+		if err := q.TouchProject(ctx, p.ID, rq.now); err != nil {
+			return err
+		}
+		if rq.actor.Token == nil {
+			return nil
+		}
+		e, err := s.record(ctx, q, rq, "revision-push-token", rq.actor.User.ID, rev.ID)
+		event = &e
+		return err
 	})
 	switch {
 	case errors.Is(err, errHeadMoved):
@@ -175,6 +188,9 @@ func (s *Server) appendRevision(w http.ResponseWriter, r *http.Request, rq *requ
 	case err != nil:
 		s.failTx(w, r, err)
 	default:
+		if event != nil {
+			s.logAudit(ctx, *event)
+		}
 		s.metrics.revisions.Inc()
 		writeRevisionCreated(w, rev)
 	}

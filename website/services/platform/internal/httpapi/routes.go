@@ -27,6 +27,7 @@ var (
 	tokenOnly       = authz.Policy{Auth: authz.Session, Token: authz.AnyToken, TokenOnly: true}
 	readProjects    = authz.Policy{Auth: authz.Session, Token: authz.ScopeProjectsRead}
 	projectRead     = authz.Policy{Auth: authz.Session, Resource: authz.Project, Need: authz.Use, Token: authz.ScopeProjectsRead}
+	projectWrite    = authz.Policy{Auth: authz.Session, Resource: authz.Project, Need: authz.Use, Token: authz.ScopeProjectsWrite}
 	siteDeploy      = authz.Policy{Auth: authz.Session, Resource: authz.Site, Need: authz.Use, Token: authz.ScopeDeploy}
 	uploads         = authz.Policy{Auth: authz.Session, Token: authz.ScopeDeploy}
 	// cliPreSession is for the CLI's device flow: no session, no Origin.
@@ -106,7 +107,7 @@ func (s *Server) routeTable() []route {
 		{pattern: "PATCH " + api + "/projects/{id}/configurations/{name}", policy: projectUse, handler: s.renameConfiguration},
 		{pattern: "DELETE " + api + "/projects/{id}/configurations/{name}", policy: projectUse, handler: s.deleteConfiguration},
 		{pattern: "GET " + api + "/projects/{id}/configurations/{name}/document", policy: projectRead, handler: s.getConfigurationDocument},
-		{pattern: "POST " + api + "/projects/{id}/configurations/{name}/revisions", policy: projectUse, handler: s.pushRevision},
+		{pattern: "POST " + api + "/projects/{id}/configurations/{name}/revisions", policy: projectWrite, handler: s.pushRevision},
 		{pattern: "POST " + api + "/projects/{id}/configurations/{name}/restore", policy: projectUse, handler: s.restoreRevision},
 		{pattern: "GET " + api + "/projects/{id}/revisions", policy: projectRead, handler: s.listRevisions},
 		{pattern: "GET " + api + "/projects/{id}/revisions/{rid}", policy: projectRead, handler: s.getRevision},
