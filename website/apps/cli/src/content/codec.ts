@@ -7,7 +7,7 @@
  * and missing `tags` are `[]`. When a field is equal in that form, the document's own value is kept byte for byte.
  */
 
-import type { ContentImage, ContentItem } from '@portfolio-blog/document';
+import { isRecord, type ContentImage, type ContentItem } from '@portfolio-blog/document';
 import { FrontMatterError, emitFrontMatter, parseFrontMatter, type Fields } from './frontmatter.js';
 
 /** The front matter's keys, in the order export writes them: the schema's own names. */
@@ -73,7 +73,8 @@ export function canonicalField(item: Partial<ContentItem>, field: ItemField): un
     case 'tags':
       return item.tags ?? [];
     case 'coverImage':
-      return item.coverImage && orderedCover(item.coverImage);
+      // A file's cover may be anything; the schema check refuses what is not a map.
+      return isRecord(item.coverImage) ? orderedCover(item.coverImage) : item.coverImage;
     default:
       return item[field];
   }

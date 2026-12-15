@@ -14,7 +14,7 @@ import { ContentError, readCapped, readContentFolder, removeContentFile, require
 import { fileNameFor, toPosix } from './layout.js';
 import { applyFiles, itemKey, threeWay, type Conflict, type TrackedItems } from './merge.js';
 import { formatChanges, formatIssues, reportJson, summarize } from './report.js';
-import { MAX_DOCUMENT_BYTES, readState, sha256, writeState, type ContentState } from './state.js';
+import { MAX_DOCUMENT_BYTES, readState, sha256, writeState } from './state.js';
 
 export interface ExportOptions {
   dir: string;
@@ -79,7 +79,7 @@ async function readFileState(root: string, dir: string): ReturnType<typeof readS
   return previous;
 }
 
-const fileSource = (root: string, document: string): ContentState['source'] => ({ kind: 'file', document: toPosix(relative(root, resolve(document))) });
+const fileSource = (root: string, document: string) => ({ kind: 'file' as const, document: toPosix(relative(root, resolve(document))) });
 
 export async function contentExport(document: string, options: ExportOptions, io: Io): Promise<number> {
   const { bytes, doc } = await readDocument(document);
@@ -90,17 +90,19 @@ export async function contentExport(document: string, options: ExportOptions, io
   const tracked = previous?.state.items ?? {};
   const known = new Set(Object.values(tracked).map((item) => item.path));
   const onDisk = new Map(folder.files.map((file) => [file.path, file.text]));
-  const strangers = [...folder.files.map((file) => file.path), ...folder.errors.map((issue) => issue.path)].filter((path) => !known.has(path));
+  /** Files too large or not UTF-8 (or badly named) are on disk all the same. */
+  const unreadable = new Set(folder.errors.map((issue) => issue.path));
+  const strangers = [...onDisk.keys(), ...unreadable].filter((path) => !known.has(path));
   if (strangers.length > 0 && !options.force) {
     throw new ContentError(`${options.dir} has files it was not exported to: ${strangers.join(', ')}. Move them away, or pass --force to export beside them.`);
   }
 
-  const taken = new Set([...onDisk.keys(), ...known].map((path) => path.toLowerCase()));
+  const taken = new Set([...onDisk.keys(), ...unreadable, ...known].map((path) => path.toLowerCase()));
   const items: Record<string, TrackedItems[string]> = {};
   const writes: { path: string; text: string }[] = [];
   /** Files changed here since export wrote them, which this export would overwrite or remove. */
   const edited: string[] = [];
-  const editedHere = (path: string, key: string) => onDisk.has(path) && sha256(onDisk.get(path)!) !== tracked[key]?.sha256;
+  const editedHere = (path: string, key: string) => unreadable.has(path) || (onDisk.has(path) && sha256(onDisk.get(path)!) !== tracked[key]?.sha256);
   for (const kind of CONTENT_KINDS) {
     for (const item of getContent(doc)[kind]) {
       const key = itemKey(kind, item.id);
@@ -146,8 +148,11 @@ export async function contentImport(document: string, options: ImportOptions, io
   const target = await readDocument(document);
   const root = resolve(options.dir);
   const previous = await readFileState(root, options.dir);
-  // The base is what the files were made from; when the document has changed since, the two are merged below.
-  const base = previous && sha256(target.bytes) !== previous.state.baseSha256 ? parseDocument(previous.base, '.pb/base.json') : target;
+  // The base is what the files were made from; when the document has changed since, the two are merged below. It is
+  // another document's (one import --out wrote) when the folder was last synced with that one: then the files apply.
+  const source = previous?.state.source;
+  const sameSource = source?.kind === 'file' && source.document === fileSource(root, document).document;
+  const base = previous && sameSource && sha256(target.bytes) !== previous.state.baseSha256 ? parseDocument(previous.base, '.pb/base.json') : target;
   const folder = await readContentFolder(root);
   const issues: Issues = { errors: [...folder.errors], warnings: [...folder.warnings] };
   const fileItems: FileItem[] = [];
@@ -198,8 +203,10 @@ export async function contentImport(document: string, options: ImportOptions, io
   if (doc !== target.doc || out !== document) await writing(out, () => writeFileAtomic(resolve(out), bytes));
   await writing(options.dir, async () => {
     const items = await syncFiles(root, doc, applied.located, fileItems, folder.files);
-    // Items deleted here stay tracked until --delete deletes them, so that a later import can.
-    for (const change of applied.changes.filter((candidate) => candidate.needsDelete)) {
+    // Items deleted here stay tracked until --delete deletes them, so that a later import can; not when a new file
+    // took the name, since each file is one item's.
+    const paths = new Set(Object.values(items).map((item) => item.path));
+    for (const change of applied.changes.filter((candidate) => candidate.needsDelete && !paths.has(candidate.path))) {
       const key = itemKey(change.kind, change.id);
       items[key] = previous!.state.items[key]!;
     }

@@ -79,6 +79,16 @@ describe('fileToItem', () => {
     expect([loose.errors, loose.warnings.length, loose.file!.item]).toEqual([[], 2, { title: 'T', body: '' }]);
   });
 
+  it('refuses __proto__ as a key like any other unknown one, never as the prototype', () => {
+    for (const text of ['---\n__proto__: x\n---\n', '---\n__proto__:\n  title: Sneaky\n---\n', '---\ncoverImage:\n  alt: A\n  __proto__:\n---\n']) {
+      const { errors, file } = read(text);
+      expect(errors.map((issue) => issue.code)).toEqual(text.startsWith('---\ncover') ? [] : ['unknown-key']);
+      expect(Object.getPrototypeOf(file!.item)).toBe(Object.prototype);
+      expect((file!.item as { title?: string }).title).toBeUndefined();
+      if (file!.item.coverImage) expect(Object.keys(file!.item.coverImage)).toEqual(['alt', '__proto__']);
+    }
+  });
+
   it.each(['2026-01-05', '2026-01-05T09:00:00', '2026-01-05 09:00'])('refuses the date %s, which has no time or offset', (date) => {
     const { errors } = read(`---\ntitle: T\npublishedAt: ${date}\n---\n`);
     expect(errors).toEqual([expect.objectContaining({ line: 3, code: 'bad-date', message: expect.stringContaining('2026-01-05T09:00:00+01:00') })]);

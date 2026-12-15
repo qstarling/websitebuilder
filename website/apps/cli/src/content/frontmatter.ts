@@ -161,9 +161,15 @@ function inlineValue(text: string, line: number): Scalar | Scalar[] | undefined 
   return value;
 }
 
+/** Sets `record[key]` as an own property, so that a key such as `__proto__` is a key like any other. */
+function put<T, V extends T>(record: Record<string, T>, key: string, value: V): V {
+  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
+  return value;
+}
+
 function setOnce<T>(record: Record<string, T>, key: string, value: T, line: number): void {
   if (Object.hasOwn(record, key)) throw new FrontMatterError(line, `"${key}" is given twice`);
-  record[key] = value;
+  put(record, key, value);
 }
 
 /** The lines between the `---` lines, and where the body starts. */
@@ -207,7 +213,7 @@ export function parseFrontMatter(text: string): FrontMatter {
       if (!match) throw new FrontMatterError(line, 'expected "key: value"');
       const value = inlineValue(match[2]?.trim() ?? '', line);
       setOnce<Value>(fields, match[1]!, value ?? null, line);
-      keyLines[match[1]!] = line;
+      put(keyLines, match[1]!, line);
       open = value === undefined ? { key: match[1]! } : null;
       continue;
     }
@@ -217,7 +223,7 @@ export function parseFrontMatter(text: string): FrontMatter {
       if (open.map) throw new FrontMatterError(line, 'a map cannot also be a list');
       const value = inlineValue(item[1]?.trim() ?? '', line);
       if (Array.isArray(value)) throw new FrontMatterError(line, INDICATOR['[']!);
-      open.list ??= fields[open.key] = [];
+      open.list ??= put(fields, open.key, []);
       open.list.push(value ?? null);
       continue;
     }
@@ -225,7 +231,7 @@ export function parseFrontMatter(text: string): FrontMatter {
     if (!match || open.list) throw new FrontMatterError(line, open.list ? 'expected "- value"' : 'expected "key: value"');
     const value = inlineValue(match[2]?.trim() ?? '', line);
     if (Array.isArray(value)) throw new FrontMatterError(line, 'only one level of nesting is supported');
-    open.map ??= fields[open.key] = {};
+    open.map ??= put(fields, open.key, {});
     setOnce(open.map, match[1]!, value ?? null, line);
   }
   return { fields, keyLines, bodyStart };

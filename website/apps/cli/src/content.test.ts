@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -264,6 +264,72 @@ describe('pb content export and import', () => {
     await symlink(elsewhere, join(folder, '.pb'));
     expect((await importDoc()).err).toBe('error: .pb/ is a symlink, which pb does not follow\n');
     expect((await exportDoc()).err).toBe('error: .pb/ is a symlink, which pb does not follow\n');
+  });
+
+  it('refuses fields of the wrong type with errors, not a crash', async () => {
+    await writeDoc();
+    await exportDoc();
+    await writeFile(join(folder, 'posts/hello.md'), (await read('posts/hello.md')).replace('excerpt: null', 'excerpt: null\ncoverImage: fern.jpg'));
+    await writeFile(join(folder, 'posts/no-route.md'), '---\ntitle: No route\n---\n');
+    await writeFile(join(folder, 'posts/one-tag.md'), '---\ntitle: One tag\nroute: /blog/one-tag\ntags: news\n---\n');
+    await writeFile(join(folder, 'posts/odd-tags.md'), '---\ntitle: Odd tags\nroute: /blog/odd-tags\ntags: [true, null]\n---\n');
+    await writeFile(join(folder, 'posts/list-route.md'), '---\ntitle: List route\nroute: [a, b]\n---\n');
+    const refused = await importDoc();
+    expect(refused.code).toBe(1);
+    const errors = refused.err.split('\n').filter((line) => line.startsWith('!'));
+    for (const path of ['hello.md:7', 'no-route.md', 'one-tag.md:4', 'odd-tags.md:4', 'list-route.md:3']) {
+      expect(errors.some((line) => line.startsWith(`! posts/${path}  error invalid-item`))).toBe(true);
+    }
+  });
+
+  it('tracks a new file that took the name of a deleted one, and the folder stays usable', async () => {
+    await writeDoc();
+    await exportDoc();
+    await writeFile(join(folder, 'posts/draft.md'), '---\ntitle: Another\nroute: /blog/another\n---\n');
+    const first = await importDoc();
+    expect(first.out).toMatch(/^A posts\/draft.md +\(new\) +\/blog\/another {2}draft\nD posts\/draft.md +draft +\(needs --delete\)\n/);
+    // The deleted item stays, untracked: the next import keeps it, and export gives it a file of its own.
+    expect(await importDoc()).toMatchObject({ code: 0, out: expect.stringContaining('Nothing to import') });
+    expect((await exportDoc()).code).toBe(0);
+    expect(await read('posts/draft-2.md')).toContain('id: "draft"');
+    expect(await read('posts/draft.md')).toContain('title: "Another"');
+  });
+
+  it('never writes over a file it cannot read, untracked or changed since export', async () => {
+    await writeDoc();
+    await exportDoc();
+    // A tracked file that is now too large to read is a change here.
+    const big = `---\ntitle: Big\n---\n${'x'.repeat(1024 * 1024)}`;
+    await writeFile(join(folder, 'posts/hello.md'), big);
+    expect((await exportDoc()).err).toContain('These files changed since they were exported: posts/hello.md');
+    expect(await read('posts/hello.md')).toBe(big);
+    // An untracked one keeps its name taken, even with --force.
+    await rm(join(folder, '.pb'), { recursive: true });
+    await rm(join(folder, 'posts'), { recursive: true });
+    await mkdir(join(folder, 'posts'));
+    await writeFile(join(folder, 'posts/hello.md'), big);
+    expect((await exportDoc('--force')).code).toBe(0);
+    expect(await read('posts/hello.md')).toBe(big);
+    expect(await read('posts/hello-2.md')).toContain('id: "hello"');
+  });
+
+  it('imports into the document after an import --out elsewhere, keeping the edits', async () => {
+    await writeDoc();
+    await exportDoc();
+    await writeFile(join(folder, 'posts/hello.md'), (await read('posts/hello.md')).replace('Title hello', 'Edited here'));
+    expect((await importDoc('--out', join(dir, 'preview.json'))).code).toBe(0);
+    expect((await importDoc()).code).toBe(0);
+    expect((await readDoc()).content!.posts[0]!.title).toBe('Edited here');
+    expect(await read('posts/hello.md')).toContain('title: "Edited here"');
+  });
+
+  it('keeps the permissions of a document it writes over', async () => {
+    await writeDoc();
+    await chmod(docPath, 0o600);
+    await exportDoc();
+    await writeFile(join(folder, 'posts/hello.md'), (await read('posts/hello.md')).replace('Title hello', 'Changed'));
+    expect((await importDoc()).code).toBe(0);
+    expect((await stat(docPath)).mode & 0o777).toBe(0o600);
   });
 
   it('refuses a document it cannot read', async () => {

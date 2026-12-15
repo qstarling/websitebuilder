@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { SiteFile } from '@portfolio-blog/publisher';
 
@@ -81,8 +81,10 @@ export async function assertSafeWrite(root: string, abs: string, label: string):
 export async function writeFileAtomic(abs: string, content: string | Uint8Array, root = dirname(abs), label = abs): Promise<void> {
   await assertSafeWrite(root, abs, label);
   const temp = join(dirname(abs), `.${basename(abs)}.${randomBytes(6).toString('hex')}.tmp`);
+  // The new file keeps the permissions of the one it replaces, so a private document stays private.
+  const mode = await stat(abs).then((stats) => stats.mode & 0o777, () => undefined);
   try {
-    await writeFile(temp, content, { flag: 'wx' });
+    await writeFile(temp, content, { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
     await rename(temp, abs);
   } catch (error) {
     await rm(temp, { force: true });

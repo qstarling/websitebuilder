@@ -133,18 +133,19 @@ export function checkContent(doc: SiteDocument, files: readonly Located[]): Issu
   const issues: Issues = { errors: [], warnings: [] };
   const at = locator(files);
   const content = getContent(doc);
-  for (const kind of CONTENT_KINDS) {
-    const spellings = tagSpellings(content[kind]);
-    for (const file of files.filter((candidate) => candidate.kind === kind)) {
-      const item = content[kind].find((candidate) => candidate.id === file.id);
-      if (!item) continue;
-      for (const issue of getContentItemErrors(item)) {
-        const key = issue.path.split('/')[1];
-        issues.errors.push({ ...at(kind, item.id, key), code: 'invalid-item', message: `${key ?? 'the item'}: ${issue.message}` });
-      }
-      checkTags(item, spellings, at(kind, item.id, 'tags'), issues);
-      checkImages(doc, item, (key) => at(kind, item.id, key), issues);
+  const changed = files.flatMap(({ kind, id }) => content[kind].filter((item) => item.id === id).map((item) => ({ kind, item })));
+  for (const { kind, item } of changed) {
+    for (const issue of getContentItemErrors(item)) {
+      const key = issue.path.split('/')[1];
+      issues.errors.push({ ...at(kind, item.id, key), code: 'invalid-item', message: `${key ?? 'the item'}: ${issue.message}` });
     }
+  }
+  // The checks below read the fields, so they need them to have the schema's types.
+  if (issues.errors.length > 0) return issues;
+  const spellings = new Map(CONTENT_KINDS.map((kind) => [kind, tagSpellings(content[kind])]));
+  for (const { kind, item } of changed) {
+    checkTags(item, spellings.get(kind)!, at(kind, item.id, 'tags'), issues);
+    checkImages(doc, item, (key) => at(kind, item.id, key), issues);
   }
   checkRoutes(doc, files, at, issues.errors);
   if (issues.errors.length > 0) return issues;
