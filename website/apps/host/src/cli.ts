@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isUrlSource, watchDomains } from './domain-map.js';
 import { watchKeyFile } from './key-file.js';
-import { createHost, type Host, type LogEntry } from './server.js';
+import { createHost, hostName, isLoopback, type Host, type LogEntry } from './server.js';
 import { HostStore, type StoreLimits } from './store.js';
 
 export interface Io {
@@ -71,15 +71,11 @@ function positiveInt(value: string | undefined, flag: string): number | undefine
   return Number(value);
 }
 
-function isLoopbackAddress(host: string): boolean {
-  return host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
-}
-
 /** Checks pb-api's domain map URL, and returns the token it travels with: over https, unless it stays inside. */
 function domainsUrlToken(source: string, token: string | undefined): string {
   const url = new URL(source);
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (url.protocol === 'http:' && !isLoopbackAddress(host) && (isIP(host) !== 0 || host.includes('.'))) {
+  const host = hostName(url.host);
+  if (url.protocol === 'http:' && !isLoopback(host) && (isIP(host) !== 0 || host.includes('.'))) {
     throw new Error(`--domains must be an https URL, unless pb-api is on this computer or at an internal name (e.g. http://pb-api:8080), not ${JSON.stringify(source)}.`);
   }
   if (token === undefined) throw new Error('--domains with a URL needs pb-api\'s host token (PB_API_HOST_TOKEN) in $PB_HOST_DOMAINS_TOKEN.');
@@ -130,7 +126,7 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
     const domains = values.domains ?? (env.PB_HOST_DOMAINS?.trim() || undefined);
     const domainsToken = domains !== undefined && isUrlSource(domains) ? domainsUrlToken(domains, env.PB_HOST_DOMAINS_TOKEN?.trim() || undefined) : undefined;
     if (token === undefined && deployKeys === undefined && !values['allow-no-token']) {
-      if (!isLoopbackAddress(host)) throw new Error(`Listening on ${host} lets other computers deploy. Pass --deploy-keys (pb-api's keys) or set $PB_HOST_TOKEN, or pass --allow-no-token if something in front of the host checks who deploys.`);
+      if (!isLoopback(host)) throw new Error(`Listening on ${host} lets other computers deploy. Pass --deploy-keys (pb-api's keys) or set $PB_HOST_TOKEN, or pass --allow-no-token if something in front of the host checks who deploys.`);
       if (allowedOrigins.includes('*')) throw new Error('--allow-origin * lets every website deploy from your browser. Pass --deploy-keys or set $PB_HOST_TOKEN, or pass --allow-no-token.');
     }
     const mb = (value: number | undefined) => (value === undefined ? undefined : value * 1024 * 1024);
@@ -240,7 +236,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
         (options.domains !== undefined ? `  domain map:  ${options.domains}\n` : '') +
         (options.token !== undefined || options.deployKeys !== undefined
           ? ''
-          : isLoopbackAddress(options.host)
+          : isLoopback(options.host)
             ? '  no deploy token: only this computer can deploy\n'
             : '  no deploy token: anyone who can reach this address can deploy\n'),
     );

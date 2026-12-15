@@ -134,7 +134,7 @@ export function hostName(header: string | undefined): string {
 /** An IP address or a name without a dot: a name only a neighbour (another container) reaches the host at. */
 const isInternal = (host: string): boolean => host !== '' && (isIP(host) !== 0 || !host.includes('.'));
 
-const isLoopback = (host: string): boolean =>
+export const isLoopback = (host: string): boolean =>
   host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
 
 function sameToken(given: string, expected: string): boolean {
