@@ -18,6 +18,8 @@ export interface Notice {
   action?: NoticeAction;
 }
 
+/** How long a notice that only informs stays: long enough to read. */
+export const NOTICE_MS = 8_000;
 /** How long a notice with an Undo stays: long enough to read and reach the button. */
 export const UNDO_NOTICE_MS = 10_000;
 /** At most this many notices show at once; a new one pushes the oldest out. */

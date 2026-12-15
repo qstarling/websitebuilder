@@ -399,22 +399,15 @@ describe('editor', () => {
     await page.reload();
     await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
 
-    // Delete the other project: the first press only asks.
-    await projectsButton.click();
-    const blogRow = dialog.locator('.project-row', { hasText: 'Blog' });
-    await blogRow.getByRole('button', { name: 'Delete' }).click();
-    expect(await dialog.locator('.project-row').count()).toBe(2);
-    await blogRow.getByRole('button', { name: 'Delete project' }).click();
+    // Delete the other project, with one press: it goes to Recently deleted.
+    await deleteProject(page, 'Blog');
     await expect.poll(() => dialog.locator('.project-row').count()).toBe(1);
   });
 
   it('stops saving when another tab deletes the open project, and keeps the work as a new project (M2)', async () => {
     const other = await openSecondTab();
     // The other tab deletes the only project, which opens a new blank one there.
-    await other.getByRole('button', { name: /^Projects/ }).click();
-    const row = other.locator('.project-row', { hasText: 'My site' });
-    await row.getByRole('button', { name: 'Delete' }).click();
-    await row.getByRole('button', { name: 'Delete project' }).click();
+    await deleteProject(other, 'My site');
     await expect.poll(() => other.title()).toBe('Untitled project · Portfolio Builder');
 
     // This tab says so at once, and an edit here is not reported as saved.
@@ -438,10 +431,7 @@ describe('editor', () => {
     await page.getByRole('button', { name: 'Add post' }).click();
     await page.locator('.right-panel [name="title"]').waitFor();
     const other = await openSecondTab();
-    await other.getByRole('button', { name: /^Projects/ }).click();
-    const row = other.locator('.project-row', { hasText: 'My site' });
-    await row.getByRole('button', { name: 'Delete' }).click();
-    await row.getByRole('button', { name: 'Delete project' }).click();
+    await deleteProject(other, 'My site');
 
     await expect.poll(() => page.locator('.status').textContent()).toBe('Not saved: this project was deleted in another tab');
     expect(await page.locator('.save-conflict').count()).toBe(1);
@@ -679,6 +669,112 @@ describe('editor', () => {
     await page.getByRole('button', { name: 'Insert Level 3' }).click();
     await expect.poll(() => page.locator('.layer-item', { hasText: 'Level 3' }).count()).toBe(1);
     expect(await page.locator('.status').textContent()).not.toMatch(/Not inserted/);
+  });
+});
+
+describe('editor: earlier versions and Recently deleted', () => {
+  const projectsDialog = () => page.getByRole('dialog', { name: 'Projects' });
+  const projectRows = () => projectsDialog().locator('.project-row');
+  const focusedText = () => page.evaluate(() => document.activeElement?.closest('[data-project-id], summary')?.textContent ?? null);
+  const revisionOf = (name: string) => page.evaluate((wanted) => {
+    const index = JSON.parse(localStorage.getItem('portfolio-builder-projects')!) as { projects: { name: string; revision: number }[] };
+    return index.projects.find((meta) => meta.name === wanted)?.revision;
+  }, name);
+
+  it('deletes with one press into Recently deleted, where Undo or Restore brings a project back as it was, even after a reload', async () => {
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    await projectsDialog().getByRole('button', { name: 'New blank project' }).click();
+    await page.getByRole('button', { name: '+ heading' }).click();
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    const revision = await revisionOf('Untitled project');
+    expect(revision).toBeGreaterThan(1);
+
+    // Deleting the open project opens the other; focus goes to Recently deleted, where it went.
+    await deleteProject(page, 'Untitled project');
+    await expect.poll(() => projectRows().count()).toBe(1);
+    await expect.poll(focusedText).toBe('Recently deleted');
+    expect(await page.title()).toBe('My site · Portfolio Builder');
+
+    // Undo puts it back, says so in the status region, and focuses its row.
+    await page.getByRole('button', { name: 'Undo: Moved Untitled project to Recently deleted.' }).click();
+    await expect.poll(() => projectRows().count()).toBe(2);
+    await page.getByRole('status').getByText('Restored Untitled project.').waitFor();
+    await expect.poll(focusedText).toMatch(/^Untitled project/);
+
+    // Deleted again, it is still there after a reload, with when it goes for good; Restore keeps its name and revision.
+    await projectRows().filter({ hasText: 'Untitled project' }).getByRole('button', { name: 'Delete' }).click();
+    await expect.poll(() => projectRows().count()).toBe(1);
+    await page.reload();
+    await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    await projectsDialog().locator('summary', { hasText: 'Recently deleted' }).click();
+    const entry = projectsDialog().locator('.deleted-row', { hasText: 'Untitled project' });
+    await expect.poll(() => entry.locator('small').textContent()).toMatch(/^Deleted just now · removed for good on \S/);
+    await entry.getByRole('button', { name: 'Restore Untitled project' }).click();
+    await expect.poll(() => projectRows().count()).toBe(2);
+    expect(await revisionOf('Untitled project')).toBe(revision);
+    await expect.poll(focusedText).toMatch(/^Untitled project/);
+    await expect.poll(() => projectsDialog().locator('.deleted-row').count()).toBe(0);
+  });
+
+  it('keeps earlier versions of a local project; restoring one is an edit Undo takes back, and they last across a reload', async () => {
+    await page.addInitScript(() => { (globalThis as { __pbVersionIntervalMs?: number }).__pbVersionIntervalMs = 0; });
+    await page.reload();
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    for (const text of ['First', 'Second']) {
+      await contentInput('text').fill(text);
+      await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    }
+    const history = page.getByRole('dialog', { name: 'Earlier versions of My site' });
+    const restoreButtons = history.getByRole('button', { name: /^Restore the version from / });
+    /** Opens the dialog once it lists `count` versions: each is kept a moment after its save. */
+    async function openHistory(count: number) {
+      await expect.poll(async () => {
+        await page.getByRole('button', { name: 'History', exact: true }).click();
+        await history.locator('.account-row, .account-note').first().waitFor();
+        const shown = await restoreButtons.count();
+        if (shown < count) await page.keyboard.press('Escape');
+        return shown;
+      }).toBeGreaterThanOrEqual(count);
+    }
+    await openHistory(2);
+
+    // The older one, restored: the dialog closes, saying so, and focus goes back to History.
+    await restoreButtons.nth(1).click();
+    await expect.poll(() => history.count()).toBe(0);
+    await expect.poll(() => canvas().locator('[data-node-id="name"]').textContent()).toBe('First');
+    await page.getByRole('status').getByText(/^Restored the version from /).waitFor();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('History');
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => canvas().locator('[data-node-id="name"]').textContent()).toBe('Second');
+
+    // Kept across a reload, and one opens as a separate project.
+    await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    await page.reload();
+    await page.getByRole('button', { name: 'Second' }).waitFor();
+    await openHistory(2);
+    await history.getByRole('button', { name: /^Open as a copy: / }).last().click();
+    await expect.poll(() => page.title()).toMatch(/^My site \(.+\) · Portfolio Builder$/);
+  });
+
+  it('asks twice before deleting for good, and keeps no versions, where the browser gives no IndexedDB', async () => {
+    await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', { value: undefined }));
+    await page.reload();
+    await page.getByRole('button', { name: 'History', exact: true }).click();
+    const history = page.getByRole('dialog', { name: 'Earlier versions of My site' });
+    await history.getByText('Earlier versions are not kept in this browser', { exact: false }).waitFor();
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    await projectsDialog().getByRole('button', { name: 'New blank project' }).click();
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    const row = projectRows().filter({ hasText: 'My site' });
+    await row.getByRole('button', { name: 'Delete' }).click();
+    await row.getByRole('button', { name: 'Delete project' }).waitFor();
+    expect(await projectRows().count()).toBe(2);
+    expect(await projectsDialog().getByText('Recently deleted').count()).toBe(0);
+    await row.getByRole('button', { name: 'Delete project' }).click();
+    await expect.poll(() => projectRows().count()).toBe(1);
   });
 });
 
@@ -1305,6 +1401,17 @@ async function openSecondTab(): Promise<Page> {
   await other.goto(url);
   await other.getByRole('button', { name: 'Avery Stone' }).waitFor();
   return other;
+}
+
+/**
+ * Deletes the project named `name` in `tab`, with the Projects dialog's Delete, once the dialog shows Recently deleted:
+ * until the device's IndexedDB has opened, deleting asks twice.
+ */
+async function deleteProject(tab: Page, name: string): Promise<void> {
+  await tab.getByRole('button', { name: /^Projects/ }).click();
+  const dialog = tab.getByRole('dialog', { name: 'Projects' });
+  await dialog.locator('summary', { hasText: 'Recently deleted' }).waitFor();
+  await dialog.locator('.project-row', { hasText: name }).getByRole('button', { name: 'Delete' }).click();
 }
 
 /** The saved text of the sample's name heading in the last project opened in `tab`'s storage. */

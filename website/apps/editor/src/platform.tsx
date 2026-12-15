@@ -16,7 +16,7 @@ import { createAccountHosting } from './api-tokens';
 import { AccountMenu } from './AccountMenu';
 import { ConfigurationsMenu } from './ConfigurationsMenu';
 import { HistoryPanel } from './HistoryPanel';
-import type { Notices } from './notices';
+import { NOTICE_MS, type Notices } from './notices';
 import { OnDemandPanel, onDemand } from './on-demand';
 import { ProjectBadge, RemoteProjectsSection } from './ProjectsRemote';
 import { INDEX_KEY, type ProjectMeta, type ProjectStore, type RemoteLink, type StorageLike } from './projects';
@@ -43,8 +43,6 @@ export interface PlatformDeps {
   notices: Notices;
 }
 
-/** How long a sync notice stays: long enough to read. */
-const NOTICE_MS = 8_000;
 /** Where "Not now" on the upload offer is remembered, per account. */
 const UPLOAD_DISMISSED_KEY = 'portfolio-builder-upload-dismissed:';
 
@@ -323,6 +321,8 @@ export function startPlatform(deps: PlatformDeps) {
     /** Another project opened. */
     opened: () => sync()?.opened(),
     dialogOpen: () => dialog() !== null,
+    /** Whether the open project is linked to the signed-in account, whose history it then has in place of the device's. */
+    linked: () => link() !== null,
     /** Publishing's and uploads' tokens, while someone is fully signed in. */
     hosting: () => (account.state().kind === 'signedIn' ? hosting : null),
   };

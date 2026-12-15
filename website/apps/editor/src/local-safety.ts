@@ -1,0 +1,173 @@
+/**
+ * The editor's local safety net: earlier versions of the projects that are on this device only, and Recently deleted.
+ * Loaded after start-up (when the editor is idle, or at the first save), so none of it is in the first chunk. Keeping
+ * a version runs after the localStorage save has landed and catches all its failures, so it can never cost a save.
+ */
+
+import { createSignal } from 'solid-js';
+import { alreadyRestored, isExpired, purgeAt } from './local-trash';
+import { openVault, type Vault } from './local-vault';
+import { POLICY, due, isQuotaError, planVersions, withRoom, type VersionInfo } from './local-versions';
+import { NOTICE_MS, UNDO_NOTICE_MS, type Notices } from './notices';
+import type { ProjectMeta, ProjectStore } from './projects';
+
+export interface SafetyOptions {
+  now?(): number;
+  /** How old the newest version must be before a save keeps another. */
+  interval: number;
+  /** Forgets what the editor keeps beside a project removed for good (its publishing settings). */
+  forget(id: string): void;
+}
+
+/** What deleting into Recently deleted, and restoring from it, needs from the Projects menu (projects-menu.ts). */
+export interface TrashMenu {
+  notices: Notices;
+  isOpen(): boolean;
+  refresh(): void;
+  /** Removes the project from this device; removing the open one opens the next. */
+  remove(id: string): void;
+  /** Says why the project could not be kept in Recently deleted, and asks before deleting it for good. */
+  refuse(message: string, id: string): void;
+  /** Focuses `selector`'s element, once the change is drawn. */
+  focus(selector: string): void;
+}
+
+/** A project in Recently deleted, as the list shows it. */
+export interface DeletedProject {
+  meta: ProjectMeta;
+  deletedAt: number;
+  purgeAt: number;
+}
+
+export type LocalSafety = ReturnType<typeof createLocalSafety>;
+
+export function createLocalSafety(vault: Vault, store: ProjectStore, options: SafetyOptions) {
+  const now = options.now ?? Date.now;
+  /** Set while versions cannot be kept because the browser's storage is full. */
+  const [paused, setPaused] = createSignal(false);
+  let queue = Promise.resolve();
+  /** Runs `task` after the ones before it, so two saves close together do not both find a version due. */
+  function serial(task: () => Promise<void>): Promise<void> {
+    queue = queue.then(task).catch((error: unknown) => console.warn('Earlier versions could not be kept.', error));
+    return queue;
+  }
+  const prune = async () => vault.dropVersions(planVersions(await vault.listVersions(), now(), POLICY));
+
+  async function keepNow(id: string, json: string, force: boolean) {
+    const meta = store.get(id);
+    // A project linked to an account has the account's history instead.
+    if (!meta || meta.remote) return;
+    const newest = (await vault.listVersions(id)).at(-1);
+    if (!due(newest, now(), force ? 0 : options.interval)) return;
+    if (newest && (await vault.getVersion(newest.key)) === json) return;
+    try {
+      await withRoom(vault, () => vault.addVersion(id, now(), json));
+    } catch (error) {
+      if (!isQuotaError(error)) throw error;
+      setPaused(true);
+      return;
+    }
+    setPaused(false);
+    await prune();
+  }
+
+  /** Keeps a project about to be deleted; rejects when it could not be kept, and it must then not be removed. */
+  const trash = (meta: ProjectMeta, json: string) => withRoom(vault, () => vault.putTrash({ meta, json, deletedAt: now() }));
+
+  /**
+   * Puts a deleted project back, and says how. Null when there is nothing left to restore. Rejects when the project
+   * cannot be written back, keeping its entry.
+   */
+  async function restore(id: string): Promise<{ meta: ProjectMeta; message: string } | null> {
+    const entry = await vault.getTrash(id);
+    if (!entry || isExpired(entry, now())) return null;
+    const meta = alreadyRestored(entry.meta, store.list()) ? store.get(id)! : store.restore(entry.meta, entry.json);
+    await vault.dropTrash([id]);
+    const message = meta.name === entry.meta.name ? `Restored ${meta.name}.` : `Restored ${entry.meta.name} as ${meta.name}.`;
+    return { meta, message };
+  }
+
+  /**
+   * Restores a project into the menu's list and says so. Focus goes to its row, or to the Projects button when the
+   * dialog is closed (an Undo in the notice).
+   */
+  async function restoreInto(menu: TrashMenu, id: string) {
+    try {
+      const restored = await restore(id);
+      menu.refresh();
+      if (!restored) return;
+      menu.notices.show({ tone: 'info', message: restored.message }, NOTICE_MS);
+      menu.focus(menu.isOpen() ? `[data-project-id="${restored.meta.id}"] button:not(:disabled)` : '.project-switcher');
+    } catch {
+      menu.notices.show({ tone: 'error', message: 'That project could not be restored: the browser’s storage is full or unavailable.' });
+    }
+  }
+
+  return {
+    paused,
+    /**
+     * Keeps `json`, the project as saved, as a version when one is due; `force` before something replaces the whole
+     * document. Never rejects.
+     */
+    keep: (id: string, json: string, force = false) => serial(() => keepNow(id, json, force)),
+    /** The project's versions, newest first. */
+    versions: async (id: string): Promise<VersionInfo[]> => (await vault.listVersions(id)).reverse(),
+    versionText: (key: number) => vault.getVersion(key),
+    /** What can be restored, the newest deletion first, with when each is removed for good. */
+    async deleted(): Promise<DeletedProject[]> {
+      return (await vault.listTrash())
+        .filter((entry) => !isExpired(entry, now()))
+        .sort((a, b) => b.deletedAt - a.deletedAt)
+        .map((entry) => ({ meta: entry.meta, deletedAt: entry.deletedAt, purgeAt: purgeAt(entry) }));
+    },
+    trash,
+    restore,
+    /**
+     * Keeps a project in Recently deleted, then removes it, with an Undo; focus goes to Recently deleted, where it went.
+     * When it cannot be kept, it stays, and the menu asks before deleting it for good.
+     */
+    async moveToTrash(menu: TrashMenu, meta: ProjectMeta) {
+      try {
+        await trash(meta, store.json(meta.id) ?? '');
+      } catch {
+        menu.refuse(`${meta.name} could not be moved to Recently deleted, so deleting it cannot be undone. Delete it for good, or keep it.`, meta.id);
+        return;
+      }
+      menu.remove(meta.id);
+      const kept = meta.remote ? ' It stays in your account.' : '';
+      const undo = { label: 'Undo', run: () => void restoreInto(menu, meta.id) };
+      menu.notices.show({ tone: 'info', message: `Moved ${meta.name} to Recently deleted.${kept}`, action: undo }, UNDO_NOTICE_MS);
+      menu.focus('.recently-deleted summary');
+    },
+    restoreInto,
+    /** Removes expired entries for good, and versions past the policy even when no save came to prune them. */
+    sweep: () => serial(async () => {
+      const gone = (await vault.listTrash()).filter((entry) => isExpired(entry, now())).map((entry) => entry.meta.id);
+      await vault.dropTrash(gone);
+      gone.forEach(options.forget);
+      await prune();
+    }),
+  };
+}
+
+/**
+ * In development only, `globalThis.__pbVersionIntervalMs` shortens the time between versions, so the browser tests
+ * need not wait 10 minutes. Production builds drop this, as `import.meta.env.DEV` is false there.
+ */
+function versionInterval(): number {
+  const interval = import.meta.env.DEV ? (globalThis as { __pbVersionIntervalMs?: unknown }).__pbVersionIntervalMs : undefined;
+  return typeof interval === 'number' ? interval : POLICY.interval;
+}
+
+let opened: Promise<LocalSafety | null> | undefined;
+
+/** The device's safety net, opened once and swept as it opens; null when this browser gives the editor no IndexedDB. */
+export function getSafety(store: ProjectStore, forget: (id: string) => void): Promise<LocalSafety | null> {
+  opened ??= openVault().then((vault) => {
+    if (!vault) return null;
+    const safety = createLocalSafety(vault, store, { interval: versionInterval(), forget });
+    void safety.sweep();
+    return safety;
+  });
+  return opened;
+}

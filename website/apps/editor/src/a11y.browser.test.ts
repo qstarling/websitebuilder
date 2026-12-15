@@ -1,8 +1,8 @@
 /**
- * Accessibility checks with axe-core, in Chromium: the editor's main screen, each Inspector panel, the 3D view and
- * the publish dialog, on the dev server like editor.browser.test.ts; and a published page of the sample portfolio.
- * Each check fails on any WCAG 2.2 A or AA violation axe finds, except the ones EXCLUDED lists with its reason.
- * Needs Chromium, or SKIP_BROWSER=1 to skip.
+ * Accessibility checks with axe-core, in Chromium: the editor's main screen, each Inspector panel, the 3D view, the
+ * Projects dialog with Recently deleted, the earlier versions dialog and the publish dialog, on the dev server like
+ * editor.browser.test.ts; and a published page of the sample portfolio. Each check fails on any WCAG 2.2 A or AA
+ * violation axe finds, except the ones EXCLUDED lists with its reason. Needs Chromium, or SKIP_BROWSER=1 to skip.
  */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -239,6 +239,39 @@ describe('accessibility (axe)', () => {
     const dialog = page.getByRole('dialog', { name: /^3D view/ });
     await dialog.locator('.scene-stage[data-scene-camera]').waitFor({ timeout: 20_000 });
     await expectAccessible(page, '.scene-dialog');
+  });
+
+  it('the Projects dialog with a project in Recently deleted', async () => {
+    const projects = page.getByRole('button', { name: /^Projects/ });
+    const dialog = page.getByRole('dialog', { name: 'Projects' });
+    await projects.click();
+    await dialog.getByRole('button', { name: 'New blank project' }).click();
+    await projects.click();
+    await dialog.locator('summary', { hasText: 'Recently deleted' }).waitFor();
+    await dialog.locator('.project-row', { hasText: 'Untitled project' }).getByRole('button', { name: 'Delete' }).click();
+    await dialog.locator('summary', { hasText: 'Recently deleted' }).click();
+    await dialog.getByRole('button', { name: 'Restore Untitled project' }).waitFor();
+    await expectAccessible(page, '.projects-modal');
+  });
+
+  it('the earlier versions dialog with two versions', async () => {
+    await page.addInitScript(() => { (globalThis as { __pbVersionIntervalMs?: number }).__pbVersionIntervalMs = 0; });
+    await page.reload();
+    await page.getByRole('button', { name: 'Avery Stone' }).click();
+    for (const text of ['First', 'Second']) {
+      await page.locator('.property-section input[name="text"]').fill(text);
+      await expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
+    }
+    const history = page.getByRole('dialog', { name: 'Earlier versions of My site' });
+    // Each version is kept a moment after its save, so the dialog is opened again until it lists both.
+    await expect.poll(async () => {
+      await page.getByRole('button', { name: 'History', exact: true }).click();
+      await history.locator('.account-row, .account-note').first().waitFor();
+      const shown = await history.locator('.account-row').count();
+      if (shown < 2) await page.keyboard.press('Escape');
+      return shown;
+    }).toBe(2);
+    await expectAccessible(page, 'dialog[open]');
   });
 
   it('the publish dialog', async () => {

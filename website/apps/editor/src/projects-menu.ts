@@ -1,11 +1,13 @@
 /**
  * The Projects menu's state: the list of projects and what is being renamed or deleted in it, and
- * the actions that open, create, rename, copy and delete projects. Opening a project is the
+ * the actions that open, create, rename, copy, delete and restore projects. Opening a project is the
  * editor's job (`openInEditor`), since it resets the whole workspace.
  */
 
 import { createSignal, type Accessor } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
+import type { LocalSafety, TrashMenu } from './local-safety';
+import type { Notices } from './notices';
 import type { ProjectMeta, ProjectStore } from './projects';
 import { makeBlankDocument, makeStarterDocument } from './starter-documents';
 
@@ -21,8 +23,11 @@ export interface ProjectsMenuDeps {
   cancelSave(): void;
   /** Shows `doc` as the open project, with a clean slate. */
   openInEditor(meta: ProjectMeta, doc: SiteDocument): void;
-  /** Forgets what the editor keeps beside a deleted project (its site address). */
+  /** Forgets what the editor keeps beside a project deleted for good (its site address). */
   forgetProject(id: string): void;
+  /** Recently deleted and earlier versions, once loaded; null while not, or where the browser cannot keep them. */
+  safety: Accessor<LocalSafety | null | undefined>;
+  notices: Notices;
 }
 
 export type ProjectsMenu = ReturnType<typeof createProjectsMenu>;
@@ -112,17 +117,28 @@ export function createProjectsMenu(deps: ProjectsMenuDeps) {
     refresh();
   }
 
-  /** Deletes a project after a second, confirming press. Deleting the open one opens the next. */
-  function deleteProject(id: string) {
-    if (confirmDelete() !== id) {
-      setConfirmDelete(id);
-      return;
-    }
+  /**
+   * Deletes a project: into Recently deleted, an Undo away, where the device keeps one; else after a second, confirming
+   * press, for good. Deleting the open one opens the next.
+   */
+  async function deleteProject(id: string) {
+    // What is kept in Recently deleted should hold edits still waiting for the save delay.
+    if (id === project().id) deps.flushSave();
+    const safety = deps.safety();
+    const meta = store.get(id);
+    if (confirmDelete() === id) {
+      removeProject(id);
+      deps.forgetProject(id);
+    } else if (safety && meta) await safety.moveToTrash(trashMenu, meta);
+    else setConfirmDelete(id);
+  }
+
+  /** Removes a project from this device. Removing the open one opens the next. */
+  function removeProject(id: string) {
     setConfirmDelete(null);
     const wasOpen = id === project().id;
     if (wasOpen) deps.cancelSave();
     store.remove(id);
-    deps.forgetProject(id);
     refresh();
     if (!wasOpen) return;
     for (const meta of store.list()) {
@@ -134,6 +150,18 @@ export function createProjectsMenu(deps: ProjectsMenuDeps) {
     }
     createProject('Untitled project', makeBlankDocument());
   }
+
+  const trashMenu: TrashMenu = {
+    notices: deps.notices,
+    isOpen,
+    refresh,
+    remove: removeProject,
+    refuse(message, id) {
+      setError(message);
+      setConfirmDelete(id);
+    },
+    focus: (selector) => queueMicrotask(() => document.querySelector<HTMLElement>(selector)?.focus()),
+  };
 
   return {
     projects,
@@ -153,5 +181,8 @@ export function createProjectsMenu(deps: ProjectsMenuDeps) {
     renameProject,
     duplicateProject,
     deleteProject,
+    /** Puts a project from Recently deleted back in the list. */
+    restoreFromTrash: (id: string) => deps.safety()?.restoreInto(trashMenu, id),
+    safety: deps.safety,
   };
 }
