@@ -12,7 +12,7 @@ import { getSite, leaveSite, putMember, removeMember, type SiteDetail, type Site
 import type { AccountSite } from './account-hosting';
 import { DeleteButton, FormError, createRunner, readForm } from './account-ui';
 import { ModalDialog } from './ModalDialog';
-import { SELF_CHANGE_NOTE, SOLE_OWNER_NOTE, canChange, cleanUsername, memberError } from './site-members-state';
+import { LEAVE_NOTE, SELF_CHANGE_NOTE, SOLE_OWNER_NOTE, canChange, cleanUsername, memberError } from './site-members-state';
 
 const SOLE_OWNER_ID = 'members-sole-owner';
 const SELF_CHANGE_ID = 'members-self-change';
@@ -20,8 +20,8 @@ const ROLES: Record<SiteRole, string> = { owner: 'Owner', editor: 'Editor' };
 const article = (role: SiteRole) => (role === 'owner' ? 'an owner' : 'an editor');
 
 /** The note a second press confirms, shown while it waits. */
-function SelfChangeNote(props: { when: boolean }): JSX.Element {
-  return <Show when={props.when}><p class="account-note" id={SELF_CHANGE_ID}>{SELF_CHANGE_NOTE}</p></Show>;
+function SelfChangeNote(props: { when: boolean; text?: string }): JSX.Element {
+  return <Show when={props.when}><p class="account-note" id={SELF_CHANGE_ID}>{props.text ?? SELF_CHANGE_NOTE}</p></Show>;
 }
 
 /** A member as an owner sees them: their role to change, and Remove. */
@@ -183,7 +183,7 @@ export default function SiteMembersDialog(props: {
             </ul>
             <Show when={owner()} fallback={
               <div class="modal-actions">
-                <SelfChangeNote when={leaving()} />
+                <SelfChangeNote when={leaving()} text={LEAVE_NOTE} />
                 <DeleteButton
                   name={site}
                   verb="Leave site"

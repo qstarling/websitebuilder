@@ -1,7 +1,8 @@
 /**
  * Accessibility checks with axe-core, in Chromium: the editor's main screen, each Inspector panel, the 3D view, the
  * Projects dialog with Recently deleted, the earlier versions dialog and the publish dialog, on the dev server like
- * editor.browser.test.ts; and a published page of the sample portfolio. Each check fails on any WCAG 2.2 A or AA
+ * editor.browser.test.ts; the account, members, domains and history dialogs and the Projects dialog's account
+ * sections, with a pb-api of fixtures in the page (test/fake-api.ts); and a published page of the sample portfolio. Each check fails on any WCAG 2.2 A or AA
  * violation axe finds, except the ones EXCLUDED lists with its reason. Needs Chromium, or SKIP_BROWSER=1 to skip.
  */
 import { readFileSync } from 'node:fs';
@@ -15,6 +16,7 @@ import { createServer, type ViteDevServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startCoverage, takeCoverage, writeCoverage } from '../test/browser-coverage';
 import { ASSET_SERVER, CUBE, CUBE_ASSET, CUBE_FILE } from '../test/cube';
+import { fakeAccountServer, withApiMeta } from './test/fake-api';
 import { makeStarterDocument } from './starter-documents';
 import { timelinePage } from './test-documents';
 
@@ -291,5 +293,75 @@ describe('accessibility (axe)', () => {
     await site.route('http://published.test/', (route) => route.fulfill({ body: html, contentType: 'text/html' }));
     await site.goto('http://published.test/');
     await expectAccessible(site);
+  });
+});
+
+describe('accessibility (axe) with an account server', () => {
+  let server: { unhandled: string[] };
+  const dialog = () => page.locator('dialog[open]');
+  /** Opens the account dialog, once its sites are listed. */
+  async function openAccount() {
+    await page.getByRole('button', { name: 'Account: Avery' }).click();
+    await page.getByRole('button', { name: 'Account…' }).click();
+    await dialog().getByRole('button', { name: 'Members… of team-notes' }).waitFor();
+  }
+
+  beforeEach(async () => {
+    server = await fakeAccountServer(page);
+    await withApiMeta(page, url);
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Account: Avery' }).waitFor();
+  });
+
+  afterEach(() => {
+    expect(server.unhandled).toEqual([]);
+  });
+
+  it('the account dialog, with its passkeys, sessions, sites and tokens', async () => {
+    await openAccount();
+    await dialog().getByText('CI deploys').waitFor();
+    await expectAccessible(page, 'dialog[open]');
+  });
+
+  it('the members dialog as the site’s only owner, waiting for a second press to remove a member', async () => {
+    await openAccount();
+    await dialog().getByRole('button', { name: 'Members… of avery-blog' }).click();
+    await dialog().getByRole('button', { name: 'Remove bob' }).click();
+    await dialog().getByRole('button', { name: 'Yes, remove: bob' }).waitFor();
+    expect(await dialog().getByRole('combobox', { name: 'Role of avery' }).isDisabled()).toBe(true);
+    await expectAccessible(page, 'dialog[open]');
+  });
+
+  it('the members dialog as an editor, waiting for a second press to leave', async () => {
+    await openAccount();
+    await dialog().getByRole('button', { name: 'Members… of team-notes' }).click();
+    await dialog().getByRole('button', { name: 'Leave site team-notes' }).click();
+    await dialog().getByText('You will no longer see the projects others keep in this site.').waitFor();
+    await expectAccessible(page, 'dialog[open]');
+  });
+
+  it('the domains dialog, with a verified domain and one waiting for its record', async () => {
+    await openAccount();
+    await dialog().getByRole('button', { name: 'Domains… of avery-blog' }).click();
+    await dialog().locator('li[data-domain="example.org"]').waitFor();
+    await expectAccessible(page, 'dialog[open]');
+  });
+
+  it('the Projects dialog with the account’s projects, and Recently deleted open on the account’s deleted ones', async () => {
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    const projects = page.locator('.projects-modal');
+    await projects.getByRole('button', { name: 'Delete from account Studio' }).click();
+    await projects.locator('summary', { hasText: 'Recently deleted' }).click();
+    await projects.getByRole('button', { name: 'Restore Old portfolio to your account' }).waitFor();
+    await expectAccessible(page, '.projects-modal');
+  });
+
+  it('the account history dialog of a project opened from the account', async () => {
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    await page.locator('.remote-projects').getByRole('button', { name: 'Open Studio from your account' }).click();
+    await expect.poll(() => page.locator('.status').textContent()).toContain('Synced');
+    await page.getByRole('button', { name: 'History', exact: true }).click();
+    await dialog().locator('.history-list li').nth(1).waitFor();
+    await expectAccessible(page, 'dialog[open]');
   });
 });

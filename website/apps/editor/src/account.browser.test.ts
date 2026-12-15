@@ -741,7 +741,7 @@ describe('the editor with an account server', () => {
     expect(await members.getByLabel('Username').count()).toBe(0);
     expect(await axeViolations(page, 'dialog[open]')).toBe('');
     await members.getByRole('button', { name: 'Leave site avery-notes' }).click();
-    await members.getByText('You will no longer manage this site.').waitFor();
+    await members.getByText('You will no longer see the projects others keep in this site.').waitFor();
     await members.getByRole('button', { name: 'Yes, leave: avery-notes' }).click();
     await dialog(page).getByRole('heading', { name: 'Your account' }).waitFor();
     await sites.getByText('avery-blog').waitFor();
@@ -759,6 +759,7 @@ describe('the editor with an account server', () => {
     expect(await bobMembers.getByRole('combobox').count()).toBe(0);
     expect(await axeViolations(bob.page, 'dialog[open]')).toBe('');
     await bobMembers.getByRole('button', { name: 'Leave site avery-blog' }).click();
+    await bobMembers.getByText('You will no longer see the projects others keep in this site.').waitFor();
     await bobMembers.getByRole('button', { name: 'Yes, leave: avery-blog' }).click();
     await dialog(bob.page).getByRole('heading', { name: 'Your account' }).waitFor();
     await bobSites.getByText('avery-notes').waitFor();

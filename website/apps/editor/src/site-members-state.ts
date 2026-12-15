@@ -8,6 +8,9 @@ export const SOLE_OWNER_NOTE = 'A site needs an owner; make someone else owner f
 /** Said before a change that takes the person's own say over the site away, which a second press confirms. */
 export const SELF_CHANGE_NOTE = 'You will no longer manage this site.';
 
+/** Said before an editor leaves, which a second press confirms: their own projects stay theirs. */
+export const LEAVE_NOTE = 'You will no longer see the projects others keep in this site.';
+
 /** Whether `member`'s role can change, or they can leave or be removed: not while they are the site's only owner. */
 export function canChange(member: SiteMember, members: readonly SiteMember[]): boolean {
   return member.role !== 'owner' || members.filter((each) => each.role === 'owner').length > 1;
