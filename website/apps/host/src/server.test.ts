@@ -233,6 +233,9 @@ describe('addresses', () => {
     expect(make('https://example.com/sub')).toThrow('without a path');
     expect(make('https://sites.example', { customDomains: { 'x.sites.example': 'blog' } })).toThrow('overlaps');
     expect(make('https://sites.example', { customDomains: { 'www.example.com': 'Bad Name' } })).toThrow('not a valid site name');
+    // An IP address or a name without a dot is one of the host's internal names, never a site's.
+    expect(make('https://sites.example', { customDomains: { intranet: 'blog' } })).toThrow('internal');
+    expect(make('https://sites.example', { customDomains: { '10.0.0.1': 'blog' } })).toThrow('internal');
   });
 });
 

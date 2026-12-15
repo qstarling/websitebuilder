@@ -148,6 +148,9 @@ https:// {
 }
 ```
 
+The ask refuses the API address and previews, so those need certificates of their own: a site block for the API
+address, and one for `*.<sites domain>` with a wildcard certificate (DNS challenge).
+
 Nothing here is specific to a provider. Deploying to a static hosting service instead stays possible with
 `pb publish --out <dir>` and that service's own tools.
 

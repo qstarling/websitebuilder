@@ -85,6 +85,31 @@ describe('a watched URL', () => {
     expect(await readFile(cachePath, 'utf8')).toBe('a');
   });
 
+  it('counts a failure again after a check that succeeded unchanged', async () => {
+    const api = fakeApi();
+    const { watched } = await watch(api);
+    api.next = () => new Response('down', { status: 500 });
+    await vi.waitFor(() => expect(watched.reloadFailures()).toBe(1));
+    api.next = () => new Response(null, { status: 304 });
+    const seen = api.seen.length;
+    await vi.waitFor(() => expect(api.seen.length).toBeGreaterThan(seen + 1));
+    api.next = () => new Response('down', { status: 500 });
+    await vi.waitFor(() => expect(watched.reloadFailures()).toBe(2));
+  });
+
+  it('stops a check that is running when closed', async () => {
+    const api = fakeApi();
+    const errors: Error[] = [];
+    const { watched } = await watch(api, errors);
+    api.next = () => new Promise(() => undefined);
+    const seen = api.seen.length;
+    await vi.waitFor(() => expect(api.seen.length).toBe(seen + 1));
+    watched.close();
+    expect(api.seen.at(-1)!.signal!.aborted).toBe(true);
+    await sleep(20);
+    expect(errors).toEqual([]);
+  });
+
   it('refuses an answer over 1 MiB', async () => {
     const api = fakeApi();
     const { watched } = await watch(api);

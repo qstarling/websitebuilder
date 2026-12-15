@@ -86,6 +86,7 @@ describe('pb-host serve options', () => {
     }
     expect(message(['serve', '--domains', 'http://api.example/api/v1/host/domains'], env)).toContain('https');
     expect(message(['serve', '--domains', 'http://10.0.0.5/x'], env)).toContain('https');
+    expect(message(['serve', '--domains', 'http://[fd00::1]:8080/x'], env)).toContain('https');
   });
 
   it('starts with a domain map pb-api cannot give yet, and never logs its token', async () => {

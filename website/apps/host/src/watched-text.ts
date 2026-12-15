@@ -36,9 +36,12 @@ const MAX_BYTES = 1 << 20;
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const asError = (error: unknown): Error => (error instanceof Error ? error : new Error(String(error)));
 
-/** Checks `read` every interval from `start`; `check` runs one check now (or joins the one running). */
+/**
+ * Checks `read` every interval from `start`; `check` runs one check now (or joins the one running). Closing aborts
+ * the check running, whose outcome is then dropped.
+ */
 function poll<T>(
-  read: () => Promise<string>,
+  read: (signal: AbortSignal) => Promise<string>,
   parse: (text: string) => T,
   start: { text?: string; value: T },
   options: WatchOptions & { accepted?: (text: string) => Promise<void> },
@@ -53,14 +56,17 @@ function poll<T>(
     failures += 1;
     options.onError?.(asError(error));
   };
+  const stop = new AbortController();
   const checkOnce = async (): Promise<void> => {
     let next: string;
     try {
-      next = await read();
+      next = await read(stop.signal);
     } catch (error) {
-      return fail(`error: ${message(error)}`, error);
+      return stop.signal.aborted ? undefined : fail(`error: ${message(error)}`, error);
     }
-    if (next === text || next === failed) return;
+    // An unchanged text is a success too: a failure seen before it is counted again when it comes back.
+    if (next === text) return void (failed = undefined);
+    if (next === failed || stop.signal.aborted) return;
     try {
       value = parse(next);
     } catch (error) {
@@ -74,20 +80,23 @@ function poll<T>(
   const check = () => (running ??= checkOnce().finally(() => (running = undefined)));
   const timer = setInterval(() => void check(), options.intervalMs ?? 30_000);
   timer.unref();
-  return { watched: { current: () => value, reloadFailures: () => failures, close: () => clearInterval(timer) }, check };
+  const close = () => {
+    clearInterval(timer);
+    stop.abort();
+  };
+  return { watched: { current: () => value, reloadFailures: () => failures, close }, check };
 }
 
 /** Reads and parses the file of `what`, throwing a message to show when it cannot, then keeps it current. */
 export async function watchFile<T>(what: string, path: string, parse: (text: string) => T, options: WatchOptions = {}): Promise<Watched<T>> {
-  const read = () => readFile(path, 'utf8');
   let start: { text: string; value: T };
   try {
-    const text = await read();
+    const text = await readFile(path, 'utf8');
     start = { text, value: parse(text) };
   } catch (error) {
     throw new Error(`Cannot use ${what} ${path}: ${message(error)}`);
   }
-  return poll(read, parse, start, options).watched;
+  return poll((signal) => readFile(path, { encoding: 'utf8', signal }), parse, start, options).watched;
 }
 
 /** Reads a response's body as text, refusing one over `MAX_BYTES`. */
@@ -103,16 +112,19 @@ async function readCapped(response: Response): Promise<string> {
 }
 
 /** Fetches `url`, sending the ETag of the last answer, whose text a 304 repeats. */
-function urlReader(url: string, options: UrlOptions): () => Promise<string> {
+function urlReader(url: string, options: UrlOptions): (signal: AbortSignal) => Promise<string> {
   const fetchImpl = options.fetchImpl ?? fetch;
   let last: { etag: string; text: string } | undefined;
-  return async () => {
+  return async (signal) => {
     const headers: Record<string, string> = {};
     if (options.token !== undefined) headers.authorization = `Bearer ${options.token}`;
     if (last !== undefined) headers['if-none-match'] = last.etag;
-    const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (response.status === 304 && last !== undefined) return last.text;
-    if (response.status !== 200) throw new Error(`${url} answered ${response.status}.`);
+    const response = await fetchImpl(url, { headers, signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) });
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      if (response.status === 304 && last !== undefined) return last.text;
+      throw new Error(`${url} answered ${response.status}.`);
+    }
     const text = await readCapped(response);
     const etag = response.headers.get('etag');
     last = etag === null ? undefined : { etag, text };

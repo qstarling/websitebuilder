@@ -131,6 +131,9 @@ export function hostName(header: string | undefined): string {
   return host.replace(/\.$/, '');
 }
 
+/** An IP address or a name without a dot: a name only a neighbour (another container) reaches the host at. */
+const isInternal = (host: string): boolean => host !== '' && (isIP(host) !== 0 || !host.includes('.'));
+
 const isLoopback = (host: string): boolean =>
   host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'));
 
@@ -201,6 +204,7 @@ export function createHost(config: HostConfig): Host {
     const host = name.toLowerCase().replace(/\.$/, '');
     if (!isSiteName(site)) throw new Error(`Custom domain ${name}: ${JSON.stringify(site)} is not a valid site name.`);
     if (overlaps(host)) throw new Error(`Custom domain ${name} overlaps the sites domain or the API address.`);
+    if (isInternal(host)) throw new Error(`Custom domain ${name} is an IP address or has no dot, so it is one of the host's internal names.`);
     custom.set(host, site);
     if (!customBySite.has(site)) customBySite.set(site, host);
   }
@@ -256,7 +260,7 @@ export function createHost(config: HostConfig): Host {
 
   function target(host: string): Target {
     if (host === apiHost || isLoopback(host)) return { kind: 'api' };
-    if (host !== '' && (isIP(host) !== 0 || !host.includes('.'))) return { kind: 'internal' };
+    if (isInternal(host)) return { kind: 'internal' };
     if (host.endsWith(suffix)) {
       const label = host.slice(0, -suffix.length);
       if (label.includes('.')) return { kind: 'unknown' };

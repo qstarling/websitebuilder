@@ -79,7 +79,7 @@ function isLoopbackAddress(host: string): boolean {
 function domainsUrlToken(source: string, token: string | undefined): string {
   const url = new URL(source);
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (url.protocol === 'http:' && !isLoopbackAddress(host) && host.includes('.')) {
+  if (url.protocol === 'http:' && !isLoopbackAddress(host) && (isIP(host) !== 0 || host.includes('.'))) {
     throw new Error(`--domains must be an https URL, unless pb-api is on this computer or at an internal name (e.g. http://pb-api:8080), not ${JSON.stringify(source)}.`);
   }
   if (token === undefined) throw new Error('--domains with a URL needs pb-api\'s host token (PB_API_HOST_TOKEN) in $PB_HOST_DOMAINS_TOKEN.');
