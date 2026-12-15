@@ -21,7 +21,7 @@
     "@portfolio-blog/document": "workspace:*",
     "@portfolio-blog/renderer": "workspace:*",
     "@portfolio-blog/schema-ts": "workspace:*",
-    "fflate": "^0.8.2"
+    "fflate": "^0.8.4"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
