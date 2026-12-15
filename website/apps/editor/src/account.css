@@ -36,6 +36,8 @@
 .sync-badge.remote { background: #e8effc; color: #244a8a; }
 .remote-projects { padding: 0 16px 16px; }
 .remote-projects h3 { margin: 0 0 8px; font-size: 12px; }
+.account-trash h3 { margin: 12px 0 0; font-size: 12px; }
+.project-buttons small { flex-basis: 100%; color: #5f5f58; }
 
 /* API tokens and the CLI approval screen (ApiTokens.tsx). */
 .token-fieldset { display: grid; gap: 4px; margin: 0; padding: 8px 10px; border: 1px solid #e0e0d9; border-radius: 7px; }

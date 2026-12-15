@@ -1,7 +1,7 @@
 /**
  * The Projects dialog's Recently deleted section: the projects deleted on this device in the last 30 days, each with
  * Restore. The list is read when the section opens, and again whenever the projects change while it is open.
- * `account` is where the account's deleted projects go, once the account side lists them.
+ * `account` is the account's deleted projects, which the account side lists, also once the section opens.
  */
 
 import { For, Show, createComponent, createEffect, createSignal, on, type JSX } from 'solid-js';
@@ -45,7 +45,7 @@ export default function RecentlyDeleted(props: { safety: LocalSafety; menu: Proj
             </Show>
           )}
       </Show>
-      <Show when={props.account}>{(section) => createComponent(section(), {})}</Show>
+      <Show when={open() && props.account}>{(section) => createComponent(section(), {})}</Show>
     </details>
   );
 }

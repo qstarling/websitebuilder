@@ -4,7 +4,8 @@
  * Passkeys come from Chromium's virtual authenticator (the DevTools protocol's WebAuthn domain), so no person or
  * device is needed. It covers creating an account, uploading and syncing a project, a second browser's conflict
  * with the account's newer version, configurations and history, the account's sites, their members and their custom
- * domains (verified against a DNS stub pb-api asks, test/dns-stub.ts), and signing out.
+ * domains (verified against a DNS stub pb-api asks, test/dns-stub.ts), deleting a project from the account and
+ * restoring it, and signing out.
  *
  * It needs Go to build pb-api: without Go it skips, saying so, unless PB_REQUIRE_GO=1 (as in CI's verify job,
  * which installs Go for it) makes that a failure. Like the other browser tests it needs Chromium, or
@@ -763,6 +764,30 @@ describe('the editor with an account server', () => {
     await bobSites.getByText('avery-notes').waitFor();
     expect(await bobSites.getByText('avery-blog').count()).toBe(0);
     await closeDevice(bob);
+  });
+
+  it('deletes the open project from the account, and restores it from Recently deleted, which settles its conflict', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    await page.getByRole('button', { name: /^Projects:/ }).click();
+    const projects = page.locator('.projects-modal');
+    const open = projects.locator('.project-row.current');
+    const name = (await open.locator('strong').first().textContent())!;
+    await open.getByRole('button', { name: `Delete from account ${name}` }).click();
+    expect(await axeViolations(page, '.projects-modal')).toBe('');
+    await open.getByRole('button', { name: `Yes, delete from account: ${name}` }).click();
+    // The open copy says at once that it is no longer synced.
+    await page.locator('.save-conflict').getByText('This project was deleted from your account').waitFor();
+
+    await projects.locator('summary', { hasText: 'Recently deleted' }).click();
+    const row = projects.locator('.account-trash li', { hasText: name });
+    await expect.poll(() => row.textContent()).toContain('It still counts toward your storage until it is removed for good on');
+    expect(await axeViolations(page, '.projects-modal')).toBe('');
+    await row.getByRole('button', { name: `Restore ${name} to your account` }).click();
+    await expect.poll(() => row.count()).toBe(0);
+    await expect.poll(() => page.locator('.save-conflict').count()).toBe(0);
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
+    await projects.getByRole('button', { name: 'Close' }).click();
   });
 
   it('signs out, and the editor keeps working on this device', async (context) => {

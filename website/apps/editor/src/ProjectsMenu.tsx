@@ -28,7 +28,7 @@ export function ProjectSwitcher(props: { menu: ProjectsMenu; project: Accessor<P
 export interface ProjectsExtras {
   Badge(props: { meta: ProjectMeta }): JSX.Element;
   RemoteSection(): JSX.Element;
-  TrashSection?(): JSX.Element;
+  TrashSection(): JSX.Element;
 }
 
 export function ProjectsDialog(props: { menu: ProjectsMenu; project: Accessor<ProjectMeta>; persistent: boolean; extras?: ProjectsExtras | null }) {

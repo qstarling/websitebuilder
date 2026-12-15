@@ -8,7 +8,7 @@
 import { Show, createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { createApiClient } from './api/client';
-import { MAIN_CONFIGURATION, createRemoteProjects } from './api/remote-projects';
+import { MAIN_CONFIGURATION, createRemoteProjects, type ProjectSummary } from './api/remote-projects';
 import type { AccountSite } from './account-hosting';
 import { createAccountState, type Session } from './account-state';
 import { dialogOf } from './account-ui';
@@ -18,7 +18,7 @@ import { ConfigurationsMenu } from './ConfigurationsMenu';
 import { HistoryPanel } from './HistoryPanel';
 import { NOTICE_MS, type Notices } from './notices';
 import { OnDemandPanel, onDemand } from './on-demand';
-import { ProjectBadge, RemoteProjectsSection } from './ProjectsRemote';
+import { AccountTrash, ProjectBadge, RemoteProjectsSection } from './ProjectsRemote';
 import { INDEX_KEY, type ProjectMeta, type ProjectStore, type RemoteLink, type StorageLike } from './projects';
 import type { RemoteConflictActions } from './saving';
 import { createProjectSync, type ProjectSync } from './sync';
@@ -90,6 +90,8 @@ export function startPlatform(deps: PlatformDeps) {
   const account = createAccountState(api);
   const [sync, setSync] = createSignal<ProjectSync | null>(null);
   const [dialog, setDialog] = createSignal<PlatformDialog | null>(null);
+  /** The account's projects, as the Projects dialog last read them. */
+  const [accountProjects, setAccountProjects] = createSignal<ProjectSummary[]>([]);
   /** Bumped when a project's link changes, so what shows the link reads it again. */
   const [linkVersion, setLinkVersion] = createSignal(0);
   const [online, setOnline] = createSignal(navigator.onLine);
@@ -272,6 +274,10 @@ export function startPlatform(deps: PlatformDeps) {
     dismissUpload,
     unlinked,
     openRemote,
+    accountProjects,
+    async refreshAccountProjects() {
+      setAccountProjects(await remote.listAllProjects());
+    },
     store: deps.store,
     project: deps.project,
     openInEditor: deps.openInEditor,
@@ -349,6 +355,8 @@ export function startPlatform(deps: PlatformDeps) {
     Badge: (props: { meta: ProjectMeta }) => <Show when={sync()}><ProjectBadge platform={context} meta={props.meta} /></Show>,
     /** The Projects dialog's list of account projects this device does not have. */
     RemoteSection: () => <Show when={sync()}><RemoteProjectsSection platform={context} /></Show>,
+    /** The account's deleted projects, in the Projects dialog's Recently deleted. */
+    TrashSection: () => <Show when={sync()}><AccountTrash platform={context} /></Show>,
     /** A local save landed: sync sends it once saves pause. */
     saved: () => sync()?.saved(),
     /** Another project opened. */
@@ -376,6 +384,9 @@ export type PlatformContext = {
   dismissUpload(): void;
   unlinked(): ProjectMeta[];
   openRemote(projectId: string, name: string): Promise<void>;
+  accountProjects: Accessor<ProjectSummary[]>;
+  /** Reads the account's projects again. */
+  refreshAccountProjects(): Promise<void>;
   store: ProjectStore;
   project: Accessor<ProjectMeta>;
   openInEditor(meta: ProjectMeta, doc: SiteDocument): void;
