@@ -40,12 +40,7 @@ export interface DeletedProject {
 }
 
 /** A project as pb-api answers a restore: in no site (`siteId` null) when its owner is no longer in the one it was in. */
-interface RestoredProject {
-  id: string;
-  name: string;
-  siteId: string | null;
-  owner: boolean;
-}
+type RestoredProject = Pick<ProjectSummary, 'id' | 'name' | 'siteId' | 'owner'>;
 
 export interface Configuration {
   name: string;

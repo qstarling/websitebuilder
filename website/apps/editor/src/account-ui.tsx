@@ -51,7 +51,7 @@ export function FormError(props: { error: string | null; id?: string }): JSX.Ele
 export function DeleteButton(props: {
   name: string;
   confirming: boolean;
-  disabled: boolean;
+  disabled?: boolean;
   describedBy?: string;
   verb?: string;
   confirmVerb?: string;

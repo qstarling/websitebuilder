@@ -126,10 +126,7 @@ export default function SiteMembersDialog(props: {
   }
 
   async function remove(username: string) {
-    if (username === props.me) {
-      await leave(() => removeMember(api, site, username));
-      return;
-    }
+    if (username === props.me) return leave(() => removeMember(api, site, username));
     if (await change(() => removeMember(api, site, username), `Removed ${username} from ${site}.`)) input?.focus();
   }
 
@@ -142,9 +139,8 @@ export default function SiteMembersDialog(props: {
     const form = event.currentTarget as HTMLFormElement;
     const field = readForm(event);
     if (adding.busy()) return;
-    typed = cleanUsername(field('username'));
+    const username = (typed = cleanUsername(field('username')));
     const role = field('role') as SiteRole;
-    const username = typed;
     void change(() => putMember(api, site, username, role), `${username} is now ${article(role)} of ${site}.`, adding)
       .then((ok) => { if (ok) form.reset(); });
   }
@@ -189,7 +185,6 @@ export default function SiteMembersDialog(props: {
                   verb="Leave site"
                   confirmVerb="Yes, leave"
                   confirming={leaving()}
-                  disabled={false}
                   describedBy={leaving() ? SELF_CHANGE_ID : undefined}
                   onClick={() => (leaving() ? void leave() : setLeaving(true))}
                 />
