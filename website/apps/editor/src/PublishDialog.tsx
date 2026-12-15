@@ -54,6 +54,8 @@ function LegacyHost(props: { state: PublishState }): JSX.Element {
 function NewSiteForm(props: { state: PublishState; initial: string; onCreated: () => void }): JSX.Element {
   const state = props.state;
   const [name, setName] = createSignal(untrack(() => props.initial));
+  /** Whether submitting was refused for an empty name. */
+  const [refused, setRefused] = createSignal(false);
   return (
     <form
       class="new-site"
@@ -67,7 +69,9 @@ function NewSiteForm(props: { state: PublishState; initial: string; onCreated: (
           name="new-site"
           value={name()}
           aria-describedby="new-site-hint"
-          aria-invalid={name() !== '' && !isSiteName(name().trim())}
+          required
+          aria-invalid={(name() !== '' || refused()) && !isSiteName(name().trim())}
+          onInvalid={() => setRefused(true)}
           onInput={(event) => setName(event.currentTarget.value)}
         />
       </label>

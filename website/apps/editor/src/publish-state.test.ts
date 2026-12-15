@@ -61,13 +61,30 @@ describe('creating a site', () => {
     return { hosting, created, opened };
   }
 
+  /** A promise, and the functions that settle it. */
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const blog: AccountSite = { name: 'blog', role: 'owner' };
+  const notes: AccountSite = { name: 'notes', role: 'owner' };
   const publishButton = () => undefined;
-  const withState = (hosting: AccountHosting, test: (state: ReturnType<typeof createPublishState>) => Promise<void>) =>
+  const withState = (
+    hosting: AccountHosting,
+    test: (state: ReturnType<typeof createPublishState>) => Promise<void>,
+    project = () => ({ id: 'p1', name: 'My site' }),
+  ) =>
     createRoot(async (dispose) => {
       const state = createPublishState({
         storage: memoryStorage(),
         document: createEmptyDocument,
-        project: () => ({ id: 'p1', name: 'My site' }),
+        project,
         setStatus: () => undefined,
         account: () => hosting,
         publishButton,
@@ -109,6 +126,61 @@ describe('creating a site', () => {
       expect(state.siteName()).toBe(before);
       expect(state.creatingSite()).toBe(false);
     });
+  });
+
+  it.each(['answers', 'fails'])('keeps the created site selected when an older read of the sites %s after it', async (outcome) => {
+    const { hosting } = account([blog]);
+    const older = deferred<AccountSite[]>();
+    const read = hosting.sites;
+    hosting.sites = () => {
+      hosting.sites = read;
+      return older.promise;
+    };
+    await withState(hosting, async (state) => {
+      void state.publish();
+      expect(await state.createSite('notes')).toBe(true);
+      if (outcome === 'answers') older.resolve([blog]);
+      else older.reject(new Error('offline'));
+      await older.promise.catch(() => undefined);
+      await Promise.resolve();
+      expect(state.sites()).toEqual([blog, notes]);
+      expect(state.siteName()).toBe('notes');
+      expect(state.deployError()).toBeNull();
+    });
+  });
+
+  it('keeps the created site, and says why, when the sites cannot be read again', async () => {
+    const { hosting } = account([]);
+    hosting.sites = async () => { throw new Error('offline'); };
+    await withState(hosting, async (state) => {
+      expect(await state.createSite('notes')).toBe(true);
+      expect(state.sites()).toEqual([notes]);
+      expect(state.siteName()).toBe('notes');
+      expect(state.siteError()).toBeNull();
+      expect(state.deployError()).toBe("Your account's sites could not be read: offline");
+    });
+  });
+
+  it.each(['made', 'refused'])('leaves the project opened since alone when a site is %s for the last one', async (outcome) => {
+    const { hosting } = account([]);
+    const answer = deferred<void>();
+    const create = hosting.createSite;
+    hosting.createSite = async (name) => {
+      await answer.promise;
+      if (outcome === 'refused') throw new Error('A site with that name exists.');
+      return create(name);
+    };
+    let project = { id: 'p1', name: 'My site' };
+    await withState(hosting, async (state) => {
+      const creating = state.createSite('notes');
+      project = { id: 'p2', name: 'Other site' };
+      state.openProject('p2');
+      const before = state.siteName();
+      answer.resolve();
+      expect(await creating).toBe(false);
+      expect(state.siteName()).toBe(before);
+      expect(state.siteError()).toBeNull();
+    }, () => project);
   });
 
   it('opens the domains of a site the account owns, closing the report first, and of no other', async () => {

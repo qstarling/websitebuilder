@@ -117,20 +117,29 @@ export function createPublishState(deps: PublishDeps) {
   /** Why the last site could not be created. */
   const [siteError, setSiteError] = createSignal<string | null>(null);
 
-  /** Reads the account's sites, and picks one when the project's site name is none of them. */
+  /** Counts reads of the sites, so an older one's answer or failure never replaces a newer one's. */
+  let sitesRead = 0;
+
+  /** Reads the account's sites, and picks one when the project's site name is none of them. A failed read keeps the sites known. */
   async function loadSites(from: AccountHosting) {
+    const read = ++sitesRead;
+    const current = () => read === sitesRead && account() === from;
     try {
       const list = await from.sites();
-      if (account() !== from) return;
+      if (!current()) return;
       setSites(list);
       if (list.length > 0 && !list.some((site) => site.name === siteName())) setSiteName(list[0]!.name);
     } catch (error) {
-      setSites([]);
+      if (!current()) return;
+      setSites((known) => known ?? []);
       setDeployError(`Your account's sites could not be read: ${messageOf(error)}`);
     }
   }
 
-  /** Creates a site in the account and deploys go to it from then on; true once it is made. */
+  /**
+   * Creates a site in the account and deploys go to it from then on; true once it is made. An answer that comes after
+   * another project opened, or the account changed, is not this project's and is dropped.
+   */
   async function createSite(name: string): Promise<boolean> {
     const from = account();
     if (!from || creatingSite()) return false;
@@ -138,15 +147,19 @@ export function createPublishState(deps: PublishDeps) {
       setSiteError(SITE_NAME_RULE);
       return false;
     }
+    const projectId = deps.project().id;
+    const current = () => deps.project().id === projectId && account() === from;
     setSiteError(null);
     setCreatingSite(true);
     try {
       const site = await from.createSite(name);
+      if (!current()) return false;
+      setSites((known) => [...(known ?? []).filter((other) => other.name !== site.name), site]);
       changeSiteName(site.name);
       await loadSites(from);
       return true;
     } catch (error) {
-      setSiteError(messageOf(error));
+      if (current()) setSiteError(messageOf(error));
       return false;
     } finally {
       setCreatingSite(false);

@@ -431,7 +431,12 @@ describe('the editor with an account server', () => {
 
     // Another site of the same name is refused, in pb-api's words.
     await modal.getByText('New site…').click();
-    await modal.getByLabel('New site name').fill('avery-blog');
+    // An empty name is required, and marked invalid once it is refused.
+    const newName = modal.getByLabel('New site name');
+    expect(await newName.evaluate((element: HTMLInputElement) => [element.required, element.getAttribute('aria-invalid')])).toEqual([true, 'false']);
+    await modal.getByRole('button', { name: 'Create site' }).click();
+    expect(await newName.getAttribute('aria-invalid')).toBe('true');
+    await newName.fill('avery-blog');
     await modal.getByRole('button', { name: 'Create site' }).click();
     await modal.getByRole('alert').getByText('A site with that name exists.').waitFor();
     expect(await axeViolations(page, '.modal')).toBe('');
