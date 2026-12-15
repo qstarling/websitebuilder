@@ -378,10 +378,21 @@ func TestHostDomainMap(t *testing.T) {
 		t.Errorf("304 body %s", r.body)
 	}
 	expect(t, h.domainMap("If-None-Match", `"other"`), http.StatusOK, "")
+	// Every field line counts, and a comma inside a quoted tag splits nothing.
+	expect(t, h.domainMap("If-None-Match", `"other"`, "If-None-Match", "W/"+tag), http.StatusNotModified, "")
+	expect(t, h.domainMap("If-None-Match", `"a,b", `+tag), http.StatusNotModified, "")
+	expect(t, h.domainMap("If-None-Match", `"x,`+tag), http.StatusOK, "")
+	expect(t, h.domainMap("If-None-Match", `*`), http.StatusNotModified, "")
+	expect(t, h.domainMap("If-None-Match", `*x`), http.StatusOK, "")
 
 	anon := h.anonymous()
 	expect(t, anon.do("GET", api+"/host/domains", nil), http.StatusUnauthorized, "unauthenticated")
 	expect(t, anon.do("GET", api+"/host/domains", nil, "Authorization", "Bearer metrics-token-for-tests"), http.StatusUnauthorized, "unauthenticated")
 	off := newHarness(t, storetest.OpenSQLite(t), func(c *Config) { c.HostToken = "" })
 	expect(t, off.domainMap(), http.StatusNotFound, "not-found")
+
+	// A host token shaped like an API token is still the host token.
+	const apiShaped = "pbt_host-token-for-tests"
+	shaped := newHarness(t, storetest.OpenSQLite(t), func(c *Config) { c.HostToken = apiShaped })
+	expect(t, shaped.anonymous().do("GET", api+"/host/domains", nil, "Authorization", "Bearer "+apiShaped), http.StatusOK, "")
 }

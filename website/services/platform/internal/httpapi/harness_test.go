@@ -265,12 +265,18 @@ func (c *client) do(method, path string, body any, extra ...string) response {
 	for k, vs := range c.header {
 		req.Header[k] = vs
 	}
+	// Each extra header replaces the default; naming one again adds a line.
+	set := map[string]bool{}
 	for i := 0; i+1 < len(extra); i += 2 {
-		if extra[i+1] == "" {
+		switch {
+		case extra[i+1] == "":
 			req.Header.Del(extra[i])
-		} else {
+		case set[extra[i]]:
+			req.Header.Add(extra[i], extra[i+1])
+		default:
 			req.Header.Set(extra[i], extra[i+1])
 		}
+		set[extra[i]] = true
 	}
 	rec := httptest.NewRecorder()
 	c.h.srv.ServeHTTP(rec, req)

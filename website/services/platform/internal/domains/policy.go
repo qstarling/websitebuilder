@@ -23,8 +23,14 @@ type Policy struct {
 	AllowSameSite bool
 }
 
+// maxNameLen is the longest a DNS name can be written, without its final dot.
+const maxNameLen = 253
+
 // Check says why an ASCII domain (from Normalize) cannot be claimed, or nil.
 func (p Policy) Check(ascii string) error {
+	if len(RecordName(ascii)) > maxNameLen {
+		return fmt.Errorf("This domain is too long: its TXT record's name, %s, would be over %d characters.", RecordName("<domain>"), maxNameLen)
+	}
 	if suffix, _ := publicsuffix.PublicSuffix(ascii); suffix == ascii {
 		return fmt.Errorf("%s is a public suffix, under which anyone may register names: claim a name under it instead.", ascii)
 	}

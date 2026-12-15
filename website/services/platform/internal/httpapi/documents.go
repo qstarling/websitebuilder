@@ -128,10 +128,37 @@ func viewRevision(r store.Revision) revisionView {
 // notModified sets the ETag tag and, when If-None-Match names it, answers 304.
 func notModified(w http.ResponseWriter, r *http.Request, tag string) bool {
 	w.Header().Set("ETag", tag)
-	for part := range strings.SplitSeq(r.Header.Get("If-None-Match"), ",") {
-		if p := strings.TrimSpace(part); p == tag || p == "W/"+tag || p == "*" {
-			w.WriteHeader(http.StatusNotModified)
-			return true
+	if !etagListed(r.Header.Values("If-None-Match"), tag) {
+		return false
+	}
+	w.WriteHeader(http.StatusNotModified)
+	return true
+}
+
+// etagListed reports whether If-None-Match's lines name tag, weakly
+// compared, or are "*". Commas split them only between quoted tags; a line
+// is read up to anything that is not an entity-tag.
+func etagListed(lines []string, tag string) bool {
+	for _, v := range lines {
+		for v = strings.TrimLeft(v, ", \t"); v != ""; v = strings.TrimLeft(v, ", \t") {
+			t := "*"
+			if q := strings.TrimPrefix(v, "W/"); strings.HasPrefix(q, `"`) {
+				end := strings.IndexByte(q[1:], '"') + 2
+				if end == 1 {
+					break
+				}
+				t, v = q[:end], q[end:]
+			} else if v[0] == '*' {
+				v = v[1:]
+			} else {
+				break
+			}
+			if v = strings.TrimLeft(v, " \t"); v != "" && v[0] != ',' {
+				break
+			}
+			if t == "*" || t == tag {
+				return true
+			}
 		}
 	}
 	return false

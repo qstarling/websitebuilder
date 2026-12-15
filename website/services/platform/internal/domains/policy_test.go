@@ -1,6 +1,9 @@
 package domains
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPolicy(t *testing.T) {
 	p := Policy{
@@ -35,6 +38,23 @@ func TestPolicy(t *testing.T) {
 		if err := p.Check(domain); (err == nil) != allowed {
 			t.Errorf("%s: %v, want allowed %v", domain, err, allowed)
 		}
+	}
+}
+
+// A claim's TXT record name, _pb-verify.<domain>, must fit in 253 characters.
+func TestPolicyRecordNameLength(t *testing.T) {
+	label := strings.Repeat("a", 63)
+	long := func(last int) string {
+		return label + "." + label + "." + label + "." + strings.Repeat("b", last) + ".com"
+	}
+	if err := (Policy{}).Check(long(46)); err != nil {
+		t.Errorf("%d characters: %v", len(long(46)), err)
+	}
+	if _, _, err := Normalize(long(47)); err != nil {
+		t.Fatalf("the name itself is valid: %v", err)
+	}
+	if err := (Policy{}).Check(long(47)); err == nil {
+		t.Errorf("%d characters allowed", len(long(47)))
 	}
 }
 
