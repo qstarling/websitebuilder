@@ -70,7 +70,7 @@ export function AccountMenu(props: { platform: PlatformContext }): JSX.Element {
         <AccountDialog platform={platform} returnFocus={() => menu?.querySelector<HTMLElement>('.account-button') ?? undefined} />
       </Show>
       <Show when={cliLogin()} keyed>
-        {(code) => <CliLoginDialog platform={platform} code={code} onDone={platform.cliLoginDone} />}
+        {(code) => <CliLoginDialog platform={platform} code={code} scopes={platform.cliLoginScopes} onDone={platform.cliLoginDone} />}
       </Show>
       <Show when={codesShown()}>
         {(shown) => <RecoveryCodesDialog codes={shown().recoveryCodes} onClose={() => closeCodes(shown().after)} />}

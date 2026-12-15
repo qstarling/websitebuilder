@@ -10,7 +10,11 @@ export const SCOPES = [
   { id: 'deploy', label: 'Deploy previews' },
   { id: 'promote', label: 'Make deploys live (owners only)' },
   { id: 'projects:read', label: 'Read projects' },
+  { id: 'projects:write', label: 'Change projects’ content (pb push)' },
 ] as const;
+
+/** The scopes among `ids` that pb-api knows, each once, in `SCOPES`' order: the ones `pb login --scope` asked for. */
+export const knownScopes = (ids: readonly string[]): string[] => SCOPES.map((scope) => scope.id).filter((id) => ids.includes(id));
 
 export interface ApiToken {
   id: string;

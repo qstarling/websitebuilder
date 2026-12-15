@@ -185,7 +185,7 @@ function TokenRow(props: { token: ApiToken; busy: boolean; revoke(): void }): JS
 }
 
 /** The CLI approval screen: what the login is, so a phished code stands out, and what its token may do. */
-export function CliLoginDialog(props: { platform: PlatformContext; code: string; onDone(): void }): JSX.Element {
+export function CliLoginDialog(props: { platform: PlatformContext; code: string; scopes?: readonly string[]; onDone(): void }): JSX.Element {
   const platform = props.platform;
   const api = platform.api;
   const runner = createRunner();
@@ -228,7 +228,7 @@ export function CliLoginDialog(props: { platform: PlatformContext; code: string;
                 {pending().ipPrefix}. Check that your terminal shows the code <strong class="cli-code">{pending().userCode}</strong>; if
                 you did not just run <code>pb login</code>, deny it.
               </p>
-              <GrantFields sites={sites()} scopes={['deploy']} />
+              <GrantFields sites={sites()} scopes={props.scopes} />
               <FormError error={runner.error()} />
               <div class="modal-actions">
                 <button type="button" class="button ghost" disabled={runner.busy()} onClick={() => void answer('deny', 'The command line login was denied.')}>Deny</button>

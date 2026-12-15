@@ -543,6 +543,19 @@ describe('the editor with an account server', () => {
     await dialog(page).getByText('has expired, was already answered').waitFor();
     await dialog(page).getByRole('button', { name: 'Close' }).last().click();
     await expect.poll(() => dialog(page).count()).toBe(0);
+
+    // `pb login --scope` asks for scopes: the known ones are pre-checked, and nothing else.
+    const scoped = await start();
+    await page.goto(`${url}?cli-login=${scoped.userCode}&scope=projects:read&scope=projects:write&scope=admin`);
+    await dialog(page).getByText(scoped.userCode, { exact: true }).waitFor();
+    const checked = (name: string) => dialog(page).getByRole('checkbox', { name }).isChecked();
+    expect([await checked('Deploy previews'), await checked('Read projects'), await checked('Change projects’ content (pb push)')])
+      .toEqual([false, true, true]);
+    await dialog(page).getByRole('button', { name: 'Approve' }).click();
+    await expect.poll(() => dialog(page).count()).toBe(0);
+    expect(new URL(page.url()).searchParams.has('scope')).toBe(false);
+    const pushing = await poll(scoped.deviceCode);
+    expect(((await pushing.json()) as { apiToken: { scopes: string[] } }).apiToken.scopes).toEqual(['projects:read', 'projects:write']);
     await closeDevice(desk);
   });
 
