@@ -160,19 +160,21 @@ func Check(ctx context.Context, q store.Queries, p Policy, a Actor, id string, n
 // take it). Check alone, before the transaction, could be answered for a
 // member who is removed before the write lands. Locks are taken project
 // first, then site, then user (quota.NewProject), everywhere, so they cannot
-// deadlock.
-func CheckTx(ctx context.Context, q store.Queries, p Policy, a Actor, id string, now time.Time) (Resources, error) {
+// deadlock. sites are other sites the write will lock, such as a move's
+// destination: they are locked with the project's own, in ID order, so two
+// moves between the same sites in opposite directions cannot deadlock.
+func CheckTx(ctx context.Context, q store.Queries, p Policy, a Actor, id string, now time.Time, sites ...string) (Resources, error) {
 	if err := checkAuth(p, a, now); err != nil {
 		return Resources{}, err
 	}
 	switch p.Resource {
 	case Project:
-		if err := lockProject(ctx, q, id, q.GetProject); err != nil {
+		if err := lockProject(ctx, q, id, q.GetProject, sites); err != nil {
 			return Resources{}, err
 		}
 		return checkProject(ctx, q, a, id, p.Need)
 	case TrashedProject:
-		if err := lockProject(ctx, q, id, q.GetDeletedProject); err != nil {
+		if err := lockProject(ctx, q, id, q.GetDeletedProject, nil); err != nil {
 			return Resources{}, err
 		}
 		return checkTrashed(ctx, q, a, id)
@@ -189,8 +191,9 @@ func CheckTx(ctx context.Context, q store.Queries, p Policy, a Actor, id string,
 	return Resources{}, nil
 }
 
-// lockProject takes the locks of project id, which get reads, and of its site.
-func lockProject(ctx context.Context, q store.Queries, id string, get func(context.Context, string) (store.Project, error)) error {
+// lockProject takes the locks of project id, which get reads, and then of
+// its site and the other sites.
+func lockProject(ctx context.Context, q store.Queries, id string, get func(context.Context, string) (store.Project, error), sites []string) error {
 	if !store.IsID(store.PrefixProject, id) {
 		return ErrHidden
 	}
@@ -201,8 +204,14 @@ func lockProject(ctx context.Context, q store.Queries, id string, get func(conte
 	if err != nil {
 		return hidden(err)
 	}
-	if project.SiteID != "" {
-		return q.LockKey(ctx, store.LockSite(project.SiteID))
+	sites = slices.Compact(slices.Sorted(slices.Values(append([]string{project.SiteID}, sites...))))
+	for _, site := range sites {
+		if site == "" {
+			continue
+		}
+		if err := q.LockKey(ctx, store.LockSite(site)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

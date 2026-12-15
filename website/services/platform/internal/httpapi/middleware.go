@@ -256,12 +256,18 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, rq *request, 
 // rq.res. The check before the handler answers early; this one is what the
 // write relies on, since access can change in between.
 func (s *Server) writeTx(r *http.Request, rq *request, fn func(q store.Queries) error) error {
+	return s.writeTxLocking(r, rq, nil, fn)
+}
+
+// writeTxLocking is writeTx for a write that also locks sites, which CheckTx
+// locks in a fixed order with the project's own.
+func (s *Server) writeTxLocking(r *http.Request, rq *request, sites []string, fn func(q store.Queries) error) error {
 	if s.beforeWriteTx != nil {
 		s.beforeWriteTx(r)
 	}
 	ctx := r.Context()
 	return s.store.Tx(ctx, func(q store.Queries) error {
-		res, err := authz.CheckTx(ctx, q, rq.policy, rq.actor, rq.resourceID, rq.now)
+		res, err := authz.CheckTx(ctx, q, rq.policy, rq.actor, rq.resourceID, rq.now, sites...)
 		if err != nil {
 			return err
 		}

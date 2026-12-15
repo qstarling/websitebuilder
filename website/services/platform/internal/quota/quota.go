@@ -26,14 +26,9 @@ func IsExceeded(err error) bool {
 
 func exceeded(format string, args ...any) error { return &Exceeded{msg: fmt.Sprintf(format, args...)} }
 
-// NewProject checks that the user may own one more project. It takes the
-// user's lock, after any project or site lock the caller holds, so two
-// creates or restores at once cannot both take the last place.
+// NewProject checks that the user may own one more project.
 func NewProject(ctx context.Context, q store.Queries, l config.Limits, userID string) error {
-	if err := q.LockKey(ctx, store.LockUser(userID)); err != nil {
-		return err
-	}
-	n, err := q.CountOwnedProjects(ctx, userID)
+	n, err := countLocked(ctx, q, userID, q.CountOwnedProjects)
 	if err != nil {
 		return err
 	}
@@ -45,7 +40,7 @@ func NewProject(ctx context.Context, q store.Queries, l config.Limits, userID st
 
 // NewSite checks that the user may create one more site.
 func NewSite(ctx context.Context, q store.Queries, l config.Limits, userID string) error {
-	n, err := q.CountSitesCreatedBy(ctx, userID)
+	n, err := countLocked(ctx, q, userID, q.CountSitesCreatedBy)
 	if err != nil {
 		return err
 	}
@@ -53,6 +48,16 @@ func NewSite(ctx context.Context, q store.Queries, l config.Limits, userID strin
 		return exceeded("An account can create at most %d sites.", l.MaxSites)
 	}
 	return nil
+}
+
+// countLocked counts under the user's lock, taken after any project or site
+// lock the caller holds, so two requests at once cannot both take the last
+// place.
+func countLocked(ctx context.Context, q store.Queries, userID string, count func(context.Context, string) (int64, error)) (int64, error) {
+	if err := q.LockKey(ctx, store.LockUser(userID)); err != nil {
+		return 0, err
+	}
+	return count(ctx, userID)
 }
 
 // NewDomain checks that the site may have one more domain.
