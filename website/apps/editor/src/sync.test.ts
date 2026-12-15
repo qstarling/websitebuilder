@@ -463,6 +463,19 @@ describe('pulling', () => {
     await vi.waitFor(() => expect(t.link()).toMatchObject({ projectId: 'prj_new', configuration: 'main', head: 'rev_2', syncedLocalRevision: 1 }));
   });
 
+  it('clears the remote-deleted conflict when the project is opened again, as after a restore', async () => {
+    const t = setup();
+    const head = t.server.heads.get('prj_1/main')!;
+    t.server.heads.clear();
+    await t.sync.start(t.target as unknown as Window);
+    expect(t.lastConflict()?.kind).toBe('remote-deleted');
+    t.server.heads.set('prj_1/main', head);
+    t.sync.opened();
+    await t.clock.advance(0);
+    expect(t.lastConflict()?.kind).toBeNull();
+    expect(t.statuses.at(-1)).toBe('Synced');
+  });
+
   it('reads the head of a project when it opens', async () => {
     const t = setup();
     await t.sync.start(t.target as unknown as Window);

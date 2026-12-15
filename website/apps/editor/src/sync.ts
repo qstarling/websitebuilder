@@ -524,10 +524,9 @@ export function createProjectSync(deps: SyncDeps) {
         schedulePush();
       } else showSettled();
     },
-    /** Another project opened: its conflict state is not this one's, and its head is read. */
+    /** Another project opened, or this one came back to the account: its conflict is cleared, and its head read. */
     opened() {
-      conflicted = false;
-      theirHead = null;
+      clearConflict();
       showSettled();
       void pull();
     },

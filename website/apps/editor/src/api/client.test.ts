@@ -164,6 +164,29 @@ describe('the remote projects client', () => {
   });
 });
 
+describe('the account trash client', () => {
+  it('deletes a project, lists every page of the deleted ones, and restores one, with the ID encoded', async () => {
+    const deleted = { id: 'prj_1', name: 'A', siteId: null, deletedAt: '2026-12-01T10:00:00Z', purgeAt: null, bytesUsed: 1 };
+    const { fetch, calls } = fakeFetch([
+      json(200, { csrfToken: 'tok' }),
+      json(204, null),
+      json(200, { items: [deleted], nextCursor: 'n' }),
+      json(200, { items: [{ ...deleted, id: 'prj_2' }] }),
+      json(200, { id: 'prj 1', name: 'A', siteId: null, owner: true }),
+    ]);
+    const remote = createRemoteProjects(createApiClient({ base: '/api/v1', fetch }));
+    await remote.deleteProject('prj 1');
+    expect((await remote.listDeleted()).map((p) => p.id)).toEqual(['prj_1', 'prj_2']);
+    expect((await remote.restoreProject('prj 1')).siteId).toBeNull();
+    expect(calls.slice(1).map((call) => `${call.method} ${call.url}`)).toEqual([
+      'DELETE /api/v1/projects/prj%201',
+      'GET /api/v1/projects/deleted?limit=200',
+      'GET /api/v1/projects/deleted?limit=200&cursor=n',
+      'POST /api/v1/projects/prj%201/restore',
+    ]);
+  });
+});
+
 describe('apiPath', () => {
   const page = (content: string | null) => ({
     querySelector: () => (content === null ? null : { getAttribute: () => content }),

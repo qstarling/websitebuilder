@@ -3,8 +3,8 @@
  * device does not have. Pure, so it is tested without a browser.
  */
 
-import type { ProjectSummary } from './api/remote-projects';
-import { revisionOf, type ProjectMeta } from './projects';
+import type { DeletedProject, ProjectSummary } from './api/remote-projects';
+import { describeAge, revisionOf, type ProjectMeta } from './projects';
 
 type SyncBadge = 'device' | 'synced' | 'unsynced' | 'other-account';
 
@@ -27,4 +27,22 @@ export function badgeOf(meta: ProjectMeta, userId: string): SyncBadge {
 export function accountOnly(local: readonly ProjectMeta[], remote: readonly ProjectSummary[], userId: string): ProjectSummary[] {
   const linked = new Set(local.filter((meta) => meta.remote?.userId === userId).map((meta) => meta.remote!.projectId));
   return remote.filter((project) => !linked.has(project.id));
+}
+
+const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
+
+/** When a deleted project went, and that its storage still counts until it is removed for good. */
+export function trashNote(entry: DeletedProject, now = Date.now()): string {
+  const until = entry.purgeAt === null ? 'you restore it' : `it is removed for good on ${day(entry.purgeAt)}`;
+  return `Deleted ${describeAge(Date.parse(entry.deletedAt), now)}. It still counts toward your storage until ${until}.`;
+}
+
+/**
+ * What a restore says. pb-api restores a project into no site when its owner is no longer in the one it was in
+ * (left, removed, or the site was deleted), which is said plainly: it is no longer shared.
+ */
+export function restoredMessage(entry: DeletedProject, restored: { siteId: string | null }): string {
+  return entry.siteId !== null && restored.siteId === null
+    ? `Restored ${entry.name} as your own project: you are no longer in the site it was in, so it is no longer shared.`
+    : `Restored ${entry.name} to your account.`;
 }
