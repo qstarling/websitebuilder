@@ -21,10 +21,15 @@ type fakeDNS struct {
 	mu      sync.Mutex
 	records map[string][]string
 	broken  bool
+	// during, when set, runs in each lookup, as what happens while it waits.
+	during func()
 }
 
 func (f *fakeDNS) LookupTXT(_ context.Context, name string) ([]string, error) {
 	name = strings.TrimSuffix(name, ".")
+	if f.during != nil {
+		f.during()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.broken {
@@ -272,6 +277,77 @@ func TestDomainLapses(t *testing.T) {
 	r.decode(t, &got)
 	if got.Status != "verified" || got.LapsedAt != nil || !got.Primary {
 		t.Errorf("verified again %s", r.body)
+	}
+}
+
+// "Check now" lapses a domain past its grace period as the recheck does, so
+// checking it again and again cannot keep it verified.
+func TestDomainManualCheckLapses(t *testing.T) {
+	h := newHarness(t, storetest.OpenSQLite(t), nil)
+	alice := h.signUp("alice")
+	alice.site("blog")
+	v := alice.addDomain("blog", "www.example.org")
+	h.dns.publish(v)
+	expect(t, alice.verifyDomain("blog", v.Domain), http.StatusOK, "")
+	h.dns.unpublish(v)
+	var got domainView
+	for i, wait := range []time.Duration{checkInterval, domains.Grace - checkInterval, checkInterval} {
+		h.clock.advance(wait)
+		r := alice.verifyDomain("blog", v.Domain)
+		expect(t, r, http.StatusOK, "")
+		r.decode(t, &got)
+		want := "verified"
+		if i == 2 {
+			want = "lapsed"
+		}
+		if got.Status != want || *got.Problem != domains.ProblemTXTMissing {
+			t.Fatalf("check %d: %s", i, r.body)
+		}
+	}
+	r := h.anonymous().do("GET", "/metrics", nil, "Authorization", "Bearer metrics-token-for-tests")
+	if !strings.Contains(string(r.body), "pb_api_domains_lapsed_total 1") {
+		t.Errorf("metrics %s", r.body)
+	}
+	var audits int
+	if err := h.store.DB().QueryRowContext(ctxT, "SELECT COUNT(*) FROM audit_events WHERE kind = 'domain-lapse'").Scan(&audits); err != nil || audits != 1 {
+		t.Errorf("%d domain-lapse events, %v", audits, err)
+	}
+}
+
+// A check superseded while it looked (a later check found the record) writes
+// nothing, and answers with what the later check found.
+func TestDomainSupersededCheck(t *testing.T) {
+	h := newHarness(t, storetest.OpenSQLite(t), nil)
+	alice := h.signUp("alice")
+	alice.site("blog")
+	v := alice.addDomain("blog", "www.example.org")
+	site, err := h.store.GetSiteByName(ctxT, "blog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.dns.during = func() {
+		h.dns.during = nil
+		d, err := h.store.GetSiteDomain(ctxT, site.ID, v.Domain)
+		later := h.srv.now().Add(checkInterval)
+		if err == nil {
+			err = h.store.SetSiteDomainChecked(ctxT, d.ID, later, later)
+		}
+		if err == nil {
+			err = h.store.MarkSiteDomainVerified(ctxT, d.ID, later)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	r := alice.verifyDomain("blog", v.Domain)
+	expect(t, r, http.StatusOK, "")
+	var got domainView
+	r.decode(t, &got)
+	if got.Status != "verified" || got.Problem != nil || got.FailingSince != nil {
+		t.Fatalf("superseded check %s", r.body)
+	}
+	if strings.Contains(h.logs.String(), `"kind":"domain-verify"`) {
+		t.Error("the superseded check recorded a verification")
 	}
 }
 

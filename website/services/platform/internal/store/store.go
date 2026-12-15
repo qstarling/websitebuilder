@@ -404,15 +404,21 @@ type Queries interface {
 	// after notAfter (ErrNotFound then): one check-and-set, so checks racing
 	// each other cannot all pass the interval.
 	SetSiteDomainChecked(ctx context.Context, id string, at, notAfter time.Time) error
+	// The outcome writes below are a check's, made at `at` as
+	// SetSiteDomainChecked recorded it. They are ErrNotFound once a later
+	// check has been recorded, so a superseded check changes nothing.
+	//
 	// MarkSiteDomainVerified records a passed check: verified since `at`
 	// unless it was already, and no longer failing or lapsed. ErrConflict
 	// when another claim of the domain is verified.
 	MarkSiteDomainVerified(ctx context.Context, id string, at time.Time) error
-	// MarkSiteDomainFailing records a check that found no matching record:
-	// failing since `at` unless it was already.
-	MarkSiteDomainFailing(ctx context.Context, id string, at time.Time, problem string) error
-	// LapseSiteDomain unverifies a verified domain; ErrNotFound otherwise.
-	LapseSiteDomain(ctx context.Context, id string, at time.Time) error
+	// MarkSiteDomainProblem records why a check did not pass and, when it is
+	// failing (it found no matching record), failing since `at` unless it was
+	// already.
+	MarkSiteDomainProblem(ctx context.Context, id string, at time.Time, problem string, failing bool) error
+	// LapseSiteDomain unverifies a verified domain failing since
+	// failingBefore or earlier; ErrNotFound otherwise.
+	LapseSiteDomain(ctx context.Context, id string, at, failingBefore time.Time) error
 	// ListDomainsToRecheck lists up to limit verified domains last checked
 	// before checkedBefore, least recently checked first.
 	ListDomainsToRecheck(ctx context.Context, checkedBefore time.Time, limit int) ([]SiteDomain, error)

@@ -343,14 +343,15 @@ WHERE id = sqlc.arg(id) AND (checked_at IS NULL OR checked_at <= sqlc.arg(checke
 
 -- name: MarkSiteDomainVerified :execrows
 UPDATE site_domains SET verified_at = COALESCE(verified_at, sqlc.arg(now)), failing_since = NULL, lapsed_at = NULL, problem = NULL
-WHERE id = sqlc.arg(id);
+WHERE id = sqlc.arg(id) AND checked_at = sqlc.arg(now);
 
--- name: MarkSiteDomainFailing :execrows
-UPDATE site_domains SET failing_since = COALESCE(failing_since, sqlc.arg(now)), problem = sqlc.arg(problem)
-WHERE id = sqlc.arg(id);
+-- name: MarkSiteDomainProblem :execrows
+UPDATE site_domains SET failing_since = COALESCE(failing_since, sqlc.narg(failing_since)), problem = sqlc.arg(problem)
+WHERE id = sqlc.arg(id) AND checked_at = sqlc.arg(now);
 
 -- name: LapseSiteDomain :execrows
-UPDATE site_domains SET verified_at = NULL, lapsed_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND verified_at IS NOT NULL;
+UPDATE site_domains SET verified_at = NULL, lapsed_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND checked_at = sqlc.arg(now) AND verified_at IS NOT NULL AND failing_since <= sqlc.arg(failing_before);
 
 -- name: ListDomainsToRecheck :many
 SELECT * FROM site_domains

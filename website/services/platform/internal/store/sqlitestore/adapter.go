@@ -410,12 +410,16 @@ func (q queries) MarkSiteDomainVerified(ctx context.Context, id string, at time.
 	return affected(q.q.MarkSiteDomainVerified(ctx, db.MarkSiteDomainVerifiedParams{Now: toNullTime(at), ID: id}))
 }
 
-func (q queries) MarkSiteDomainFailing(ctx context.Context, id string, at time.Time, problem string) error {
-	return affected(q.q.MarkSiteDomainFailing(ctx, db.MarkSiteDomainFailingParams{Now: toNullTime(at), Problem: nullString(problem), ID: id}))
+func (q queries) MarkSiteDomainProblem(ctx context.Context, id string, at time.Time, problem string, failing bool) error {
+	p := db.MarkSiteDomainProblemParams{Problem: nullString(problem), ID: id, Now: toNullTime(at)}
+	if failing {
+		p.FailingSince = toNullTime(at)
+	}
+	return affected(q.q.MarkSiteDomainProblem(ctx, p))
 }
 
-func (q queries) LapseSiteDomain(ctx context.Context, id string, at time.Time) error {
-	return affected(q.q.LapseSiteDomain(ctx, db.LapseSiteDomainParams{Now: toNullTime(at), ID: id}))
+func (q queries) LapseSiteDomain(ctx context.Context, id string, at, failingBefore time.Time) error {
+	return affected(q.q.LapseSiteDomain(ctx, db.LapseSiteDomainParams{Now: toNullTime(at), ID: id, FailingBefore: toNullTime(failingBefore)}))
 }
 
 func (q queries) ListDomainsToRecheck(ctx context.Context, checkedBefore time.Time, limit int) ([]store.SiteDomain, error) {

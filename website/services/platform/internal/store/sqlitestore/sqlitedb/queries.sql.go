@@ -1372,16 +1372,18 @@ func (q *Queries) GetVerifiedSiteDomain(ctx context.Context, domain string) (Sit
 }
 
 const lapseSiteDomain = `-- name: LapseSiteDomain :execrows
-UPDATE site_domains SET verified_at = NULL, lapsed_at = ?1 WHERE id = ?2 AND verified_at IS NOT NULL
+UPDATE site_domains SET verified_at = NULL, lapsed_at = ?1
+WHERE id = ?2 AND checked_at = ?1 AND verified_at IS NOT NULL AND failing_since <= ?3
 `
 
 type LapseSiteDomainParams struct {
-	Now sql.NullInt64
-	ID  string
+	Now           sql.NullInt64
+	ID            string
+	FailingBefore sql.NullInt64
 }
 
 func (q *Queries) LapseSiteDomain(ctx context.Context, arg LapseSiteDomainParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, lapseSiteDomain, arg.Now, arg.ID)
+	result, err := q.db.ExecContext(ctx, lapseSiteDomain, arg.Now, arg.ID, arg.FailingBefore)
 	if err != nil {
 		return 0, err
 	}
@@ -2193,19 +2195,25 @@ func (q *Queries) ListVerifiedDomainMap(ctx context.Context) ([]ListVerifiedDoma
 	return items, nil
 }
 
-const markSiteDomainFailing = `-- name: MarkSiteDomainFailing :execrows
+const markSiteDomainProblem = `-- name: MarkSiteDomainProblem :execrows
 UPDATE site_domains SET failing_since = COALESCE(failing_since, ?1), problem = ?2
-WHERE id = ?3
+WHERE id = ?3 AND checked_at = ?4
 `
 
-type MarkSiteDomainFailingParams struct {
-	Now     sql.NullInt64
-	Problem sql.NullString
-	ID      string
+type MarkSiteDomainProblemParams struct {
+	FailingSince sql.NullInt64
+	Problem      sql.NullString
+	ID           string
+	Now          sql.NullInt64
 }
 
-func (q *Queries) MarkSiteDomainFailing(ctx context.Context, arg MarkSiteDomainFailingParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markSiteDomainFailing, arg.Now, arg.Problem, arg.ID)
+func (q *Queries) MarkSiteDomainProblem(ctx context.Context, arg MarkSiteDomainProblemParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markSiteDomainProblem,
+		arg.FailingSince,
+		arg.Problem,
+		arg.ID,
+		arg.Now,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -2214,7 +2222,7 @@ func (q *Queries) MarkSiteDomainFailing(ctx context.Context, arg MarkSiteDomainF
 
 const markSiteDomainVerified = `-- name: MarkSiteDomainVerified :execrows
 UPDATE site_domains SET verified_at = COALESCE(verified_at, ?1), failing_since = NULL, lapsed_at = NULL, problem = NULL
-WHERE id = ?2
+WHERE id = ?2 AND checked_at = ?1
 `
 
 type MarkSiteDomainVerifiedParams struct {

@@ -44,21 +44,40 @@ func testSiteDomains(t *testing.T, s TestStore) {
 	must(t, s.SetSiteDomainChecked(ctx, www.ID, at(20), at(10)))
 	wantErr(t, s.SetSiteDomainChecked(ctx, "dom_missing", at(20), at(20)), store.ErrNotFound)
 
-	// Failing keeps the first time; verifying clears it and keeps the first verification.
-	must(t, s.MarkSiteDomainFailing(ctx, www.ID, at(20), "txt-missing"))
-	must(t, s.MarkSiteDomainFailing(ctx, www.ID, at(21), "txt-mismatch"))
+	// Only the check holding the turn (the latest checked_at) writes its outcome.
+	// A failing check starts the failure period; an unavailable one only says why.
+	must(t, s.MarkSiteDomainProblem(ctx, www.ID, at(20), "dns-unavailable", false))
 	got, _ = s.GetSiteDomain(ctx, blog.ID, "www.example.com")
-	if !got.FailingSince.Equal(at(20)) || got.Problem != "txt-mismatch" || !got.CheckedAt.Equal(at(20)) {
+	if got.FailingSince != nil || got.Problem != "dns-unavailable" {
+		t.Fatalf("unavailable %+v", got)
+	}
+	must(t, s.MarkSiteDomainProblem(ctx, www.ID, at(20), "txt-missing", true))
+	must(t, s.SetSiteDomainChecked(ctx, www.ID, at(21), at(21)))
+	must(t, s.MarkSiteDomainProblem(ctx, www.ID, at(21), "dns-unavailable", false))
+	// The superseded check at 20 changes nothing.
+	wantErr(t, s.MarkSiteDomainProblem(ctx, www.ID, at(20), "txt-mismatch", true), store.ErrNotFound)
+	wantErr(t, s.MarkSiteDomainVerified(ctx, www.ID, at(20)), store.ErrNotFound)
+	got, _ = s.GetSiteDomain(ctx, blog.ID, "www.example.com")
+	if got.VerifiedAt != nil || !got.FailingSince.Equal(at(20)) || got.Problem != "dns-unavailable" || !got.CheckedAt.Equal(at(21)) {
 		t.Fatalf("failing %+v", got)
 	}
+	// Verifying clears the failure and keeps the first verification.
+	check := func(d store.SiteDomain, minute int) {
+		t.Helper()
+		must(t, s.SetSiteDomainChecked(ctx, d.ID, at(minute), at(minute)))
+	}
+	check(www, 22)
 	must(t, s.MarkSiteDomainVerified(ctx, www.ID, at(22)))
+	check(www, 23)
 	must(t, s.MarkSiteDomainVerified(ctx, www.ID, at(23)))
 	got, _ = s.GetSiteDomain(ctx, blog.ID, "www.example.com")
 	if !got.VerifiedAt.Equal(at(22)) || got.FailingSince != nil || got.Problem != "" {
 		t.Fatalf("verified %+v", got)
 	}
 	// One verified claim per domain: the rival cannot be verified too.
+	check(rival, 24)
 	wantErr(t, s.MarkSiteDomainVerified(ctx, rival.ID, at(24)), store.ErrConflict)
+	check(apex, 25)
 	must(t, s.MarkSiteDomainVerified(ctx, apex.ID, at(25)))
 	if v, err := s.GetVerifiedSiteDomain(ctx, "www.example.com"); err != nil || v.ID != www.ID {
 		t.Fatalf("verified claim %+v %v", v, err)
@@ -70,6 +89,7 @@ func testSiteDomains(t *testing.T, s TestStore) {
 	other2 := store.Site{ID: store.NewID(store.PrefixSite), Name: "aardvark", CreatedBy: bob.ID, CreatedAt: base}
 	must(t, s.CreateSite(ctx, other2))
 	zoo := claim(other2, "zoo.example.net", 3)
+	check(zoo, 30)
 	must(t, s.MarkSiteDomainVerified(ctx, zoo.ID, at(30)))
 	entries, err := s.ListVerifiedDomainMap(ctx)
 	must(t, err)
@@ -79,25 +99,36 @@ func testSiteDomains(t *testing.T, s TestStore) {
 	}
 
 	// Rechecks are due once checked before the cutoff, least recently checked first.
-	must(t, s.SetSiteDomainChecked(ctx, apex.ID, at(5), at(5)))
-	must(t, s.SetSiteDomainChecked(ctx, zoo.ID, at(6), at(6)))
-	due, err := s.ListDomainsToRecheck(ctx, at(15), 10)
+	due, err := s.ListDomainsToRecheck(ctx, at(29), 10)
 	must(t, err)
-	if len(due) != 2 || due[0].ID != apex.ID || due[1].ID != zoo.ID {
+	if len(due) != 2 || due[0].ID != www.ID || due[1].ID != apex.ID {
 		t.Fatalf("due %+v", due)
 	}
-	if due, _ := s.ListDomainsToRecheck(ctx, at(15), 1); len(due) != 1 {
+	if due, _ := s.ListDomainsToRecheck(ctx, at(29), 1); len(due) != 1 {
 		t.Fatalf("limit %+v", due)
 	}
 
+	// A check lapses a domain only while it holds the turn and the domain
+	// has been failing since failingBefore: not within the grace period, not
+	// once a newer check has started, and not after a newer check passed.
+	check(www, 40)
+	must(t, s.MarkSiteDomainProblem(ctx, www.ID, at(40), "txt-missing", true))
+	wantErr(t, s.LapseSiteDomain(ctx, www.ID, at(40), at(39)), store.ErrNotFound)
+	check(www, 50)
+	wantErr(t, s.LapseSiteDomain(ctx, www.ID, at(40), at(40)), store.ErrNotFound)
+	must(t, s.MarkSiteDomainVerified(ctx, www.ID, at(50)))
+	wantErr(t, s.LapseSiteDomain(ctx, www.ID, at(50), at(50)), store.ErrNotFound)
+	check(www, 60)
+	must(t, s.MarkSiteDomainProblem(ctx, www.ID, at(60), "txt-missing", true))
+	must(t, s.LapseSiteDomain(ctx, www.ID, at(60), at(60)))
+	wantErr(t, s.LapseSiteDomain(ctx, www.ID, at(60), at(60)), store.ErrNotFound)
 	// A lapsed domain leaves the map and frees the domain for another claim.
-	must(t, s.LapseSiteDomain(ctx, www.ID, at(40)))
-	wantErr(t, s.LapseSiteDomain(ctx, www.ID, at(41)), store.ErrNotFound)
 	got, _ = s.GetSiteDomain(ctx, blog.ID, "www.example.com")
-	if got.VerifiedAt != nil || !got.LapsedAt.Equal(at(40)) {
+	if got.VerifiedAt != nil || !got.LapsedAt.Equal(at(60)) {
 		t.Fatalf("lapsed %+v", got)
 	}
-	must(t, s.MarkSiteDomainVerified(ctx, rival.ID, at(42)))
+	check(rival, 62)
+	must(t, s.MarkSiteDomainVerified(ctx, rival.ID, at(62)))
 	entries, _ = s.ListVerifiedDomainMap(ctx)
 	if len(entries) != 3 || entries[1] != (store.DomainMapEntry{Domain: "example.com", Site: "blog"}) ||
 		entries[2] != (store.DomainMapEntry{Domain: "www.example.com", Site: "other"}) {

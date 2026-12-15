@@ -64,7 +64,7 @@ func (r *Rechecker) Step(ctx context.Context, now time.Time) (RecheckResult, err
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
-			case errors.Is(err, store.ErrNotFound): // checked by another node since, or deleted
+			case errors.Is(err, store.ErrNotFound): // a later check took its turn, or deleted
 			case err != nil:
 				errs = append(errs, err)
 			default:
@@ -79,37 +79,38 @@ func (r *Rechecker) Step(ctx context.Context, now time.Time) (RecheckResult, err
 	return res, errors.Join(errs...)
 }
 
-// recheck checks one domain and records the outcome, lapsing the domain once
-// its record has been missing for Grace. ErrNotFound when another node has
-// checked it since it was listed.
+// recheck checks one domain and records the outcome. ErrNotFound when
+// another check has taken its turn since it was listed.
 func (r *Rechecker) recheck(ctx context.Context, d store.SiteDomain, now time.Time) (Outcome, bool, error) {
 	if err := r.Store.SetSiteDomainChecked(ctx, d.ID, now, now.Add(-RecheckInterval)); err != nil {
 		return Outcome{}, false, err
 	}
 	outcome := r.Verifier.Check(ctx, d.Domain, d.Token)
-	switch {
-	case outcome.OK:
-		return outcome, false, r.Store.MarkSiteDomainVerified(ctx, d.ID, now)
-	case !outcome.Definite:
-		return outcome, false, nil
-	}
-	if err := r.Store.MarkSiteDomainFailing(ctx, d.ID, now, outcome.Problem); err != nil {
-		return outcome, false, err
-	}
-	if d.FailingSince == nil || now.Sub(*d.FailingSince) < Grace {
-		return outcome, false, nil
-	}
-	return outcome, true, r.lapse(ctx, d, now)
+	var lapsed bool
+	err := r.Store.Tx(ctx, func(q store.Queries) (err error) {
+		lapsed, err = Record(ctx, q, d, now, outcome)
+		return err
+	})
+	return outcome, lapsed, err
 }
 
-// lapse unverifies a domain and records it in the audit log.
-func (r *Rechecker) lapse(ctx context.Context, d store.SiteDomain, now time.Time) error {
-	return r.Store.Tx(ctx, func(q store.Queries) error {
-		if err := q.LapseSiteDomain(ctx, d.ID, now); err != nil {
-			return err
-		}
-		return q.CreateAuditEvent(ctx, store.AuditEvent{
-			ID: store.NewID(store.PrefixAudit), Kind: "domain-lapse", Target: d.Domain, CreatedAt: now,
-		})
+// Record writes the outcome of d's check made at `at`, and lapses d, with
+// an audit event, once a definite failure finds its record missing for
+// Grace. It reports whether d lapsed. ErrNotFound when a later check has
+// been recorded since, which then changes nothing.
+func Record(ctx context.Context, q store.Queries, d store.SiteDomain, at time.Time, o Outcome) (bool, error) {
+	if o.OK {
+		return false, q.MarkSiteDomainVerified(ctx, d.ID, at)
+	}
+	if err := q.MarkSiteDomainProblem(ctx, d.ID, at, o.Problem, o.Definite); err != nil || !o.Definite {
+		return false, err
+	}
+	if err := q.LapseSiteDomain(ctx, d.ID, at, at.Add(-Grace)); errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, q.CreateAuditEvent(ctx, store.AuditEvent{
+		ID: store.NewID(store.PrefixAudit), Kind: "domain-lapse", Target: d.Domain, CreatedAt: at,
 	})
 }

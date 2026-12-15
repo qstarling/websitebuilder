@@ -32,18 +32,26 @@ func TestRecheckerStep(t *testing.T) {
 		if err := st.CreateSiteDomain(ctx, d); err != nil {
 			t.Fatal(err)
 		}
-		if d.VerifiedAt != nil {
-			if err := st.SetSiteDomainChecked(ctx, d.ID, *d.CheckedAt, *d.CheckedAt); err != nil {
+		// Each outcome is written by a check holding the turn, oldest first.
+		check := func(at *time.Time) {
+			if err := st.SetSiteDomainChecked(ctx, d.ID, *at, *at); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if d.VerifiedAt != nil {
+			check(d.VerifiedAt)
 			if err := st.MarkSiteDomainVerified(ctx, d.ID, *d.VerifiedAt); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if d.FailingSince != nil {
-			if err := st.MarkSiteDomainFailing(ctx, d.ID, *d.FailingSince, ProblemTXTMissing); err != nil {
+			check(d.FailingSince)
+			if err := st.MarkSiteDomainProblem(ctx, d.ID, *d.FailingSince, ProblemTXTMissing, true); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if d.CheckedAt != nil {
+			check(d.CheckedAt)
 		}
 		return d
 	}
@@ -99,8 +107,9 @@ func TestRecheckerStep(t *testing.T) {
 	if d := got["going.example.com"]; d.VerifiedAt == nil {
 		t.Errorf("going lapsed before its grace: %+v", d)
 	}
-	// A DNS failure says nothing about the domain: it only counts as checked.
-	if d := got["flaky.example.com"]; d.VerifiedAt == nil || !d.CheckedAt.Equal(now) {
+	// A DNS failure says nothing about the domain: it is checked, and says why, but its failure period is unchanged.
+	if d := got["flaky.example.com"]; d.VerifiedAt == nil || !d.CheckedAt.Equal(now) || d.Problem != ProblemDNSUnavailable ||
+		!d.FailingSince.Equal(*longGone.FailingSince) {
 		t.Errorf("flaky %+v", d)
 	}
 	if d := got["fresh.example.com"]; !d.CheckedAt.Equal(*fresh.CheckedAt) {

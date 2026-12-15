@@ -212,23 +212,24 @@ func (s *Server) verifyDomain(w http.ResponseWriter, r *http.Request, rq *reques
 	}
 	outcome := s.verifier.Check(ctx, d.Domain, d.Token)
 	s.metrics.domainChecks.Inc(outcome.Label())
-	err = s.writeTx(r, rq, func(q store.Queries) error {
-		switch {
-		case outcome.OK:
-			if err := q.MarkSiteDomainVerified(ctx, d.ID, rq.now); !errors.Is(err, store.ErrConflict) {
-				return err
-			}
+	var lapsed bool
+	err = s.writeTx(r, rq, func(q store.Queries) (err error) {
+		lapsed, err = domains.Record(ctx, q, d, rq.now, outcome)
+		if errors.Is(err, store.ErrConflict) {
 			return errDomainInUse
-		case outcome.Definite:
-			return q.MarkSiteDomainFailing(ctx, d.ID, rq.now, outcome.Problem)
 		}
-		return nil
+		return err
 	})
-	if err != nil {
+	// When a later check has been recorded since, the answer is what it found.
+	superseded := errors.Is(err, store.ErrNotFound)
+	switch {
+	case superseded:
+	case err != nil:
 		s.failTx(w, r, err)
 		return
-	}
-	if outcome.OK && d.VerifiedAt == nil {
+	case lapsed:
+		s.metrics.domainsLapsed.Inc()
+	case outcome.OK && d.VerifiedAt == nil:
 		s.audit(ctx, rq, "domain-verify", rq.actor.User.ID, ascii)
 	}
 	views, err := s.siteDomainViews(ctx, d.SiteID)
@@ -238,9 +239,6 @@ func (s *Server) verifyDomain(w http.ResponseWriter, r *http.Request, rq *reques
 	}
 	for _, v := range views {
 		if v.Domain == ascii {
-			if !outcome.Definite {
-				v.Problem = &outcome.Problem
-			}
 			writeJSON(w, http.StatusOK, v)
 			return
 		}
