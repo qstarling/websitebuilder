@@ -2,6 +2,7 @@
  * @fileoverview `pb content export` and `pb content import`: a document's posts and projects as Markdown files in a
  * folder, and back. Export records in `<dir>/.pb/` what it wrote; import applies the files to that base, merges
  * the result with the document as it is now if that changed meanwhile, checks it, and only then writes anything.
+ * `pb pull` and `pb push` (sync.ts) share the reading, checking, reporting and rewriting steps here.
  */
 
 import { relative, resolve } from 'node:path';
@@ -12,8 +13,8 @@ import { checkContent, type Located } from './check.js';
 import { changedFields, fileToItem, itemToFile, type FileItem, type Issue, type Issues } from './codec.js';
 import { ContentError, readCapped, readContentFolder, removeContentFile, requireFolder, writeContentFile, type ContentFile } from './files.js';
 import { fileNameFor, itemKey, toPosix } from './layout.js';
-import { applyFiles, threeWay, type Conflict, type TrackedItems } from './merge.js';
-import { formatChanges, formatIssues, reportJson, summarize } from './report.js';
+import { applyFiles, threeWay, type Applied, type Conflict, type TrackedItems } from './merge.js';
+import { formatChanges, formatIssues, reportJson, shown, summarize, type Report } from './report.js';
 import { MAX_DOCUMENT_BYTES, readState, sha256, writeState } from './state.js';
 
 export interface ExportOptions {
@@ -35,13 +36,13 @@ export interface ImportOptions {
   now?: number;
 }
 
-interface LoadedDocument {
+export interface LoadedDocument {
   bytes: Uint8Array;
   text: string;
   doc: SiteDocument;
 }
 
-function parseDocument(bytes: Uint8Array, label: string): LoadedDocument {
+export function parseDocument(bytes: Uint8Array, label: string): LoadedDocument {
   const text = new TextDecoder().decode(bytes);
   let data: unknown;
   try {
@@ -57,13 +58,13 @@ function parseDocument(bytes: Uint8Array, label: string): LoadedDocument {
 const readDocument = async (path: string) => parseDocument(await readCapped(resolve(path), MAX_DOCUMENT_BYTES, path), path);
 
 /** The document as JSON, indented as `like` was (compact when it was not), and ending as it did. */
-function formatLike(like: string, doc: SiteDocument): string {
+export function formatLike(like: string, doc: SiteDocument): string {
   const indent = /^\{\r?\n([ \t]+)"/.exec(like)?.[1];
   return `${JSON.stringify(doc, null, indent)}${like.endsWith('\n') ? '\n' : ''}`;
 }
 
 /** Runs `write`, turning a refused or failed write into a ContentError (exit 1). */
-async function writing<T>(what: string, write: () => Promise<T>): Promise<T> {
+export async function writing<T>(what: string, write: () => Promise<T>): Promise<T> {
   try {
     return await write();
   } catch (error) {
@@ -94,7 +95,7 @@ export async function contentExport(document: string, options: ExportOptions, io
   const unreadable = new Set(folder.errors.map((issue) => issue.path));
   const strangers = [...onDisk.keys(), ...unreadable].filter((path) => !known.has(path));
   if (strangers.length > 0 && !options.force) {
-    throw new ContentError(`${options.dir} has files it was not exported to: ${strangers.join(', ')}. Move them away, or pass --force to export beside them.`);
+    throw new ContentError(`${options.dir} has files it was not exported to: ${strangers.map(shown).join(', ')}. Move them away, or pass --force to export beside them.`);
   }
 
   const taken = new Set([...onDisk.keys(), ...unreadable, ...known].map((path) => path.toLowerCase()));
@@ -135,7 +136,7 @@ export async function contentExport(document: string, options: ExportOptions, io
 }
 
 /** A conflict between the files and the document as it is now, as an error at the item's file. */
-function conflictIssue(conflict: Conflict, path: string, document: string): Issue {
+export function conflictIssue(conflict: Conflict, path: string, document: string): Issue {
   const what = conflict.deleted === 'ours'
     ? `was deleted here, but ${document} changed its ${conflict.fields.join(', ')}`
     : conflict.deleted === 'theirs'
@@ -153,20 +154,13 @@ export async function contentImport(document: string, options: ImportOptions, io
   const source = previous?.state.source;
   const sameSource = source?.kind === 'file' && source.document === fileSource(root, document).document;
   const base = previous && sameSource && sha256(target.bytes) !== previous.state.baseSha256 ? parseDocument(previous.base, '.pb/base.json') : target;
-  const folder = await readContentFolder(root);
-  const issues: Issues = { errors: [...folder.errors], warnings: [...folder.warnings] };
-  const fileItems: FileItem[] = [];
-  for (const result of folder.files.map((file) => fileToItem(file.text, file.path, { ignoreUnknown: options.ignoreUnknown === true }))) {
-    issues.errors.push(...result.errors);
-    issues.warnings.push(...result.warnings);
-    if (result.file) fileItems.push(result.file);
-  }
-  const applied = applyFiles(base.doc, fileItems, previous?.state.items ?? {}, {
+  const read = await readFileItems(root, options.ignoreUnknown === true);
+  const { issues } = read;
+  const applied = applyFiles(base.doc, read.items, previous?.state.items ?? {}, {
     delete: options.delete === true,
     ...(options.now === undefined ? {} : { now: options.now }),
   });
-  issues.errors.push(...applied.errors);
-  issues.warnings.push(...applied.warnings);
+  addIssues(issues, applied);
   let doc = applied.doc;
   if (base !== target) {
     const merged = threeWay(base.doc, applied.doc, target.doc);
@@ -176,20 +170,8 @@ export async function contentImport(document: string, options: ImportOptions, io
       issues.errors.push(conflictIssue(conflict, path, document));
     }
   }
-  const changed = new Set(applied.changes.filter((change) => change.status !== 'D').map((change) => itemKey(change.kind, change.id)));
-  if (issues.errors.length === 0) {
-    const checked = checkContent(doc, applied.located.filter((entry) => changed.has(itemKey(entry.kind, entry.id))));
-    issues.errors.push(...checked.errors);
-    issues.warnings.push(...checked.warnings);
-  }
-
-  const report = { changes: applied.changes, ...issues };
-  const notes = (text: string) => (options.json ? io.stderr(text) : io.stdout(text));
-  if (options.json) io.stdout(reportJson(report));
-  else {
-    io.stdout(formatChanges(report.changes));
-    io.stderr(formatIssues(issues));
-  }
+  checkChanged(doc, applied, issues);
+  const notes = printReport({ changes: applied.changes, ...issues }, options, io);
   const out = options.out ?? document;
   if (issues.errors.length > 0) {
     io.stderr(`${issues.errors.length} error(s). Nothing was written.\n`);
@@ -202,18 +184,70 @@ export async function contentImport(document: string, options: ImportOptions, io
   const bytes = doc === target.doc ? target.bytes : new TextEncoder().encode(formatLike(target.text, doc));
   if (doc !== target.doc || out !== document) await writing(out, () => writeFileAtomic(resolve(out), bytes));
   await writing(options.dir, async () => {
-    const items = await syncFiles(root, doc, applied.located, fileItems, folder.files);
-    // Items deleted here stay tracked until --delete deletes them, so that a later import can; not when a new file
-    // took the name, since each file is one item's.
-    const paths = new Set(Object.values(items).map((item) => item.path));
-    for (const change of applied.changes.filter((candidate) => candidate.needsDelete && !paths.has(candidate.path))) {
-      const key = itemKey(change.kind, change.id);
-      items[key] = previous!.state.items[key]!;
-    }
+    const items = await rewriteFiles(root, doc, applied, read, previous?.state.items ?? {});
     await writeState(root, { version: 1, source: fileSource(root, out), baseSha256: sha256(bytes), items, conflicts: [] }, bytes, doc);
   });
   notes(doc === target.doc ? `Nothing to import: ${out} is up to date.\n` : `Imported ${summarize(applied.changes)} into ${out}.\n`);
   return 0;
+}
+
+export const addIssues = (to: Issues, from: Issues): void => {
+  to.errors.push(...from.errors);
+  to.warnings.push(...from.warnings);
+};
+
+/** The folder's content files, and the items in them; problems reading either are issues. */
+export interface ReadFiles {
+  files: ContentFile[];
+  items: FileItem[];
+  issues: Issues;
+}
+
+export async function readFileItems(root: string, ignoreUnknown: boolean): Promise<ReadFiles> {
+  const folder = await readContentFolder(root);
+  const issues: Issues = { errors: [...folder.errors], warnings: [...folder.warnings] };
+  const items: FileItem[] = [];
+  for (const file of folder.files) {
+    const result = fileToItem(file.text, file.path, { ignoreUnknown });
+    addIssues(issues, result);
+    if (result.file) items.push(result.file);
+  }
+  return { files: folder.files, items, issues };
+}
+
+/** Checks `doc` (the files applied, and merged) at the items the files changed, unless there are errors already. */
+export function checkChanged(doc: SiteDocument, applied: Applied, issues: Issues): void {
+  if (issues.errors.length > 0) return;
+  const changed = new Set(applied.changes.filter((change) => change.status !== 'D').map((change) => itemKey(change.kind, change.id)));
+  addIssues(issues, checkContent(doc, applied.located.filter((entry) => changed.has(itemKey(entry.kind, entry.id)))));
+}
+
+/**
+ * Prints a report: the changes on stdout and the issues on stderr, or all of it as JSON on stdout. Returns how to
+ * print a closing note: on stdout, or on stderr when stdout is JSON.
+ */
+export function printReport(report: Report, options: { json?: boolean }, io: Io, base: { revision?: string } = {}): (text: string) => void {
+  if (options.json) io.stdout(reportJson(report, base));
+  else {
+    io.stdout(formatChanges(report.changes));
+    io.stderr(formatIssues(report));
+  }
+  return (text) => (options.json ? io.stderr(text) : io.stdout(text));
+}
+
+/**
+ * After the files were applied and `doc` written or pushed: brings the files in line with it (syncFiles), and
+ * returns what the state tracks. Items deleted here stay tracked until --delete deletes them, so that a later run
+ * can; not when a new file took the name, since each file is one item's.
+ */
+export async function rewriteFiles(root: string, doc: SiteDocument, applied: Applied, read: ReadFiles, tracked: TrackedItems): Promise<Record<string, TrackedItems[string]>> {
+  const items = await syncFiles(root, doc, applied.located, read.items, read.files);
+  const paths = new Set(Object.values(items).map((item) => item.path));
+  for (const change of applied.changes.filter((candidate) => candidate.needsDelete && !paths.has(candidate.path))) {
+    const key = itemKey(change.kind, change.id);
+    items[key] = tracked[key]!;
+  }
+  return items;
 }
 
 /**

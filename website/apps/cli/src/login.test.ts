@@ -163,6 +163,19 @@ describe('pb login', () => {
     expect(await run(['logout'], capture().io, env(), deps)).toBe(0);
   });
 
+  it('asks the approval to pre-check each --scope, and refuses a scope it does not know', async () => {
+    const c = capture();
+    expect(await run(['login', '--api', fakeApi.url, '--scope', 'projects:read', '--scope', 'projects:write', '--scope', 'projects:read'], c.io, env(), deps)).toBe(0);
+    expect(c.err()).toContain(`${fakeApi.url}/?cli-login=BCDF-GHJK&scope=projects%3Aread&scope=projects%3Awrite\n`);
+    const unknown = capture();
+    expect(await run(['login', '--api', fakeApi.url, '--scope', 'admin'], unknown.io, env(), deps)).toBe(2);
+    expect(unknown.err()).toContain('"admin" is not a scope: choose from deploy, promote, projects:read, projects:write.');
+    const withToken = capture();
+    expect(await run(['login', '--with-token', '--api', fakeApi.url, '--scope', 'deploy'], withToken.io, env(), deps)).toBe(2);
+    expect(withToken.err()).toContain('--scope does not go with --with-token');
+    expect(fakeApi.polls).toBe(3);
+  });
+
   it('stops when the login is denied', async () => {
     fakeApi.outcome = 'deny';
     const c = capture();

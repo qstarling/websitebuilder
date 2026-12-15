@@ -64,7 +64,7 @@ export interface Applied extends Issues {
 }
 
 /** `item` with `fields` taken from `from`; a field `from` leaves out is removed. */
-function withFields(item: ContentItem, from: Partial<ContentItem>, fields: readonly ItemField[]): ContentItem {
+export function withFields(item: ContentItem, from: Partial<ContentItem>, fields: readonly ItemField[]): ContentItem {
   const out: Record<string, unknown> = { ...item };
   for (const field of fields) {
     if (from[field] === undefined) delete out[field];

@@ -189,6 +189,32 @@ describe('pb publish: errors', () => {
   });
 });
 
+describe('pb pull and pb push: usage', () => {
+  it.each([
+    [['pull', 'extra', '--dir', 'd'], '"pb pull" takes no arguments.'],
+    [['push', '--dir', 'd', '--project', 'blog'], '--project is not an option of "pb push"'],
+    [['push', '--dir', 'd', '--force'], '--force is not an option of "pb push"'],
+    [['pull', '--dir', 'd', '-m', 'x'], '--message is not an option of "pb pull"'],
+    [['pull', '--dir', 'd', '--delete'], '--delete is not an option of "pb pull"'],
+    [['deploy', 'a.json', '--site', 'blog', '--scope', 'deploy'], '--scope is not an option of "pb deploy"'],
+    [['pull', '--dir', ''], 'Missing --dir'],
+    [['pull', '--dir', 'd', '--project', ''], '--project needs a project\'s id or name.'],
+    [['pull', '--dir', 'd', '--configuration', 'a/b'], '"a/b" is not a configuration\'s name.'],
+  ])('exits 2 for %j', async (argv, message) => {
+    const c = capture();
+    expect(await run(argv, c.io)).toBe(2);
+    expect(c.err()).toContain(message);
+  });
+
+  it('documents them, and their exit codes', async () => {
+    const c = capture();
+    await run(['--help'], c.io);
+    for (const text of ['pb pull --project <id|name> --dir <dir>', 'pb push [--dir <dir>] [-m <message>]', '--scope <scope>', '<name>.remote.md', 'pulled or\npushed']) {
+      expect(c.out()).toContain(text);
+    }
+  });
+});
+
 describe('writeSite safety', () => {
   const file = (path: string) => ({ path, content: 'x', contentType: 'text/plain' });
 

@@ -1,8 +1,10 @@
 /**
- * The CLI's client for pb-api (website/services/platform): the device login, who a token acts for, revoking it, and
- * the short-lived deploy tokens pb-host takes. Every request carries the API token as a bearer, never in a URL.
+ * The CLI's client for pb-api (website/services/platform): the device login, who a token acts for, revoking it, the
+ * short-lived deploy tokens pb-host takes, and a project configuration's document, read and pushed. Every request
+ * carries the API token as a bearer, never in a URL.
  */
 
+import { createHash } from 'node:crypto';
 import { trimTrailingSlashes } from '@portfolio-blog/document';
 import { DeployError } from '@portfolio-blog/publisher';
 
@@ -30,6 +32,24 @@ export interface DeviceLogin {
 export interface WhoAmI {
   user: { username: string; displayName: string };
   token: { id: string; name: string; scopes: string[]; sites: string[]; allSites: boolean; expiresAt: string };
+}
+
+/** pb-api's ids, and a configuration's name, as `.pb/state.json` and the commands accept them. */
+export const PROJECT_ID = /^prj_[A-Za-z0-9]{1,64}$/;
+export const REVISION_ID = /^rev_[A-Za-z0-9]{1,64}$/;
+export const CONFIGURATION_NAME = /^[^/\p{Cc}]{1,100}$/u;
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  siteId: string | null;
+}
+
+/** Who moved a configuration's head since the revision a push was based on, and to which revision. */
+export interface MovedHead {
+  id: string;
+  createdAt: string;
+  author: string;
 }
 
 export interface IssuedDeployToken {
@@ -77,52 +97,123 @@ const MESSAGES: Record<string, string> = {
   'invalid-token': 'Your API token is not valid any more (expired, revoked, or for another server). Run pb login again.',
   'insufficient-scope': 'Your API token does not have the scope this needs. Run pb login again and choose it.',
   'not-configured': 'The account server does not issue deploy tokens: it needs a signing key and pb-host\'s address (-host-url).',
+  'head-moved': 'The configuration changed since the revision this is based on. Run pb pull, then push again.',
+  'if-match-required': 'The account server needs the revision a push is based on. Run pb pull, then push again.',
+  'document-too-large': 'The document is larger than the account server takes.',
+  'rate-limited': 'Too many requests to the account server; try again later.',
 };
+
+/** A push refused because the configuration's head moved: `head` is where it is now. */
+export class HeadMovedError extends PlatformError {
+  constructor(readonly head: MovedHead) {
+    super(MESSAGES['head-moved']!, 412, 'head-moved');
+    this.name = 'HeadMovedError';
+  }
+}
+
+/** Bytes in lowercase RFC 4648 base32 without padding, as pb-api writes its ids. */
+function base32(bytes: Uint8Array): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  let out = '';
+  let value = 0;
+  let bits = 0;
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    for (; bits >= 5; bits -= 5) out += alphabet[(value >>> (bits - 5)) & 31];
+  }
+  return bits > 0 ? out + alphabet[(value << (5 - bits)) & 31] : out;
+}
+
+/**
+ * The Idempotency-Key of a push: the same document pushed onto the same base gets the same key, so a retry after a
+ * lost answer is replayed rather than pushed twice.
+ */
+export const pushKey = (base: string, document: string): string =>
+  base32(createHash('sha256').update(base + createHash('sha256').update(document).digest('hex')).digest());
+
+/** A response's body, refused once it is larger than `max` bytes, however it is sent. */
+async function readBody(response: Response, max: number): Promise<Uint8Array> {
+  const tooLarge = () => new PlatformError(`The account server sent a document larger than ${max / 1024 / 1024} MiB.`);
+  if (Number(response.headers.get('Content-Length')) > max) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  for (let chunk = await reader?.read(); chunk && !chunk.done; chunk = await reader!.read()) {
+    size += chunk.value.length;
+    if (size > max) {
+      await reader!.cancel();
+      throw tooLarge();
+    }
+    chunks.push(chunk.value);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text().catch(() => '');
+  try {
+    return text === '' ? null : JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** A refusal from pb-api as an error with a message to show: the issues of an invalid document, a 429's wait. */
+function refusal(response: Response, data: unknown): PlatformError {
+  const error = (data as { error?: { code?: unknown; message?: unknown; issues?: unknown; head?: Partial<MovedHead> } } | null)?.error;
+  const code = typeof error?.code === 'string' ? error.code : undefined;
+  const head = error?.head;
+  if (code === 'head-moved' && typeof head?.id === 'string' && typeof head.author === 'string' && typeof head.createdAt === 'string') {
+    return new HeadMovedError({ id: head.id, author: head.author, createdAt: head.createdAt });
+  }
+  let message = (code !== undefined ? MESSAGES[code] : undefined) ?? (typeof error?.message === 'string' ? error.message : `The account server answered ${response.status}.`);
+  const wait = response.headers.get('Retry-After');
+  if (code === 'rate-limited' && wait !== null && /^\d{1,6}$/.test(wait)) message = `Too many requests to the account server; try again in ${wait} seconds.`;
+  if (Array.isArray(error?.issues)) {
+    const issues = error.issues as { path?: unknown; message?: unknown }[];
+    message += issues.slice(0, 20).map((issue) => `\n  ${String(issue.path ?? '')}: ${String(issue.message ?? '')}`).join('');
+  }
+  return new PlatformError(message, response.status, code);
+}
 
 /** A client for the account server at `apiUrl`, which must be https but for localhost. */
 export function createPlatform(apiUrl: string, fetcher: PlatformFetch = (url, init) => fetch(url, init)) {
   const base = `${requireSecureUrl(apiUrl, 'The account server')}/api/v1`;
 
-  async function send(method: string, path: string, token: string | null, body?: unknown): Promise<{ status: number; data: unknown }> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (token !== null) headers.Authorization = `Bearer ${token}`;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    let response: Response;
+  async function send(method: string, path: string, token: string | null, body?: string, headers: Record<string, string> = {}): Promise<Response> {
+    const all: Record<string, string> = { Accept: 'application/json', ...headers };
+    if (token !== null) all.Authorization = `Bearer ${token}`;
+    if (body !== undefined) all['Content-Type'] = 'application/json';
     try {
-      response = await fetcher(base + path, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+      return await fetcher(base + path, { method, headers: all, ...(body !== undefined ? { body } : {}) });
     } catch {
       throw new PlatformError(`Could not reach the account server at ${apiUrl}.`);
     }
-    const text = await response.text().catch(() => '');
-    let data: unknown;
-    try {
-      data = text === '' ? null : JSON.parse(text);
-    } catch {
-      data = null;
-    }
-    return { status: response.status, data };
   }
 
-  /** The answer's data, or a PlatformError for a refusal. */
-  async function call<T>(method: string, path: string, token: string | null, body?: unknown): Promise<T> {
-    const { status, data } = await send(method, path, token, body);
-    if (status >= 200 && status < 300) return data as T;
-    throw refusal(status, data);
+  /** The answer's data, or a PlatformError for a refusal. `body` is sent as JSON; a string is JSON already. */
+  async function call<T>(method: string, path: string, token: string | null, body?: unknown, headers?: Record<string, string>): Promise<T> {
+    const response = await send(method, path, token, typeof body === 'string' || body === undefined ? body : JSON.stringify(body), headers);
+    const data = await readJson(response);
+    if (response.ok) return data as T;
+    throw refusal(response, data);
   }
 
-  function refusal(status: number, data: unknown): PlatformError {
-    const error = (data as { error?: { code?: unknown; message?: unknown } } | null)?.error;
-    const code = typeof error?.code === 'string' ? error.code : undefined;
-    const message = (code !== undefined ? MESSAGES[code] : undefined) ?? (typeof error?.message === 'string' ? error.message : `The account server answered ${status}.`);
-    return new PlatformError(message, status, code);
-  }
+  const configurationPath = (projectId: string, configuration: string) =>
+    `/projects/${encodeURIComponent(projectId)}/configurations/${encodeURIComponent(configuration)}`;
 
   return {
     startLogin: (name: string) => call<DeviceLogin>('POST', '/cli/login', null, { name }),
 
     /** One poll of a device login. */
     async poll(deviceCode: string): Promise<PollResult> {
-      const { status, data } = await send('POST', '/cli/login/poll', null, { deviceCode });
+      const response = await send('POST', '/cli/login/poll', null, JSON.stringify({ deviceCode }));
+      const { status } = response;
+      const data = await readJson(response);
       const code = (data as { error?: { code?: unknown } } | null)?.error?.code;
       if (status === 200) {
         const answer = data as { token?: unknown; user?: { username?: unknown } };
@@ -133,7 +224,7 @@ export function createPlatform(apiUrl: string, fetcher: PlatformFetch = (url, in
       if (code === 'slow-down') return { kind: 'slow-down' };
       if (status === 403) return { kind: 'denied' };
       if (status === 410) return { kind: 'expired' };
-      throw refusal(status, data);
+      throw refusal(response, data);
     },
 
     whoami: (token: string) => call<WhoAmI>('GET', '/session', token),
@@ -147,6 +238,49 @@ export function createPlatform(apiUrl: string, fetcher: PlatformFetch = (url, in
       const issued = await call<Partial<IssuedDeployToken>>('POST', `/sites/${encodeURIComponent(site)}/deploy-tokens`, token, { access });
       if (typeof issued.token !== 'string' || typeof issued.hostUrl !== 'string') throw new PlatformError('The account server sent back something that is not a deploy token.');
       return issued as IssuedDeployToken;
+    },
+
+    /** Every project the token reaches. */
+    async listProjects(token: string): Promise<ProjectSummary[]> {
+      const projects: ProjectSummary[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await call<{ items?: ProjectSummary[]; nextCursor?: string }>('GET', `/projects${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, token);
+        projects.push(...(page?.items ?? []));
+        cursor = page?.nextCursor;
+      } while (cursor);
+      return projects;
+    },
+
+    /**
+     * A configuration's document as stored, with the revision it is; null when that is still `known`. A document
+     * larger than `maxBytes` is refused.
+     */
+    async getConfigurationDocument(token: string, projectId: string, configuration: string, known: string | undefined, maxBytes: number) {
+      const response = await send('GET', `${configurationPath(projectId, configuration)}/document`, token, undefined, known ? { 'If-None-Match': `"${known}"` } : {});
+      if (response.status === 304 && known) return null;
+      if (!response.ok) throw refusal(response, await readJson(response));
+      const revision = /^"([^"]*)"$/.exec(response.headers.get('ETag') ?? '')?.[1];
+      if (revision === undefined || !REVISION_ID.test(revision)) {
+        await response.body?.cancel();
+        throw new PlatformError('The account server sent a document without the revision it is.');
+      }
+      return { bytes: await readBody(response, maxBytes), revision };
+    },
+
+    /**
+     * Pushes `document` (JSON text) as the configuration's next revision, of kind import, if its head is still
+     * `base`; returns the new revision. A moved head is a HeadMovedError.
+     */
+    async pushRevision(token: string, projectId: string, configuration: string, push: { base: string; document: string; message: string }): Promise<string> {
+      const body = `{"document":${push.document},"kind":"import","message":${JSON.stringify(push.message)}}`;
+      const created = await call<{ revision?: { id?: unknown } } | null>('POST', `${configurationPath(projectId, configuration)}/revisions`, token, body, {
+        'If-Match': `"${push.base}"`,
+        'Idempotency-Key': pushKey(push.base, push.document),
+      });
+      const id = created?.revision?.id;
+      if (typeof id !== 'string' || !REVISION_ID.test(id)) throw new PlatformError('The account server sent back something that is not a revision.');
+      return id;
     },
   };
 }

@@ -8,3 +8,5 @@ export { writeFileAtomic } from './write.js';
 export { contentExport, contentImport } from './content/commands.js';
 export type { ExportOptions, ImportOptions } from './content/commands.js';
 export { ContentError } from './content/files.js';
+export { pull, push } from './content/sync.js';
+export type { PullOptions, PushOptions, SyncDeps } from './content/sync.js';

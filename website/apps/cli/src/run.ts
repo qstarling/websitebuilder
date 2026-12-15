@@ -23,10 +23,11 @@ import {
   type SiteFile,
 } from '@portfolio-blog/publisher';
 import { CredentialsError, readCredentials } from './credentials.js';
-import { loginCommand, logoutCommand, whoamiCommand, type LoginDeps } from './login.js';
+import { SCOPES, loginCommand, logoutCommand, whoamiCommand, type LoginDeps } from './login.js';
 import { contentExport, contentImport } from './content/commands.js';
-import { ContentError } from './content/files.js';
-import { createPlatform, isPlainHttpElsewhere, requireSecureUrl, type DeployAccess } from './platform.js';
+import { ContentError, kindAt } from './content/files.js';
+import { pull, push } from './content/sync.js';
+import { CONFIGURATION_NAME, createPlatform, isPlainHttpElsewhere, requireSecureUrl, type DeployAccess } from './platform.js';
 import { writeSite } from './write.js';
 
 export interface Io {
@@ -45,6 +46,9 @@ export const USAGE = `Usage:
   pb whoami                                          Who the saved token acts for, and what it may do
   pb content export <document.json> --dir <dir>      Write the posts and projects to Markdown files in a folder
   pb content import <document.json> --dir <dir>      Read the folder's files back into the document
+  pb pull --project <id|name> --dir <dir>            Fetch a project's posts and projects from the account server into
+                                                     a folder; later pulls merge its changes with the folder's
+  pb push [--dir <dir>] [-m <message>]               Send the folder's changes to the project as its next revision
 
 Publishing options (publish and deploy):
   -o, --out <dir>        Folder to write the site to (publish; required; content import: see below)
@@ -69,6 +73,8 @@ Hosting options (deploy, deploys, promote):
 Account options (login):
       --api <url>        The account server, e.g. https://builder.example.com (default: $PB_API_URL, or the saved one)
       --with-token       Read an API token from standard input instead of approving in the editor
+      --scope <scope>    Ask for a scope (repeatable): ${SCOPES.join(', ')}. The approval pre-checks them,
+                         and you still choose. pull needs projects:read, push projects:write
   The token is kept in $XDG_CONFIG_HOME/pb/credentials.json (or ~/.config/pb/), readable only by you.
 
 Content options (content export and import):
@@ -82,10 +88,22 @@ Content options (content export and import):
   Each file is front matter (id, title, route, publishedAt, excerpt, tags, coverImage) and the Markdown body. A
   file without an id is matched by its route, or is a new item; import writes the id into it.
 
+Sync options (pull and push; --dir, --delete, --ignore-unknown, --dry-run and --json as for content import):
+      --project <id|name> Pull: the project, the first time; the folder remembers it, and --dir then defaults to
+                         the current folder
+      --configuration <name> Pull: the project's configuration (default: main)
+      --force            Pull: the first time, write beside files the folder already has
+  -m, --message <text>   Push: the revision's message (default: what changed)
+  Signed in with pb login (a token for one site is best), pull merges the server's changes with the folder's, field
+  by field. A field changed on both sides keeps the folder's value, and the server's version is written beside the
+  file as <name>.remote.md: push refuses until each is deleted. Push sends nothing if the project changed since the
+  last pull; it says who changed it, and pb pull merges that.
+
   -h, --help             Show this help
 
-Exit codes: 0 done, 1 refused: the site could not be published or deployed, or the content not imported (nothing is
-written or made live), 2 bad usage.
+Exit codes: 0 done, 1 refused: the site could not be published or deployed, or the content not imported, pulled or
+pushed (a check failed, a conflict, or the project changed since the last pull: nothing is written, sent or made
+live), 2 bad usage.
 `;
 
 const issueLine = (label: string, issue: PublishIssue) => `${label}: ${issue.message}\n`;
@@ -145,6 +163,10 @@ const OPTIONS = {
   'ignore-unknown': { type: 'boolean' },
   'dry-run': { type: 'boolean' },
   json: { type: 'boolean' },
+  project: { type: 'string' },
+  configuration: { type: 'string' },
+  message: { type: 'string', short: 'm' },
+  scope: { type: 'string', multiple: true },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
@@ -164,15 +186,19 @@ const ONLY_FOR: Record<string, readonly string[]> = {
   prod: ['deploy'],
   api: ['login'],
   'with-token': ['login'],
-  dir: ['content export', 'content import'],
-  force: ['content export'],
-  delete: ['content import'],
-  'ignore-unknown': ['content import'],
-  'dry-run': ['content import'],
-  json: ['content import'],
+  scope: ['login'],
+  dir: ['content export', 'content import', 'pull', 'push'],
+  force: ['content export', 'pull'],
+  delete: ['content import', 'push'],
+  'ignore-unknown': ['content import', 'push'],
+  'dry-run': ['content import', 'pull', 'push'],
+  json: ['content import', 'pull', 'push'],
+  project: ['pull'],
+  configuration: ['pull'],
+  message: ['push'],
 };
 
-const COMMANDS = ['publish', 'deploy', 'deploys', 'promote', 'login', 'logout', 'whoami', 'content'];
+const COMMANDS = ['publish', 'deploy', 'deploys', 'promote', 'login', 'logout', 'whoami', 'content', 'pull', 'push'];
 
 class UsageError extends Error {}
 
@@ -215,7 +241,13 @@ export async function run(argv: readonly string[], io: Io, env: Env = process.en
         return await contentCommand(args[0]!, args.slice(1), values, io);
     }
     if (args.length > 0) throw new UsageError(`"pb ${command}" takes no arguments.`);
-    if (command === 'login') return await loginCommand({ ...(values.api !== undefined ? { api: values.api } : {}), withToken: values['with-token'] === true }, io, env, deps);
+    switch (command) {
+      case 'pull':
+      case 'push':
+        return await syncCommand(command, values, io, env, deps);
+      case 'login':
+        return await loginCommand(loginOptions(values), io, env, deps);
+    }
     return command === 'logout' ? await logoutCommand(io, env, deps) : await whoamiCommand(io, env, deps);
   } catch (error) {
     if (error instanceof UsageError) {
@@ -364,6 +396,32 @@ function contentCommand(subcommand: string, args: readonly string[], values: Val
     dryRun: values['dry-run'] === true,
     json: values.json === true,
   }, io);
+}
+
+function loginOptions(values: Values): Parameters<typeof loginCommand>[0] {
+  const scopes = [...new Set(values.scope ?? [])];
+  const unknown = scopes.find((scope) => !(SCOPES as readonly string[]).includes(scope));
+  if (unknown !== undefined) throw new UsageError(`${JSON.stringify(unknown)} is not a scope: choose from ${SCOPES.join(', ')}.`);
+  if (values['with-token'] && scopes.length > 0) throw new UsageError('--scope does not go with --with-token: choose the scopes when you make the token.');
+  return { ...(values.api !== undefined ? { api: values.api } : {}), withToken: values['with-token'] === true, scopes };
+}
+
+/** pull and push: --dir, or the current folder once pb pull has written to it. */
+async function syncCommand(command: 'pull' | 'push', values: Values, io: Io, env: Env, deps: LoginDeps): Promise<number> {
+  const dir = values.dir ?? ((await kindAt(join('.pb', 'state.json'))) === null ? '' : '.');
+  if (dir === '') throw new UsageError('Missing --dir <dir> (it defaults to the current folder once pb pull has written to it).');
+  const common = { dir, dryRun: values['dry-run'] === true, json: values.json === true };
+  if (command === 'push') {
+    return push({ ...common, ...(values.message !== undefined ? { message: values.message } : {}), delete: values.delete === true, ignoreUnknown: values['ignore-unknown'] === true }, io, env, deps);
+  }
+  if (values.project === '') throw new UsageError('--project needs a project\'s id or name.');
+  if (values.configuration !== undefined && !CONFIGURATION_NAME.test(values.configuration)) throw new UsageError(`${JSON.stringify(values.configuration)} is not a configuration's name.`);
+  return pull({
+    ...common,
+    ...(values.project !== undefined ? { project: values.project } : {}),
+    ...(values.configuration !== undefined ? { configuration: values.configuration } : {}),
+    force: values.force === true,
+  }, io, env, deps);
 }
 
 async function deployCommand(args: readonly string[], values: Values, io: Io, env: Env, deps: LoginDeps): Promise<number> {

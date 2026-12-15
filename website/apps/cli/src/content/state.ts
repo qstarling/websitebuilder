@@ -11,6 +11,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { isRecord, type AssetRef, type SiteDocument } from '@portfolio-blog/document';
+import { CONFIGURATION_NAME, PROJECT_ID, REVISION_ID } from '../platform.js';
 import { writeFileAtomic } from '../write.js';
 import { ContentError, kindAt, readCapped, requireFolder } from './files.js';
 import { isStatePath } from './layout.js';
@@ -43,8 +44,8 @@ const hasKeys = (value: unknown, keys: readonly string[]): value is Record<strin
 function validSource(source: unknown): source is Source {
   if (hasKeys(source, ['kind', 'document'])) return source.kind === 'file' && text(source.document);
   return (
-    hasKeys(source, ['kind', 'api', 'projectId', 'configuration', 'revision']) && source.kind === 'api' && text(source.api, /^https?:\/\/[^\s]{1,2040}$/) &&
-    text(source.projectId, /^prj_[A-Za-z0-9]{1,64}$/) && text(source.configuration, /^[^/\p{Cc}]{1,100}$/u) && text(source.revision, /^rev_[A-Za-z0-9]{1,64}$/)
+    hasKeys(source, ['kind', 'api', 'projectId', 'configuration', 'revision']) && source.kind === 'api' && text(source.api, /^https?:\/\/[^\s\p{Cc}]{1,2040}$/u) &&
+    text(source.projectId, PROJECT_ID) && text(source.configuration, CONFIGURATION_NAME) && text(source.revision, REVISION_ID)
   );
 }
 

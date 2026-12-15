@@ -40,8 +40,18 @@ export function formatChanges(changes: readonly Change[]): string {
   return changes.map((change, i) => `${change.status} ${change.path.padEnd(pathWidth)}  ${ids[i]!.padEnd(idWidth)}  ${details(change)}\n`).join('');
 }
 
+/**
+ * A name from the outside (a file's, a server's) as it is safe to print: as is when it is printable ASCII, else
+ * quoted, with everything else escaped, so it cannot move the cursor, recolour the terminal or reorder the line.
+ */
+export const shown = (name: string): string =>
+  /^[\x20-\x7e]*$/.test(name) ? name : JSON.stringify(name).replace(/[^\x20-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/** Text with its control and format characters escaped: a message that quotes a file. */
+const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`);
+
 const issueLine = (mark: string, kind: string, issue: Issue) =>
-  `${mark} ${issue.path}${issue.line === undefined ? '' : `:${issue.line}`}  ${kind} ${issue.code}: ${issue.message}\n`;
+  `${mark} ${shown(issue.path)}${issue.line === undefined ? '' : `:${issue.line}`}  ${kind} ${issue.code}: ${printable(issue.message)}\n`;
 
 /** One line per error, then per warning. */
 export const formatIssues = (issues: Issues): string =>
