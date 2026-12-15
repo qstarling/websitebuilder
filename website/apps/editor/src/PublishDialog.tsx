@@ -4,7 +4,8 @@ import { For, Show, createSignal, untrack, type Accessor, type JSX } from 'solid
 import type { SiteDocument } from '@portfolio-blog/document';
 import { isSiteName, normalizeHostUrl } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
-import { SITE_NAME_RULE, groupAltWarnings, type PublishState } from './publish-state';
+import { SITE_NAME_RULE } from './account-hosting';
+import { groupAltWarnings, type PublishState } from './publish-state';
 
 /** Scrolls a message that just appeared into view, since the dialog's body scrolls. */
 const revealSoon = (element: HTMLElement) => queueMicrotask(() => element.scrollIntoView?.({ block: 'nearest' }));
@@ -168,6 +169,9 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                             <For each={sites()}>{(site) => <option value={site.name}>{site.name}{site.role === 'owner' ? '' : ' (editor: previews only)'}</option>}</For>
                           </select>
                         </label>
+                        <Show when={state.ownsSite()}>
+                          <button type="button" class="button ghost" aria-label={`Domains… of ${state.siteName()}`} onClick={state.openDomains}>Domains…</button>
+                        </Show>
                         <small>Deploys use short-lived tokens from your account. Every deploy gets a preview address of its own; "Deploy live" also makes it the site.</small>
                         <details class="new-site-disclosure">
                           <summary>New site…</summary>

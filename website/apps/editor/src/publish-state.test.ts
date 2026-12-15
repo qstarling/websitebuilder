@@ -1,10 +1,10 @@
 import { createRoot } from 'solid-js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { addContentItem, createEmptyDocument, updateContentItem, type SiteDocument } from '@portfolio-blog/document';
 import type { PublishIssue } from '@portfolio-blog/publisher';
-import type { AccountHosting, AccountSite } from './account-hosting';
+import { SITE_NAME_RULE, type AccountHosting, type AccountSite } from './account-hosting';
 import { memoryStorage } from './projects';
-import { SITE_NAME_RULE, createPublishState, groupAltWarnings } from './publish-state';
+import { createPublishState, groupAltWarnings } from './publish-state';
 
 describe('groupAltWarnings', () => {
   it('counts the images without alt text and names each place they are in once, leaving the other warnings', () => {
@@ -45,6 +45,7 @@ describe('creating a site', () => {
   function account(existing: AccountSite[], refusal?: string) {
     const sites = [...existing];
     const created: string[] = [];
+    const opened: AccountSite[] = [];
     const hosting: AccountHosting = {
       sites: async () => [...sites],
       createSite: async (name) => {
@@ -55,8 +56,9 @@ describe('creating a site', () => {
       },
       deployToken: async () => { throw new Error('unused'); },
       uploadToken: async () => { throw new Error('unused'); },
+      openDomains: (site) => opened.push(site),
     };
-    return { hosting, created };
+    return { hosting, created, opened };
   }
 
   const withState = (hosting: AccountHosting, test: (state: ReturnType<typeof createPublishState>) => Promise<void>) =>
@@ -104,6 +106,23 @@ describe('creating a site', () => {
       expect(state.siteError()).toBe('A site with that name exists.');
       expect(state.siteName()).toBe(before);
       expect(state.creatingSite()).toBe(false);
+    });
+  });
+
+  it('opens the domains of a site the account owns, closing the report first, and of no other', async () => {
+    const { hosting, opened } = account([{ name: 'blog', role: 'owner' }, { name: 'shared', role: 'editor' }]);
+    await withState(hosting, async (state) => {
+      await state.publish();
+      await vi.waitFor(() => expect(state.sites()).not.toBeNull());
+      expect(state.report()).not.toBeNull();
+      expect(state.ownsSite()).toBe(true);
+      state.openDomains();
+      expect(opened).toEqual([{ name: 'blog', role: 'owner' }]);
+      expect(state.report()).toBeNull();
+      state.changeSiteName('shared');
+      expect(state.ownsSite()).toBe(false);
+      state.openDomains();
+      expect(opened).toHaveLength(1);
     });
   });
 });

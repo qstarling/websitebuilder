@@ -60,3 +60,15 @@
 .token-made { display: grid; gap: 8px; padding: 10px; border: 1px solid #171717; border-radius: 7px; background: #fafaf7; }
 .token-secret { display: block; overflow-wrap: anywhere; user-select: all; }
 .cli-code { font-family: ui-monospace, monospace; letter-spacing: 0.08em; }
+
+/* A site's domains (SiteDomainsDialog.tsx). */
+.domain-row { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid #e0e0d9; border-radius: 7px; background: white; }
+.domain-row > p { margin: 0; }
+.domain-name small { color: #6b6b64; }
+.domain-record { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; align-items: center; margin: 0; }
+.domain-record dt { font-weight: 600; }
+.domain-record dd { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; }
+.domain-record code { overflow-wrap: anywhere; font-family: "SFMono-Regular", Consolas, monospace; user-select: all; }
+.domain-row .button.small { margin: 0; }
+.domains-dialog label.checkbox { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+.domains-dialog label.checkbox input { height: auto; }

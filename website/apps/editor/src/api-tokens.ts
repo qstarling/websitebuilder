@@ -71,9 +71,10 @@ export async function answerLogin(api: ApiClient, userCode: string, answer: Gran
   await api.request('POST', '/cli/login/approve', { body: { userCode, ...(answer === 'deny' ? { deny: true } : grantBody(answer)) } });
 }
 
-/** Publishing's and uploads' view of the account (see account-hosting.ts). */
-export function createAccountHosting(api: ApiClient): AccountHosting {
+/** Publishing's and uploads' view of the account (see account-hosting.ts); `openDomains` shows a site's domains. */
+export function createAccountHosting(api: ApiClient, openDomains: (site: AccountSite) => void): AccountHosting {
   return {
+    openDomains,
     sites: () => listSites(api),
     createSite: (name: string) => createSite(api, name),
     async deployToken(site: string, access: DeployAccess) {

@@ -55,6 +55,7 @@ function fakeAccount(expired = 0) {
       return { token: deployToken(site, access, issued.length <= expired), hostUrl: `http://127.0.0.1:${port}` };
     },
     uploadToken: async () => ({ token: 'pbdt1.upload', assetsUrl: 'http://assets.example', expiresAt: new Date(Date.now() + 900_000).toISOString() }),
+    openDomains: () => undefined,
   };
   return { account, issued };
 }

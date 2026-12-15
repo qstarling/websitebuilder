@@ -9,12 +9,14 @@ import { Show, createEffect, createSignal, on, onCleanup, type Accessor, type JS
 import type { SiteDocument } from '@portfolio-blog/document';
 import { createApiClient } from './api/client';
 import { MAIN_CONFIGURATION, createRemoteProjects } from './api/remote-projects';
+import type { AccountSite } from './account-hosting';
 import { createAccountState, type Session } from './account-state';
 import { createAccountHosting } from './api-tokens';
 import { AccountMenu } from './AccountMenu';
 import { ConfigurationsMenu } from './ConfigurationsMenu';
 import { HistoryPanel } from './HistoryPanel';
 import type { Notices } from './notices';
+import { OnDemandPanel, onDemand } from './on-demand';
 import { ProjectBadge, RemoteProjectsSection } from './ProjectsRemote';
 import { INDEX_KEY, type ProjectMeta, type ProjectStore, type RemoteLink, type StorageLike } from './projects';
 import type { RemoteConflictActions } from './saving';
@@ -47,9 +49,16 @@ const UPLOAD_DISMISSED_KEY = 'portfolio-builder-upload-dismissed:';
 
 /**
  * The account dialog that is open; recovery codes, after a new account, lead on to signing it in; `cliLogin` approves
- * a `pb login`, by its code.
+ * a `pb login`, by its code; `siteDomains` is a site's domains, going `back` to the account dialog when opened from it.
  */
-export type PlatformDialog = 'signIn' | 'account' | 'history' | 'upload' | { recoveryCodes: string[]; after?: Session } | { cliLogin: string };
+export type PlatformDialog =
+  | 'signIn' | 'account' | 'history' | 'upload'
+  | { recoveryCodes: string[]; after?: Session }
+  | { cliLogin: string }
+  | { siteDomains: AccountSite; back?: 'account' };
+
+/** A site's domains, fetched the first time they are opened. */
+const siteDomainsDialog = onDemand(() => import('./SiteDomainsDialog').then((module) => module.default), 'The domains dialog');
 
 /** The query parameter of the address `pb login` prints: `?cli-login=CODE`. */
 const CLI_LOGIN_PARAM = 'cli-login';
@@ -77,7 +86,12 @@ export function startPlatform(deps: PlatformDeps) {
   const [online, setOnline] = createSignal(navigator.onLine);
 
   /** The deploy and upload tokens of the signed-in account, for publishing and uploads (account-hosting.ts). */
-  const hosting = createAccountHosting(api);
+  const hosting = createAccountHosting(api, (site) => setDialog({ siteDomains: site }));
+  /** The site whose domains are open, and where closing them goes. */
+  const domainsShown = () => {
+    const shown = dialog();
+    return typeof shown === 'object' && shown !== null && 'siteDomains' in shown ? shown : null;
+  };
 
   /** A `pb login` waiting for approval, from the page's address, until it is shown. */
   const cliLogin = new URLSearchParams(location.search).get(CLI_LOGIN_PARAM) ?? '';
@@ -277,6 +291,15 @@ export function startPlatform(deps: PlatformDeps) {
           </Show>
           <Show when={dialog() === 'upload'}>
             <UploadLocalDialog platform={context} />
+          </Show>
+          <Show when={domainsShown()} keyed>
+            {(shown) => (
+              <OnDemandPanel
+                component={siteDomainsDialog}
+                props={{ api, site: shown.siteDomains, onClose: () => setDialog(shown.back ?? null) }}
+                what="domains dialog"
+              />
+            )}
           </Show>
         </Show>
       );

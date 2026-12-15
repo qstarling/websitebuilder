@@ -21,7 +21,7 @@ import {
 import { downloadBlob } from './import-export';
 import type { StorageLike } from './projects';
 import { SITE_URL_KEY_PREFIX } from './publish-keys';
-import type { AccountHosting, AccountSite } from './account-hosting';
+import { SITE_NAME_RULE, type AccountHosting, type AccountSite } from './account-hosting';
 
 /**
  * The publishing engine (pages, feeds, the zip), fetched the first time the site is published: the editor's first
@@ -64,9 +64,6 @@ export function groupAltWarnings(doc: SiteDocument, warnings: PublishIssue[]): {
     others: warnings.filter((issue) => issue.code !== 'missing-alt'),
   };
 }
-
-/** What a site name may be, as pb-api says it. */
-export const SITE_NAME_RULE = 'A site name is 1 to 49 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.';
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -152,6 +149,18 @@ export function createPublishState(deps: PublishDeps) {
     } finally {
       setCreatingSite(false);
     }
+  }
+
+  /** The selected site when the account owns it: only owners change a site's domains. */
+  const ownedSite = () => sites()?.find((site) => site.name === siteName() && site.role === 'owner') ?? null;
+
+  /** Opens the selected site's domains, closing the report first so two dialogs are never open at once. */
+  function openDomains() {
+    const site = ownedSite();
+    const from = account();
+    if (!site || !from) return;
+    setReport(null);
+    from.openDomains(site);
   }
 
   /** Counts publishes, so one that waited for the scene runtime does not overwrite a newer one's report. */
@@ -318,6 +327,8 @@ export function createPublishState(deps: PublishDeps) {
     createSite,
     creatingSite,
     siteError,
+    ownsSite: () => ownedSite() !== null,
+    openDomains,
     siteName,
     changeSiteName,
     deploying,

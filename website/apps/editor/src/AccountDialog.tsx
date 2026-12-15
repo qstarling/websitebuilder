@@ -1,8 +1,8 @@
 /**
- * The account dialog: passkeys (add, rename, delete; the last one cannot go), new recovery codes, and the
- * account's sessions (sign out one, or all others). Adding or deleting a passkey and new codes need a passkey
- * check within the last 15 minutes, which is asked for when the server wants one. A recovery session sees only
- * what it may use, and is asked to add a passkey.
+ * The account dialog: passkeys (add, rename, delete; the last one cannot go), new recovery codes, the account's
+ * sessions (sign out one, or all others), its sites and their domains, and its API tokens. Adding or deleting a
+ * passkey and new codes need a passkey check within the last 15 minutes, which is asked for when the server wants
+ * one. A recovery session sees only what it may use, and is asked to add a passkey.
  */
 
 import { For, Show, createSignal, type JSX } from 'solid-js';
@@ -10,6 +10,7 @@ import { describeError } from './api/client';
 import { DeleteButton, FormError, createRunner, readForm } from './account-ui';
 import { ApiTokensSection } from './ApiTokens';
 import { ModalDialog } from './ModalDialog';
+import { SitesSection } from './SitesSection';
 import { addPasskey, deletePasskey, listPasskeys, newRecoveryCodes, renamePasskey, signIn, withSudo, type Passkey } from './passkeys';
 import type { PlatformContext } from './platform';
 import { describeAge } from './projects';
@@ -147,6 +148,7 @@ export function AccountDialog(props: { platform: PlatformContext }): JSX.Element
             onClick={() => void signOutSessions('/account/sessions?others=1', 'Every other session is signed out.')}
           >Sign out all other sessions</button>
         </section>
+        <SitesSection platform={platform} />
         <ApiTokensSection platform={platform} />
       </Show>
     </ModalDialog>

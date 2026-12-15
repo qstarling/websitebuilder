@@ -4,6 +4,9 @@
  * only see this interface, so the account code stays out of the editor's first chunk. Tokens live in memory only.
  */
 
+/** What a site name may be, as pb-api says it. */
+export const SITE_NAME_RULE = 'A site name is 1 to 49 lowercase letters, digits and single hyphens, starting and ending with a letter or digit.';
+
 export type DeployAccess = 'read' | 'deploy' | 'production';
 
 export interface AccountSite {
@@ -20,4 +23,6 @@ export interface AccountHosting {
   deployToken(site: string, access: DeployAccess): Promise<{ token: string; hostUrl: string }>;
   /** An upload token, the asset server it is for, and when it expires (ISO 8601). */
   uploadToken(): Promise<{ token: string; assetsUrl: string; expiresAt: string }>;
+  /** Opens the dialog for a site's custom domains. */
+  openDomains(site: AccountSite): void;
 }

@@ -33,9 +33,9 @@ export function readForm(event: SubmitEvent): (name: string) => string {
   return (name) => String(form.get(name) ?? '').trim();
 }
 
-/** An error message for a form, read out when it appears. */
-export function FormError(props: { error: string | null }): JSX.Element {
-  return <Show when={props.error}>{(message) => <p class="import-error account-error" role="alert">{message()}</p>}</Show>;
+/** An error message for a form, read out when it appears; `id` lets a field name it in aria-describedby. */
+export function FormError(props: { error: string | null; id?: string }): JSX.Element {
+  return <Show when={props.error}>{(message) => <p class="import-error account-error" role="alert" id={props.id}>{message()}</p>}</Show>;
 }
 
 /** A Delete button that asks for a second press ("Delete for good") while `confirming`. */
