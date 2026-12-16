@@ -284,9 +284,12 @@ claims its domain first, so none is checked twice. Pending claims older than 7 d
 Each service answers `GET /healthz` (the process is up) and `GET /metrics` (Prometheus text, with its token).
 pb-api also answers `GET /readyz`, which is 200 only while the database answers: use it for the load balancer.
 
-Audit events are rows of `audit_events` and log lines with `"msg":"audit"`, each with its `kind`, the user who acted
-and a `target`. A site membership change (`site-member-put`, `site-member-delete`, and `site-member-leave` when a
-member leaves) targets `<site ID>:<user ID>`, the member it changed.
+Audit events are rows of `audit_events`, each with its `kind`, the user who acted and a `target`. Those a request
+makes are also log lines with `"msg":"audit"`. The others are rows only: a scheduled purge's `project-purge` (the sweep
+logs `"msg":"retention"`, with the purged project IDs in `projectsPurged`), a `domain-lapse` (logged as
+`custom domain lapsed`), and those of the `pb-api` admin commands. A site membership change (`site-member-put`,
+`site-member-delete`, and `site-member-leave` when a member leaves) targets `<site ID>:<user ID>`, the member it
+changed.
 
 | Service | Metrics |
 | --- | --- |
