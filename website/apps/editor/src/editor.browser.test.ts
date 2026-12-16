@@ -399,22 +399,15 @@ describe('editor', () => {
     await page.reload();
     await page.getByRole('button', { name: 'Avery Stone' }).waitFor();
 
-    // Delete the other project: the first press only asks.
-    await projectsButton.click();
-    const blogRow = dialog.locator('.project-row', { hasText: 'Blog' });
-    await blogRow.getByRole('button', { name: 'Delete' }).click();
-    expect(await dialog.locator('.project-row').count()).toBe(2);
-    await blogRow.getByRole('button', { name: 'Delete project' }).click();
+    // Delete the other project, with one press: it goes to Recently deleted.
+    await deleteProject(page, 'Blog');
     await expect.poll(() => dialog.locator('.project-row').count()).toBe(1);
   });
 
   it('stops saving when another tab deletes the open project, and keeps the work as a new project (M2)', async () => {
     const other = await openSecondTab();
     // The other tab deletes the only project, which opens a new blank one there.
-    await other.getByRole('button', { name: /^Projects/ }).click();
-    const row = other.locator('.project-row', { hasText: 'My site' });
-    await row.getByRole('button', { name: 'Delete' }).click();
-    await row.getByRole('button', { name: 'Delete project' }).click();
+    await deleteProject(other, 'My site');
     await expect.poll(() => other.title()).toBe('Untitled project · Portfolio Builder');
 
     // This tab says so at once, and an edit here is not reported as saved.
@@ -438,10 +431,7 @@ describe('editor', () => {
     await page.getByRole('button', { name: 'Add post' }).click();
     await page.locator('.right-panel [name="title"]').waitFor();
     const other = await openSecondTab();
-    await other.getByRole('button', { name: /^Projects/ }).click();
-    const row = other.locator('.project-row', { hasText: 'My site' });
-    await row.getByRole('button', { name: 'Delete' }).click();
-    await row.getByRole('button', { name: 'Delete project' }).click();
+    await deleteProject(other, 'My site');
 
     await expect.poll(() => page.locator('.status').textContent()).toBe('Not saved: this project was deleted in another tab');
     expect(await page.locator('.save-conflict').count()).toBe(1);
@@ -1305,6 +1295,17 @@ async function openSecondTab(): Promise<Page> {
   await other.goto(url);
   await other.getByRole('button', { name: 'Avery Stone' }).waitFor();
   return other;
+}
+
+/**
+ * Deletes the project named `name` in `tab`, with the Projects dialog's Delete, once the dialog shows Recently deleted:
+ * until the device's IndexedDB has opened, deleting asks twice.
+ */
+async function deleteProject(tab: Page, name: string): Promise<void> {
+  await tab.getByRole('button', { name: /^Projects/ }).click();
+  const dialog = tab.getByRole('dialog', { name: 'Projects' });
+  await dialog.locator('summary', { hasText: 'Recently deleted' }).waitFor();
+  await dialog.locator('.project-row', { hasText: name }).getByRole('button', { name: 'Delete' }).click();
 }
 
 /** The saved text of the sample's name heading in the last project opened in `tab`'s storage. */

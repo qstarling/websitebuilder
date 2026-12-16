@@ -9,6 +9,7 @@ import { For, Show, createSignal, type JSX } from 'solid-js';
 import { isApiError } from './api/client';
 import type { Revision, RevisionKind } from './api/remote-projects';
 import { FormError, createRunner, readForm } from './account-ui';
+import { HistoryButtons, HistoryRow, copyName, when } from './history-format';
 import { ModalDialog } from './ModalDialog';
 import type { PlatformContext } from './platform';
 import type { RemoteLink } from './projects';
@@ -21,8 +22,6 @@ const KIND_LABELS: Record<RevisionKind, string> = {
 };
 
 export const PRUNED_MESSAGE = 'That version’s document was pruned to save space: only its entry in the history is kept.';
-
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLink; onClose(): void }): JSX.Element {
   const platform = props.platform;
@@ -61,7 +60,7 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
   const openCopy = (revision: Revision) => act(async () => {
     const { doc } = await platform.remote.getRevisionDocument(props.link.projectId, revision.id);
     platform.flushSave();
-    const meta = platform.store.create(`${platform.project().name} (${when(revision.createdAt)})`, doc);
+    const meta = platform.store.create(copyName(platform.project().name, revision.createdAt), doc);
     platform.openInEditor(meta, doc);
     props.onClose();
     platform.announce(`Opened the version from ${when(revision.createdAt)} as a separate project on this device.`);
@@ -87,20 +86,17 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
           {(revision) => {
             const latest = () => revision.id === props.link.head;
             return (
-              <li class="account-row" classList={{ current: latest() }}>
-                <span>
-                  <strong>{KIND_LABELS[revision.kind]}</strong>
-                  <small> · {when(revision.createdAt)} · by {author(revision)}{latest() ? ' · open now' : ''}</small>
-                </span>
+              <HistoryRow label={KIND_LABELS[revision.kind]} at={revision.createdAt} details={` · by ${author(revision)}${latest() ? ' · open now' : ''}`} current={latest()}>
                 <Show when={!revision.pruned} fallback={<small class="history-pruned" title={PRUNED_MESSAGE}>Pruned</small>}>
                   <Show when={branching() === revision.id} fallback={
-                    <span class="account-row-buttons">
-                      <Show when={!latest()}>
-                        <button class="button small" aria-label={`Restore the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => void restore(revision)}>Restore</button>
-                      </Show>
-                      <button class="button small ghost" aria-label={`Open as a copy: the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => void openCopy(revision)}>Open as a copy</button>
+                    <HistoryButtons
+                      at={revision.createdAt}
+                      busy={busy()}
+                      restore={latest() ? undefined : () => void restore(revision)}
+                      openCopy={() => void openCopy(revision)}
+                    >
                       <button class="button small ghost" aria-label={`New configuration from here: the version from ${when(revision.createdAt)}`} disabled={busy()} onClick={() => setBranching(revision.id)}>New configuration from here</button>
-                    </span>
+                    </HistoryButtons>
                   }>
                     <form class="account-inline-form" onSubmit={(event) => branch(revision, event)}>
                       <input name="name" aria-label="New configuration’s name" required pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="dark-theme" />
@@ -109,7 +105,7 @@ export function HistoryPanel(props: { platform: PlatformContext; link: RemoteLin
                     </form>
                   </Show>
                 </Show>
-              </li>
+              </HistoryRow>
             );
           }}
         </For>

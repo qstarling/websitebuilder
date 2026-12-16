@@ -1,8 +1,12 @@
 /** The project switcher in the top bar, and the Projects dialog it opens. State lives in `projects-menu.ts`. */
 
 import { For, Show, createComponent, type Accessor, type JSX } from 'solid-js';
+import { OnDemandPanel, onDemand } from './on-demand';
 import { describeAge, type ProjectMeta } from './projects';
 import type { ProjectsMenu } from './projects-menu';
+
+/** The Recently deleted section, fetched the first time the dialog shows it. */
+const recentlyDeleted = onDemand(() => import('./RecentlyDeleted').then((module) => module.default), 'The recently deleted projects');
 
 export function ProjectSwitcher(props: { menu: ProjectsMenu; project: Accessor<ProjectMeta> }) {
   return (
@@ -17,10 +21,14 @@ export function ProjectSwitcher(props: { menu: ProjectsMenu; project: Accessor<P
   );
 }
 
-/** What the account side (platform.tsx) adds to the dialog once loaded: each row's sync badge, and the account's projects. */
+/**
+ * What the account side (platform.tsx) adds to the dialog once loaded: each row's sync badge, the account's projects,
+ * and the account's deleted projects, shown in Recently deleted.
+ */
 export interface ProjectsExtras {
   Badge(props: { meta: ProjectMeta }): JSX.Element;
   RemoteSection(): JSX.Element;
+  TrashSection(): JSX.Element;
 }
 
 export function ProjectsDialog(props: { menu: ProjectsMenu; project: Accessor<ProjectMeta>; persistent: boolean; extras?: ProjectsExtras | null }) {
@@ -69,19 +77,27 @@ export function ProjectsDialog(props: { menu: ProjectsMenu; project: Accessor<Pr
                       <button class="button small" onClick={() => menu.openProject(meta.id)} disabled={meta.id === props.project().id}>Open</button>
                       <button class="button small ghost" onClick={() => menu.setRenaming(meta.id)}>Rename</button>
                       <button class="button small ghost" onClick={() => menu.duplicateProject(meta.id)}>Duplicate</button>
-                      <button class="button small ghost danger-text" onClick={() => menu.deleteProject(meta.id)}>Delete</button>
+                      <button class="button small ghost danger-text" onClick={() => void menu.deleteProject(meta.id)}>Delete</button>
                     </div>
                   }>
                     <div class="project-buttons confirm-delete" role="alert">
                       <span>Delete for good?</span>
                       <button class="button small ghost" onClick={() => menu.setConfirmDelete(null)}>Keep</button>
-                      <button class="button small primary confirm" onClick={() => menu.deleteProject(meta.id)}>Delete project</button>
+                      <button class="button small primary confirm" onClick={() => void menu.deleteProject(meta.id)}>Delete project</button>
                     </div>
                   </Show>
                 </li>
               )}
             </For>
           </ul>
+          {/* The device's part where its IndexedDB works, the account's once signed in: either alone. */}
+          <Show when={menu.safety() || props.extras}>
+            <OnDemandPanel
+              component={recentlyDeleted}
+              props={{ get safety() { return menu.safety(); }, menu, get account() { return props.extras?.TrashSection; } }}
+              what="recently deleted projects"
+            />
+          </Show>
           <Show when={props.extras}>{(extras) => createComponent(extras().RemoteSection, {})}</Show>
         </div>
       </div>

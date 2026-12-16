@@ -254,14 +254,15 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, rq *request, 
 // writeTx runs a handler's writes in a transaction that first checks the
 // route's policy again, under authz's locks (authz.CheckTx), and refreshes
 // rq.res. The check before the handler answers early; this one is what the
-// write relies on, since access can change in between.
-func (s *Server) writeTx(r *http.Request, rq *request, fn func(q store.Queries) error) error {
+// write relies on, since access can change in between. sites are other sites
+// the write locks, which CheckTx locks in a fixed order with the project's own.
+func (s *Server) writeTx(r *http.Request, rq *request, fn func(q store.Queries) error, sites ...string) error {
 	if s.beforeWriteTx != nil {
 		s.beforeWriteTx(r)
 	}
 	ctx := r.Context()
 	return s.store.Tx(ctx, func(q store.Queries) error {
-		res, err := authz.CheckTx(ctx, q, rq.policy, rq.actor, rq.resourceID, rq.now)
+		res, err := authz.CheckTx(ctx, q, rq.policy, rq.actor, rq.resourceID, rq.now, sites...)
 		if err != nil {
 			return err
 		}

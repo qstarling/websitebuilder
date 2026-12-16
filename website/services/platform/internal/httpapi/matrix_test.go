@@ -52,6 +52,7 @@ type matrixFixture struct {
 	clients map[string]*client
 	project string
 	first   string // the project's first revision, main's head
+	trashed string // another of the owner's projects in the site, deleted
 	siteID  string
 	// tokens are API token IDs: each signed-in actor's own spare one, and the token actors'.
 	tokens map[string]string
@@ -79,6 +80,8 @@ func newMatrixFixture(t *testing.T, open func(testing.TB) storetest.TestStore) *
 	f.project, f.first = created.Project.ID, created.Revision.ID
 	expect(t, alice.do("POST", api+"/projects/"+f.project+"/configurations", map[string]any{"name": "draft", "fromRevision": f.first}),
 		http.StatusCreated, "")
+	f.trashed, _ = alice.sharedProject(site.ID)
+	alice.deleteProject(f.trashed)
 
 	rec := h.anonymous()
 	r = rec.do("POST", api+"/auth/recover", map[string]any{"username": "alice", "code": alice.codes[0]})
@@ -204,6 +207,9 @@ var (
 	deployScope  = withTokens(fullSignInS, ok, wrongScope, ok)
 	onlyTokens   = withTokens(map[string]string{anonymous: unauth, owner: tokenRequired, editor: tokenRequired, nonMember: tokenRequired,
 		other: tokenRequired, recovery: tokenRequired, expired: unauth}, ok, ok, ok)
+	// Only its owner may see a project in the trash, so the site's editor is told it does not exist.
+	restoreProject = sessionOnly(map[string]string{anonymous: unauth, owner: ok, editor: notFound, nonMember: notFound, other: notFound,
+		recovery: forbidden, expired: unauth})
 )
 
 func get(path string) func(*matrixFixture, string) call {
@@ -313,10 +319,14 @@ func matrix() map[string]row {
 		}, want: fullSignIn},
 		"GET /api/v1/sites/{site}":    {call: get(api + "/sites/shared"), want: memberOfSite},
 		"DELETE /api/v1/sites/{site}": {call: get(api + "/sites/shared"), want: ownerOfSite, fresh: true},
+		// A username with no account is 404 unknown-user, but only for an owner: anyone
+		// else is refused on the site first (TestSitesAndSharing).
 		"PUT /api/v1/sites/{site}/members/{username}": {call: with(api+"/sites/shared/members/dave", map[string]any{"role": "editor"}),
 			want: ownerOfSite, fresh: true},
 		"DELETE /api/v1/sites/{site}/members/{username}": {call: get(api + "/sites/shared/members/bob"), want: ownerOfSite, fresh: true},
 		"GET /api/v1/sites/{site}/domains":               {call: get(api + "/sites/shared/domains"), want: memberOfSite},
+		// The sole owner leaving is 409 last-owner: not a refusal by authz.
+		"POST /api/v1/sites/{site}/leave": {call: with(api+"/sites/shared/leave", map[string]any{}), want: memberOfSite, fresh: true, loose: true},
 		"POST /api/v1/sites/{site}/domains": {call: with(api+"/sites/shared/domains", map[string]any{"domain": "new.example.org"}),
 			want: ownerOfSite},
 		"POST /api/v1/sites/{site}/domains/{domain}/verify": {call: with(api+"/sites/shared/domains/www.example.org/verify", map[string]any{}),
@@ -330,6 +340,10 @@ func matrix() map[string]row {
 		"POST /api/v1/projects": {call: func(f *matrixFixture, _ string) call {
 			return call{path: api + "/projects", body: map[string]any{"name": "Mine", "document": corpusDocument(f.h.t, "valid/empty.json")}}
 		}, want: fullSignIn},
+		"GET /api/v1/projects/deleted": {call: get(api + "/projects/deleted"), want: fullSignIn},
+		"POST /api/v1/projects/{id}/restore": {call: func(f *matrixFixture, _ string) call {
+			return call{path: api + "/projects/" + f.trashed + "/restore", body: map[string]any{}}
+		}, want: restoreProject, fresh: true},
 		"GET /api/v1/projects/{id}": {call: func(f *matrixFixture, _ string) call { return call{path: f.p("")} }, want: readProject},
 		"PATCH /api/v1/projects/{id}": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p(""), body: map[string]any{"name": "Renamed"}}

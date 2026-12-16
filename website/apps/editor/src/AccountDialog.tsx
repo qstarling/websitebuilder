@@ -15,7 +15,7 @@ import { addPasskey, deletePasskey, listPasskeys, newRecoveryCodes, renamePasske
 import type { PlatformContext } from './platform';
 import { describeAge } from './projects';
 
-interface SessionRow {
+export interface SessionRow {
   id: string;
   current: boolean;
   recovery: boolean;

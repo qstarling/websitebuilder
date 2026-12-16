@@ -1,8 +1,4 @@
-/* The image picker (ImagePicker.tsx), loaded with it. Its frame is ModalDialog's, whose look account.css has only once
-   the account side has loaded, so the picker sets its own. */
-.image-picker { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; overflow: auto; }
-.image-picker::backdrop { background: rgba(22, 22, 20, .35); backdrop-filter: blur(4px); }
-.image-picker .account-modal-body { padding: 16px 18px 18px; font-size: 12px; }
+/* The image picker (ImagePicker.tsx), loaded with it. Its frame is ModalDialog's (modal-dialog.css). */
 .image-picker form { display: grid; gap: 12px; }
 .image-picker label { display: grid; gap: 4px; font-weight: 600; }
 .image-picker input:not([type]), .image-picker input[name="image-alt"] {

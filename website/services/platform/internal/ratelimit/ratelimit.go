@@ -35,6 +35,8 @@ const (
 	CLICode = "cli-code"
 	// Domain limits adding and checking custom domains, per user.
 	Domain = "domain"
+	// SiteMember limits adding members and changing their roles, per user.
+	SiteMember = "site-member"
 )
 
 // DefaultKeys is how many keys a bucket remembers by default.

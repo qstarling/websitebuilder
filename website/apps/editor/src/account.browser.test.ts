@@ -3,8 +3,9 @@
  * temporary folder, behind the Vite dev server's /api proxy (PB_API_URL, which also writes the page's pb-api meta).
  * Passkeys come from Chromium's virtual authenticator (the DevTools protocol's WebAuthn domain), so no person or
  * device is needed. It covers creating an account, uploading and syncing a project, a second browser's conflict
- * with the account's newer version, configurations and history, the account's sites and their custom domains
- * (verified against a DNS stub pb-api asks, test/dns-stub.ts), and signing out.
+ * with the account's newer version, configurations and history, the account's sites, their members and their custom
+ * domains (verified against a DNS stub pb-api asks, test/dns-stub.ts), deleting a project from the account and
+ * restoring it, and signing out.
  *
  * It needs Go to build pb-api: without Go it skips, saying so, unless PB_REQUIRE_GO=1 (as in CI's verify job,
  * which installs Go for it) makes that a failure. Like the other browser tests it needs Chromium, or
@@ -169,6 +170,25 @@ async function hold(page: Page, url: RegExp): Promise<() => void> {
   const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(url, async (route) => { await held; await route.continue(); });
   return release;
+}
+
+/** Makes an account with a passkey on `page`, and turns down what follows: saving its codes, uploading projects. */
+async function signUp(page: Page, username: string, displayName: string) {
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await dialog(page).getByRole('button', { name: 'Create an account' }).click();
+  await dialog(page).getByLabel('Username').fill(username);
+  await dialog(page).getByLabel('Display name').fill(displayName);
+  await dialog(page).getByRole('button', { name: 'Create account with a passkey' }).click();
+  await dialog(page).getByRole('button', { name: 'I have saved them' }).click();
+  await dialog(page).getByRole('button', { name: 'Not now' }).click();
+  await page.getByRole('button', { name: `Account: ${displayName}` }).waitFor();
+}
+
+/** Opens the account dialog, and returns its Sites section. */
+async function accountSites(page: Page) {
+  await page.getByRole('button', { name: /^Account: / }).click();
+  await page.getByRole('button', { name: 'Account…' }).click();
+  return dialog(page).getByRole('region', { name: 'Sites' });
 }
 
 let laptop: Device;
@@ -536,6 +556,8 @@ describe('the editor with an account server', () => {
     await sites.getByLabel('New site name').fill('avery-notes');
     await sites.getByRole('button', { name: 'Create site' }).click();
     await sites.getByRole('button', { name: 'Domains… of avery-notes' }).waitFor();
+    // Said inside the modal dialog: the notices behind it are inert.
+    await expect.poll(() => sites.getByRole('status').textContent()).toBe('Site avery-notes created.');
     expect(await axeViolations(page, 'dialog[open]')).toBe('');
 
     // The domains replace the account dialog rather than stacking on it.
@@ -645,6 +667,141 @@ describe('the editor with an account server', () => {
     await page.keyboard.press('Escape');
     await expect.poll(() => dialog(page).count()).toBe(0);
     await expect.poll(focused).toBe('Account: Avery');
+  });
+
+  it('adds, promotes and removes a site’s members, keeps its only owner, and lets members leave', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const bob = await newDevice();
+    await signUp(bob.page, 'bob', 'Bob');
+    const { page } = laptop;
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.getAttribute('name'));
+    const sites = await accountSites(page);
+    await sites.getByRole('button', { name: 'Members… of avery-blog' }).click();
+    const members = dialog(page);
+    await members.getByRole('heading', { name: 'Members of avery-blog' }).waitFor();
+    const role = (name: string) => members.getByRole('combobox', { name: `Role of ${name}` });
+    const said = () => members.getByRole('status').textContent();
+    const add = async (username: string, as: 'Owner' | 'Editor' = 'Editor') => {
+      await members.getByLabel('Username').fill(username);
+      await members.getByLabel('Role', { exact: true }).selectOption({ label: as });
+      await members.getByRole('button', { name: 'Add member' }).click();
+    };
+
+    // The only owner can be neither demoted nor removed, and the note beside those controls says why.
+    await role('avery').waitFor();
+    expect(await members.locator('[data-member="avery"]').textContent()).toContain('avery (you)');
+    expect(await role('avery').isDisabled()).toBe(true);
+    expect(await role('avery').getAttribute('aria-describedby')).toBe('members-sole-owner');
+    expect(await members.getByRole('button', { name: 'Remove avery' }).isDisabled()).toBe(true);
+    await members.getByText('A site needs an owner; make someone else owner first.').waitFor();
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+
+    // A name with no account is refused beside the field; a typed name is read as pb-api keeps it.
+    await add('zed');
+    await members.getByRole('alert').getByText('There is no account named zed.').waitFor();
+    expect(await members.getByLabel('Username').getAttribute('aria-invalid')).toBe('true');
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await add(' Bob ');
+    await expect.poll(said).toBe('bob is now an editor of avery-blog.');
+    expect(await members.getByRole('alert').count()).toBe(0);
+
+    // A second owner frees the first one's controls; the select keeps the focus through the change.
+    await role('bob').selectOption('owner');
+    await expect.poll(said).toBe('bob is now an owner of avery-blog.');
+    await expect.poll(() => role('avery').isDisabled()).toBe(false);
+    expect(await focused()).toBe('Role of bob');
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await role('bob').selectOption('editor');
+    await expect.poll(said).toBe('bob is now an editor of avery-blog.');
+
+    // Removing takes a second press, then focus goes to the form.
+    await members.getByRole('button', { name: 'Remove bob' }).click();
+    await members.getByRole('button', { name: 'Yes, remove: bob' }).click();
+    await expect.poll(said).toBe('Removed bob from avery-blog.');
+    expect(await members.locator('[data-member="bob"]').count()).toBe(0);
+    expect(await focused()).toBe('username');
+    await add('bob');
+    await expect.poll(said).toBe('bob is now an editor of avery-blog.');
+    await page.keyboard.press('Escape');
+    await dialog(page).getByRole('heading', { name: 'Your account' }).waitFor();
+    await expect.poll(focused).toBe('Members… of avery-blog');
+
+    // Demoting herself asks first; then she sees the site as an editor does, and leaves it, after a second press.
+    await sites.getByRole('button', { name: 'Members… of avery-notes' }).click();
+    await add('bob', 'Owner');
+    await expect.poll(said).toBe('bob is now an owner of avery-notes.');
+    await role('avery').selectOption('editor');
+    await members.getByText('You will no longer manage this site.').waitFor();
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await members.getByRole('button', { name: 'Keep me an owner' }).click();
+    expect(await role('avery').inputValue()).toBe('owner');
+    expect(await focused()).toBe('Role of avery');
+    await role('avery').selectOption('editor');
+    await members.getByRole('button', { name: 'Make me an editor' }).click();
+    await expect.poll(said).toBe('You are now an editor of avery-notes.');
+    expect(await members.getByRole('combobox').count()).toBe(0);
+    expect(await members.getByLabel('Username').count()).toBe(0);
+    expect(await axeViolations(page, 'dialog[open]')).toBe('');
+    await members.getByRole('button', { name: 'Leave site avery-notes' }).click();
+    await members.getByText('You will no longer see the projects others keep in this site.').waitFor();
+    await members.getByRole('button', { name: 'Yes, leave: avery-notes' }).click();
+    await dialog(page).getByRole('heading', { name: 'Your account' }).waitFor();
+    await sites.getByText('avery-blog').waitFor();
+    expect(await sites.getByRole('listitem').filter({ hasText: 'avery-notes' }).count()).toBe(0);
+    // The button that opened the members went with the site, so the focus goes to the new site's name. That she
+    // left is said once, in the Sites section: the notices behind the modal dialog are inert.
+    await expect.poll(focused).toBe('site-name');
+    await expect.poll(() => sites.getByRole('status').textContent()).toBe('You are no longer in avery-notes.');
+    expect(await page.locator('.notices').textContent()).not.toContain('no longer in');
+    await page.keyboard.press('Escape');
+
+    // Bob, in his own browser, sees avery-blog as its editor, and leaves it.
+    const bobSites = await accountSites(bob.page);
+    await bobSites.getByText('editor: previews only').waitFor();
+    await bobSites.getByRole('button', { name: 'Members… of avery-blog' }).click();
+    const bobMembers = dialog(bob.page);
+    await bobMembers.locator('[data-member="bob"]').getByText('(you)', { exact: false }).waitFor();
+    expect(await bobMembers.getByRole('combobox').count()).toBe(0);
+    expect(await axeViolations(bob.page, 'dialog[open]')).toBe('');
+    await bobMembers.getByRole('button', { name: 'Leave site avery-blog' }).click();
+    await bobMembers.getByText('You will no longer see the projects others keep in this site.').waitFor();
+    await bobMembers.getByRole('button', { name: 'Yes, leave: avery-blog' }).click();
+    await dialog(bob.page).getByRole('heading', { name: 'Your account' }).waitFor();
+    await bobSites.getByText('avery-notes').waitFor();
+    expect(await bobSites.getByRole('listitem').filter({ hasText: 'avery-blog' }).count()).toBe(0);
+    await expect.poll(() => bobSites.getByRole('status').textContent()).toBe('You are no longer in avery-blog.');
+    await closeDevice(bob);
+  });
+
+  it('deletes the open project from the account, and restores it from Recently deleted, which settles its conflict', async (context) => {
+    if (!laptop) return context.skip(unavailable ?? 'no account');
+    const { page } = laptop;
+    await page.getByRole('button', { name: /^Projects:/ }).click();
+    const projects = page.locator('.projects-modal');
+    const open = projects.locator('.project-row.current');
+    const name = (await open.locator('strong').first().textContent())!;
+    const focusedIn = (selector: string) => page.evaluate((within) => document.activeElement?.closest(within) !== null, selector);
+    // Recently deleted, open already, takes in what is deleted while it is open.
+    await projects.locator('summary', { hasText: 'Recently deleted' }).click();
+    await projects.locator('.account-trash').waitFor();
+    await expect.poll(() => projects.locator('.account-trash').textContent()).not.toContain('Loading');
+    await open.getByRole('button', { name: `Delete from account ${name}` }).click();
+    expect(await axeViolations(page, '.projects-modal')).toBe('');
+    await open.getByRole('button', { name: `Yes, delete from account: ${name}` }).click();
+    // The open copy says at once that it is no longer synced; the button went, so focus goes where the project went.
+    await page.locator('.save-conflict').getByText('This project was deleted from your account').waitFor();
+    await expect.poll(() => focusedIn('.recently-deleted summary')).toBe(true);
+
+    const row = projects.locator('.account-trash li', { hasText: name });
+    await expect.poll(() => row.textContent()).toContain('It still counts toward your storage until it is removed for good on');
+    expect(await axeViolations(page, '.projects-modal')).toBe('');
+    await row.getByRole('button', { name: `Restore ${name} to your account` }).click();
+    await expect.poll(() => row.count()).toBe(0);
+    // Its row went too, so focus goes to the restored project's.
+    await expect.poll(() => focusedIn('.project-row.current')).toBe(true);
+    await expect.poll(() => page.locator('.save-conflict').count()).toBe(0);
+    await expect.poll(() => status(page)).toBe('All changes saved · Synced');
+    await projects.getByRole('button', { name: 'Close' }).click();
   });
 
   it('signs out, and the editor keeps working on this device', async (context) => {

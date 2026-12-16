@@ -164,9 +164,14 @@ export class ProjectStore {
     return this.list().find((meta) => meta.id === id);
   }
 
+  /** The project's document as stored, or null if it has none. */
+  json(id: string): string | null {
+    return this.storage.getItem(PROJECT_KEY_PREFIX + id);
+  }
+
   /** The project's document, or null if it is missing or does not parse. */
   load(id: string): SiteDocument | null {
-    const stored = this.storage.getItem(PROJECT_KEY_PREFIX + id);
+    const stored = this.json(id);
     return stored ? parseDocument(stored) : null;
   }
 
@@ -235,6 +240,21 @@ export class ProjectStore {
     const doc = this.load(id);
     if (!meta || !doc) return null;
     return this.create(`${meta.name} copy`, doc);
+  }
+
+  /**
+   * Puts back a project removed earlier, as it was: its revision and its link too, so sync goes on from where it
+   * stood. The name is made unique among the projects there now, and the id too, should another project have it.
+   * Returns the project as restored.
+   */
+  restore(meta: ProjectMeta, json: string): ProjectMeta {
+    const projects = this.list();
+    const taken = (candidate: string) => projects.some((other) => other.id === candidate);
+    const id = taken(meta.id) ? createUniqueId('project', taken) : meta.id;
+    const restored = { ...meta, id, name: uniqueName(meta.name, projects.map((other) => other.name)) };
+    this.storage.setItem(PROJECT_KEY_PREFIX + id, json);
+    this.writeIndex([restored, ...projects]);
+    return restored;
   }
 
   remove(id: string): void {

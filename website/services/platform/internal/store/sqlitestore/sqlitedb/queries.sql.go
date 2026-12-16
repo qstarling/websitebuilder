@@ -1083,6 +1083,26 @@ func (q *Queries) GetCredential(ctx context.Context, id []byte) (Credential, err
 	return i, err
 }
 
+const getDeletedProject = `-- name: GetDeletedProject :one
+SELECT id, owner_id, site_id, name, created_at, updated_at, deleted_at, bytes_used FROM projects WHERE id = ? AND deleted_at IS NOT NULL
+`
+
+func (q *Queries) GetDeletedProject(ctx context.Context, id string) (Project, error) {
+	row := q.db.QueryRowContext(ctx, getDeletedProject, id)
+	var i Project
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.SiteID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.BytesUsed,
+	)
+	return i, err
+}
+
 const getInvite = `-- name: GetInvite :one
 SELECT code_hash, created_by, expires_at, used_by, used_at FROM invites WHERE code_hash = ?
 `
@@ -1609,6 +1629,59 @@ func (q *Queries) ListCredentials(ctx context.Context, userID string) ([]Credent
 			&i.Name,
 			&i.CreatedAt,
 			&i.LastUsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDeletedProjects = `-- name: ListDeletedProjects :many
+SELECT id, owner_id, site_id, name, created_at, updated_at, deleted_at, bytes_used FROM projects
+WHERE owner_id = ?1 AND deleted_at IS NOT NULL
+  AND (deleted_at < ?2
+       OR (deleted_at = ?2 AND id < ?3))
+ORDER BY deleted_at DESC, id DESC
+LIMIT ?4
+`
+
+type ListDeletedProjectsParams struct {
+	OwnerID         string
+	BeforeDeletedAt sql.NullInt64
+	BeforeID        string
+	RowLimit        int64
+}
+
+func (q *Queries) ListDeletedProjects(ctx context.Context, arg ListDeletedProjectsParams) ([]Project, error) {
+	rows, err := q.db.QueryContext(ctx, listDeletedProjects,
+		arg.OwnerID,
+		arg.BeforeDeletedAt,
+		arg.BeforeID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Project
+	for rows.Next() {
+		var i Project
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.SiteID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DeletedAt,
+			&i.BytesUsed,
 		); err != nil {
 			return nil, err
 		}
@@ -2429,6 +2502,24 @@ type RenameProjectParams struct {
 
 func (q *Queries) RenameProject(ctx context.Context, arg RenameProjectParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, renameProject, arg.Name, arg.UpdatedAt, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const restoreProject = `-- name: RestoreProject :execrows
+UPDATE projects SET deleted_at = NULL, site_id = ?, updated_at = ? WHERE id = ? AND deleted_at IS NOT NULL
+`
+
+type RestoreProjectParams struct {
+	SiteID    sql.NullString
+	UpdatedAt int64
+	ID        string
+}
+
+func (q *Queries) RestoreProject(ctx context.Context, arg RestoreProjectParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, restoreProject, arg.SiteID, arg.UpdatedAt, arg.ID)
 	if err != nil {
 		return 0, err
 	}

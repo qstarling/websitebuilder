@@ -19,6 +19,8 @@ var (
 	projectOwn = authz.Policy{Auth: authz.Session, Resource: authz.Project, Need: authz.Own}
 	siteMember = authz.Policy{Auth: authz.Session, Resource: authz.Site, Need: authz.Use}
 	siteOwner  = authz.Policy{Auth: authz.Session, Resource: authz.Site, Need: authz.Own}
+	// projectRestore is for a project in the trash, which only its owner reaches.
+	projectRestore = authz.Policy{Auth: authz.Session, Resource: authz.TrashedProject, Need: authz.Own}
 
 	// API tokens reach only the routes whose policy names a scope they have.
 	signedInOrToken = authz.Policy{Auth: authz.Session, Token: authz.AnyToken}
@@ -83,6 +85,8 @@ func (s *Server) routeTable() []route {
 		{pattern: "DELETE " + api + "/sites/{site}", policy: siteOwner, handler: s.deleteSite},
 		{pattern: "PUT " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.putMember},
 		{pattern: "DELETE " + api + "/sites/{site}/members/{username}", policy: siteOwner, handler: s.deleteMember},
+		// Anyone added to a site, without being asked, can take themselves out.
+		{pattern: "POST " + api + "/sites/{site}/leave", policy: siteMember, handler: s.leaveSite},
 		{pattern: "GET " + api + "/sites/{site}/domains", policy: siteMember, handler: s.listDomains},
 		{pattern: "POST " + api + "/sites/{site}/domains", policy: siteOwner, handler: s.addDomain},
 		{pattern: "POST " + api + "/sites/{site}/domains/{domain}/verify", policy: siteOwner, handler: s.verifyDomain},
@@ -92,6 +96,8 @@ func (s *Server) routeTable() []route {
 
 		{pattern: "GET " + api + "/projects", policy: readProjects, handler: s.listProjects},
 		{pattern: "POST " + api + "/projects", policy: signedIn, handler: s.createProject},
+		{pattern: "GET " + api + "/projects/deleted", policy: signedIn, handler: s.listDeletedProjects},
+		{pattern: "POST " + api + "/projects/{id}/restore", policy: projectRestore, handler: s.restoreProject},
 		{pattern: "GET " + api + "/projects/{id}", policy: projectRead, handler: s.getProject},
 		{pattern: "PATCH " + api + "/projects/{id}", policy: projectUse, handler: s.patchProject},
 		{pattern: "DELETE " + api + "/projects/{id}", policy: projectOwn, handler: s.deleteProject},

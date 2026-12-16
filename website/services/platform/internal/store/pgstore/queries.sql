@@ -189,6 +189,20 @@ UPDATE projects SET site_id = $1, updated_at = $2 WHERE id = $3 AND deleted_at I
 -- name: DeleteProject :execrows
 UPDATE projects SET deleted_at = $1 WHERE id = $2 AND deleted_at IS NULL;
 
+-- name: GetDeletedProject :one
+SELECT * FROM projects WHERE id = $1 AND deleted_at IS NOT NULL;
+
+-- name: ListDeletedProjects :many
+SELECT * FROM projects
+WHERE owner_id = sqlc.arg(owner_id) AND deleted_at IS NOT NULL
+  AND (deleted_at < sqlc.arg(before_deleted_at)
+       OR (deleted_at = sqlc.arg(before_deleted_at) AND id < sqlc.arg(before_id)))
+ORDER BY deleted_at DESC, id DESC
+LIMIT sqlc.arg(row_limit);
+
+-- name: RestoreProject :execrows
+UPDATE projects SET deleted_at = NULL, site_id = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NOT NULL;
+
 -- name: AddProjectBytes :execrows
 UPDATE projects SET bytes_used = bytes_used + $1 WHERE id = $2;
 

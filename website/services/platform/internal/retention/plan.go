@@ -35,6 +35,15 @@ func DefaultPolicy() Policy {
 	return Policy{KeepAll: 14 * Day, KeepDaily: 180 * Day, PurgeDeletedAfter: 30 * Day}
 }
 
+// PurgeAt is when a project deleted at deletedAt is purged, or nil when it never is.
+func (p Policy) PurgeAt(deletedAt time.Time) *time.Time {
+	if p.Off || p.PurgeDeletedAfter == 0 {
+		return nil
+	}
+	at := deletedAt.Add(p.PurgeDeletedAfter)
+	return &at
+}
+
 // Plan is the revisions whose documents p lets go at now: autosaves older
 // than KeepAll that no configuration has as its head, but for the newest of
 // each configuration's UTC day among those younger than KeepDaily.

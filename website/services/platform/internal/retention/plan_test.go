@@ -86,3 +86,14 @@ func TestBlobsToPrune(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestPurgeAt(t *testing.T) {
+	if at := DefaultPolicy().PurgeAt(now); at == nil || !at.Equal(now.Add(30*Day)) {
+		t.Errorf("default purges at %v", at)
+	}
+	for _, p := range []Policy{{Off: true, PurgeDeletedAfter: 30 * Day}, {KeepAll: Day}} {
+		if at := p.PurgeAt(now); at != nil {
+			t.Errorf("%+v purges at %v", p, at)
+		}
+	}
+}

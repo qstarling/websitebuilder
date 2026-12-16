@@ -1,0 +1,18 @@
+/* ModalDialog's frame and the lists of rows inside it, loaded with ModalDialog.tsx: every dialog built on it has this
+   look, whether the account side has loaded or not. */
+.account-modal { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; overflow: auto; }
+.account-modal::backdrop { background: rgba(22, 22, 20, .35); backdrop-filter: blur(4px); }
+.account-modal-body { display: grid; gap: 12px; padding: 16px 18px 18px; font-size: 12px; }
+.account-modal-body > .button { justify-self: start; }
+.account-modal-body .modal-actions { padding: 0; }
+.account-modal-body .import-error, .account-modal-body .import-warning { margin: 0; }
+.account-modal-body section { display: grid; gap: 8px; }
+.account-modal-body h3 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #4b4b45; }
+.account-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.account-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #e0e0d9; border-radius: 7px; background: white; }
+.account-row.current { border-color: #171717; }
+.account-row small { color: #6b6b64; }
+.account-row .button.small { margin: 0; }
+.account-row-buttons { display: flex; flex-wrap: wrap; gap: 4px; flex: 0 0 auto; }
+.history-list .account-row { align-items: flex-start; }
+.history-list .account-row-buttons { justify-content: flex-end; max-width: 55%; }

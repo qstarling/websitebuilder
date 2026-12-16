@@ -441,6 +441,14 @@ type Queries interface {
 	RenameProject(ctx context.Context, id, name string, at time.Time) error
 	MoveProject(ctx context.Context, id, siteID string, at time.Time) error
 	DeleteProject(ctx context.Context, id string, at time.Time) error
+	// GetDeletedProject returns a project in the trash: deleted, not yet purged.
+	GetDeletedProject(ctx context.Context, id string) (Project, error)
+	// ListDeletedProjects lists a user's deleted projects, latest deleted
+	// first; a page's cursor is (DeletedAt, ID).
+	ListDeletedProjects(ctx context.Context, ownerID string, page Page) ([]Project, error)
+	// RestoreProject takes a deleted project out of the trash into siteID ("" for
+	// none); ErrNotFound for one that is not deleted.
+	RestoreProject(ctx context.Context, id, siteID string, at time.Time) error
 	AddProjectBytes(ctx context.Context, id string, delta int64) error
 
 	// PutBlob stores a document unless the project has it already, and

@@ -94,6 +94,8 @@ const (
 	Project
 	// Site is the site {site}, by name: its members reach it.
 	Site
+	// TrashedProject is the deleted project {id}: only its owner reaches it.
+	TrashedProject
 )
 
 // Need is what the actor must be able to do to the resource.
@@ -146,6 +148,8 @@ func Check(ctx context.Context, q store.Queries, p Policy, a Actor, id string, n
 		return checkProject(ctx, q, a, id, p.Need)
 	case Site:
 		return checkSite(ctx, q, a, id, p.Need)
+	case TrashedProject:
+		return checkTrashed(ctx, q, a, id)
 	}
 	return Resources{}, nil
 }
@@ -155,29 +159,25 @@ func Check(ctx context.Context, q store.Queries, p Policy, a Actor, id string, n
 // (writes to it and moves of it take it) and its site's (membership changes
 // take it). Check alone, before the transaction, could be answered for a
 // member who is removed before the write lands. Locks are taken project
-// first, then site, everywhere, so they cannot deadlock.
-func CheckTx(ctx context.Context, q store.Queries, p Policy, a Actor, id string, now time.Time) (Resources, error) {
+// first, then site, then user (quota.NewProject), everywhere, so they cannot
+// deadlock. sites are other sites the write will lock, such as a move's
+// destination: they are locked with the project's own, in ID order, so two
+// moves between the same sites in opposite directions cannot deadlock.
+func CheckTx(ctx context.Context, q store.Queries, p Policy, a Actor, id string, now time.Time, sites ...string) (Resources, error) {
 	if err := checkAuth(p, a, now); err != nil {
 		return Resources{}, err
 	}
 	switch p.Resource {
 	case Project:
-		if !store.IsID(store.PrefixProject, id) {
-			return Resources{}, ErrHidden
-		}
-		if err := q.LockKey(ctx, store.LockProject(id)); err != nil {
+		if err := lockProject(ctx, q, id, q.GetProject, sites); err != nil {
 			return Resources{}, err
 		}
-		project, err := q.GetProject(ctx, id)
-		if err != nil {
-			return Resources{}, hidden(err)
-		}
-		if project.SiteID != "" {
-			if err := q.LockKey(ctx, store.LockSite(project.SiteID)); err != nil {
-				return Resources{}, err
-			}
-		}
 		return checkProject(ctx, q, a, id, p.Need)
+	case TrashedProject:
+		if err := lockProject(ctx, q, id, q.GetDeletedProject, nil); err != nil {
+			return Resources{}, err
+		}
+		return checkTrashed(ctx, q, a, id)
 	case Site:
 		site, err := q.GetSiteByName(ctx, id)
 		if err != nil {
@@ -189,6 +189,31 @@ func CheckTx(ctx context.Context, q store.Queries, p Policy, a Actor, id string,
 		return checkSite(ctx, q, a, id, p.Need)
 	}
 	return Resources{}, nil
+}
+
+// lockProject takes the locks of project id, which get reads, and then of
+// its site and the other sites.
+func lockProject(ctx context.Context, q store.Queries, id string, get func(context.Context, string) (store.Project, error), sites []string) error {
+	if !store.IsID(store.PrefixProject, id) {
+		return ErrHidden
+	}
+	if err := q.LockKey(ctx, store.LockProject(id)); err != nil {
+		return err
+	}
+	project, err := get(ctx, id)
+	if err != nil {
+		return hidden(err)
+	}
+	sites = slices.Compact(slices.Sorted(slices.Values(append([]string{project.SiteID}, sites...))))
+	for _, site := range sites {
+		if site == "" {
+			continue
+		}
+		if err := q.LockKey(ctx, store.LockSite(site)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // hidden is ErrHidden for a missing row, and err otherwise.
@@ -255,6 +280,22 @@ func checkProject(ctx context.Context, q store.Queries, a Actor, id string, need
 		}
 	}
 	return Resources{Project: p, ProjectOwner: owner}, nil
+}
+
+// checkTrashed hides a deleted project from all but its owner: as with
+// deleting it, its site's members have no say.
+func checkTrashed(ctx context.Context, q store.Queries, a Actor, id string) (Resources, error) {
+	if !store.IsID(store.PrefixProject, id) {
+		return Resources{}, ErrHidden
+	}
+	p, err := q.GetDeletedProject(ctx, id)
+	if err != nil {
+		return Resources{}, hidden(err)
+	}
+	if p.OwnerID != a.User.ID || !a.Reaches(p.SiteID) {
+		return Resources{}, ErrHidden
+	}
+	return Resources{Project: p, ProjectOwner: true}, nil
 }
 
 func checkSite(ctx context.Context, q store.Queries, a Actor, name string, need Need) (Resources, error) {

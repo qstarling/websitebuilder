@@ -21,9 +21,26 @@ export interface ProjectSummary {
   id: string;
   name: string;
   siteId: string | null;
+  /** Whether the signed-in account owns it: only its owner deletes it. */
+  owner: boolean;
   updatedAt: string;
   configurations: { name: string; revisionId: string; updatedAt: string }[];
 }
+
+/** A project in its owner's trash: it can be restored until retention removes it for good at `purgeAt`. */
+export interface DeletedProject {
+  id: string;
+  name: string;
+  /** The site it was in; null for the owner's own. */
+  siteId: string | null;
+  deletedAt: string;
+  /** Null when retention never removes it. */
+  purgeAt: string | null;
+  bytesUsed: number;
+}
+
+/** A project as pb-api answers a restore: in no site (`siteId` null) when its owner is no longer in the one it was in. */
+type RestoredProject = Pick<ProjectSummary, 'id' | 'name' | 'siteId' | 'owner'>;
 
 export interface Configuration {
   name: string;
@@ -73,25 +90,36 @@ function readDocument(text: string | null, head: string | null): RemoteDocument 
   return { doc, head };
 }
 
+/** Every page of a list. */
+async function listAll<T>(api: ApiClient, path: string): Promise<T[]> {
+  const all: T[] = [];
+  let cursor: string | undefined;
+  do {
+    const query = cursor ? `?limit=200&cursor=${encodeURIComponent(cursor)}` : '?limit=200';
+    const page = (await api.get<ListPage<T>>(`${path}${query}`)).data ?? { items: [] };
+    all.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return all;
+}
+
 export type RemoteProjects = ReturnType<typeof createRemoteProjects>;
 
 export function createRemoteProjects(api: ApiClient) {
   return {
-    async listProjects(cursor?: string): Promise<ListPage<ProjectSummary>> {
-      const query = cursor ? `?limit=200&cursor=${encodeURIComponent(cursor)}` : '?limit=200';
-      return (await api.get<ListPage<ProjectSummary>>(`/projects${query}`)).data ?? { items: [] };
+    /** Every project the account can open: its own and its sites'. */
+    listAllProjects: () => listAll<ProjectSummary>(api, '/projects'),
+
+    /** Moves a project to its owner's trash. */
+    async deleteProject(id: string): Promise<void> {
+      await api.request('DELETE', projectPath(id));
     },
 
-    /** Every project the account can open: its own and its sites'. */
-    async listAllProjects(): Promise<ProjectSummary[]> {
-      const all: ProjectSummary[] = [];
-      let cursor: string | undefined;
-      do {
-        const page = await this.listProjects(cursor);
-        all.push(...page.items);
-        cursor = page.nextCursor;
-      } while (cursor);
-      return all;
+    /** The account's deleted projects, newest first. */
+    listDeleted: () => listAll<DeletedProject>(api, '/projects/deleted'),
+
+    async restoreProject(id: string): Promise<RestoredProject> {
+      return (await api.request<RestoredProject>('POST', `${projectPath(id)}/restore`, { body: {} })).data!;
     },
 
     /** Uploads a project; a retry with the same key returns the project the first try made. */

@@ -4,7 +4,7 @@
  */
 
 import { For, Show, createComponent, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner, untrack } from 'solid-js';
-import type { Page, SiteDocument } from '@portfolio-blog/document';
+import { serializeDocument, type Page, type SiteDocument } from '@portfolio-blog/document';
 import { apiPath } from './api/endpoint';
 import { createAssetState } from './asset-state';
 import { CanvasView, ViewportControls, type PreviewWidth } from './Canvas';
@@ -18,7 +18,8 @@ import { NOT_A_NUMBER_MESSAGE, createFieldErrors } from './field-errors';
 import { createDocumentHistory } from './history';
 import { ImportDialog } from './ImportDialog';
 import { createImportState, exportDocument } from './import-export';
-import { NoticeArea, createNotices, createRemovalNotices } from './notices';
+import type { LocalSafety } from './local-safety';
+import { NOTICE_MS, NoticeArea, createNotices, createRemovalNotices } from './notices';
 import { ComponentProperties, ElementProperties, PageProperties, type InspectorApi } from './Inspector';
 import { createInspectorEdits } from './inspector-state';
 import { createShortcutHandler } from './keyboard';
@@ -57,6 +58,8 @@ type RightTab = (typeof RIGHT_TABS)[number];
 const sitePanel = onDemand(() => import('./SitePanel').then((module) => module.SitePanel), 'The site settings');
 /** The Timeline dock, fetched the first time it opens. */
 const timelineDock = onDemand(() => import('./TimelineDock').then((module) => module.TimelineDock), 'The motion timeline');
+/** A local project's earlier versions, fetched the first time they are opened. */
+const localHistory = onDemand(() => import('./LocalHistoryDialog').then((module) => module.default), 'The earlier versions');
 
 export default function App() {
   const { storage, persistent } = openStorage();
@@ -73,6 +76,28 @@ export default function App() {
   const notices = createNotices();
   /** The account side (platform.tsx), once loaded: only when the page names an account server. */
   const [platform, setPlatform] = createSignal<Platform | null>(null);
+  /** Whether the open project is being synced, and so has the account's history rather than the device's versions. */
+  const synced = () => platform()?.synced() === true;
+  const forget = (id: string) => forgetPublishing(storage, id);
+  /** Earlier versions and Recently deleted (local-safety.ts), once loaded; null where this browser cannot keep them. */
+  const [safety, setSafety] = createSignal<LocalSafety | null>();
+  let safetyLoad: Promise<LocalSafety | null> | undefined;
+  /** Loads the safety net once: when the editor is idle after starting, or at the first save, whichever is first. */
+  function loadSafety() {
+    safetyLoad ??= (persistent ? import('./local-safety').then((module) => module.getSafety(store, forget)) : Promise.resolve(null))
+      .catch(() => null)
+      .then((loaded) => {
+        setSafety(loaded);
+        return loaded;
+      });
+    return safetyLoad;
+  }
+  onMount(() => {
+    const load = () => void loadSafety();
+    if ('requestIdleCallback' in window) requestIdleCallback(load);
+    else setTimeout(load, 1000);
+  });
+  const [historyOpen, setHistoryOpen] = createSignal(false);
 
   // The parts below refer to each other (a commit schedules a save, a save refreshes the projects
   // menu, opening a project resets them all), so some are reached through closures made before they exist.
@@ -111,10 +136,15 @@ export default function App() {
     store,
     project,
     setProject,
-    flushSave: () => saving.flush(),
+    flushSave: () => {
+      saving.flush();
+      return !saving.unsaved();
+    },
     cancelSave: () => saving.cancel(),
     openInEditor,
-    forgetProject: (id) => forgetPublishing(storage, id),
+    forgetProject: forget,
+    safety,
+    notices,
   });
   const saving = createSaving({
     store,
@@ -127,13 +157,19 @@ export default function App() {
     replaceDocument: doc.replace,
     busy: () => canvas.dragging() || vector.busy(),
     downloadCopy: () => exportProject(),
-    onSaved: () => platform()?.saved(),
+    onSaved() {
+      platform()?.saved();
+      keepVersion(false);
+    },
   });
   const removed = createRemovalNotices({ notices, document, undo: doc.undo });
   const actions = createEditorActions({ document, selection: sel, commit, setStatus, removed });
   const importing = createImportState({
     document,
-    tryCommit,
+    tryCommit(next) {
+      keepVersion(true);
+      return tryCommit(next);
+    },
     replaced: (imported) => sel.reset(imported),
     createProject: menu.createProject,
     projectError: menu.error,
@@ -249,8 +285,31 @@ export default function App() {
     }))), (error: unknown) => notices.show({ tone: 'error', message: `Syncing with your account is off: its code did not load (${String(error)}). Reload to try again.` }));
   }
 
+  /**
+   * Hands the open project, as saved, to the safety net, which keeps it as an earlier version when one is due; `force`,
+   * before the document is replaced, keeps it at once as the tab shows it: the save it flushes can be refused (another
+   * tab saved newer work, or the storage is full), and what is replaced is this tab's document. Not while the project
+   * is being synced: the account keeps its history then.
+   */
+  function keepVersion(force: boolean) {
+    if (synced()) return;
+    if (force) saving.flush();
+    const id = project().id;
+    const json = force ? serializeDocument(document()) : store.json(id);
+    if (json !== null) void loadSafety().then((loaded) => loaded?.keep(id, json, force));
+  }
+
+  /** Puts an earlier version in place of the open document as one edit, an Undo away. False when it is refused. */
+  function restoreVersion(version: SiteDocument): boolean {
+    keepVersion(true);
+    if (!commit(version)) return false;
+    sel.reset(version);
+    return true;
+  }
+
   /** Shows `opened` as the open project, starting with a clean slate: no undo history, selection or drag. */
   function openInEditor(meta: ProjectMeta, opened: SiteDocument) {
+    keepVersion(true);
     canvas.reset();
     vector.leave();
     setProject(meta);
@@ -345,6 +404,24 @@ export default function App() {
         <div class="status" classList={{ warning: saving.conflict() !== null || saving.storageFull() }}><span class="status-dot" />{status()}</div>
         <div class="top-actions">
           <Show when={platform()}>{(loaded) => <PanelBoundary name="account menu">{untrack(() => loaded().TopBar())}</PanelBoundary>}</Show>
+          {/* A project being synced has the account's History instead. */}
+          <Show when={!synced()}>
+            <button class="button ghost" title="Earlier versions of this project" onClick={() => { void loadSafety(); setHistoryOpen(true); }}>History</button>
+          </Show>
+          <Show when={historyOpen()}>
+            <OnDemandPanel
+              component={localHistory}
+              props={{
+                get safety() { return safety(); },
+                get project() { return project(); },
+                restore: restoreVersion,
+                openCopy: menu.createProject,
+                announce: (message: string) => notices.show({ tone: 'info', message }, NOTICE_MS),
+                onClose: () => setHistoryOpen(false),
+              }}
+              what="earlier versions"
+            />
+          </Show>
           <button class="button ghost" aria-label="Undo" title="Undo (Ctrl+Z)" disabled={doc.history().past.length === 0} onClick={doc.undo}>Undo</button>
           <button class="button ghost" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" disabled={doc.history().future.length === 0} onClick={doc.redo}>Redo</button>
           <span class="top-divider" aria-hidden="true" />

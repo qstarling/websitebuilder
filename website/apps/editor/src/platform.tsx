@@ -5,10 +5,10 @@
  * is fetched, and the editor is local-only.
  */
 
-import { Show, createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, type Accessor, type JSX } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { createApiClient } from './api/client';
-import { MAIN_CONFIGURATION, createRemoteProjects } from './api/remote-projects';
+import { MAIN_CONFIGURATION, createRemoteProjects, type ProjectSummary } from './api/remote-projects';
 import type { AccountSite } from './account-hosting';
 import { createAccountState, type Session } from './account-state';
 import { dialogOf } from './account-ui';
@@ -16,9 +16,10 @@ import { createAccountHosting } from './api-tokens';
 import { AccountMenu } from './AccountMenu';
 import { ConfigurationsMenu } from './ConfigurationsMenu';
 import { HistoryPanel } from './HistoryPanel';
-import type { Notices } from './notices';
+import { NOTICE_MS, type Notices } from './notices';
 import { OnDemandPanel, onDemand } from './on-demand';
-import { ProjectBadge, RemoteProjectsSection } from './ProjectsRemote';
+import { AccountTrash, ProjectBadge, RemoteProjectsSection } from './ProjectsRemote';
+import { latest } from './remote-list';
 import { INDEX_KEY, type ProjectMeta, type ProjectStore, type RemoteLink, type StorageLike } from './projects';
 import type { RemoteConflictActions } from './saving';
 import { createProjectSync, type ProjectSync } from './sync';
@@ -43,24 +44,35 @@ export interface PlatformDeps {
   notices: Notices;
 }
 
-/** How long a sync notice stays: long enough to read. */
-const NOTICE_MS = 8_000;
 /** Where "Not now" on the upload offer is remembered, per account. */
 const UPLOAD_DISMISSED_KEY = 'portfolio-builder-upload-dismissed:';
 
 /**
  * The account dialog that is open; recovery codes, after a new account, lead on to signing it in; `cliLogin` approves
  * a `pb login`, by its code; `siteDomains` is a site's domains, going `back` to the account dialog when opened from it,
- * else focusing `returnFocus`'s element as they close.
+ * else focusing `returnFocus`'s element as they close; `siteMembers` is a site's members, opened from the account
+ * dialog and going back to it.
  */
 export type PlatformDialog =
   | 'signIn' | 'account' | 'history' | 'upload'
   | { recoveryCodes: string[]; after?: Session }
   | { cliLogin: string }
-  | { siteDomains: AccountSite; back?: 'account'; returnFocus?: () => HTMLElement | undefined };
+  | { siteDomains: AccountSite; back?: 'account'; returnFocus?: () => HTMLElement | undefined }
+  | { siteMembers: AccountSite; back: 'account' };
 
-/** A site's domains, fetched the first time they are opened. */
+/**
+ * Which of a site's dialogs closed back to the account dialog, so its Sites section focuses the button that opened it,
+ * and says `message` once: the notices are inert behind the modal account dialog.
+ */
+export interface SitesReturn {
+  name: string;
+  kind: 'domains' | 'members';
+  message?: string;
+}
+
+/** A site's domains, and its members, fetched the first time they are opened. */
 const siteDomainsDialog = onDemand(() => import('./SiteDomainsDialog').then((module) => module.default), 'The domains dialog');
+const siteMembersDialog = onDemand(() => import('./SiteMembersDialog').then((module) => module.default), 'The members dialog');
 
 /** The query parameter of the address `pb login` prints: `?cli-login=CODE`. */
 const CLI_LOGIN_PARAM = 'cli-login';
@@ -83,19 +95,27 @@ export function startPlatform(deps: PlatformDeps) {
   const account = createAccountState(api);
   const [sync, setSync] = createSignal<ProjectSync | null>(null);
   const [dialog, setDialog] = createSignal<PlatformDialog | null>(null);
+  /** The account's projects, as the Projects dialog last read them; emptied when another account (or none) signs in. */
+  const [accountProjects, setAccountProjects] = createSignal<ProjectSummary[]>([]);
+  const userId = createMemo(() => account.user()?.id ?? null);
+  createEffect(on(userId, () => setAccountProjects([]), { defer: true }));
+  const readAccountProjects = latest(() => remote.listAllProjects());
+  const refreshAccountProjects = async () => {
+    const reader = userId();
+    const list = await readAccountProjects();
+    if (list && userId() === reader) setAccountProjects(list);
+  };
   /** Bumped when a project's link changes, so what shows the link reads it again. */
   const [linkVersion, setLinkVersion] = createSignal(0);
   const [online, setOnline] = createSignal(navigator.onLine);
 
   /** The deploy and upload tokens of the signed-in account, for publishing and uploads (account-hosting.ts). */
   const hosting = createAccountHosting(api, (site, returnFocus) => setDialog({ siteDomains: site, returnFocus }));
-  /** The site whose domains are open, and where closing them goes. */
-  const domainsShown = () => dialogOf(dialog(), 'siteDomains');
-  /** The site whose domains were closed back to the account dialog, until its Sites section takes it. */
-  let sitesReturn: string | null = null;
-  function closeDomains(shown: { siteDomains: AccountSite; back?: 'account' }) {
-    if (shown.back) sitesReturn = shown.siteDomains.name;
-    setDialog(shown.back ?? null);
+  /** The site whose domains or members were closed back to the account dialog, until its Sites section takes it. */
+  let sitesReturn: SitesReturn | null = null;
+  function closeSiteDialog(site: AccountSite, kind: SitesReturn['kind'], back?: 'account', message?: string) {
+    if (back) sitesReturn = { name: site.name, kind, message };
+    setDialog(back ?? null);
   }
 
   /** A `pb login` waiting for approval, from the page's address, until it is shown. */
@@ -137,6 +157,9 @@ export function startPlatform(deps: PlatformDeps) {
     const current = deps.store.get(deps.project().id)?.remote;
     return current && user && current.userId === user.id ? current : null;
   };
+
+  /** Whether the open project is being synced with the signed-in account now. */
+  const synced = () => sync() !== null && link() !== null;
 
   /** Starts syncing as `userId`, or stops (null): a recovery session, or nobody, has no projects. */
   createEffect(on(() => {
@@ -264,6 +287,8 @@ export function startPlatform(deps: PlatformDeps) {
     dismissUpload,
     unlinked,
     openRemote,
+    accountProjects,
+    refreshAccountProjects,
     store: deps.store,
     project: deps.project,
     openInEditor: deps.openInEditor,
@@ -286,7 +311,7 @@ export function startPlatform(deps: PlatformDeps) {
       return (
         <Show when={shown()}>
           <div class="account-bar">
-            <Show when={sync() && link()}>
+            <Show when={synced() && link()}>
               {(current) => (
                 <>
                   <ConfigurationsMenu platform={context} link={current()} />
@@ -302,12 +327,32 @@ export function startPlatform(deps: PlatformDeps) {
           <Show when={dialog() === 'upload'}>
             <UploadLocalDialog platform={context} />
           </Show>
-          <Show when={domainsShown()} keyed>
+          <Show when={dialogOf(dialog(), 'siteDomains')} keyed>
             {(shown) => (
               <OnDemandPanel
                 component={siteDomainsDialog}
-                props={{ api, site: shown.siteDomains, onClose: () => closeDomains(shown), returnFocus: shown.returnFocus }}
+                props={{
+                  api,
+                  site: shown.siteDomains,
+                  onClose: () => closeSiteDialog(shown.siteDomains, 'domains', shown.back),
+                  returnFocus: shown.returnFocus,
+                }}
                 what="domains dialog"
+              />
+            )}
+          </Show>
+          <Show when={dialogOf(dialog(), 'siteMembers')} keyed>
+            {(shown) => (
+              <OnDemandPanel
+                component={siteMembersDialog}
+                props={{
+                  api,
+                  site: shown.siteMembers,
+                  me: account.user()?.username ?? '',
+                  onClose: () => closeSiteDialog(shown.siteMembers, 'members', shown.back),
+                  onLeft: () => closeSiteDialog(shown.siteMembers, 'members', shown.back, `You are no longer in ${shown.siteMembers.name}.`),
+                }}
+                what="members dialog"
               />
             )}
           </Show>
@@ -318,11 +363,15 @@ export function startPlatform(deps: PlatformDeps) {
     Badge: (props: { meta: ProjectMeta }) => <Show when={sync()}><ProjectBadge platform={context} meta={props.meta} /></Show>,
     /** The Projects dialog's list of account projects this device does not have. */
     RemoteSection: () => <Show when={sync()}><RemoteProjectsSection platform={context} /></Show>,
+    /** The account's deleted projects, in the Projects dialog's Recently deleted. */
+    TrashSection: () => <Show when={sync()}><AccountTrash platform={context} /></Show>,
     /** A local save landed: sync sends it once saves pause. */
     saved: () => sync()?.saved(),
     /** Another project opened. */
     opened: () => sync()?.opened(),
     dialogOpen: () => dialog() !== null,
+    /** Whether the open project is being synced now, so has the account's history (TopBar) in place of the device's. */
+    synced,
     /** Publishing's and uploads' tokens, while someone is fully signed in. */
     hosting: () => (account.state().kind === 'signedIn' ? hosting : null),
   };
@@ -343,12 +392,15 @@ export type PlatformContext = {
   dismissUpload(): void;
   unlinked(): ProjectMeta[];
   openRemote(projectId: string, name: string): Promise<void>;
+  accountProjects: Accessor<ProjectSummary[]>;
+  /** Reads the account's projects again. */
+  refreshAccountProjects(): Promise<void>;
   store: ProjectStore;
   project: Accessor<ProjectMeta>;
   openInEditor(meta: ProjectMeta, doc: SiteDocument): void;
   flushSave(): void;
   linkChanged(): void;
   cliLoginDone(): void;
-  /** The site whose domains were just closed back to the account dialog, once: its Domains… button gets focus. */
-  takeSitesReturn(): string | null;
+  /** The site whose domains or members were just closed back to the account dialog, once: its button gets focus. */
+  takeSitesReturn(): SitesReturn | null;
 };

@@ -76,6 +76,7 @@ or repeated bucket stops pb-api at startup. The limits are per node (see Deploy)
 | `cli-poll` | 60/m | client address | `pb login` waiting for approval |
 | `cli-code` | 30/h | client address, and user | looking up and approving a `pb login` code |
 | `domain` | 30/h | user | adding custom domains and checking their TXT records |
+| `site-member` | 60/h | user | adding site members and changing their roles, found or not |
 
 Why the defaults are what they are:
 
@@ -239,7 +240,10 @@ opening or restoring it answers `410 revision-pruned`, and the editor shows it a
 again brings it back, and its owner's quota is charged again. The quota counts unpruned documents only.
 
 Deleted projects are purged, with all their configurations, revisions and documents, 30 days after their deletion
-(`-purge-deleted-after 30d`); each purge is an audit event `project-purge`.
+(`-purge-deleted-after 30d`); each purge is an audit event `project-purge`. Until then the owner can restore one
+from the editor's trash (`POST /projects/{id}/restore`, an audit event `project-restore`), even past its purge time
+if the sweep has not reached it yet; the trash shows when each will be purged. A deleted project's documents still
+count toward its owner's storage quota.
 
 `serve` does this in the background, 50 projects every 5 minutes, one transaction per project. To see what it would
 do, or to do it at once:
@@ -279,6 +283,13 @@ claims its domain first, so none is checked twice. Pending claims older than 7 d
 
 Each service answers `GET /healthz` (the process is up) and `GET /metrics` (Prometheus text, with its token).
 pb-api also answers `GET /readyz`, which is 200 only while the database answers: use it for the load balancer.
+
+Audit events are rows of `audit_events`, each with its `kind`, the user who acted and a `target`. Those a request
+makes are also log lines with `"msg":"audit"`. The others are rows only: a scheduled purge's `project-purge` (the sweep
+logs `"msg":"retention"`, with the purged project IDs in `projectsPurged`), a `domain-lapse` (logged as
+`custom domain lapsed`), and those of the `pb-api` admin commands. A site membership change (`site-member-put`,
+`site-member-delete`, and `site-member-leave` when a member leaves) targets `<site ID>:<user ID>`, the member it
+changed.
 
 | Service | Metrics |
 | --- | --- |

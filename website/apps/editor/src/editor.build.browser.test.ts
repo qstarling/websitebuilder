@@ -2,7 +2,8 @@
  * The production build in a real browser: the layout solver, split out of the first chunk, loads
  * on its own after the editor starts, and the Layout section says so when it cannot; the vector
  * geometry loads only for a vector, and the editor carries on without it; the first chunk stays under its budget, and
- * three.js (with the scene module) loads only when a scene's 3D view opens, and the Site tab's panel only when the tab does.
+ * three.js (with the scene module) loads only when a scene's 3D view opens, and the Site tab's panel only when the tab does;
+ * the local safety net loads once the editor is idle, and its dialogs only when shown.
  * editor.browser.test.ts drives the dev server, which serves every module on its own and so cannot
  * catch a broken chunk. Like that test, it needs Chromium, or SKIP_BROWSER=1 to skip.
  *
@@ -101,8 +102,9 @@ describe('editor build', () => {
     if (!browser) return context.skip();
     const { page, scripts, errors } = await openEditor();
     await expect.poll(() => scripts.some((path) => path.startsWith('/assets/layout-solver-'))).toBe(true);
-    // The first chunk and the solver, nothing else.
-    expect(scripts.filter((path) => path.startsWith('/assets/'))).toHaveLength(2);
+    await expect.poll(() => scripts.some((path) => path.startsWith('/assets/local-safety-'))).toBe(true);
+    // The first chunk, the solver and, once the editor is idle, the local safety net; nothing else.
+    expect(scripts.filter((path) => path.startsWith('/assets/'))).toHaveLength(3);
 
     // Elements can be pinned only once the solver has placed them.
     await page.frameLocator('iframe[title="Page canvas"]').locator('[data-node-id="name"]').click();
@@ -119,6 +121,25 @@ describe('editor build', () => {
     await page.getByRole('tab', { name: 'Site' }).click();
     await page.getByRole('textbox', { name: 'Site name' }).waitFor();
     expect(scripts.some((path) => path.startsWith('/assets/SitePanel-'))).toBe(true);
+    expect(errors).toEqual([]);
+    await page.context().close();
+  });
+
+  it('fetches the earlier versions dialog and Recently deleted only when they are shown', async (context) => {
+    if (!browser) return context.skip();
+    const { page, scripts, errors } = await openEditor();
+    const fetched = (name: string) => scripts.some((path) => path.startsWith(`/assets/${name}-`));
+    await expect.poll(() => fetched('local-safety')).toBe(true);
+    expect(fetched('LocalHistoryDialog')).toBe(false);
+    expect(fetched('RecentlyDeleted')).toBe(false);
+    await page.getByRole('button', { name: 'History', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Earlier versions of My site' }).getByText('No earlier versions yet.', { exact: false }).waitFor();
+    expect(fetched('LocalHistoryDialog')).toBe(true);
+    expect(fetched('RecentlyDeleted')).toBe(false);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Projects/ }).click();
+    await page.locator('summary', { hasText: 'Recently deleted' }).waitFor();
+    expect(fetched('RecentlyDeleted')).toBe(true);
     expect(errors).toEqual([]);
     await page.context().close();
   });
@@ -146,7 +167,7 @@ describe('editor build', () => {
     await page.context().close();
   });
 
-  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code, the Timeline dock, the Site tab and the domains dialog in chunks of their own', async (context) => {
+  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code, the Timeline dock, the Site tab, the domains and members dialogs, the local safety net, the earlier versions and Recently deleted in chunks of their own', async (context) => {
     if (!browser) return context.skip();
     const html = await readFile(join(outDir, 'index.html'), 'utf8');
     const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
@@ -171,9 +192,16 @@ describe('editor build', () => {
     const picker = chunks.find((name) => /^ImagePicker-.*\.js$/.test(name));
     expect(picker).toBeDefined();
     expect(startup.has(picker!)).toBe(false);
-    const domains = chunks.find((name) => /^SiteDomainsDialog-.*\.js$/.test(name));
-    expect(domains).toBeDefined();
-    expect(startup.has(domains!)).toBe(false);
+    for (const dialog of ['SiteDomainsDialog', 'SiteMembersDialog']) {
+      const chunk = chunks.find((name) => name.startsWith(`${dialog}-`) && name.endsWith('.js'));
+      expect(chunk, dialog).toBeDefined();
+      expect(startup.has(chunk!), dialog).toBe(false);
+    }
+    for (const lazy of ['local-safety', 'LocalHistoryDialog', 'RecentlyDeleted']) {
+      const chunk = chunks.find((name) => name.startsWith(`${lazy}-`) && name.endsWith('.js'));
+      expect(chunk, lazy).toBeDefined();
+      expect(startup.has(chunk!), lazy).toBe(false);
+    }
     // Not loaded at start: three.js, the publishing engine (publishSite's errors name this code), the publish
     // dialog (its deploy buttons), the account side, and the motion code (the canvas renders still, with
     // renderPageStill: the Animation panel's chunk brings the rest).
@@ -186,9 +214,11 @@ describe('editor build', () => {
       const site = ['Repeat the navigation', 'Make a custom header'];
       // The share metadata (renderer head.ts, which only publishing uses) and the image picker load when needed.
       const images = ['og:site_name', 'Images in this site'];
-      // The account's sites, and a site's domains, load with the account side and the domains dialog.
-      const domains = ['Create site', 'Check now', 'Waiting for the TXT record'];
-      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site, ...images, ...domains]) {
+      // The account's sites, a site's domains and its members load with the account side and their dialogs.
+      const domains = ['Create site', 'Check now', 'Waiting for the TXT record', 'make someone else owner first', 'Add member'];
+      // The device's IndexedDB, earlier versions and Recently deleted load after start, or when shown.
+      const safety = ['portfolio-builder-local', 'Earlier versions are not', 'could not be moved to Recently deleted', 'removed for good on'];
+      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site, ...images, ...domains, ...safety]) {
         expect(code).not.toContain(absent);
       }
     }

@@ -214,7 +214,7 @@ func newServer(cfg *config.Config, st store.Store, log *slog.Logger) (*httpapi.S
 		Editor: httpapi.EditorConfig{Dir: cfg.EditorDir, AssetsURL: cfg.AssetsURL, HostURL: cfg.HostURL, Dev: cfg.Dev},
 		Signer: signer, PublishKeys: cfg.PublishKeys, HostURL: cfg.HostURL, AssetsURL: cfg.AssetsURL,
 		DomainPolicy: cfg.DomainPolicy(), DomainTarget: target, Resolver: resolver(cfg), HostToken: cfg.HostToken,
-		Logger: log,
+		Retention: cfg.Retention, Logger: log,
 	})
 }
 

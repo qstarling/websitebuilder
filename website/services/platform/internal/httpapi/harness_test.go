@@ -377,6 +377,28 @@ func (c *client) reauth() response {
 	return r
 }
 
+// auditTargets are the targets of the audit events of a kind.
+func (h *harness) auditTargets(kind string) []string {
+	h.t.Helper()
+	rows, err := h.store.DB().QueryContext(ctxT, "SELECT target FROM audit_events WHERE kind = '"+kind+"'")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer rows.Close()
+	var targets []string
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			h.t.Fatal(err)
+		}
+		targets = append(targets, target)
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	return targets
+}
+
 // createInvite stores an invite and returns its code.
 func (h *harness) createInvite(code string, expires time.Time) {
 	h.t.Helper()

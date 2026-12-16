@@ -82,7 +82,10 @@ Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case",
   credential}` to the finish.
 - **Account**: `GET|PATCH /account`; `/account/passkeys` (list, `begin`/`finish` to add, rename, delete);
   `POST /account/recovery-codes`; `/account/sessions` (list, end one, or `DELETE ?others=1`).
-- **Sites**: `GET|POST /sites`, `GET|DELETE /sites/{name}`, `PUT|DELETE /sites/{name}/members/{username}`.
+- **Sites**: `GET|POST /sites`, `GET|DELETE /sites/{name}` (the detail lists the members), `PUT|DELETE
+  /sites/{name}/members/{username}` (owners; `PUT` of a username with no account is `404 unknown-user`, apart from
+  the site's own `404 not-found`), and `POST /sites/{name}/leave` (any member) → `204`. A site keeps an owner:
+  demoting, removing or the leaving of its last one is `409 last-owner`.
 - **Custom domains** (see [Custom domains](#custom-domains)): `GET /sites/{name}/domains` (members) →
   `{items: [domain]}`; `POST /sites/{name}/domains {domain}` (owners) → `201 domain`, or `400 bad-request`, `422
   domain-not-allowed`, `409 domain-taken` (this site has it), `409 domain-in-use` (another site is verified for it),
@@ -96,7 +99,13 @@ Everything is JSON under `/api/v1`. Errors are `{"error": {"code": "kebab-case",
   site, `{items: [{domain, site}]}`, each site's primary domain first, with a strong `ETag` (`304` for a matching
   `If-None-Match`). pb-host polls it.
 - **Projects**:
-  - `GET|POST /projects` and `GET|PATCH|DELETE /projects/{id}`;
+  - `GET|POST /projects` and `GET|PATCH|DELETE /projects/{id}`; each listed project says whether you own it
+    (`owner`);
+  - the trash, for browser sessions only: `GET /projects/deleted` lists your deleted projects, latest deleted first,
+    as `{id, name, siteId, deletedAt, purgeAt, bytesUsed}` (`purgeAt` is null when retention never purges), and
+    `POST /projects/{id}/restore` (the owner only; anyone else gets `404`) → `200 project`, or `403 quota-exceeded`
+    when the project limit is full. A project whose site is gone, or whose owner has left the site, comes back as
+    the owner's own (`siteId: null`). Deleted projects still count toward storage until they are purged;
   - `/projects/{id}/configurations[/{name}]`;
   - `GET …/configurations/{name}/document`, with `ETag: "rev_…"`;
   - `POST …/configurations/{name}/revisions` and `…/restore`;
@@ -182,7 +191,8 @@ The server stores the exact bytes it was sent, and serves them back.
   added beside the old one.
 - **Authorization** is in one place (`internal/authz`): every route declares who may use it, and a test fails if a
   route is missing from the authorization matrix.
-  - A project is reached by its owner and its site's members; a site by its members.
+  - A project is reached by its owner and its site's members, and once deleted by its owner only; a site by its
+    members.
   - Something you cannot see is `404`, never `403`.
 - **Limits**:
   - sign-up 5 an hour per IP;
@@ -193,13 +203,16 @@ The server stores the exact bytes it was sent, and serves them back.
   - CLI logins 10 an hour per IP; polls 60 a minute per IP, and one per 5 seconds per login (`429 slow-down`);
     looking up or answering a login by its user code 30 an hour per IP and per account, found or not;
   - adding and checking custom domains 30 an hour per account, and one check per 10 seconds per domain; at most 8
-    DNS lookups at once per node, each given 5 seconds.
+    DNS lookups at once per node, each given 5 seconds;
+  - adding site members or changing their roles 60 an hour per account, the username found or not (`404` says
+    there is no such user, as sign-up's `409 username-taken` already does).
 
   Each limit holds per node, in memory. Quotas: 100 projects, 10 sites, 5 domains per site (pending, verified or
   lapsed), 20 configurations per project, 20 passkeys, 500 MiB per owner.
 - **Logs**: one JSON line per request (request ID, method, route pattern, status, duration, size and user ID), plus
   audit events (token creation and revocation, CLI logins approved or denied, every deploy and upload token issued,
-  custom domains added, verified, removed and lapsed).
+  custom domains added, verified, removed and lapsed, site members added, changed, removed or leaving, projects
+  deleted and restored).
   Headers, query strings and bodies are never logged; a test searches the logs of every endpoint for cookies, CSRF
   tokens, recovery codes, device codes and every API, deploy and upload token (and fails on any `pbt_` or `pbdt1.`).
 

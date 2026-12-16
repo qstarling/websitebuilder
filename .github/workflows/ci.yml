@@ -107,7 +107,8 @@ jobs:
         run: test ! -f coverage/coverage-summary.json || node scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
 
   # What visitors' browsers run, on the engines besides Chromium (which the verify job covers): published 3D
-  # scenes, published animations, and the published site header, footer and navigation. A headless engine without
+  # scenes, published animations, the published site header, footer and navigation, and the editor's earlier
+  # versions and Recently deleted, which rely on IndexedDB. A headless engine without
   # WebGL2 on the runner skips the live-scene tests, with a notice in the log, and still runs the fallbacks (no
   # WebGL2, a strict CSP, no JavaScript); see packages/scene-runtime/src/viewer.browser.test.ts.
   browser-matrix:
@@ -167,6 +168,9 @@ jobs:
 
       - name: Published site header, footer and navigation
         run: pnpm --filter @portfolio-blog/editor exec vitest run src/published-site.browser.test.ts
+
+      - name: Earlier versions and Recently deleted
+        run: pnpm --filter @portfolio-blog/editor exec vitest run src/local-safety.browser.test.ts
 
   asset-pipeline:
     runs-on: ubuntu-latest
