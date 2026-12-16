@@ -181,6 +181,25 @@ describe('restoring from the local trash', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('restores the project when its entry cannot be emptied, which a later restore empties', async () => {
+    let broken = true;
+    const memory = memoryVault();
+    const vault: Vault = { ...memory, dropTrash: (ids) => (broken ? Promise.reject(new Error('closed')) : memory.dropTrash(ids)) };
+    const { store, safety, meta } = setup(vault);
+    await trash(store, safety, meta);
+    const { menu, shown } = fakeMenu(store);
+    let refreshed = 0;
+    menu.refresh = () => refreshed++;
+    await safety.restoreInto(menu, meta.id);
+    expect(store.list()).toEqual([meta]);
+    expect(refreshed).toBe(1);
+    expect(shown.map((notice) => notice.message)).toEqual(['Restored My site.']);
+    broken = false;
+    await safety.restore(meta.id);
+    expect(store.list()).toEqual([meta]);
+    expect(await safety.deleted()).toEqual([]);
+  });
+
   it('keeps the entry when the project cannot be written back', async () => {
     const storage = memoryStorage();
     let full = false;
@@ -219,6 +238,21 @@ describe('sweeping the local trash', () => {
     await safety.sweep();
     expect((await vault.listTrash()).map((e) => e.meta.id)).toEqual([recent.id]);
     expect(forgotten).toEqual([old.id]);
+  });
+
+  it('removes the versions of a project deleted for good, keeping those of one restored or still restorable', async () => {
+    const { store, safety, clock, vault, meta: old } = setup();
+    const back = store.create('Back', site('B'));
+    const recent = store.create('Recent', site('R'));
+    for (const meta of [old, back, recent]) await safety.keep(meta.id, store.json(meta.id)!);
+    await trash(store, safety, old);
+    await trash(store, safety, back);
+    await safety.restore(back.id);
+    clock.now += 20 * DAY;
+    await trash(store, safety, recent);
+    clock.now += 11 * DAY;
+    await safety.sweep();
+    expect((await vault.listVersions()).map((v) => v.projectId).sort()).toEqual([back.id, recent.id].sort());
   });
 
   it('forgets nothing of a project that is back in the list, though its entry lingered', async () => {
@@ -278,6 +312,26 @@ describe('deleting from the Projects menu into Recently deleted', () => {
     expect(store.list()).toEqual([meta]);
     expect(refused).toEqual(['My site could not be moved to Recently deleted, so deleting it cannot be undone. Delete it for good, or keep it.']);
     expect(shown).toEqual([]);
+  });
+
+  it('keeps what another tab saved while the project was being kept, so Undo brings back the newest', async () => {
+    const memory = memoryVault();
+    let saveMeanwhile: (() => void) | undefined;
+    const vault: Vault = {
+      ...memory,
+      async putTrash(entry) {
+        await memory.putTrash(entry);
+        saveMeanwhile?.();
+        saveMeanwhile = undefined;
+      },
+    };
+    const { store, safety, meta } = setup(vault);
+    saveMeanwhile = () => store.save(meta.id, site('v2'));
+    await safety.moveToTrash(fakeMenu(store).menu, meta);
+    expect(store.list()).toEqual([]);
+    const restored = await safety.restore(meta.id);
+    expect(store.load(meta.id)?.pages.home?.title).toBe('v2');
+    expect(restored?.meta.revision).toBe(2);
   });
 
   it('focuses the Projects button after an Undo made with the dialog closed', async () => {

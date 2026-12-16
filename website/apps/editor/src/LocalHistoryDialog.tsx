@@ -4,7 +4,7 @@
  * history (HistoryPanel.tsx) instead.
  */
 
-import { For, Show, createEffect, createSignal, type JSX } from 'solid-js';
+import { For, Show, createEffect, createSignal, onCleanup, type JSX } from 'solid-js';
 import { parseDocument, type SiteDocument } from '@portfolio-blog/document';
 import { HistoryButtons, HistoryRow, copyName, when } from './history-format';
 import type { LocalSafety } from './local-safety';
@@ -26,9 +26,14 @@ export default function LocalHistoryDialog(props: {
   const [versions, setVersions] = createSignal<VersionInfo[]>([]);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  // Another project opening (from another tab, or the account) lists its own versions, never the last one's.
   createEffect(() => {
-    props.safety?.versions(props.project.id).then(setVersions, () => setError('The earlier versions could not be read.'));
+    const { id } = props.project;
+    setVersions([]);
+    props.safety?.versions(id).then((list) => props.project.id === id && setVersions(list), () => setError('The earlier versions could not be read.'));
   });
+  let open = true;
+  onCleanup(() => { open = false; });
 
   /** The version's document, or null (saying why) when it cannot be read. */
   async function read(version: VersionInfo): Promise<SiteDocument | null> {
@@ -46,10 +51,14 @@ export default function LocalHistoryDialog(props: {
     }
   }
 
-  /** Reads the version, and hands it to `use`; closes and says `done` when `use` took it, else says `refused`. */
+  /**
+   * Reads the version, and hands it to `use`; closes and says `done` when `use` took it, else says `refused`. Nothing
+   * happens when the dialog closed, or another project opened, while it was read.
+   */
   async function act(version: VersionInfo, use: (doc: SiteDocument) => boolean, done: string, refused: string) {
+    const { id } = props.project;
     const doc = await read(version);
-    if (!doc) return;
+    if (!doc || !open || props.project.id !== id) return;
     if (!use(doc)) {
       setError(refused);
       return;

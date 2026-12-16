@@ -4,7 +4,7 @@
  */
 
 import { For, Show, createComponent, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner, untrack } from 'solid-js';
-import type { Page, SiteDocument } from '@portfolio-blog/document';
+import { serializeDocument, type Page, type SiteDocument } from '@portfolio-blog/document';
 import { apiPath } from './api/endpoint';
 import { createAssetState } from './asset-state';
 import { CanvasView, ViewportControls, type PreviewWidth } from './Canvas';
@@ -136,7 +136,10 @@ export default function App() {
     store,
     project,
     setProject,
-    flushSave: () => saving.flush(),
+    flushSave: () => {
+      saving.flush();
+      return !saving.unsaved();
+    },
     cancelSave: () => saving.cancel(),
     openInEditor,
     forgetProject: forget,
@@ -284,14 +287,15 @@ export default function App() {
 
   /**
    * Hands the open project, as saved, to the safety net, which keeps it as an earlier version when one is due; `force`,
-   * before the document is replaced, keeps it at once, with any edit still waiting for the save delay. Not while the
-   * project is being synced: the account keeps its history then.
+   * before the document is replaced, keeps it at once as the tab shows it: the save it flushes can be refused (another
+   * tab saved newer work, or the storage is full), and what is replaced is this tab's document. Not while the project
+   * is being synced: the account keeps its history then.
    */
   function keepVersion(force: boolean) {
     if (synced()) return;
     if (force) saving.flush();
     const id = project().id;
-    const json = store.json(id);
+    const json = force ? serializeDocument(document()) : store.json(id);
     if (json !== null) void loadSafety().then((loaded) => loaded?.keep(id, json, force));
   }
 
