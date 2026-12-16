@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { trimTrailingSlashes } from '@portfolio-blog/document';
 import { DeployError } from '@portfolio-blog/publisher';
+import { printable } from './content/report.js';
 
 export type PlatformFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<Response>;
 
@@ -34,10 +35,13 @@ export interface WhoAmI {
   token: { id: string; name: string; scopes: string[]; sites: string[]; allSites: boolean; expiresAt: string };
 }
 
-/** pb-api's ids, and a configuration's name, as `.pb/state.json` and the commands accept them. */
+/**
+ * pb-api's ids, and a configuration's name (its own rule), as `.pb/state.json` and the commands accept them: each
+ * is one plain path segment, never `.` or `..`, which a URL would resolve to another route.
+ */
 export const PROJECT_ID = /^prj_[A-Za-z0-9]{1,64}$/;
 export const REVISION_ID = /^rev_[A-Za-z0-9]{1,64}$/;
-export const CONFIGURATION_NAME = /^[^/\p{Cc}]{1,100}$/u;
+export const CONFIGURATION_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export interface ProjectSummary {
   id: string;
@@ -162,7 +166,10 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
-/** A refusal from pb-api as an error with a message to show: the issues of an invalid document, a 429's wait. */
+/**
+ * A refusal from pb-api as an error with a message to show: the issues of an invalid document, a 429's wait. What
+ * the server wrote is escaped, so it cannot move the cursor or recolour the terminal.
+ */
 function refusal(response: Response, data: unknown): PlatformError {
   const error = (data as { error?: { code?: unknown; message?: unknown; issues?: unknown; head?: Partial<MovedHead> } } | null)?.error;
   const code = typeof error?.code === 'string' ? error.code : undefined;
@@ -170,12 +177,13 @@ function refusal(response: Response, data: unknown): PlatformError {
   if (code === 'head-moved' && typeof head?.id === 'string' && typeof head.author === 'string' && typeof head.createdAt === 'string') {
     return new HeadMovedError({ id: head.id, author: head.author, createdAt: head.createdAt });
   }
-  let message = (code !== undefined ? MESSAGES[code] : undefined) ?? (typeof error?.message === 'string' ? error.message : `The account server answered ${response.status}.`);
+  let message = (code !== undefined && Object.hasOwn(MESSAGES, code) ? MESSAGES[code] : undefined) ??
+    (typeof error?.message === 'string' ? printable(error.message) : `The account server answered ${response.status}.`);
   const wait = response.headers.get('Retry-After');
   if (code === 'rate-limited' && wait !== null && /^\d{1,6}$/.test(wait)) message = `Too many requests to the account server; try again in ${wait} seconds.`;
   if (Array.isArray(error?.issues)) {
     const issues = error.issues as { path?: unknown; message?: unknown }[];
-    message += issues.slice(0, 20).map((issue) => `\n  ${String(issue.path ?? '')}: ${String(issue.message ?? '')}`).join('');
+    message += issues.slice(0, 20).map((issue) => `\n  ${printable(String(issue.path ?? ''))}: ${printable(String(issue.message ?? ''))}`).join('');
   }
   return new PlatformError(message, response.status, code);
 }

@@ -35,7 +35,8 @@ export interface ContentState {
 export const sha256 = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 
 const SHA256 = /^[0-9a-f]{64}$/;
-const ITEM_KEY = /^(?:posts|projects)\/\P{Cc}{1,256}$/u;
+/** `<kind>/<id>`: any id a document may hold, since keys are only looked up, never printed or opened. */
+const ITEM_KEY = /^(?:posts|projects)\/./su;
 
 const text = (value: unknown, pattern = /^\P{Cc}{1,2048}$/u): value is string => typeof value === 'string' && pattern.test(value);
 const hasKeys = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>

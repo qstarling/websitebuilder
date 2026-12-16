@@ -32,8 +32,13 @@ function details(change: Change): string {
   }
 }
 
-/** One line per change, in columns. */
+/** One line per change, in columns; ids and routes, which a server's document can carry, escaped. */
 export function formatChanges(changes: readonly Change[]): string {
+  changes = changes.map((change) => ({
+    ...change, id: shown(change.id), route: shown(change.route),
+    ...(change.from === undefined ? {} : { from: shown(change.from) }),
+    ...(typeof change.published === 'string' ? { published: shown(change.published) } : {}),
+  }));
   const ids = changes.map((change) => (change.newId ? '(new)' : change.id));
   const pathWidth = Math.max(0, ...changes.map((change) => change.path.length));
   const idWidth = Math.max(0, ...ids.map((id) => id.length));
@@ -48,7 +53,7 @@ export const shown = (name: string): string =>
   /^[\x20-\x7e]*$/.test(name) ? name : JSON.stringify(name).replace(/[^\x20-\x7e]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 /** Text with its control and format characters escaped: a message that quotes a file. */
-const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`);
+export const printable = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]/gu, (char) => `\\u{${char.codePointAt(0)!.toString(16)}}`);
 
 const issueLine = (mark: string, kind: string, issue: Issue) =>
   `${mark} ${shown(issue.path)}${issue.line === undefined ? '' : `:${issue.line}`}  ${kind} ${issue.code}: ${printable(issue.message)}\n`;

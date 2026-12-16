@@ -336,6 +336,58 @@ describe('pb push', () => {
     expect([signedOut, out.join('')]).toEqual([1, 'error: Not signed in. Run pb login --api https://evil.example.\n']);
   });
 
+  it('refuses a state file naming an odd configuration before any request', async () => {
+    await pullTo('--project', PROJECT);
+    const stateText = await read('.pb/state.json');
+    const count = api.requests.length;
+    for (const configuration of ['..', '.', 'Main', 'a b']) {
+      await writeFile(join(folder, '.pb/state.json'), stateText.replace('"configuration": "main"', `"configuration": ${JSON.stringify(configuration)}`));
+      for (const argv of [['pull', '--dir', folder], ['push', '--dir', folder]]) {
+        expect(await pb(argv)).toMatchObject({ code: 1, err: expect.stringContaining('.pb/state.json is not one pb wrote') });
+      }
+    }
+    expect(api.requests).toHaveLength(count);
+    expect((await pullTo('--configuration', '..')).code).toBe(2);
+  });
+
+  it('keys a retried push like the first try, and another document or base differently', async () => {
+    await pullTo('--project', PROJECT);
+    await edit('posts/hello.md', 'Title hello', 'Hello again');
+    api.refuse = { status: 503, body: { error: { code: 'unavailable', message: 'later' } } };
+    await pushFrom();
+    await pushFrom();
+    await edit('posts/hello.md', 'Hello again', 'Hello once more');
+    await pushFrom();
+    const keys = pushes().map((request) => request.headers['idempotency-key']);
+    expect(keys[0]).toBe(keys[1]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(pushKey('rev_2x', 'doc')).not.toBe(pushKey('rev_1x', 'doc'));
+    expect(pushes().every((request) => request.headers['if-match'] === '"rev_1x"')).toBe(true);
+  });
+
+  it('escapes what the server sends, and never prints the token', async () => {
+    await pullTo('--project', PROJECT);
+    serverPush(makeDoc([post('hello'), post('second'), post('evil\u001b[2J', { route: '/blog/x\u001b]0;owned\u0007' })]));
+    const pulled = await pullTo();
+    expect(pulled.code).toBe(0);
+    expect(pulled.out).toContain('"evil\\u001b[2J"');
+    // The state it wrote for that id reads back.
+    expect((await pullTo()).out).toContain('Already up to date');
+    serverPush(makeDoc());
+    expect((await pullTo()).code).toBe(0);
+    api.refuse = { status: 422, body: { error: { code: 'invalid-document', message: 'Bad\u001b[31m', issues: [{ path: '/x\u001b[2J', message: '\u009bno' }] } } };
+    await edit('posts/hello.md', 'Title hello', 'Mine');
+    const refused = await pushFrom('--json');
+    expect(refused.code).toBe(1);
+    api.refuse = { status: 418, body: { error: { code: 'constructor' } } };
+    const odd = await pushFrom();
+    expect(odd.err).toContain('The account server answered 418.');
+    for (const output of [pulled, refused, odd]) {
+      expect((output.out + output.err).replace(/\n/g, '')).not.toMatch(/\p{Cc}/u);
+      expect(output.out + output.err).not.toContain(TOKEN);
+    }
+  });
+
   it('takes the current folder once pulled, and refuses a folder it did not pull', async () => {
     expect((await pb(['push'])).err).toContain('Missing --dir');
     await pullTo('--project', PROJECT);
