@@ -154,13 +154,7 @@ export async function contentImport(document: string, options: ImportOptions, io
   const source = previous?.state.source;
   const sameSource = source?.kind === 'file' && source.document === fileSource(root, document).document;
   const base = previous && sameSource && sha256(target.bytes) !== previous.state.baseSha256 ? parseDocument(previous.base, '.pb/base.json') : target;
-  const read = await readFileItems(root, options.ignoreUnknown === true);
-  const { issues } = read;
-  const applied = applyFiles(base.doc, read.items, previous?.state.items ?? {}, {
-    delete: options.delete === true,
-    ...(options.now === undefined ? {} : { now: options.now }),
-  });
-  addIssues(issues, applied);
+  const { read, applied, issues } = await applyFolder(root, base.doc, previous?.state.items ?? {}, options);
   let doc = applied.doc;
   if (base !== target) {
     const merged = threeWay(base.doc, applied.doc, target.doc);
@@ -213,6 +207,14 @@ export async function readFileItems(root: string, ignoreUnknown: boolean): Promi
     if (result.file) items.push(result.file);
   }
   return { files: folder.files, items, issues };
+}
+
+/** The folder's files applied to `base` (import and push): what was read, the result, and the issues of both. */
+export async function applyFolder(root: string, base: SiteDocument, tracked: TrackedItems, options: { delete?: boolean; ignoreUnknown?: boolean; now?: number }) {
+  const read = await readFileItems(root, options.ignoreUnknown === true);
+  const applied = applyFiles(base, read.items, tracked, { delete: options.delete === true, ...(options.now === undefined ? {} : { now: options.now }) });
+  addIssues(read.issues, applied);
+  return { read, applied, issues: read.issues };
 }
 
 /** Checks `doc` (the files applied, and merged) at the items the files changed, unless there are errors already. */

@@ -387,7 +387,7 @@ describe('the content CLI', () => {
   it('pulls a project into Markdown files, pushes edits, and merges a site editor\'s push before pushing again', async (context) => {
     if (!browser) return context.skip();
     if (unavailable) return context.skip(unavailable);
-    // alice and bob have accounts already: an owner and an editor of a new site.
+    // A new site's owner and editor (the tests above signed up alice and bob).
     const owner = await signUp('ada');
     const editor = await signUp('ben');
     const site = await call(owner.page, 'POST', '/sites', { name: 'cli-blog' });

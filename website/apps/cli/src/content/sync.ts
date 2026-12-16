@@ -12,15 +12,15 @@
  */
 
 import { resolve } from 'node:path';
-import { CONTENT_KINDS, getContent, publishedTime, type ContentItem, type ContentKind, type SiteDocument } from '@portfolio-blog/document';
+import { CONTENT_KINDS, getContent, type ContentItem, type ContentKind, type SiteDocument } from '@portfolio-blog/document';
 import { readCredentials } from '../credentials.js';
 import { HeadMovedError, PROJECT_ID, createPlatform, normalizeApiUrl, type Platform, type PlatformFetch } from '../platform.js';
 import type { Io } from '../run.js';
-import { ITEM_FIELDS, changedFields, itemToFile, type ItemField, type Issues } from './codec.js';
-import { addIssues, checkChanged, conflictIssue, formatLike, parseDocument, printReport, readFileItems, rewriteFiles, writing, type ReadFiles } from './commands.js';
+import { ITEM_FIELDS, changedFields, itemToFile, type Issues } from './codec.js';
+import { applyFolder, checkChanged, conflictIssue, formatLike, parseDocument, printReport, readFileItems, rewriteFiles, writing, type ReadFiles } from './commands.js';
 import { ContentError, kindAt, readContentFolder, removeContentFile, requireFolder, writeContentFile } from './files.js';
 import { fileNameFor, itemKey, toNative } from './layout.js';
-import { applyFiles, threeWay, withFields, type Change, type ChangeStatus, type TrackedItems } from './merge.js';
+import { applyFiles, changeOf, threeWay, withFields, type Change, type TrackedItems } from './merge.js';
 import { shown, summarize } from './report.js';
 import { MAX_DOCUMENT_BYTES, readState, sha256, writeState, type ContentState, type Source } from './state.js';
 
@@ -57,13 +57,15 @@ export interface PushOptions {
 /** Where the server's version of a file in conflict is written. */
 const remoteOf = (path: string): string => path.replace(/\.md$/, '.remote.md');
 
+type SyncState = { state: ContentState & { source: ApiSource }; base: Uint8Array };
+
 /** A folder's state, which must be pull's; null for a folder never pulled to. */
-async function readSyncState(root: string, dir: string): Promise<{ state: ContentState & { source: ApiSource }; base: Uint8Array } | null> {
+async function readSyncState(root: string, dir: string): Promise<SyncState | null> {
   const previous = await readState(root);
   if (previous && previous.state.source.kind !== 'api') {
     throw new ContentError(`${dir} was exported from ${shown(previous.state.source.document)}: use pb content import, or pull into another folder.`);
   }
-  return previous as { state: ContentState & { source: ApiSource }; base: Uint8Array } | null;
+  return previous as SyncState | null;
 }
 
 /** Refuses while the server's version of a file in conflict is still beside it. */
@@ -111,21 +113,14 @@ interface PullPlan extends Issues {
 const itemsOf = (doc: SiteDocument) =>
   new Map(CONTENT_KINDS.flatMap((kind) => getContent(doc)[kind].map((item) => [itemKey(kind, item.id), item] as const)));
 
-function fileChange(status: ChangeStatus, kind: ContentKind, item: ContentItem, path: string, fields: ItemField[], from?: string): Change {
-  return {
-    status, kind, id: item.id, path, fields, route: item.route,
-    ...(status === 'R' && from !== undefined ? { from } : {}),
-    published: publishedTime(item) === null ? null : item.publishedAt!,
-  };
-}
-
 /**
  * Plans a pull: the files applied to `base` (what they were made from) and merged with `remote`. A file is written
  * only when its merged item differs from it; one whose item the server deleted is removed, unless it changed here.
  * `strangers` are files the folder has that pb did not write: new files are named around them.
  */
 function planPull(base: SiteDocument, read: ReadFiles, tracked: TrackedItems, remote: SiteDocument, configuration: string, strangers: readonly string[]): PullPlan {
-  const applied = applyFiles(base, read.items, tracked, { delete: true });
+  const now = Date.now();
+  const applied = applyFiles(base, read.items, tracked, { delete: true, now });
   const plan: PullPlan = { changes: [], writes: [], removes: [], items: {}, conflicts: [], errors: [...read.issues.errors, ...applied.errors], warnings: [...read.issues.warnings] };
   if (plan.errors.length > 0) return plan;
   const { doc: merged, conflicts } = threeWay(base, applied.doc, remote);
@@ -142,7 +137,8 @@ function planPull(base: SiteDocument, read: ReadFiles, tracked: TrackedItems, re
     if (fields.length > 0) {
       texts.set(path, itemToFile(item));
       plan.writes.push({ path, text: texts.get(path)! });
-      plan.changes.push(fileChange(fields.includes('route') ? 'R' : 'M', kind, item, path, fields, was.route));
+      const renamed = fields.includes('route');
+      plan.changes.push(changeOf(renamed ? 'R' : 'M', kind, item, path, fields, now, renamed ? was.route : undefined));
     }
     track(itemKey(kind, item.id), path, texts.get(path)!);
   };
@@ -177,14 +173,14 @@ function planPull(base: SiteDocument, read: ReadFiles, tracked: TrackedItems, re
       taken.add(added.toLowerCase());
       plan.writes.push({ path: added, text: itemToFile(item) });
       track(key, added, itemToFile(item));
-      plan.changes.push(fileChange('A', kind, item, added, ITEM_FIELDS.filter((field) => item[field] !== undefined)));
+      plan.changes.push(changeOf('A', kind, item, added, ITEM_FIELDS.filter((field) => item[field] !== undefined), now));
     }
   }
   for (const { kind, id, path } of applied.located) {
     const key = itemKey(kind, id);
     if (plan.items[key] || conflicted.has(key)) continue;
     plan.removes.push(path);
-    plan.changes.push(fileChange('D', kind, ours.get(key)!, path, []));
+    plan.changes.push({ status: 'D', kind, id, path, fields: [], route: ours.get(key)!.route });
   }
   // Deleted here, and still on the server: tracked until push --delete deletes them.
   const used = new Set(Object.values(plan.items).map((entry) => entry.path));
@@ -265,13 +261,7 @@ export async function push(options: PushOptions, io: Io, env: Env, deps: SyncDep
   await requireResolved(root, previous.state.conflicts);
   const { token, platform } = await account(env, deps, source.api);
   const base = parseDocument(previous.base, '.pb/base.json');
-  const read = await readFileItems(root, options.ignoreUnknown === true);
-  const { issues } = read;
-  const applied = applyFiles(base.doc, read.items, previous.state.items, {
-    delete: options.delete === true,
-    ...(options.now === undefined ? {} : { now: options.now }),
-  });
-  addIssues(issues, applied);
+  const { read, applied, issues } = await applyFolder(root, base.doc, previous.state.items, options);
   checkChanged(applied.doc, applied, issues);
   const notes = printReport({ changes: applied.changes, ...issues }, options, io, { revision: source.revision });
   if (issues.errors.length > 0) {

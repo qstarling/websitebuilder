@@ -73,6 +73,17 @@ export function withFields(item: ContentItem, from: Partial<ContentItem>, fields
   return out as unknown as ContentItem;
 }
 
+/** A change to `item`, whose file is `path`; `from` is a renamed item's old route. */
+export function changeOf(status: ChangeStatus, kind: ContentKind, item: ContentItem, path: string, fields: ItemField[], now: number, from?: string): Change {
+  const time = publishedTime(item);
+  return {
+    status, kind, id: item.id, path, fields, route: item.route,
+    ...(from === undefined ? {} : { from }),
+    published: time === null ? null : item.publishedAt!,
+    ...(time !== null && time > now ? { scheduled: true as const } : {}),
+  };
+}
+
 /** A new item, in the order the editor writes one, with its defaults (`addContentItem`'s). */
 function newItem(id: string, fields: FileFields): ContentItem {
   const { title, route, excerpt = null, tags = [], publishedAt = null, body, coverImage } = fields;
@@ -145,14 +156,8 @@ export function applyFiles(
       else added.push(item);
       if (was && fields.length === 0) continue;
       const renamed = was !== undefined && fields.includes('route');
-      const time = publishedTime(item);
-      out.changes.push({
-        status: !was ? 'A' : renamed ? 'R' : 'M', kind, id, path: file.path, fields, route: item.route,
-        ...(renamed ? { from: was.route } : {}),
-        published: time === null ? null : item.publishedAt!,
-        ...(time !== null && time > now ? { scheduled: true as const } : {}),
-        ...(assigned ? { newId: true as const } : {}),
-      });
+      const change = changeOf(!was ? 'A' : renamed ? 'R' : 'M', kind, item, file.path, fields, now, renamed ? was.route : undefined);
+      out.changes.push(assigned ? { ...change, newId: true } : change);
       if (renamed && isPublished(was, now)) {
         out.warnings.push({ path: file.path, code: 'route-changed', message: `the old address ${was.route} will stop working` });
       }
