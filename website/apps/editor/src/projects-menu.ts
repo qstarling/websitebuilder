@@ -17,8 +17,8 @@ export interface ProjectsMenuDeps {
   project: Accessor<ProjectMeta>;
   /** Replaces the open project's metadata (after another tab or this menu renamed it). */
   setProject(meta: ProjectMeta): void;
-  /** Writes edits still waiting for the save delay. */
-  flushSave(): void;
+  /** Writes edits still waiting for the save delay; false when the tab still holds edits that are not in storage. */
+  flushSave(): boolean;
   /** Drops a pending save without writing it. */
   cancelSave(): void;
   /** Shows `doc` as the open project, with a clean slate. */
@@ -122,14 +122,14 @@ export function createProjectsMenu(deps: ProjectsMenuDeps) {
    * press, for good. Deleting the open one opens the next.
    */
   async function deleteProject(id: string) {
-    // What is kept in Recently deleted should hold edits still waiting for the save delay.
-    if (id === project().id) deps.flushSave();
+    // What is kept in Recently deleted is what storage holds: edits this tab could not save would not be in it.
+    const saved = id !== project().id || deps.flushSave();
     const safety = deps.safety();
     const meta = store.get(id);
     if (confirmDelete() === id) {
       removeProject(id);
       deps.forgetProject(id);
-    } else if (safety && meta) await safety.moveToTrash(trashMenu, meta);
+    } else if (safety && meta) await safety.moveToTrash(trashMenu, meta, saved);
     else setConfirmDelete(id);
   }
 

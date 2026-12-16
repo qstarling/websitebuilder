@@ -74,13 +74,14 @@ export function createLocalSafety(vault: Vault, store: ProjectStore, options: Sa
 
   /**
    * Puts a deleted project back, and says how. Null when there is nothing left to restore. Rejects when the project
-   * cannot be written back, keeping its entry.
+   * cannot be written back, keeping its entry. An entry that cannot be emptied once the project is back stays listed,
+   * and restoring it again only empties it.
    */
   async function restore(id: string): Promise<{ meta: ProjectMeta; message: string } | null> {
     const entry = await vault.getTrash(id);
     if (!entry || isExpired(entry, now())) return null;
     const meta = alreadyRestored(entry.meta, store.list()) ? store.get(id)! : store.restore(entry.meta, entry.json);
-    await vault.dropTrash([id]);
+    await vault.dropTrash([id]).catch((error: unknown) => console.warn('A restored project is still listed in Recently deleted.', error));
     const message = meta.name === entry.meta.name ? `Restored ${meta.name}.` : `Restored ${entry.meta.name} as ${meta.name}.`;
     return { meta, message };
   }
@@ -123,14 +124,21 @@ export function createLocalSafety(vault: Vault, store: ProjectStore, options: Sa
     restore,
     /**
      * Keeps a project in Recently deleted, then removes it, with an Undo; focus goes to Recently deleted, where it went.
-     * When it cannot be kept, it stays, and the menu asks before deleting it for good.
+     * When it cannot be kept, or `saved` is false (the tab holds edits that storage, and so the kept copy, would not),
+     * it stays, and the menu asks before deleting it for good.
      */
-    async moveToTrash(menu: TrashMenu, meta: ProjectMeta) {
+    async moveToTrash(menu: TrashMenu, meta: ProjectMeta, saved = true) {
+      const refuse = () => menu.refuse(`${meta.name} could not be moved to Recently deleted, so deleting it cannot be undone. Delete it for good, or keep it.`, meta.id);
+      if (!saved) return refuse();
+      let json = store.json(meta.id) ?? '';
       try {
-        await trash(meta, store.json(meta.id) ?? '');
+        // Another tab can save the project while it is being kept: it is kept again until what is kept is what goes.
+        for (let kept: string | null = null; kept !== json; json = store.json(meta.id) ?? json) {
+          await trash(store.get(meta.id) ?? meta, json);
+          kept = json;
+        }
       } catch {
-        menu.refuse(`${meta.name} could not be moved to Recently deleted, so deleting it cannot be undone. Delete it for good, or keep it.`, meta.id);
-        return;
+        return refuse();
       }
       menu.remove(meta.id);
       const kept = meta.remote ? ' It stays in your account.' : '';
@@ -139,13 +147,21 @@ export function createLocalSafety(vault: Vault, store: ProjectStore, options: Sa
       menu.focus('.recently-deleted summary');
     },
     restoreInto,
-    /** Removes expired entries for good, and versions past the policy even when no save came to prune them. */
+    /**
+     * Removes expired entries for good, with the versions of projects neither on the device nor in Recently deleted,
+     * and versions past the policy even when no save came to prune them.
+     */
     sweep: () => serial(async () => {
-      const gone = (await vault.listTrash()).filter((entry) => isExpired(entry, now())).map((entry) => entry.meta.id);
+      // Versions are read first and the trash last, so a project moved to Recently deleted meanwhile is in one list.
+      const versions = await vault.listVersions();
+      const kept = new Set(store.list().map((meta) => meta.id));
+      const entries = await vault.listTrash();
+      const gone = entries.filter((entry) => isExpired(entry, now())).map((entry) => entry.meta.id);
       await vault.dropTrash(gone);
       // An entry whose project is back (its entry outlived a restore) leaves that project's settings be.
       gone.filter((id) => !store.get(id)).forEach(options.forget);
-      await prune();
+      for (const entry of entries) if (!gone.includes(entry.meta.id)) kept.add(entry.meta.id);
+      await vault.dropVersions([...planVersions(versions, now(), POLICY), ...versions.filter((v) => !kept.has(v.projectId)).map((v) => v.key)]);
     }),
   };
 }

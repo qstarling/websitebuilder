@@ -30,8 +30,9 @@ describe('the account’s deleted projects', () => {
   it('says when one is removed for good, and that it counts toward storage until then', () => {
     const now = Date.parse('2026-12-03T10:00:00Z');
     const note = trashNote(deleted(null, '2026-12-31T10:00:00Z'), now);
-    expect(note).toMatch(/^Deleted 2 days ago\. It still counts toward your storage until it is removed for good on .*31/);
-    expect(trashNote(deleted(null, null), now)).toBe('Deleted 2 days ago. It still counts toward your storage until you restore it.');
+    const day = new Date('2026-12-31T10:00:00Z').toLocaleDateString(undefined, { dateStyle: 'medium' });
+    expect(note).toBe(`Deleted 2 days ago. It still counts toward your storage until it is removed for good on ${day}.`);
+    expect(trashNote(deleted(null, null), now)).toBe('Deleted 2 days ago. It is not set to be removed for good, and counts toward your storage.');
   });
 
   it('says plainly when one comes back as the person’s own, out of the site it was in', () => {
@@ -51,5 +52,18 @@ describe('reading a list again', () => {
     answers[0]!(1);
     expect(await second).toBe(2);
     expect(await first).toBeUndefined();
+  });
+
+  it('hands on only the latest read’s failure, so a slow older one cannot stand over a later answer', async () => {
+    const answers: { resolve(value: number): void; reject(error: Error): void }[] = [];
+    const read = latest(() => new Promise<number>((resolve, reject) => answers.push({ resolve, reject })));
+    const [first, second] = [read(), read()];
+    answers[1]!.resolve(2);
+    answers[0]!.reject(new Error('offline'));
+    expect(await first).toBeUndefined();
+    expect(await second).toBe(2);
+    const third = read();
+    answers[2]!.reject(new Error('offline'));
+    await expect(third).rejects.toThrow('offline');
   });
 });

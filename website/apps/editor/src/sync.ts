@@ -131,6 +131,8 @@ export function createProjectSync(deps: SyncDeps) {
   let theirHead: string | null = null;
   let conflicted = false;
   let stopped = false;
+  /** Moves on when a project opens or comes back to the account: what a read started before then found is stale. */
+  let opening = 0;
 
   /** Links (or relinks) a project, and lets the UI showing the link know. */
   function setLink(id: string, link: RemoteLink) {
@@ -326,25 +328,27 @@ export function createProjectSync(deps: SyncDeps) {
   /**
    * Reads the open project's head; takes it when this tab has nothing unsent, else raises the conflict. Under the
    * project's lock, and not at all while a push holds it: a push in another tab could otherwise have made the head
-   * this reads before writing the link, which would look like someone else's newer version.
+   * this reads before writing the link, which would look like someone else's newer version. With `wait`, it waits
+   * for what holds the lock instead.
    */
-  async function pull(): Promise<void> {
+  async function pull(wait = false): Promise<void> {
     const id = deps.project().id;
     if (stopped || conflicted || !linkOf(id)) return;
-    await withLock(id, () => pullLocked(id));
+    await withLock(id, () => pullLocked(id), wait);
   }
 
   async function pullLocked(id: string): Promise<void> {
     const linked = linkOf(id);
     if (!linked) return;
+    const started = opening;
     let fetched;
     try {
       fetched = await remote.getDocument(linked.link.projectId, linked.link.configuration, linked.link.head);
     } catch (error) {
-      failed(id, error);
+      if (started === opening) failed(id, error);
       return;
     }
-    if (!isOpen(id) || conflicted) return;
+    if (!isOpen(id) || conflicted || started !== opening) return;
     const current = linkOf(id);
     if (!fetched || !current || fetched.head === current.link.head) {
       showSettled();
@@ -490,7 +494,7 @@ export function createProjectSync(deps: SyncDeps) {
     if (retryTimer !== null) clock.clearTimeout(retryTimer);
     retryTimer = null;
     failures = 0;
-    void pushAll().then(pull);
+    void pushAll().then(() => pull());
   };
   const onFocus = () => void pull();
 
@@ -507,7 +511,7 @@ export function createProjectSync(deps: SyncDeps) {
       target.addEventListener('focus', onFocus);
       schedulePull();
       if (!online()) showSettled();
-      return pushAll().then(pull);
+      return pushAll().then(() => pull());
     },
     stop(target: Pick<Window, 'removeEventListener'> = window) {
       stopped = true;
@@ -524,11 +528,19 @@ export function createProjectSync(deps: SyncDeps) {
         schedulePush();
       } else showSettled();
     },
-    /** Another project opened, or this one came back to the account: its conflict is cleared, and its head read. */
+    /**
+     * Another project opened, or this one came back to the account: its conflict is cleared, and its head read once
+     * any read already under way is done, which is then stale. Edits it has not sent (saved during the conflict) go
+     * once the head is found unmoved.
+     */
     opened() {
+      opening++;
       clearConflict();
       showSettled();
-      void pull();
+      void pull(true).then(() => {
+        const linked = linkOf(deps.project().id);
+        if (!conflicted && linked && unsent(linked.meta, linked.link)) schedulePush();
+      });
     },
     pull,
     push,

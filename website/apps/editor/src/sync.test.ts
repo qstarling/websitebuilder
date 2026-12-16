@@ -476,6 +476,44 @@ describe('pulling', () => {
     expect(t.statuses.at(-1)).toBe('Synced');
   });
 
+  it('drops what a read started before a restore found, and reads the head again once it is done', async () => {
+    const t = setup();
+    await t.sync.start(t.target as unknown as Window);
+    const head = t.server.heads.get('prj_1/main')!;
+    t.server.heads.clear();
+    // A read under way when the project comes back is answered 404 after the restore.
+    let answer!: () => void;
+    const getDocument = t.server.remote.getDocument.bind(t.server.remote);
+    t.server.remote.getDocument = async (...args) => {
+      await new Promise<void>((resolve) => { answer = resolve; });
+      return getDocument(...args);
+    };
+    void t.sync.pull();
+    await t.clock.advance(0);
+    t.sync.opened();
+    answer();
+    await t.clock.advance(0);
+    t.server.heads.set('prj_1/main', head);
+    answer();
+    await t.clock.advance(0);
+    expect(t.conflicts.map((c) => c.kind)).not.toContain('remote-deleted');
+    expect(t.statuses.at(-1)).toBe(SYNCED);
+  });
+
+  it('sends the edits saved while the project was deleted from the account once it is restored', async () => {
+    const t = setup();
+    const head = t.server.heads.get('prj_1/main')!;
+    t.server.heads.clear();
+    await t.sync.start(t.target as unknown as Window);
+    t.edit('A2');
+    t.server.heads.set('prj_1/main', head);
+    t.sync.opened();
+    await t.clock.advance(PUSH_DELAY_MS);
+    expect(t.lastConflict()?.kind).toBeNull();
+    expect(t.link()).toMatchObject({ head: 'rev_2', syncedLocalRevision: 2 });
+    expect(t.statuses.at(-1)).toBe(SYNCED);
+  });
+
   it('reads the head of a project when it opens', async () => {
     const t = setup();
     await t.sync.start(t.target as unknown as Window);
