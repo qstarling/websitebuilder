@@ -31,10 +31,12 @@ export function accountOnly(local: readonly ProjectMeta[], remote: readonly Proj
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
-/** When a deleted project went, and that its storage still counts until it is removed for good. */
+/** When a deleted project went, and that its storage counts until it is removed for good, if that is planned. */
 export function trashNote(entry: DeletedProject, now = Date.now()): string {
-  const until = entry.purgeAt === null ? 'you restore it' : `it is removed for good on ${day(entry.purgeAt)}`;
-  return `Deleted ${describeAge(Date.parse(entry.deletedAt), now)}. It still counts toward your storage until ${until}.`;
+  const counts = entry.purgeAt === null
+    ? 'It is not set to be removed for good, and counts toward your storage.'
+    : `It still counts toward your storage until it is removed for good on ${day(entry.purgeAt)}.`;
+  return `Deleted ${describeAge(Date.parse(entry.deletedAt), now)}. ${counts}`;
 }
 
 /**
@@ -47,12 +49,20 @@ export function restoredMessage(entry: DeletedProject, restored: { siteId: strin
     : `Restored ${entry.name} to your account.`;
 }
 
-/** Wraps a read so that only the latest call's answer is handed on: an older one, answered late, is undefined. */
+/**
+ * Wraps a read so that only the latest call's answer, or failure, is handed on: an older one, settled late, is
+ * undefined.
+ */
 export function latest<T>(read: () => Promise<T>): () => Promise<T | undefined> {
   let calls = 0;
   return async () => {
     const call = ++calls;
-    const answer = await read();
-    return call === calls ? answer : undefined;
+    try {
+      const answer = await read();
+      return call === calls ? answer : undefined;
+    } catch (error) {
+      if (call === calls) throw error;
+      return undefined;
+    }
   };
 }

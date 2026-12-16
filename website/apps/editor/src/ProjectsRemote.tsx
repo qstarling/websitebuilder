@@ -167,10 +167,15 @@ export function RemoteProjectsSection(props: { platform: PlatformContext }): JSX
 export function AccountTrash(props: { platform: PlatformContext }): JSX.Element {
   const platform = props.platform;
   const [entries, setEntries] = createSignal<DeletedProject[] | null>(null);
-  const { busy, error, run, setError } = createRunner();
+  /** Why the list could not be read, apart from `run`'s refused restore, which stays said while the list is read again. */
+  const [readError, setReadError] = createSignal<string | null>(null);
+  const { busy, error, run } = createRunner();
   const read = latest(() => platform.remote.listDeleted());
-  // Apart from `run`, so a refused restore stays said while the list is read again.
-  const reload = () => read().then((list) => list && setEntries(list), (cause: unknown) => setError(describeError(cause)));
+  const reload = () => read().then((list) => {
+    if (!list) return;
+    setEntries(list);
+    setReadError(null);
+  }, (cause: unknown) => setReadError(describeError(cause)));
   createEffect(on(platform.accountProjects, () => void reload()));
 
   async function restore(entry: DeletedProject) {
@@ -187,8 +192,8 @@ export function AccountTrash(props: { platform: PlatformContext }): JSX.Element 
   return (
     <section class="account-trash" aria-labelledby="account-trash-heading">
       <h3 id="account-trash-heading">Deleted from your account</h3>
-      <FormError error={error()} />
-      <Show when={entries()} fallback={<Show when={!error()}><p class="layout-note">Loading…</p></Show>}>
+      <FormError error={error() ?? readError()} />
+      <Show when={entries()} fallback={<Show when={!readError()}><p class="layout-note">Loading…</p></Show>}>
         {(list) => (
           <Show when={list().length > 0} fallback={<p class="layout-note">Nothing was deleted from your account.</p>}>
             <ul class="project-list" aria-labelledby="account-trash-heading">

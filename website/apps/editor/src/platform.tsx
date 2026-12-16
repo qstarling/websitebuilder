@@ -5,7 +5,7 @@
  * is fetched, and the editor is local-only.
  */
 
-import { Show, createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, type Accessor, type JSX } from 'solid-js';
 import type { SiteDocument } from '@portfolio-blog/document';
 import { createApiClient } from './api/client';
 import { MAIN_CONFIGURATION, createRemoteProjects, type ProjectSummary } from './api/remote-projects';
@@ -95,12 +95,15 @@ export function startPlatform(deps: PlatformDeps) {
   const account = createAccountState(api);
   const [sync, setSync] = createSignal<ProjectSync | null>(null);
   const [dialog, setDialog] = createSignal<PlatformDialog | null>(null);
-  /** The account's projects, as the Projects dialog last read them. */
+  /** The account's projects, as the Projects dialog last read them; emptied when another account (or none) signs in. */
   const [accountProjects, setAccountProjects] = createSignal<ProjectSummary[]>([]);
+  const userId = createMemo(() => account.user()?.id ?? null);
+  createEffect(on(userId, () => setAccountProjects([]), { defer: true }));
   const readAccountProjects = latest(() => remote.listAllProjects());
   const refreshAccountProjects = async () => {
+    const reader = userId();
     const list = await readAccountProjects();
-    if (list) setAccountProjects(list);
+    if (list && userId() === reader) setAccountProjects(list);
   };
   /** Bumped when a project's link changes, so what shows the link reads it again. */
   const [linkVersion, setLinkVersion] = createSignal(0);

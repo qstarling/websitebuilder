@@ -7,11 +7,12 @@
  */
 
 import { For, Show, createSignal, type JSX } from 'solid-js';
-import type { ApiClient } from './api/client';
+import { isApiError, type ApiClient } from './api/client';
 import { getSite, leaveSite, putMember, removeMember, type SiteDetail, type SiteMember, type SiteRole } from './api/site-members';
 import type { AccountSite } from './account-hosting';
 import { DeleteButton, FormError, createRunner, readForm } from './account-ui';
 import { ModalDialog } from './ModalDialog';
+import { latest } from './remote-list';
 import { LEAVE_NOTE, SELF_CHANGE_NOTE, SOLE_OWNER_NOTE, canChange, cleanUsername, memberError } from './site-members-state';
 
 const SOLE_OWNER_ID = 'members-sole-owner';
@@ -102,17 +103,20 @@ export default function SiteMembersDialog(props: {
   let list!: HTMLUListElement;
   let input: HTMLInputElement | undefined;
 
-  const load = () => getSite(api, site).then(setDetail);
-  void load().catch((cause: unknown) => rows.setError(memberError(cause)));
+  /** Reads the members; a read answered after a later one is dropped, so it cannot put back what changed since. */
+  const read = latest(() => getSite(api, site));
+  const load = () => read().then((shown) => shown && setDetail(shown)).catch((cause: unknown) => rows.setError(memberError(cause)));
+  void load();
   const owner = () => detail()?.role === 'owner';
 
-  /** Runs a change, then reads the members again and says how it went; whether it worked. */
+  /**
+   * Runs a change, reads the members again whether it worked or not, and says how it went; whether it worked. A read
+   * that fails says so apart, without taking back the change.
+   */
   async function change(task: () => Promise<unknown>, done: string, runner = rows): Promise<boolean> {
     setStatus('');
-    const ok = await runner.run(async () => {
-      await task();
-      await load();
-    });
+    const ok = await runner.run(task);
+    await load();
     if (ok) setStatus(done);
     return ok;
   }
@@ -127,7 +131,12 @@ export default function SiteMembersDialog(props: {
 
   async function remove(username: string) {
     if (username === props.me) return leave(() => removeMember(api, site, username));
-    if (await change(() => removeMember(api, site, username), `Removed ${username} from ${site}.`)) input?.focus();
+    // Not found while the site still reads: another owner removed them first.
+    const removed = () => removeMember(api, site, username).catch(async (cause: unknown) => {
+      if (!isApiError(cause, 'not-found')) throw cause;
+      await getSite(api, site);
+    });
+    if (await change(removed, `Removed ${username} from ${site}.`)) input?.focus();
   }
 
   async function leave(task = () => leaveSite(api, site)) {
@@ -140,6 +149,11 @@ export default function SiteMembersDialog(props: {
     const field = readForm(event);
     if (adding.busy()) return;
     const username = (typed = cleanUsername(field('username')));
+    // The person's own role changes in the list, where giving up their say waits for a second press.
+    if (username === props.me) {
+      adding.setError('Change your own role in the list above.');
+      return;
+    }
     const role = field('role') as SiteRole;
     void change(() => putMember(api, site, username, role), `${username} is now ${article(role)} of ${site}.`, adding)
       .then((ok) => { if (ok) form.reset(); });
