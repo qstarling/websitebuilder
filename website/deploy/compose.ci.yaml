@@ -19,6 +19,8 @@ services:
       - -sites-url=http://${SITES_DOMAIN}
       - -assets-url=http://${ASSETS_DOMAIN}
       - -host-url=http://${DEPLOY_DOMAIN}
+      - -assets-gc-assets-url=http://pb-assets:8787
+      - -assets-gc-host-url=http://pb-host:8790
       - -trusted-proxy=172.31.89.2/32
       - -signup=${PB_SIGNUP:-invite}
 

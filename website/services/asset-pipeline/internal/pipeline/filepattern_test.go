@@ -71,19 +71,27 @@ func TestRendererFilePatternMatchesGo(t *testing.T) {
 }
 
 // pb-host finds the files a deployed site links with LINKED_FILE
-// (apps/host/src/store.ts), for the garbage collector's live set: it must find
-// every name the pipeline makes, whole, wherever a page writes it.
-func TestHostLinkedFilePatternFindsGoNames(t *testing.T) {
-	const path = "../../../../apps/host/src/store.ts"
-	source, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+// (apps/host/src/store.ts), and pb-api those a document names with linkedFile
+// (platform/internal/assetgc/live.go), for the garbage collector's live set:
+// each must find every name the pipeline makes, whole, wherever it is written.
+func TestLinkedFilePatternsFindGoNames(t *testing.T) {
+	for path, literal := range map[string]string{
+		"../../../../apps/host/src/store.ts":         `(?m)^export const LINKED_FILE = /(.+)/g;$`,
+		"../../../platform/internal/assetgc/live.go": "(?m)^\\tlinkedFile = regexp.MustCompile\\(`(.+)`\\)$",
+	} {
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(literal).FindSubmatch(source)
+		if m == nil {
+			t.Fatalf("no file name pattern in %s", path)
+		}
+		checkLinkedFilePattern(t, path, regexp.MustCompile(string(m[1])))
 	}
-	m := regexp.MustCompile(`(?m)^export const LINKED_FILE = /(.+)/g;$`).FindSubmatch(source)
-	if m == nil {
-		t.Fatalf("no LINKED_FILE regex literal in %s", path)
-	}
-	host := regexp.MustCompile(string(m[1]))
+}
+
+func checkLinkedFilePattern(t *testing.T, path string, found *regexp.Regexp) {
 	names := []string{strings.Repeat("z", 48) + ".0123456789ab.glb", "a.0123456789ab.glb"}
 	for _, ext := range []string{"avif", "webp", "jpg", "png"} {
 		names = append(names, strings.Repeat("y", 48)+"-8192w.0123456789ab."+ext, "a-1w.0123456789ab."+ext)
@@ -93,8 +101,8 @@ func TestHostLinkedFilePatternFindsGoNames(t *testing.T) {
 			t.Fatalf("%q is not a pipeline name", name)
 		}
 		for _, text := range []string{name, `src="https://assets.example/files/` + name + `"`, name + " 640w, " + name} {
-			if got := host.FindString(text); got != name {
-				t.Errorf("in %q pb-host finds %q, not %q", text, got, name)
+			if got := found.FindString(text); got != name {
+				t.Errorf("in %q %s finds %q, not %q", text, path, got, name)
 			}
 		}
 	}

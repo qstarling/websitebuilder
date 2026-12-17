@@ -44,6 +44,7 @@ func Run(t *testing.T, open func(testing.TB) TestStore) {
 		{"RestoredCredentials", testRestoredCredentials},
 		{"RetentionQueries", testRetentionQueries},
 		{"Trash", testTrash},
+		{"AssetGCQueries", testAssetGCQueries},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

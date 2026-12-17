@@ -15,6 +15,7 @@
 //	pb-api restore -from <file>          put a SQLite backup in the database's place
 //	pb-api check [-after-restore]        check the database, after ending restored credentials
 //	pb-api retention run [-dry-run]      prune old autosaves' documents and purge deleted projects now
+//	pb-api assets gc [-dry-run] [-out f] send pb-assets the assets in use now, or write them to a file
 //	pb-api site claim -name <site> -owner <username>
 //	                                     give an existing pb-host site an owner
 //
@@ -38,6 +39,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/assetgc"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/buildinfo"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
@@ -72,6 +74,9 @@ const usage = `Usage:
   pb-api retention run [-dry-run] [retention flags]
                                    Prune old autosaves' documents and purge deleted projects now, printing
                                    each project's counts (serve does this in the background)
+  pb-api assets gc [-dry-run] [-force] [-out live.json] [-assets-url <url>] [-host-url <url>]
+                                   Compute the assets every kept document and pb-host deploy uses, write them
+                                   with -out, and send them to pb-assets with -assets-url (serve does this daily)
   pb-api backup -out <file>        Copy the SQLite database to a new file, readable only by its owner
   pb-api restore -from <file> [-force] [-revoke-api-tokens] [-review-verbose]
                                    Put a SQLite backup in the database's place (with pb-api stopped),
@@ -121,6 +126,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return check(ctx, args[1:], stdout, stderr, getenv)
 	case "retention":
 		return retentionRun(ctx, args[1:], stdout, stderr, getenv)
+	case "assets":
+		return assetsGC(ctx, args[1:], stdout, stderr, getenv)
 	case "version":
 		return buildinfo.Command("pb-api", args[1:], stdout, stderr)
 	case "health":
@@ -206,6 +213,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	logSigningKeys(log, cfg)
 	log.Info("pb-api listening", "version", buildinfo.Get().String(), "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
 	go sweep(ctx, st, &retention.Sweeper{Store: st, Policy: cfg.Retention}, srv, log)
+	switch gc := cfg.AssetsGC; {
+	case gc.Mode == assetgc.ModeOff:
+	case gc.Missing != "":
+		log.Info("asset garbage collection is off: " + gc.Missing)
+	default:
+		go collectAssets(ctx, &assetgc.Runner{Store: st, Signer: tokens.NewSigner(cfg.SigningKey), AssetsURL: gc.AssetsURL,
+			HostURL: gc.HostURL, HostToken: cfg.HostToken}, gc, log)
+	}
 	if sq, ok := st.(*sqlitestore.Store); ok {
 		go checkpoint(ctx, sq, 5*time.Second, log)
 	}

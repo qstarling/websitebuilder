@@ -268,6 +268,35 @@ database: only a backup taken before the prune still has it.
 Pruning does not shrink a SQLite file: the pages it frees are reused by later writes. `pb-api backup` (`VACUUM INTO`)
 writes a compacted copy, which `pb-api restore` can put in its place.
 
+## Asset garbage collection
+
+pb-assets keeps every uploaded image and model until pb-api tells it which are still in use. Once a day
+(`-assets-gc-every 24h`, the first a few minutes after start) pb-api sends it a mark: every asset id, upload hash
+and file name in any unpruned document of any project not yet purged, trashed ones included, a second look at the
+revisions pushed while it read, and every file pb-host's deploys link (`GET /v1/admin/linked-files` on
+`-assets-gc-host-url`, with `PB_API_HOST_TOKEN`). If pb-host is configured but does not answer, nothing is sent.
+The mark carries this database's instance id (kept in the `settings` table); pb-assets takes marks from the first
+instance it sees only, so a staging pb-api cannot collect production's assets. Each mark is an audit event
+`assets-gc` with its counts, or why pb-assets refused it.
+
+pb-assets quarantines an uploaded asset no mark has named for 30 days, and deletes it 7 days later (its
+[OPERATIONS.md](../asset-pipeline/OPERATIONS.md#garbage-collection) says how to look and restore). `-assets-gc` is
+`dry-run` by default: pb-assets logs what it would do, and changes nothing. Watch a few of its reports
+(`gc mark` in its log), then set `-assets-gc on`. `-assets-gc on` needs `-assets-url` (or `-assets-gc-assets-url`), a
+signing key, and `PB_API_HOST_TOKEN` when `-host-url` is set; in `dry-run`, a missing one turns it off with a log
+line.
+
+```sh
+pb-api assets gc -out live.json                               # write the live set, send nothing
+pb-api assets gc -dry-run -assets-url http://pb-assets:8787   # what pb-assets would quarantine and delete
+pb-api assets gc -force -assets-url http://pb-assets:8787     # once, past pb-assets' 10% limit, after checking
+```
+
+Known gaps: a site published with linked assets and hosted elsewhere than pb-host is protected only while a kept
+revision uses its assets (the publish dialog says so). A pruned revision's document is gone, so assets only it used
+are collected; pushing it again later from an editor's local history brings back a document whose images may be
+gone, unless `pb-assets gc restore` brings them back first.
+
 ## Custom domains
 
 Owners add domains to their sites in the editor and prove them with a TXT record (see the README's [Custom
@@ -297,7 +326,8 @@ for the load balancer. Each service's metrics include a `*_build_info` gauge who
 Audit events are rows of `audit_events`, each with its `kind`, the user who acted and a `target`. Those a request
 makes are also log lines with `"msg":"audit"`. The others are rows only: a scheduled purge's `project-purge` (the sweep
 logs `"msg":"retention"`, with the purged project IDs in `projectsPurged`), a `domain-lapse` (logged as
-`custom domain lapsed`), and those of the `pb-api` admin commands. A site membership change (`site-member-put`,
+`custom domain lapsed`), `assets-gc` (logged as `asset garbage collection`), and those of the `pb-api` admin
+commands. A site membership change (`site-member-put`,
 `site-member-delete`, and `site-member-leave` when a member leaves) targets `<site ID>:<user ID>`, the member it
 changed.
 

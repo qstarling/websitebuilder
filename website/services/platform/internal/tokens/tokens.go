@@ -51,6 +51,8 @@ const (
 	ActDeploy  = "deploy"
 	ActPromote = "promote"
 	ActUpload  = "upload"
+	// ActGC lets pb-api (sub pb-api) send pb-assets its garbage collection marks.
+	ActGC = "gc"
 )
 
 // Lifetime is how long a token lasts after it is issued.

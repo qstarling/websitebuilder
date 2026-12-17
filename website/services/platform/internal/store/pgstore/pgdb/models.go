@@ -139,6 +139,11 @@ type Session struct {
 	IpPrefix        string
 }
 
+type Setting struct {
+	Key   string
+	Value string
+}
+
 type Site struct {
 	ID        string
 	Name      string

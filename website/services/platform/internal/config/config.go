@@ -8,6 +8,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/assetgc"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/tokens"
@@ -73,6 +75,8 @@ type Config struct {
 	Limits Limits
 	// Retention is the policy for old autosaves and deleted projects.
 	Retention retention.Policy
+	// AssetsGC is how pb-api tells pb-assets which assets are in use.
+	AssetsGC AssetsGC
 	// DBMaxConns bounds PostgreSQL's connection pool.
 	DBMaxConns int
 
@@ -202,6 +206,8 @@ type flags struct {
 	migrate, dev, allowSameSite                     *bool
 	origins, proxies, limits, domainAddresses       listFlag
 	retention                                       *RetentionFlags
+	assetsGC, assetsGCAssets, assetsGCHost          *string
+	assetsGCEvery                                   *time.Duration
 }
 
 func registerFlags(fs *flag.FlagSet) *flags {
@@ -233,6 +239,10 @@ func registerFlags(fs *flag.FlagSet) *flags {
 	fs.Var(&f.domainAddresses, "domain-address", "IP address owners should point a custom apex domain's A or AAAA record at (repeatable)")
 	fs.Var(&f.limits, "limit", "a rate limit, <bucket>=<N>/<s|m|h>, e.g. project-push=360/h (repeatable; see OPERATIONS.md for the buckets)")
 	f.retention = RegisterRetentionFlags(fs)
+	f.assetsGC = fs.String("assets-gc", assetgc.ModeDryRun, "send pb-assets the assets in use, so it collects the rest: off, dry-run (it only reports) or on")
+	f.assetsGCEvery = fs.Duration("assets-gc-every", 24*time.Hour, "how often to send pb-assets the assets in use")
+	f.assetsGCAssets = fs.String("assets-gc-assets-url", "", "pb-assets' address as pb-api reaches it, e.g. http://pb-assets:8787 (default -assets-url)")
+	f.assetsGCHost = fs.String("assets-gc-host-url", "", "pb-host's address as pb-api reaches it, e.g. http://pb-host:8790 (default -host-url)")
 	return f
 }
 
@@ -271,6 +281,7 @@ func (f *flags) build(getenv func(string) string) (*Config, error) {
 	check(c.checkChoices())
 	check(c.readSecrets(getenv))
 	check(c.readPublishKeys(*f.publishKeys))
+	check(c.setAssetsGC(*f.assetsGC, *f.assetsGCEvery, *f.assetsGCAssets, *f.assetsGCHost))
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
@@ -592,3 +603,42 @@ type listFlag []string
 
 func (l *listFlag) String() string     { return strings.Join(*l, ",") }
 func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
+
+// AssetsGC is the asset garbage collection's settings.
+type AssetsGC struct {
+	// Mode is assetgc.ModeOff, ModeDryRun or ModeOn.
+	Mode  string
+	Every time.Duration
+	// AssetsURL and HostURL are pb-assets' and pb-host's addresses as pb-api reaches them.
+	AssetsURL, HostURL string
+	// Missing says why a dry run cannot run ("" when it can): it is skipped,
+	// where -assets-gc on refuses to start.
+	Missing string
+}
+
+func (c *Config) setAssetsGC(mode string, every time.Duration, assets, host string) error {
+	if mode != assetgc.ModeOff && mode != assetgc.ModeDryRun && mode != assetgc.ModeOn {
+		return fmt.Errorf("-assets-gc %q must be off, dry-run or on", mode)
+	}
+	if every < time.Minute {
+		return fmt.Errorf("-assets-gc-every %s is shorter than a minute", every)
+	}
+	c.AssetsGC = AssetsGC{Mode: mode, Every: every, AssetsURL: cmp.Or(assets, c.AssetsURL), HostURL: cmp.Or(host, c.HostURL)}
+	for flag, raw := range map[string]string{"-assets-gc-assets-url": assets, "-assets-gc-host-url": host} {
+		if u, err := url.Parse(raw); raw != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+			return fmt.Errorf("%s %q must be an http:// or https:// address", flag, raw)
+		}
+	}
+	switch {
+	case c.AssetsGC.AssetsURL == "":
+		c.AssetsGC.Missing = "no -assets-url"
+	case c.SigningKey == nil:
+		c.AssetsGC.Missing = "no signing key ($" + EnvSigningKeyFile + ")"
+	case c.AssetsGC.HostURL != "" && c.HostToken == "":
+		c.AssetsGC.Missing = "-host-url without $" + EnvHostToken + ", which pb-host's linked files need"
+	}
+	if mode == assetgc.ModeOn && c.AssetsGC.Missing != "" {
+		return fmt.Errorf("-assets-gc on: %s", c.AssetsGC.Missing)
+	}
+	return nil
+}
