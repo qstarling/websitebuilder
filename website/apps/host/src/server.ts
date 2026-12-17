@@ -41,6 +41,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { contentTypeFor, isFingerprinted } from './content-types.js';
 import { METRICS_CONTENT_TYPE, REQUEST_ID_HEADER, Registry, requestId } from './observe.js';
+import { buildInfo } from './version.js';
 import { PREVIEW_SEPARATOR, isDeployId, isSiteName } from './names.js';
 import { HostError, type DeployRecord, type HostStore, type SiteRecord } from './store.js';
 
@@ -214,6 +215,8 @@ export function createHost(config: HostConfig): Host {
   const registry = new Registry();
   const requests = registry.counter('pb_host_http_requests_total', 'HTTP requests answered, by route and status.', ['route', 'status']);
   const latency = registry.histogram('pb_host_http_request_duration_seconds', 'Time to answer an HTTP request, by route.', ['route']);
+  const build = buildInfo();
+  registry.info('pb_host_build_info', 'The running build: its version and commit.', { version: build.version, commit: build.commit });
   const authFailures = registry.counter('pb_host_auth_failures_total', 'API requests refused for their credentials, by reason.', ['reason']);
   const keys = config.deployKeys;
   if (keys !== undefined) {

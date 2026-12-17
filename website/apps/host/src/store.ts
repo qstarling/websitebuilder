@@ -95,7 +95,7 @@ function newDeployId(): string {
   return id;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Reads a JSON file, or returns undefined when it does not exist. */
@@ -143,6 +143,14 @@ export class HostStore {
     await mkdir(join(root, 'blobs'), { recursive: true });
     await mkdir(join(root, 'sites'), { recursive: true });
     return new HostStore(await realpath(root), { ...DEFAULT_LIMITS, ...limits }, now);
+  }
+
+  /** Opens an existing store without creating or changing anything, for `check` and `backup`. */
+  static async openExisting(root: string): Promise<HostStore> {
+    for (const dir of ['blobs', 'sites']) {
+      if (!(await stat(join(root, dir)).then((s) => s.isDirectory(), () => false))) throw new Error(`There is no pb-host store at ${root}.`);
+    }
+    return new HostStore(await realpath(root), DEFAULT_LIMITS, Date.now);
   }
 
   /** Runs `task` after every change queued before it, so records are never written by two changes at once. */

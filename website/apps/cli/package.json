@@ -3,13 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "bin": { "pb": "./dist/bin.js" },
+  "bin": { "pb": "./dist/pb.mjs" },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "files": ["dist/pb.mjs", "dist/build-info.json"],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node ../../scripts/build-info.mjs && node scripts/bundle.mjs",
     "test": "vitest run",
-    "lint": "eslint src && tsc --noEmit"
+    "lint": "eslint src scripts && tsc --noEmit"
   },
   "dependencies": {
     "@portfolio-blog/document": "workspace:*",
@@ -20,6 +21,7 @@
   "devDependencies": {
     "@portfolio-blog/host": "workspace:*",
     "@types/node": "^22.20.5",
+    "esbuild": "0.28.2",
     "typescript": "^5.6.2",
     "vitest": "4.1.12"
   }

@@ -4,7 +4,8 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "../schema/**"],
-      "outputs": ["dist/**"]
+      "outputs": ["dist/**"],
+      "env": ["PB_VERSION", "PB_COMMIT", "SOURCE_DATE_EPOCH"]
     },
     "dev": {
       "dependsOn": ["^build"],

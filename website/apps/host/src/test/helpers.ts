@@ -130,3 +130,15 @@ export function testSigner(): { keys: KeySource; kid: string; publicKey: string;
     },
   };
 }
+
+async function* chunks(content: string) {
+  yield Buffer.from(content);
+}
+
+/** Deploys files to a site straight into a store, finished unless `finish` is false. */
+export async function deployTo(target: HostStore, site: string, files: Record<string, string>, options: { production?: boolean; finish?: boolean } = {}) {
+  const list = Object.entries(files).map(([path, content]) => ({ path, sha256: sha256(content), size: Buffer.byteLength(content) }));
+  const { deploy: record, missing } = await target.createDeploy(site, list, options.production ?? false);
+  for (const hash of missing) await target.putBlob(site, record.id, hash, chunks(Object.values(files).find((c) => sha256(c) === hash)!));
+  return options.finish === false ? record : target.finishDeploy(site, record.id);
+}
