@@ -23,8 +23,11 @@ var ErrQuota = errors.New("over the storage quota")
 //
 // It is kept in <store>/ledger.jsonl, one JSON line per file, appended and
 // synced as each upload is stored: an upload costs one short write however
-// many came before it. Entries are never removed (pb-assets deletes no
-// assets), so the file never needs compacting. Only one process may use a
+// many came before it. When the garbage collector deletes an asset, a line
+// with "freed": true gives its bytes back; lines are read in order, so a file
+// uploaded, freed and uploaded again counts once. A binary older than freed
+// lines reads one as a repeat and ignores it, charging the user still: safe
+// after a downgrade. Lines are never removed. Only one process may use a
 // store folder.
 //
 // One mutex covers checking, reserving and recording, so parallel uploads
@@ -57,11 +60,13 @@ type reservation struct {
 	recorded bool
 }
 
-// LedgerEntry is one line of ledger.jsonl: sub uploaded a file of Bytes whose SHA-256 is SHA256.
+// LedgerEntry is one line of ledger.jsonl: sub uploaded a file of Bytes whose
+// SHA-256 is SHA256, or, when Freed, no longer holds it.
 type LedgerEntry struct {
 	Sub    string `json:"sub"`
 	SHA256 string `json:"sha256"`
 	Bytes  int64  `json:"bytes"`
+	Freed  bool   `json:"freed,omitempty"`
 }
 
 // OpenLedger opens the ledger at path (<store>/ledger.jsonl), creating it,
@@ -107,8 +112,8 @@ func (l *Ledger) replay() error {
 		return fmt.Errorf("the upload ledger %s: %w", l.path, err)
 	}
 	for _, e := range entries {
-		// A file listed again is ignored.
-		if _, have := l.used[e.Sub][e.SHA256]; !have {
+		// A file listed again, or freed when it is not held, is ignored.
+		if _, have := l.used[e.Sub][e.SHA256]; have == e.Freed {
 			l.record(e)
 		}
 	}
@@ -148,13 +153,56 @@ func isSHA256(s string) bool {
 	return err == nil && len(b) == sha256.Size && hex.EncodeToString(b) == s
 }
 
-// record adds an entry to the counts. The caller holds mu, or is replaying.
+// record adds an entry to the counts, or takes a freed one out. The caller
+// holds mu, or is replaying.
 func (l *Ledger) record(e LedgerEntry) {
+	if e.Freed {
+		l.usedBytes[e.Sub] -= l.used[e.Sub][e.SHA256]
+		delete(l.used[e.Sub], e.SHA256)
+		return
+	}
 	if l.used[e.Sub] == nil {
 		l.used[e.Sub] = map[string]int64{}
 	}
 	l.used[e.Sub][e.SHA256] = e.Bytes
 	l.usedBytes[e.Sub] += e.Bytes
+}
+
+// Owners reports the upload hashes some user's quota holds, and those being
+// uploaded now: the assets the garbage collector may consider, and the ones it
+// must leave alone meanwhile.
+func (l *Ledger) Owners() (owned, pending map[string]bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	owned, pending = map[string]bool{}, map[string]bool{}
+	for _, hashes := range l.used {
+		for hash := range hashes {
+			owned[hash] = true
+		}
+	}
+	for _, hashes := range l.pending {
+		for hash := range hashes {
+			pending[hash] = true
+		}
+	}
+	return owned, pending
+}
+
+// Free gives every user who holds the upload hash its bytes back, with a freed
+// line each: the garbage collector deleted its asset.
+func (l *Ledger) Free(hash string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for sub, hashes := range l.used {
+		if bytes, have := hashes[hash]; have {
+			e := LedgerEntry{Sub: sub, SHA256: hash, Bytes: bytes, Freed: true}
+			if err := l.append(e); err != nil {
+				return err
+			}
+			l.record(e)
+		}
+	}
+	return nil
 }
 
 // Reserve holds size bytes of sub's quota for the upload with hash. An upload

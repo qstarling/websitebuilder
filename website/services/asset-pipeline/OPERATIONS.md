@@ -29,7 +29,8 @@ pb-assets backup -store /var/lib/pb-assets -out /var/backups/pb-assets/$(date +%
 ```
 
 It is safe while the server runs. It copies the asset records, then the files they name (skipping a record whose
-files vanished meanwhile), then the quota ledger (`ledger.jsonl`) up to its last whole line. The ledger goes last,
+files vanished meanwhile), then the garbage collector's state and quarantine (`gc/`), then the quota ledger
+(`ledger.jsonl`) up to its last whole line. The ledger goes last,
 so a restored store can only count an upload against a user's quota that it no longer holds, never hold one it does
 not count. Files are named by their hash and never change, so a backup never holds a half-written one. `-out` must
 not exist yet.
@@ -58,6 +59,16 @@ warning: the server drops it when it starts); and it warns of temporary files ol
 names and ledger lines with no asset are notes. It exits 1 on any problem.
 
 Run it after a restore, after an upgrade, and now and then with `-verify` to catch a disk that rots.
+
+## Garbage collection
+
+pb-api sends a mark once a day ([README](README.md#garbage-collection)); pb-assets quarantines owned assets no kept
+version uses after 30 days, and deletes them 7 days later. `pb-assets gc status -store <dir>` prints the pinned
+pb-api instance, the last mark, the candidates and the quarantine by day. To bring an asset back before it is
+deleted, run `pb-assets gc restore -store <dir> <id>`;
+it then counts as new, with a full grace period. Watch `pb_assets_gc_quarantined_total` and
+`pb_assets_gc_deleted_total`. After restoring a backup into a new pb-api database, marks are refused as
+`foreign-instance`: remove `gc/state.json` to accept the new pb-api, once you have checked it holds every project.
 
 ## Upgrade
 

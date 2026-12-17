@@ -1,0 +1,280 @@
+package gc
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
+)
+
+// Ledger is what the collector needs of the upload ledger (server.Ledger).
+type Ledger interface {
+	// Owners reports the upload hashes some user's quota holds, and those being uploaded now.
+	Owners() (owned, pending map[string]bool)
+	// Free gives back every user's quota for an upload hash.
+	Free(hash string) error
+}
+
+// Live is a mark's live set: asset ids, upload hashes (`sha256:<hex>`, as in
+// AssetRef.hash) and file names. An asset is live when any of its id, its hash
+// or its files is in it.
+type Live struct {
+	IDs    []string `json:"ids"`
+	Hashes []string `json:"hashes"`
+	Files  []string `json:"files"`
+}
+
+// Mark is what pb-api sends: POST /v1/admin/gc.
+type Mark struct {
+	// Instance is the sending pb-api's id; the store keeps the first it sees.
+	Instance    string    `json:"instance"`
+	GeneratedAt time.Time `json:"generatedAt"`
+	Live        Live      `json:"live"`
+	// DryRun reports what the mark would do, and changes nothing.
+	DryRun bool `json:"dryRun"`
+	// Force lets the mark quarantine more than Options.MaxFraction.
+	Force bool `json:"force,omitempty"`
+}
+
+// Report is what a mark did, or would do.
+type Report struct {
+	DryRun bool `json:"dryRun"`
+	// Owned is the assets some user's quota holds: the only ones ever collected.
+	Owned int `json:"owned"`
+	// Live is how many of those the mark names.
+	Live int `json:"live"`
+	// Candidates are owned assets not live, waiting out the grace period.
+	Candidates int `json:"candidates"`
+	// Quarantined and Deleted are the assets this mark quarantined and deleted.
+	Quarantined []string `json:"quarantined"`
+	Deleted     []string `json:"deleted"`
+}
+
+// Why a mark is refused.
+var (
+	ErrEmpty    = errors.New("the live set is empty")
+	ErrInstance = errors.New("the mark comes from another pb-api than the one this store took its first mark from")
+	ErrTooMany  = errors.New("the mark would quarantine more assets than -gc-max-fraction allows")
+)
+
+// Collector runs marks against a store. One mark runs at a time.
+type Collector struct {
+	store  *store.Store
+	ledger Ledger
+	opts   Options
+	now    func() time.Time
+	log    *slog.Logger
+
+	mu    sync.Mutex // held through a mark; guards state
+	state state
+
+	touchMu sync.Mutex
+	// touched are the upload hashes uploaded again since the last mark began.
+	touched map[string]bool
+
+	candidates, quarantinedTotal, deletedTotal atomic.Int64
+}
+
+// Open reads the collector's state from st's folder.
+func Open(st *store.Store, ledger Ledger, opts Options, now func() time.Time, log *slog.Logger) (*Collector, error) {
+	s, err := readState(st.Root())
+	if err != nil {
+		return nil, err
+	}
+	c := &Collector{store: st, ledger: ledger, opts: opts, now: now, log: log, state: s, touched: map[string]bool{}}
+	c.candidates.Store(int64(len(s.Candidates)))
+	return c, nil
+}
+
+// Touch notes an upload of the file with SHA-256 hash (hex): its asset is
+// used, so it stops being a candidate.
+func (c *Collector) Touch(hash string) {
+	c.touchMu.Lock()
+	c.touched[hash] = true
+	c.touchMu.Unlock()
+}
+
+func (c *Collector) wasTouched(hash string) bool {
+	c.touchMu.Lock()
+	defer c.touchMu.Unlock()
+	return c.touched[hash]
+}
+
+// Counts are the candidates now, and the assets quarantined and deleted since the process started, for the metrics.
+func (c *Collector) Counts() (candidates, quarantined, deleted int64) {
+	return c.candidates.Load(), c.quarantinedTotal.Load(), c.deletedTotal.Load()
+}
+
+// record is an asset record as a mark sees it.
+type record struct {
+	asset pipeline.Asset
+	hash  string // the upload's SHA-256, hex
+	mod   time.Time
+}
+
+// Mark takes pb-api's live set: it updates the candidates, quarantines those
+// past the grace period and deletes those past the quarantine period.
+func (c *Collector) Mark(m Mark) (Report, error) {
+	report := Report{DryRun: m.DryRun, Quarantined: []string{}, Deleted: []string{}}
+	if len(m.Live.IDs)+len(m.Live.Hashes)+len(m.Live.Files) == 0 {
+		return report, ErrEmpty
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Instance != "" && c.state.Instance != m.Instance {
+		return report, ErrInstance
+	}
+	c.touchMu.Lock()
+	touched := c.touched
+	c.touched = map[string]bool{}
+	c.touchMu.Unlock()
+	if m.DryRun {
+		// The touches still count at the next mark.
+		defer func() {
+			c.touchMu.Lock()
+			for hash := range touched {
+				c.touched[hash] = true
+			}
+			c.touchMu.Unlock()
+		}()
+	}
+
+	now := c.now()
+	next := state{Instance: m.Instance, LastMarkAt: now, Candidates: map[string]time.Time{}}
+	gap := !c.state.LastMarkAt.IsZero() && now.Sub(c.state.LastMarkAt) > c.opts.MaxGap
+	live := newLiveSet(m.Live)
+	records, named, err := c.records()
+	if err != nil {
+		return report, err
+	}
+	owned, pending := c.ledger.Owners()
+	var due []record
+	for _, r := range records {
+		if !owned[r.hash] {
+			continue
+		}
+		report.Owned++
+		if live.has(r.asset) {
+			report.Live++
+			continue
+		}
+		if pending[r.hash] || touched[r.hash] || now.Sub(r.mod) < c.opts.Grace {
+			continue
+		}
+		since, ok := c.state.Candidates[r.asset.ID]
+		if !ok || gap {
+			since = now
+		}
+		next.Candidates[r.asset.ID] = since
+		if now.Sub(since) >= c.opts.Grace {
+			due = append(due, r)
+		} else {
+			report.Candidates++
+		}
+	}
+	if limit := int(math.Ceil(c.opts.MaxFraction * float64(report.Owned))); len(due) > limit && !m.Force {
+		if !m.DryRun {
+			// The sightings still count: the grace period goes on.
+			err = c.commit(next)
+		}
+		return report, errors.Join(fmt.Errorf("%w: %d of %d owned assets, at most %d", ErrTooMany, len(due), report.Owned, limit), err)
+	}
+	if m.DryRun {
+		for _, r := range due {
+			report.Quarantined = append(report.Quarantined, r.asset.ID)
+		}
+		report.Deleted, err = c.purge(now, true)
+		return report, err
+	}
+	day := filepath.Join(dir(c.store.Root()), "quarantine", now.UTC().Format(time.DateOnly))
+	for _, r := range due {
+		moved, err := c.quarantine(r, day, named)
+		if err != nil {
+			return report, errors.Join(err, c.commit(next))
+		}
+		if moved {
+			delete(next.Candidates, r.asset.ID)
+			report.Quarantined = append(report.Quarantined, r.asset.ID)
+		}
+	}
+	report.Deleted, err = c.purge(now, false)
+	return report, errors.Join(err, c.commit(next))
+}
+
+func (c *Collector) commit(next state) error {
+	if err := next.write(c.store.Root()); err != nil {
+		return err
+	}
+	c.state = next
+	c.candidates.Store(int64(len(next.Candidates)))
+	return nil
+}
+
+// records reads every asset record, with how many records name each file.
+func (c *Collector) records() ([]record, map[string]int, error) {
+	root := c.store.Root()
+	entries, err := os.ReadDir(filepath.Join(root, "assets"))
+	if err != nil {
+		return nil, nil, err
+	}
+	var records []record
+	named := map[string]int{}
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok {
+			continue
+		}
+		asset, err := c.store.Get(id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		info, statErr := entry.Info()
+		if err != nil || statErr != nil {
+			return nil, nil, errors.Join(err, statErr)
+		}
+		for _, name := range asset.Files() {
+			named[name]++
+		}
+		hash, _ := strings.CutPrefix(asset.Hash, "sha256:")
+		records = append(records, record{asset: asset, hash: hash, mod: info.ModTime()})
+	}
+	return records, named, nil
+}
+
+// liveSet is a Live, for lookups.
+type liveSet struct{ ids, hashes, files map[string]bool }
+
+func newLiveSet(l Live) liveSet {
+	set := func(values []string, normal func(string) string) map[string]bool {
+		m := make(map[string]bool, len(values))
+		for _, v := range values {
+			m[normal(v)] = true
+		}
+		return m
+	}
+	same := func(s string) string { return s }
+	hex := func(s string) string { h, _ := strings.CutPrefix(strings.ToLower(s), "sha256:"); return h }
+	return liveSet{set(l.IDs, same), set(l.Hashes, hex), set(l.Files, same)}
+}
+
+func (l liveSet) has(a pipeline.Asset) bool {
+	hash, _ := strings.CutPrefix(a.Hash, "sha256:")
+	if l.ids[a.ID] || l.hashes[hash] {
+		return true
+	}
+	for _, name := range a.Files() {
+		if l.files[name] {
+			return true
+		}
+	}
+	return false
+}

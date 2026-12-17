@@ -25,11 +25,13 @@ import (
 // Prefix starts every token.
 const Prefix = "pbdt1."
 
-// Audience is pb-assets' aud; ActUpload the action an upload needs.
+// Audience is pb-assets' aud; ActUpload the action an upload needs, and
+// ActGC a garbage collector mark's, whose sub is the Issuer itself.
 const (
 	Audience  = "pb-assets"
 	ActUpload = "upload"
-	issuer    = "pb-api"
+	ActGC     = "gc"
+	Issuer    = "pb-api"
 	skew      = 60 // seconds allowed for exp and nbf
 	maxLength = 4096
 )
@@ -201,7 +203,7 @@ func Verify(keys Keys, token, audience string, now time.Time) (Claims, error) {
 	if !ed25519.Verify(key, []byte(Prefix+payloadB64), sig) {
 		return Claims{}, fail(ReasonBadSignature)
 	}
-	if c.Iss != issuer {
+	if c.Iss != Issuer {
 		return Claims{}, fail(ReasonWrongIssuer)
 	}
 	if c.Aud != audience {

@@ -305,7 +305,7 @@ changed.
 | --- | --- |
 | pb-api | `pb_api_http_requests_total{route,status}`, `pb_api_http_request_duration_seconds{route}`, `pb_api_rate_limited_total{bucket}`, `pb_api_auth_events_total{kind,result}`, `pb_api_revisions_created_total`, `pb_api_document_validation_seconds`, `pb_api_signed_tokens_issued_total{audience}`, `pb_api_signing_key_info{kid}`, `pb_api_db_open_connections`, `pb_api_revisions_pruned_total`, `pb_api_projects_purged_total`, `pb_api_domain_checks_total{result}`, `pb_api_domains_lapsed_total` |
 | pb-host | `pb_host_http_requests_total{route,status}`, `pb_host_http_request_duration_seconds{route}`, `pb_host_auth_failures_total{reason}`, `pb_host_deploy_keys`, `pb_host_deploy_keys_reload_failures_total` |
-| pb-assets | `pb_assets_http_requests_total{route,status}`, `pb_assets_http_request_duration_seconds{route}`, `pb_assets_uploads_waiting`, `pb_assets_uploads_active`, `pb_assets_memory_budget_bytes`, `pb_assets_memory_budget_used_bytes`, `pb_assets_memory_budget_waiting`, `pb_assets_memory_budget_wait_seconds`, `pb_assets_deploy_keys`, `pb_assets_deploy_keys_reload_failures_total` |
+| pb-assets | `pb_assets_http_requests_total{route,status}`, `pb_assets_http_request_duration_seconds{route}`, `pb_assets_uploads_waiting`, `pb_assets_uploads_active`, `pb_assets_memory_budget_bytes`, `pb_assets_memory_budget_used_bytes`, `pb_assets_memory_budget_waiting`, `pb_assets_memory_budget_wait_seconds`, `pb_assets_deploy_keys`, `pb_assets_deploy_keys_reload_failures_total`, `pb_assets_gc_candidates`, `pb_assets_gc_quarantined_total`, `pb_assets_gc_deleted_total` |
 
 Alerts worth having:
 

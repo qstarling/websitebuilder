@@ -17,10 +17,12 @@ import (
 
 // backup copies a store to a new folder with the same layout, while the
 // server may be running: records first, then the files they name, then the
-// ledger up to its last whole line. Files never change once written, and a
-// record is copied only with every file it names. Copying the ledger last
-// means an upload stored meanwhile can only be counted without its record,
-// which overcharges its user's quota and never undercharges it.
+// garbage collector's state and quarantine, then the ledger up to its last
+// whole line. Files never change once written, and a record is copied only
+// with every file it names. Copying the ledger last means an upload stored
+// meanwhile can only be counted without its record, which overcharges its user's quota and never undercharges it. An asset
+// quarantined meanwhile may be copied twice, in the store and in the
+// quarantine; the collector then keeps the store's copy.
 func backup(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -87,16 +89,51 @@ func copyStore(root, out string, warn io.Writer) (copied, error) {
 			n.assets++
 		}
 	}
-	ledger, err := os.ReadFile(filepath.Join(root, "ledger.jsonl"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return n, nil
-	}
-	if err != nil {
+	if err := copyGC(filepath.Join(root, "gc"), filepath.Join(out, "gc")); err != nil {
 		return n, err
 	}
-	// A line being appended right now is left for the next backup.
-	ledger = ledger[:bytes.LastIndexByte(ledger, '\n')+1]
-	return n, os.WriteFile(filepath.Join(out, "ledger.jsonl"), ledger, 0o600)
+	return n, copyLines(filepath.Join(root, "ledger.jsonl"), filepath.Join(out, "ledger.jsonl"), 0o600)
+}
+
+// copyGC copies the garbage collector's folder, skipping files it removes meanwhile.
+func copyGC(from, to string) error {
+	err := filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || strings.HasPrefix(entry.Name(), ".tmp-") {
+			return err
+		}
+		rel, _ := filepath.Rel(from, path)
+		target := filepath.Join(to, rel)
+		switch {
+		case entry.IsDir():
+			return os.MkdirAll(target, 0o755)
+		case rel == "events.jsonl":
+			return copyLines(path, target, 0o644)
+		}
+		if err := copyFile(path, target); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// copyLines copies an append-only JSON lines file up to its last whole line:
+// a line being appended right now is left for the next backup.
+func copyLines(from, to string, perm os.FileMode) error {
+	data, err := os.ReadFile(from)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(to, data[:bytes.LastIndexByte(data, '\n')+1], perm)
 }
 
 type record struct {
