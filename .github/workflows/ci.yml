@@ -172,6 +172,132 @@ jobs:
       - name: Earlier versions and Recently deleted
         run: pnpm --filter @portfolio-blog/editor exec vitest run src/local-safety.browser.test.ts
 
+  # The workflows themselves: actionlint checks their syntax, expressions and action inputs, and runs shellcheck
+  # (installed on the runner) on every run: script.
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ACTIONLINT_VERSION: v1.7.12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: website/services/platform/go.mod
+          cache: false
+
+      - name: actionlint
+        run: go run "github.com/rhysd/actionlint/cmd/actionlint@$ACTIONLINT_VERSION"
+
+  # What a release ships, built from website/Dockerfile as release.yml builds it (for this runner's platform only),
+  # then run: each binary and image, the npm packages, pb-assets' image and models without cgo, and
+  # deploy/compose.yaml with Caddy in front, over plain HTTP on localhost names (deploy/compose.ci.yaml).
+  packaging:
+    runs-on: ubuntu-latest
+    # A cold build (Rust Wasm, the editor, every Go binary) takes about 15 minutes; the Actions cache makes it a few.
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: website
+    env:
+      # Read by docker-bake.hcl.
+      CACHE: gha
+      REGISTRY: pb
+      VERSION: ci
+      # For deploy/compose.yaml.
+      PB_REGISTRY: pb
+      PB_VERSION: ci
+      PB_SCHEME: http
+      BUILDER_DOMAIN: builder.localhost
+      ASSETS_DOMAIN: assets.localhost
+      DEPLOY_DOMAIN: deploy.localhost
+      SITES_DOMAIN: sites.localhost
+      ACME_EMAIL: ci@example.com
+      PB_API_SECRET: 0000000000000000000000000000000000000000000000000000000000000000
+      PB_DOMAINS_TOKEN: ci-domains-token
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Bake definition
+        run: docker buildx bake --print default artifacts release
+
+      - name: Build the release files
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: ./website
+          files: ./docker-bake.hcl
+          targets: artifacts
+
+      - name: Build the images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: ./website
+          files: ./docker-bake.hcl
+          load: true
+
+      - name: Release files
+        working-directory: website/dist
+        run: |
+          ls -l
+          sha256sum -c SHA256SUMS
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf pb-api_ci_linux_amd64.tar.gz -C "$RUNNER_TEMP/bin"
+          tar -xzf pb-assets_ci_linux_amd64.tar.gz -C "$RUNNER_TEMP/bin"
+          for cmd in pb-api pb-load pb-assets; do "$RUNNER_TEMP/bin/$cmd" version | grep -w ci; done
+          tar -tzf pb-editor-ci.tar.gz | grep -x ./index.html
+          npm install --global ./pb-cli-ci.tgz ./pb-host-ci.tgz
+          pb version | grep -w ci
+          pb-host version | grep -w ci
+
+      - name: Images
+        run: |
+          docker run --rm pb/pb-api:ci version | grep -w ci
+          docker run --rm --entrypoint /usr/local/bin/pb-load pb/pb-api:ci version | grep -w ci
+          docker run --rm pb/pb-assets:ci version | grep -w ci
+          docker run --rm pb/pb-host:ci version | grep -w ci
+
+      # AVIF and WebP encoding and the models' meshopt compression, which run in WebAssembly rather than through cgo.
+      - name: pb-assets processes images and models in its image
+        run: |
+          docker volume create pb-assets-smoke
+          docker run --rm -v pb-assets-smoke:/data \
+            -v "$PWD/services/asset-pipeline/testdata/smoke.png:/in/smoke.png:ro" \
+            -v "$PWD/packages/scene-runtime/test/fixtures/cube.glb:/in/cube.glb:ro" \
+            pb/pb-assets:ci add -store /data /in/smoke.png /in/cube.glb > "$RUNNER_TEMP/refs.json"
+          cat "$RUNNER_TEMP/refs.json"
+          for want in '\.avif"' '\.webp"' '\.glb"' EXT_meshopt_compression; do grep -q "$want" "$RUNNER_TEMP/refs.json"; done
+          docker run --rm -v pb-assets-smoke:/data pb/pb-assets:ci check -store /data -verify
+
+      - name: Compose and Caddy configuration
+        working-directory: website/deploy
+        run: |
+          docker compose config --quiet
+          docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
+
+      - name: The platform behind Caddy
+        working-directory: website/deploy
+        run: |
+          # Compose starts Caddy once the three services report healthy, and fails if one does not.
+          docker compose -f compose.yaml -f compose.ci.yaml up --detach caddy
+          get() { curl --fail --silent --show-error --retry 5 --retry-all-errors -H "Host: $1" "http://127.0.0.1:8080$2"; }
+          get builder.localhost /healthz
+          get builder.localhost /readyz
+          get builder.localhost / | grep -qi '<!doctype html>'
+          get assets.localhost /healthz
+          get deploy.localhost /healthz
+          # Caddy asks pb-host before getting a certificate: no site is published, so no name is approved.
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' 'http://127.0.0.1:8790/tls/ask?domain=blog.sites.localhost')" = 404
+
+      - name: Compose logs
+        if: failure()
+        working-directory: website/deploy
+        run: docker compose -f compose.yaml -f compose.ci.yaml logs --no-color
+
   asset-pipeline:
     runs-on: ubuntu-latest
     timeout-minutes: 15

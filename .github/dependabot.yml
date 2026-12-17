@@ -40,6 +40,28 @@ updates:
       gomod-minor-and-patch:
         update-types: [minor, patch]
 
+  # The base images in website/Dockerfile, pinned by digest.
+  - package-ecosystem: docker
+    directory: /website
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      docker-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The images website/deploy/compose.yaml runs besides the platform's own: Caddy and PostgreSQL.
+  - package-ecosystem: docker-compose
+    directory: /website/deploy
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      docker-compose-minor-and-patch:
+        update-types: [minor, patch]
+
   - package-ecosystem: github-actions
     # The workflows, and the local composite actions that pin actions of their own.
     directories:

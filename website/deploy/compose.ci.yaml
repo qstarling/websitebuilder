@@ -1,0 +1,28 @@
+# Runs compose.yaml on one computer over plain HTTP, as CI's packaging job does: with PB_SCHEME=http and localhost
+# names (*.localhost reach this computer), Caddy gets no certificates and listens on 127.0.0.1:8080 only.
+#
+#   docker compose -f compose.yaml -f compose.ci.yaml up -d caddy
+services:
+  caddy:
+    ports: !override
+      - 127.0.0.1:8080:80
+
+  # -dev allows the http:// localhost addresses.
+  pb-api:
+    command:
+      - serve
+      - -dev
+      - -addr=:8791
+      - -migrate
+      - -editor-dir=/usr/share/pb/editor
+      - -public-url=http://${BUILDER_DOMAIN}
+      - -sites-url=http://${SITES_DOMAIN}
+      - -assets-url=http://${ASSETS_DOMAIN}
+      - -host-url=http://${DEPLOY_DOMAIN}
+      - -trusted-proxy=172.31.89.2/32
+      - -signup=${PB_SIGNUP:-invite}
+
+  # Its certificate asks, from this computer.
+  pb-host:
+    ports:
+      - 127.0.0.1:8790:8790
