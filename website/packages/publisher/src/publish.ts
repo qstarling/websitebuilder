@@ -498,7 +498,8 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     if (bundled) continue;
     const urls: unknown[] = [asset.url, ...(Array.isArray(asset.variants) ? asset.variants.map((variant: unknown) => (isRecord(variant) ? variant.url : undefined)) : [])];
     for (const url of urls) {
-      const origin = typeof url === 'string' ? /^https?:\/\/[^/?#\s]+/i.exec(url)?.[0] : undefined;
+      // Only a plain host and port: anything else in an author's URL must not reach the policy (`;` would start a directive).
+      const origin = typeof url === 'string' ? /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?(?=[/?#]|$)/i.exec(url)?.[0] : undefined;
       if (origin !== undefined) linkedOrigins.add(origin.toLowerCase());
     }
     const local = urls.find((url): url is string => typeof url === 'string' && isLocalUrl(url));

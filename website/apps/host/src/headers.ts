@@ -42,10 +42,15 @@ const MAX_WARNINGS = 20;
 
 /**
  * `policy` for sites served over plain http: without `upgrade-insecure-requests`, which would send every request of
- * the page to an https address that does not answer.
+ * the page to an https address that does not answer, and with `http:` wherever it allows `https:`, so the asset
+ * server of an http trial is reachable too.
  */
 export function forHttp(policy: string): string {
-  return policy.split(';').map((part) => part.trim()).filter((part) => part !== '' && part.toLowerCase() !== 'upgrade-insecure-requests').join('; ');
+  return policy
+    .split(';')
+    .map((part) => part.trim().replace(/(?<=\s)https:(?=\s|$)/gi, 'http: https:'))
+    .filter((part) => part !== '' && part.toLowerCase() !== 'upgrade-insecure-requests')
+    .join('; ');
 }
 
 /**

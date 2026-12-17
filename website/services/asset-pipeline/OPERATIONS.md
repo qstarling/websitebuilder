@@ -69,10 +69,23 @@ Run it after a restore, after an upgrade, and now and then with `-verify` to cat
 pb-api sends a mark once a day ([README](README.md#garbage-collection)); pb-assets quarantines owned assets no kept
 version uses after 30 days, and deletes them 7 days later. `pb-assets gc status -store <dir>` prints the pinned
 pb-api instance, the last mark, the candidates and the quarantine by day. To bring an asset back before it is
-deleted, run `pb-assets gc restore -store <dir> <id>`;
-it then counts as new, with a full grace period. Watch `pb_assets_gc_quarantined_total` and
-`pb_assets_gc_deleted_total`. After restoring a backup into a new pb-api database, marks are refused as
-`foreign-instance`: remove `gc/state.json` to accept the new pb-api, once you have checked it holds every project.
+deleted, run `pb-assets gc restore -store <dir> <id>`; it then counts as new, with a full grace period. A mark that
+names a quarantined asset puts it back by itself. Restore is safe while the server runs: it waits for a mark in
+progress (`<store>/.gc-lock`). Watch `pb_assets_gc_quarantined_total` and `pb_assets_gc_deleted_total`.
+
+pb-api's dry-run marks (its default) change nothing here, so the 30 days start only once pb-api sends real marks
+(`-assets-gc on`); until then the reports count candidates and never list anything to quarantine.
+
+After restoring pb-api's backup into a new database, the new pb-api has a new instance id and its marks are refused
+as `foreign-instance`. Check that it holds every project (a backup older than the asset store lacks the projects
+made since, whose assets would then be collected), then run `pb-assets gc reset-instance -store <dir>`, which is
+safe while the server runs: the next mark's pb-api is pinned, and every grace period starts again.
+
+pb-api reaches pb-assets and pb-host over compose's internal network, in plain http (`-assets-gc-assets-url
+http://pb-assets:8787`, `-assets-gc-host-url http://pb-host:8790`). The mark's token is signed for pb-assets alone,
+for the `gc` action alone, and expires in 5 minutes; pb-host's token is the shared secret pb-api already holds. Only
+the containers on that network can see them. When the services run on different machines, give pb-api their https
+addresses instead.
 
 ## Upgrade
 

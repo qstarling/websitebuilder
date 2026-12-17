@@ -392,7 +392,8 @@ func (s *Server) collect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "token-invalid", "The gc token is not valid here.")
 		return
 	}
-	if uploadtoken.Authorize(c, "", uploadtoken.ActGC) != nil || c.Sub != uploadtoken.Issuer {
+	// pb-api's own token, for the gc action alone.
+	if uploadtoken.Authorize(c, "", uploadtoken.ActGC) != nil || len(c.Act) != 1 || c.Sub != uploadtoken.Issuer {
 		writeError(w, http.StatusForbidden, "not-allowed", "This token does not allow collecting garbage.")
 		return
 	}
@@ -412,7 +413,7 @@ func (s *Server) collect(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := s.gc.Mark(mark)
 	log := s.logger(r).With("dryRun", report.DryRun, "owned", report.Owned, "live", report.Live,
-		"candidates", report.Candidates, "quarantined", len(report.Quarantined), "deleted", len(report.Deleted))
+		"candidates", report.Candidates, "quarantined", len(report.Quarantined), "deleted", len(report.Deleted), "restored", len(report.Restored))
 	for code, refusal := range map[string]error{"empty-live-set": gc.ErrEmpty, "foreign-instance": gc.ErrInstance, "too-many": gc.ErrTooMany} {
 		if errors.Is(err, refusal) {
 			log.Warn("gc mark refused", "error", err)

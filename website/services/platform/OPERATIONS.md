@@ -276,7 +276,9 @@ and file name in any unpruned document of any project not yet purged, trashed on
 revisions pushed while it read, and every file pb-host's deploys link (`GET /v1/admin/linked-files` on
 `-assets-gc-host-url`, with `PB_API_HOST_TOKEN`). If pb-host is configured but does not answer, nothing is sent.
 The mark carries this database's instance id (kept in the `settings` table); pb-assets takes marks from the first
-instance it sees only, so a staging pb-api cannot collect production's assets. Each mark is an audit event
+instance it sees only, so a staging pb-api cannot collect production's assets. A backup restored with `pb-api
+restore` keeps the id; a new database gets a new one, which pb-assets refuses (`foreign-instance`) until
+`pb-assets gc reset-instance` (its [OPERATIONS.md](../asset-pipeline/OPERATIONS.md#garbage-collection)). Each mark is an audit event
 `assets-gc` with its counts, or why pb-assets refused it.
 
 pb-assets quarantines an uploaded asset no mark has named for 30 days, and deletes it 7 days later (its
@@ -289,8 +291,14 @@ line.
 ```sh
 pb-api assets gc -out live.json                               # write the live set, send nothing
 pb-api assets gc -dry-run -assets-url http://pb-assets:8787   # what pb-assets would quarantine and delete
-pb-api assets gc -force -assets-url http://pb-assets:8787     # once, past pb-assets' 10% limit, after checking
+pb-api assets gc -force -assets-url http://pb-assets:8787 -host-url http://pb-host:8790
+                                                              # once, past pb-assets' 10% limit, after checking
 ```
+
+A mark that is not a dry run needs `-host-url` (with `$PB_API_HOST_TOKEN`), or `-host-url none` when there is no
+pb-host: without pb-host's linked files, the assets only published sites use would be collected. In compose, pb-api
+reaches both over the internal network in plain http; the gc token is for pb-assets and the `gc` action alone, and
+expires in 5 minutes. Give https addresses when they run on other machines.
 
 Known gaps: a site published with linked assets and hosted elsewhere than pb-host is protected only while a kept
 revision uses its assets (the publish dialog says so). A pruned revision's document is gone, so assets only it used

@@ -186,8 +186,9 @@ a page) get the host's default, which lets a 3D scene run and fetch models from 
     form-action 'self'; frame-ancestors 'self'; object-src 'none'; upgrade-insecure-requests
 
 `--csp default` sends the default for every page, and `--csp off` sends none (with a proxy that sets its own). When
-`--sites-url` is http (development), `upgrade-insecure-requests` is left out, or the page's requests would go to an
-https address nothing answers.
+`--sites-url` is http (development, or the compose trial), `upgrade-insecure-requests` is left out, or the page's
+requests would go to an https address nothing answers, and every `https:` source also allows `http:`, so images and
+models linked from an http asset server load.
 
 When `--sites-url` is https, every answer also carries `Strict-Transport-Security: max-age=31536000`, without
 `includeSubDomains` or `preload`: a custom apex domain would otherwise force https on its owner's other subdomains.

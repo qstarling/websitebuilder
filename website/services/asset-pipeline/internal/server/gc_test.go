@@ -73,6 +73,7 @@ func TestGCMark(t *testing.T) {
 	}{
 		"upload token":   {uploadToken(t, nil), 403, "not-allowed"},
 		"a user's token": {gcToken(t, func(c map[string]any) { c["sub"] = "usr_alice" }), 403, "not-allowed"},
+		"more than gc":   {gcToken(t, func(c map[string]any) { c["act"] = []string{"gc", "upload"} }), 403, "not-allowed"},
 		"wrong audience": {gcToken(t, func(c map[string]any) { c["aud"] = "pb-host"; c["site"] = "blog" }), 401, "token-invalid"},
 		"legacy token":   {"legacy-token", 403, "not-allowed"},
 		"no token":       {"", 401, "unauthorized"},

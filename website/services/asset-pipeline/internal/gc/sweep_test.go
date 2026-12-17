@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,9 +23,15 @@ var t0 = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 type fakeLedger struct {
 	owned, pending map[string]bool
 	freed          []string
+	// during runs once, when a mark asks for the owners: after it listed the records.
+	during func()
 }
 
 func (l *fakeLedger) Owners() (owned, pending map[string]bool) {
+	if l.during != nil {
+		l.during()
+		l.during = nil
+	}
 	o, p := map[string]bool{}, map[string]bool{}
 	for h := range l.owned {
 		o[h] = true
@@ -136,7 +143,8 @@ func TestGraceQuarantineAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	mark := func() (Report, error) {
-		return e.mark(Mark{Live: Live{IDs: []string{kept.ID}, Hashes: []string{byHash.Hash}, Files: []string{byFile.Variants[0].File}}})
+		// The file as a scan of `%2fbyfile-…` finds it.
+		return e.mark(Mark{Live: Live{IDs: []string{kept.ID}, Hashes: []string{byHash.Hash}, Files: []string{"2f" + byFile.Variants[0].File}}})
 	}
 	for ; e.now.Before(t0.Add(30 * Day)); e.now = e.now.Add(Day) {
 		r, err := mark()
@@ -336,5 +344,72 @@ func TestRestoreBringsBack(t *testing.T) {
 	}
 	if _, err := e.st.Get(a.ID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUploadDuringTheMarkKeepsItsFiles(t *testing.T) {
+	e := newEnv(t, DefaultOptions())
+	gone := e.put("gone", true, "gone-640w.aaaaaaaaaaaa.webp", "same-640w.bbbbbbbbbbbb.webp")
+	e.daily(29)
+	e.now = e.now.Add(Day)
+	// Stored after the mark listed the records: Put finds the shared file there and leaves it.
+	e.ledger.during = func() { e.put("new", false, "same-640w.bbbbbbbbbbbb.webp") }
+	if r, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); err != nil || !slices.Equal(r.Quarantined, []string{gone.ID}) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if !e.exists("files", "same-640w.bbbbbbbbbbbb.webp") || e.exists("files", "gone-640w.aaaaaaaaaaaa.webp") {
+		t.Fatal("the file the new record names was quarantined, or the other was not")
+	}
+}
+
+func TestALiveQuarantinedAssetComesBack(t *testing.T) {
+	e := newEnv(t, DefaultOptions())
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	e.daily(30)
+	if _, err := e.st.Get(a.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("not quarantined")
+	}
+	// A version naming it is pushed again: a dry run says so, and the mark puts it back.
+	e.now = e.now.Add(Day)
+	if r, err := e.mark(Mark{Live: Live{Hashes: []string{a.Hash}}, DryRun: true}); err != nil || !slices.Equal(r.Restored, []string{a.ID}) || e.exists("assets", a.ID+".json") {
+		t.Fatalf("dry run: %+v %v", r, err)
+	}
+	e.now = e.now.Add(7 * Day)
+	if r, err := e.mark(Mark{Live: Live{Hashes: []string{a.Hash}}}); err != nil || !slices.Equal(r.Restored, []string{a.ID}) || len(r.Deleted) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if got, err := e.st.Get(a.ID); err != nil || !e.st.Complete(got) || len(e.ledger.freed) != 0 {
+		t.Fatalf("not back: %v %v", err, e.ledger.freed)
+	}
+}
+
+func TestResetInstanceAndTheLock(t *testing.T) {
+	e := newEnv(t, DefaultOptions())
+	e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	e.daily(5)
+	if _, err := e.mark(Mark{Instance: "inst_b", Live: Live{IDs: []string{"x"}}}); !errors.Is(err, ErrInstance) || !strings.Contains(err.Error(), "pb-assets gc reset-instance") {
+		t.Fatalf("another pb-api: %v", err)
+	}
+	unlock, err := lockStore(e.st.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() { done <- ResetInstance(e.st.Root(), e.now) }()
+	select {
+	case <-done:
+		t.Fatal("reset while the store was locked")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// The new pb-api is taken, and the grace period starts again.
+	if r, err := e.mark(Mark{Instance: "inst_b", Live: Live{IDs: []string{"x"}}}); err != nil || r.Candidates != 1 {
+		t.Fatalf("after the reset: %+v %v", r, err)
+	}
+	if st, _ := ReadStatus(e.st.Root()); st.Instance != "inst_b" {
+		t.Fatalf("pinned %q", st.Instance)
 	}
 }

@@ -6,7 +6,8 @@
 //	pb-assets add [flags] <file>... process images and models into the store and print their AssetRefs
 //	pb-assets check [-verify]       check a store, or a backup of one; exit 1 on any problem
 //	pb-assets backup -out <dir>     copy a store, while the server runs
-//	pb-assets gc status|restore <id> the garbage collector's state; put a quarantined asset back
+//	pb-assets gc status|restore <id>|reset-instance
+//	                                 the garbage collector's state; put a quarantined asset back; take a new pb-api
 //	pb-assets version [-json]       print the build's version
 //	pb-assets health [-addr a]      exit 0 if the server listening there is healthy
 package main
@@ -53,6 +54,9 @@ const usage = `Usage:
   pb-assets gc status [-store dir] Print the garbage collector's state and quarantine
   pb-assets gc restore [-store dir] <id>
                                    Put a quarantined asset back in the store
+  pb-assets gc reset-instance [-store dir]
+                                   Take marks from a new pb-api (one restored into a new database), and
+                                   start every grace period again
   pb-assets version [-json]        Print the build's version, commit, date and Go version
   pb-assets health [-addr host:port]
                                    Exit 0 if the server listening there answers /healthz (for containers)
@@ -468,24 +472,36 @@ func (d *days) Set(s string) error {
 
 // gcCommand prints the garbage collector's state, or restores a quarantined asset.
 func gcCommand(args []string, stdout, stderr io.Writer) int {
-	const gcUsage = "Usage: pb-assets gc status [-store dir]\n       pb-assets gc restore [-store dir] <id>\n"
-	if len(args) == 0 || (args[0] != "status" && args[0] != "restore") {
+	const gcUsage = "Usage: pb-assets gc status [-store dir]\n       pb-assets gc restore [-store dir] <id>\n       pb-assets gc reset-instance [-store dir]\n"
+	operands, known := -1, false
+	if len(args) > 0 {
+		operands, known = map[string]int{"status": 0, "restore": 1, "reset-instance": 0}[args[0]]
+	}
+	if !known {
 		fmt.Fprint(stderr, gcUsage)
 		return 2
 	}
 	fs := flag.NewFlagSet("gc "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	root := storeFlag(fs)
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != map[string]int{"status": 0, "restore": 1}[args[0]] {
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != operands {
 		fmt.Fprint(stderr, gcUsage)
 		return 2
 	}
-	if args[0] == "restore" {
+	switch args[0] {
+	case "restore":
 		if err := gc.Restore(*root, fs.Arg(0), time.Now()); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
 		fmt.Fprintf(stdout, "restored %s\n", fs.Arg(0))
+		return 0
+	case "reset-instance":
+		if err := gc.ResetInstance(*root, time.Now()); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "the next mark's pb-api is this store's, and every grace period starts again")
 		return 0
 	}
 	st, err := gc.ReadStatus(*root)

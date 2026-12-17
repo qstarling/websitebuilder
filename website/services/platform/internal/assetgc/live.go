@@ -20,9 +20,11 @@ type Live struct {
 
 // What a document can name an asset by. Documents are scanned as text, not
 // parsed: whatever field an id, hash or file name is in, and however the
-// rest of the document is shaped, it counts.
+// rest of the document is shaped, it counts. Matches are unanchored: text run
+// into a name (`2fhero-640w.….webp` from `%2fhero-…`) gives a longer one, and
+// pb-assets matches file names by their content hash and extension alone.
 var (
-	assetID   = regexp.MustCompile(`\b(?:img|mdl)-[0-9a-f]{16}\b`)
+	assetID   = regexp.MustCompile(`(?:img|mdl)-[0-9a-f]{16}`)
 	assetHash = regexp.MustCompile(`sha256:[0-9a-f]{64}`)
 	// linkedFile is pb-assets' FilePattern and ModelFilePattern, unanchored,
 	// as pb-host's LINKED_FILE (checked against both by the asset pipeline's tests).

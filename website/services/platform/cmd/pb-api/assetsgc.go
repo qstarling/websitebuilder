@@ -27,7 +27,7 @@ func collectAssets(ctx context.Context, r *assetgc.Runner, gc config.AssetsGC, l
 			return
 		}
 		log.Info("asset garbage collection", "dryRun", report.DryRun, "owned", report.Owned, "live", report.Live,
-			"candidates", report.Candidates, "quarantined", report.Quarantined, "deleted", report.Deleted)
+			"candidates", report.Candidates, "quarantined", report.Quarantined, "deleted", report.Deleted, "restored", report.Restored)
 	}
 	select {
 	case <-ctx.Done():
@@ -40,7 +40,7 @@ func collectAssets(ctx context.Context, r *assetgc.Runner, gc config.AssetsGC, l
 
 // assetsGC computes the live set now, writes it with -out, and sends it to pb-assets with -assets-url.
 func assetsGC(ctx context.Context, args []string, stdout, stderr io.Writer, getenv func(string) string) int {
-	const usage = "Usage: pb-api assets gc [-dry-run] [-force] [-out live.json] [-assets-url <pb-assets>] [-host-url <pb-host>]\n"
+	const usage = "Usage: pb-api assets gc [-dry-run] [-force] [-out live.json] [-assets-url <pb-assets>] [-host-url <pb-host>|none]\n"
 	if len(args) == 0 || args[0] != "gc" {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -50,9 +50,17 @@ func assetsGC(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	force := fs.Bool("force", false, "let this mark quarantine more than pb-assets' -gc-max-fraction")
 	out := fs.String("out", "", "write the live set to this file")
 	assetsURL := fs.String("assets-url", "", "pb-assets' address, to send the mark to")
-	hostURL := fs.String("host-url", "", "pb-host's address, for the files its deploys link (needs $"+config.EnvHostToken+")")
+	hostURL := fs.String("host-url", "", "pb-host's address, for the files its deploys link (needs $"+config.EnvHostToken+"), or none without a pb-host")
 	if !parseFlags(fs, args[1:], usage, stderr, func() bool { return *out != "" || *assetsURL != "" }) {
 		return 2
+	}
+	if *assetsURL != "" && !*dry && *hostURL == "" {
+		// Without pb-host's files, the assets only published sites use would be collected.
+		fmt.Fprint(stderr, "A mark that collects needs -host-url, pb-host's address, or -host-url none when there is no pb-host.\n")
+		return 2
+	}
+	if *hostURL == "none" {
+		*hostURL = ""
 	}
 	st, err := openExisting(ctx, databaseURL(getenv))
 	if err != nil {

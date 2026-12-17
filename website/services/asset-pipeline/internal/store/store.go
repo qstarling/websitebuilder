@@ -30,6 +30,10 @@ type Store struct {
 	root  string
 	mu    sync.Mutex
 	locks map[string]*keyLock
+	// puts is held for reading by each Put, and for writing by Exclusive.
+	puts sync.RWMutex
+	// written are the files records Put since TrackWrites name; nil when not tracking. Guarded by mu.
+	written map[string]bool
 }
 
 type keyLock struct {
@@ -136,6 +140,8 @@ func (s *Store) Put(asset pipeline.Asset, files []pipeline.File) error {
 	if !pipeline.IDPattern.MatchString(asset.ID) {
 		return fmt.Errorf("invalid asset id %q", asset.ID)
 	}
+	s.puts.RLock()
+	defer s.puts.RUnlock()
 	for _, f := range files {
 		if !pipeline.IsFileName(f.Name) {
 			return fmt.Errorf("invalid file name %q", f.Name)
@@ -152,7 +158,44 @@ func (s *Store) Put(asset pipeline.Asset, files []pipeline.File) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(s.root, "assets", asset.ID+".json"), append(record, '\n'))
+	if err := writeAtomic(filepath.Join(s.root, "assets", asset.ID+".json"), append(record, '\n')); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.written != nil {
+		for _, name := range asset.Files() {
+			s.written[name] = true
+		}
+	}
+	return nil
+}
+
+// TrackWrites starts noting the files every record Put from now on names, for
+// Exclusive; call the returned function to stop. The garbage collector takes
+// its list of records after it, so a record it does not see is noted.
+func (s *Store) TrackWrites() (stop func()) {
+	s.mu.Lock()
+	s.written = map[string]bool{}
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		s.written = nil
+		s.mu.Unlock()
+	}
+}
+
+// Exclusive runs f while no Put is under way, telling it whether a record Put
+// since TrackWrites names a file: the garbage collector moves a file away only
+// when no record names it, and Put leaves alone a file that is already there.
+func (s *Store) Exclusive(f func(written func(name string) bool) error) error {
+	s.puts.Lock()
+	defer s.puts.Unlock()
+	return f(func(name string) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.written[name]
+	})
 }
 
 // FilePath is where a variant file is on disk. Names that are not variant file

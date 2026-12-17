@@ -17,9 +17,11 @@ import (
 )
 
 // quarantine moves an asset's record, and the files no other record names,
-// into day: it is no longer served. It holds the asset's lock,
-// so an upload of it waits, and leaves an asset uploaded again since the mark
-// began, or changed, where it is.
+// into day: it is no longer served. It holds the asset's lock, so an upload of
+// it waits, and leaves an asset uploaded again since the mark began, or
+// changed, where it is. It moves files while no upload is storing any
+// (store.Exclusive), and keeps those a record stored since the mark began
+// names: the counts in named are from before.
 func (c *Collector) quarantine(r record, day string, named map[string]int) (bool, error) {
 	unlock := c.store.Lock(r.asset.ID)
 	defer unlock()
@@ -33,30 +35,69 @@ func (c *Collector) quarantine(r record, day string, named map[string]int) (bool
 			return false, err
 		}
 	}
-	record := r.asset.ID + ".json"
-	if err := os.Rename(filepath.Join(root, "assets", record), filepath.Join(day, "assets", record)); err != nil {
-		return false, err
-	}
 	var moved []string
-	for _, name := range r.asset.Files() {
-		if named[name]--; named[name] > 0 {
-			continue
+	gone := false
+	err = c.store.Exclusive(func(written func(string) bool) error {
+		record := r.asset.ID + ".json"
+		if err := os.Rename(filepath.Join(root, "assets", record), filepath.Join(day, "assets", record)); err != nil {
+			return err
 		}
-		err := os.Rename(filepath.Join(root, "files", name), filepath.Join(day, "files", name))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return true, err
+		gone = true
+		for _, name := range r.asset.Files() {
+			if named[name]--; named[name] > 0 || written(name) {
+				continue
+			}
+			err := os.Rename(filepath.Join(root, "files", name), filepath.Join(day, "files", name))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+			moved = append(moved, name)
 		}
-		moved = append(moved, name)
+		return nil
+	})
+	if !gone {
+		return false, err
 	}
 	c.quarantinedTotal.Add(1)
 	c.log.Info("asset quarantined", "id", r.asset.ID, "files", len(moved))
-	return true, logEvent(root, Event{At: c.now(), Event: "quarantine", ID: r.asset.ID, Files: moved})
+	return true, errors.Join(err, logEvent(root, Event{At: c.now(), Event: "quarantine", ID: r.asset.ID, Files: moved}))
+}
+
+// restoreLive puts back every quarantined asset the live set names, or with
+// dryRun only lists them: a site uses it again, say a version pushed again
+// from an editor's history.
+func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]string, error) {
+	root := c.store.Root()
+	restored := []string{}
+	for _, asset := range quarantined(root) {
+		if !live.has(asset) || slices.Contains(restored, asset.ID) {
+			continue
+		}
+		unlock := c.store.Lock(asset.ID)
+		_, err := c.store.Get(asset.ID)
+		switch {
+		case err == nil: // uploaded again: the quarantined copy goes in time
+		case dryRun:
+			restored = append(restored, asset.ID)
+		default:
+			if err = restore(root, asset.ID, now); err == nil {
+				restored = append(restored, asset.ID)
+				c.log.Info("asset restored: a site uses it again", "id", asset.ID)
+			}
+		}
+		unlock()
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return restored, err
+		}
+	}
+	return restored, nil
 }
 
 // purge deletes the quarantined assets whose day is over by the quarantine
 // period, and gives their quota back, or with dryRun only lists them. An asset
-// uploaded again meanwhile keeps its quota: only the quarantined copy goes.
-func (c *Collector) purge(now time.Time, dryRun bool) ([]string, error) {
+// uploaded again meanwhile keeps its quota: only the quarantined copy goes. A
+// dry run leaves out the assets live names, which a real mark has put back.
+func (c *Collector) purge(now time.Time, live liveSet, dryRun bool) ([]string, error) {
 	root := c.store.Root()
 	days, err := quarantineDays(root)
 	deleted := []string{}
@@ -71,14 +112,17 @@ func (c *Collector) purge(now time.Time, dryRun bool) ([]string, error) {
 		}
 		folder := filepath.Join(dir(root), "quarantine", day)
 		for _, id := range ids {
-			deleted = append(deleted, id)
-			if dryRun {
-				continue
-			}
 			asset, err := readRecord(filepath.Join(folder, "assets", id+".json"))
 			if err != nil {
 				return deleted, err
 			}
+			if dryRun {
+				if !live.has(asset) {
+					deleted = append(deleted, id)
+				}
+				continue
+			}
+			deleted = append(deleted, id)
 			hash, _ := strings.CutPrefix(asset.Hash, "sha256:")
 			if _, err := c.store.Get(id); errors.Is(err, store.ErrNotFound) && !c.wasTouched(hash) {
 				if err := c.ledger.Free(hash); err != nil {
@@ -130,6 +174,21 @@ func quarantinedIDs(root, day string) ([]string, error) {
 	return ids, err
 }
 
+// quarantined reads every quarantined record, skipping those it cannot.
+func quarantined(root string) []pipeline.Asset {
+	var all []pipeline.Asset
+	days, _ := quarantineDays(root)
+	for _, day := range days {
+		ids, _ := quarantinedIDs(root, day)
+		for _, id := range ids {
+			if asset, err := readRecord(filepath.Join(dir(root), "quarantine", day, "assets", id+".json")); err == nil {
+				all = append(all, asset)
+			}
+		}
+	}
+	return all
+}
+
 func readRecord(path string) (pipeline.Asset, error) {
 	var asset pipeline.Asset
 	data, err := os.ReadFile(path)
@@ -142,8 +201,32 @@ func readRecord(path string) (pipeline.Asset, error) {
 // Restore puts a quarantined asset back in the store at root: its record, and
 // each file it names that is not there, from whichever day of the quarantine
 // holds it. It counts as uploaded now, so a whole grace period passes before
-// it can be quarantined again.
+// it can be quarantined again. It waits for a mark the server is running.
 func Restore(root, id string, now time.Time) error {
+	unlock, err := lockStore(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return restore(root, id, now)
+}
+
+// ResetInstance forgets the pb-api instance the store took its first mark
+// from, and every candidate: the next mark's pb-api is the store's, and every
+// grace period starts again. It is for a pb-api restored into a new database.
+func ResetInstance(root string, now time.Time) error {
+	unlock, err := lockStore(root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := os.Remove(filepath.Join(dir(root), "state.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return logEvent(root, Event{At: now, Event: "reset-instance"})
+}
+
+func restore(root, id string, now time.Time) error {
 	if !pipeline.IDPattern.MatchString(id) {
 		return fmt.Errorf("%q is not an asset id", id)
 	}

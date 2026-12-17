@@ -58,7 +58,10 @@ func TestAssetsGC(t *testing.T) {
 		json.NewEncoder(w).Encode(assetgc.Report{DryRun: m.DryRun, Owned: 4, Quarantined: []string{"img-aaaaaaaaaaaaaaaa"}})
 	}))
 	defer assets.Close()
-	if code, _, stderr := runCmd(t, env, "assets", "gc", "-assets-url", assets.URL); code != 1 || !strings.Contains(stderr, "signing key") {
+	if code, _, stderr := runCmd(t, env, "assets", "gc", "-assets-url", assets.URL); code != 2 || !strings.Contains(stderr, "needs -host-url") {
+		t.Errorf("a collecting mark without pb-host: %d %s", code, stderr)
+	}
+	if code, _, stderr := runCmd(t, env, "assets", "gc", "-assets-url", assets.URL, "-host-url", "none"); code != 1 || !strings.Contains(stderr, "signing key") {
 		t.Errorf("without a key: %d %s", code, stderr)
 	}
 	env["PB_API_SIGNING_KEY_FILE"] = key

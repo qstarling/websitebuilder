@@ -74,7 +74,7 @@ const usage = `Usage:
   pb-api retention run [-dry-run] [retention flags]
                                    Prune old autosaves' documents and purge deleted projects now, printing
                                    each project's counts (serve does this in the background)
-  pb-api assets gc [-dry-run] [-force] [-out live.json] [-assets-url <url>] [-host-url <url>]
+  pb-api assets gc [-dry-run] [-force] [-out live.json] [-assets-url <url>] [-host-url <url>|none]
                                    Compute the assets every kept document and pb-host deploy uses, write them
                                    with -out, and send them to pb-assets with -assets-url (serve does this daily)
   pb-api backup -out <file>        Copy the SQLite database to a new file, readable only by its owner

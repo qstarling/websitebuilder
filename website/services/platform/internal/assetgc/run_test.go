@@ -57,7 +57,7 @@ func fakeAssets(t *testing.T, e *env, status int, marks *[]Mark) *httptest.Serve
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v := tokens.Verifier{Keys: map[string]ed25519.PublicKey{e.signer.Kid(): e.public}, Audience: tokens.AudienceAssets, Now: func() time.Time { return e.now }}
 		c, err := v.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		if err != nil || r.URL.Path != "/v1/admin/gc" || !slices.Equal(c.Act, []string{tokens.ActGC}) || c.Sub != "pb-api" || c.Exp != e.now.Unix()+300 {
+		if err != nil || r.URL.Path != "/v1/admin/gc" || !slices.Equal(c.Act, []string{tokens.ActGC}) || c.Sub != "pb-api" || c.Exp-c.Iat != 300 {
 			t.Errorf("token %+v %v, path %s", c, err, r.URL.Path)
 		}
 		zr, err := gzip.NewReader(r.Body)
@@ -138,10 +138,10 @@ func TestLiveSetAndMark(t *testing.T) {
 		t.Errorf("live %+v", live)
 	}
 	// The instance is kept: the next mark carries the same.
-	if _, err := r.Run(ctx, e.now, false); err != nil || marks[1].Instance != marks[0].Instance || !strings.HasPrefix(marks[0].Instance, "inst_") || marks[1].DryRun {
+	if _, err := r.Run(ctx, e.now.Add(time.Second), false); err != nil || marks[1].Instance != marks[0].Instance || !strings.HasPrefix(marks[0].Instance, "inst_") || marks[1].DryRun {
 		t.Errorf("instances %q %q: %v", marks[0].Instance, marks[1].Instance, err)
 	}
-	if got := e.audit(t); len(got) != 2 || got[0] != "dry-run true: owned 3, live 2, candidates 1, quarantined 0, deleted 0" {
+	if got := e.audit(t); len(got) != 2 || got[0] != "dry-run true: owned 3, live 2, candidates 1, quarantined 0, deleted 0, restored 0" {
 		t.Errorf("audit %q", got)
 	}
 }

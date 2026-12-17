@@ -57,16 +57,22 @@ type Report struct {
 	// Quarantined and Deleted are the assets this mark quarantined and deleted.
 	Quarantined []string `json:"quarantined"`
 	Deleted     []string `json:"deleted"`
+	// Restored are quarantined assets the mark names, which it put back.
+	Restored []string `json:"restored"`
 }
 
 // Why a mark is refused.
 var (
 	ErrEmpty    = errors.New("the live set is empty")
-	ErrInstance = errors.New("the mark comes from another pb-api than the one this store took its first mark from")
-	ErrTooMany  = errors.New("the mark would quarantine more assets than -gc-max-fraction allows")
+	ErrInstance = errors.New("the mark comes from another pb-api than the one this store took its first mark from " +
+		"(after restoring pb-api into a new database, check it holds every project, then run pb-assets gc reset-instance)")
+	ErrTooMany = errors.New("the mark would quarantine more assets than -gc-max-fraction allows")
 )
 
-// Collector runs marks against a store. One mark runs at a time.
+// Collector runs marks against a store. One mark runs at a time, and holds
+// the store's lock (lockStore) throughout; its state is read from disk at
+// each mark, so `pb-assets gc restore` and `gc reset-instance` may run beside
+// the server.
 type Collector struct {
 	store  *store.Store
 	ledger Ledger
@@ -74,8 +80,7 @@ type Collector struct {
 	now    func() time.Time
 	log    *slog.Logger
 
-	mu    sync.Mutex // held through a mark; guards state
-	state state
+	mu sync.Mutex // held through a mark
 
 	touchMu sync.Mutex
 	// touched are the upload hashes uploaded again since the last mark began.
@@ -90,7 +95,7 @@ func Open(st *store.Store, ledger Ledger, opts Options, now func() time.Time, lo
 	if err != nil {
 		return nil, err
 	}
-	c := &Collector{store: st, ledger: ledger, opts: opts, now: now, log: log, state: s, touched: map[string]bool{}}
+	c := &Collector{store: st, ledger: ledger, opts: opts, now: now, log: log, touched: map[string]bool{}}
 	c.candidates.Store(int64(len(s.Candidates)))
 	return c, nil
 }
@@ -124,13 +129,23 @@ type record struct {
 // Mark takes pb-api's live set: it updates the candidates, quarantines those
 // past the grace period and deletes those past the quarantine period.
 func (c *Collector) Mark(m Mark) (Report, error) {
-	report := Report{DryRun: m.DryRun, Quarantined: []string{}, Deleted: []string{}}
+	report := Report{DryRun: m.DryRun, Quarantined: []string{}, Deleted: []string{}, Restored: []string{}}
 	if len(m.Live.IDs)+len(m.Live.Hashes)+len(m.Live.Files) == 0 {
 		return report, ErrEmpty
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.state.Instance != "" && c.state.Instance != m.Instance {
+	root := c.store.Root()
+	unlock, err := lockStore(root)
+	if err != nil {
+		return report, err
+	}
+	defer unlock()
+	prev, err := readState(root)
+	if err != nil {
+		return report, err
+	}
+	if prev.Instance != "" && prev.Instance != m.Instance {
 		return report, ErrInstance
 	}
 	c.touchMu.Lock()
@@ -150,8 +165,10 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 
 	now := c.now()
 	next := state{Instance: m.Instance, LastMarkAt: now, Candidates: map[string]time.Time{}}
-	gap := !c.state.LastMarkAt.IsZero() && now.Sub(c.state.LastMarkAt) > c.opts.MaxGap
+	gap := !prev.LastMarkAt.IsZero() && now.Sub(prev.LastMarkAt) > c.opts.MaxGap
 	live := newLiveSet(m.Live)
+	// Before the records are listed, so that an upload stored meanwhile is noted.
+	defer c.store.TrackWrites()()
 	records, named, err := c.records()
 	if err != nil {
 		return report, err
@@ -170,7 +187,7 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 		if pending[r.hash] || touched[r.hash] || now.Sub(r.mod) < c.opts.Grace {
 			continue
 		}
-		since, ok := c.state.Candidates[r.asset.ID]
+		since, ok := prev.Candidates[r.asset.ID]
 		if !ok || gap {
 			since = now
 		}
@@ -180,6 +197,9 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 		} else {
 			report.Candidates++
 		}
+	}
+	if report.Restored, err = c.restoreLive(live, now, m.DryRun); err != nil {
+		return report, err
 	}
 	if limit := int(math.Ceil(c.opts.MaxFraction * float64(report.Owned))); len(due) > limit && !m.Force {
 		if !m.DryRun {
@@ -192,10 +212,10 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 		for _, r := range due {
 			report.Quarantined = append(report.Quarantined, r.asset.ID)
 		}
-		report.Deleted, err = c.purge(now, true)
+		report.Deleted, err = c.purge(now, live, true)
 		return report, err
 	}
-	day := filepath.Join(dir(c.store.Root()), "quarantine", now.UTC().Format(time.DateOnly))
+	day := filepath.Join(dir(root), "quarantine", now.UTC().Format(time.DateOnly))
 	for _, r := range due {
 		moved, err := c.quarantine(r, day, named)
 		if err != nil {
@@ -206,7 +226,7 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 			report.Quarantined = append(report.Quarantined, r.asset.ID)
 		}
 	}
-	report.Deleted, err = c.purge(now, false)
+	report.Deleted, err = c.purge(now, live, false)
 	return report, errors.Join(err, c.commit(next))
 }
 
@@ -214,7 +234,6 @@ func (c *Collector) commit(next state) error {
 	if err := next.write(c.store.Root()); err != nil {
 		return err
 	}
-	c.state = next
 	c.candidates.Store(int64(len(next.Candidates)))
 	return nil
 }
@@ -250,7 +269,9 @@ func (c *Collector) records() ([]record, map[string]int, error) {
 	return records, named, nil
 }
 
-// liveSet is a Live, for lookups.
+// liveSet is a Live, for lookups. Files are known by their content hash and
+// extension (fileKey), so a name pb-api's text scan ran on from the text
+// before it still counts.
 type liveSet struct{ ids, hashes, files map[string]bool }
 
 func newLiveSet(l Live) liveSet {
@@ -263,7 +284,14 @@ func newLiveSet(l Live) liveSet {
 	}
 	same := func(s string) string { return s }
 	hex := func(s string) string { h, _ := strings.CutPrefix(strings.ToLower(s), "sha256:"); return h }
-	return liveSet{set(l.IDs, same), set(l.Hashes, hex), set(l.Files, same)}
+	return liveSet{set(l.IDs, same), set(l.Hashes, hex), set(l.Files, fileKey)}
+}
+
+// fileKey is a file name without its slug: `<12 hex>.<ext>` of
+// `<slug>-<width>w.<12 hex>.<ext>` or `<slug>.<12 hex>.glb`.
+func fileKey(name string) string {
+	_, key, _ := strings.Cut(name, ".")
+	return key
 }
 
 func (l liveSet) has(a pipeline.Asset) bool {
@@ -272,7 +300,7 @@ func (l liveSet) has(a pipeline.Asset) bool {
 		return true
 	}
 	for _, name := range a.Files() {
-		if l.files[name] {
+		if l.files[fileKey(name)] {
 			return true
 		}
 	}

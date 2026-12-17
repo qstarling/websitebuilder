@@ -243,6 +243,12 @@ func TestGCCommandsAndBackup(t *testing.T) {
 	if code, _, stderr := runIn(t, "gc", "restore", "-store", out, asset.ID); code != 1 || !strings.Contains(stderr, "not in quarantine") {
 		t.Errorf("restoring twice: %d %s", code, stderr)
 	}
+	if code, _, stderr := runIn(t, "gc", "reset-instance", "-store", out); code != 0 {
+		t.Errorf("reset-instance: %d %s", code, stderr)
+	}
+	if code, stdout, _ := runIn(t, "gc", "status", "-store", out); code != 0 || stdout != "no mark yet\n0 candidates\n" {
+		t.Errorf("status after reset-instance: %d %q", code, stdout)
+	}
 }
 
 // A store with only M3's ledger.json: backup converts it, as the server would, and check reads it; neither changes it.

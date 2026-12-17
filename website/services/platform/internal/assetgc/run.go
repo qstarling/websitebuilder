@@ -64,11 +64,13 @@ type Report struct {
 	Candidates  int      `json:"candidates"`
 	Quarantined []string `json:"quarantined"`
 	Deleted     []string `json:"deleted"`
+	// Restored are quarantined assets the mark named, which pb-assets put back.
+	Restored []string `json:"restored"`
 }
 
 func (r Report) String() string {
-	return fmt.Sprintf("owned %d, live %d, candidates %d, quarantined %d, deleted %d",
-		r.Owned, r.Live, r.Candidates, len(r.Quarantined), len(r.Deleted))
+	return fmt.Sprintf("owned %d, live %d, candidates %d, quarantined %d, deleted %d, restored %d",
+		r.Owned, r.Live, r.Candidates, len(r.Quarantined), len(r.Deleted), len(r.Restored))
 }
 
 // Refusal is pb-assets refusing a mark: an empty live set, another pb-api,

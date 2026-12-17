@@ -33,8 +33,9 @@ describe('_headers', () => {
 });
 
 describe('policies over plain http', () => {
-  it('lose only the upgrade to https', () => {
-    expect(forHttp(DEFAULT_CSP)).toBe(DEFAULT_CSP.replace('; upgrade-insecure-requests', ''));
+  it('lose the upgrade to https, and allow http wherever they allow https', () => {
+    expect(forHttp(DEFAULT_CSP)).toBe(DEFAULT_CSP.replace('; upgrade-insecure-requests', '').replaceAll(' https:', ' http: https:'));
     expect(forHttp("upgrade-insecure-requests; script-src 'self';")).toBe("script-src 'self'");
+    expect(forHttp("img-src 'self' https:; connect-src https://a.example HTTPS:")).toBe("img-src 'self' http: https:; connect-src https://a.example http: https:");
   });
 });

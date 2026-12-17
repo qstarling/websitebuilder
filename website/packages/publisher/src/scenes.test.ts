@@ -81,6 +81,12 @@ describe('publishing 3D scenes', () => {
     expect(home).toContain("img-src 'self' https: blob:;");
     expect(home).toContain("connect-src 'self' blob: https://assets.example.com;");
     expect(policies({ bundleAssets: true })['/']).toContain("connect-src 'self' blob:;");
+    // A URL that is more than a host and port adds nothing to the policy.
+    const odd = sceneDoc();
+    (odd.assets!['poster'] as { url: string }).url = "https://evil.example;script-src *;/x.jpg";
+    const withOdd = text(publishSite(odd, { sceneRuntime: runtime }), '_headers');
+    expect(withOdd).not.toContain('evil');
+    expect(withOdd).toContain("connect-src 'self' blob: https://assets.example.com;");
   });
 
   it('writes no runtime for a site without scenes, even when it is given', () => {
