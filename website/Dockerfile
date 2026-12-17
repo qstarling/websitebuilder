@@ -90,7 +90,8 @@ COPY --from=package /dist/ /
 
 # --- Images ---------------------------------------------------------------------------------------------------------
 # Each serves on every interface of its container on its usual port, keeps its data in /data (owned by the nonroot
-# user, so a new volume mounted there is too), and checks its own health with no shell.
+# user, so a new volume mounted there is too), and checks its own health with no shell: compose.yaml's
+# service_healthy waits on these checks.
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS pb-api
 ARG TARGETOS TARGETARCH
@@ -100,7 +101,7 @@ COPY --from=go-build --chown=65532:65532 /data /data
 COPY --from=node-build /src/apps/editor/dist /usr/share/pb/editor
 WORKDIR /data
 EXPOSE 8791
-HEALTHCHECK CMD ["/usr/local/bin/pb-api", "health", "-addr", ":8791"]
+HEALTHCHECK --interval=10s --timeout=6s --start-period=30s CMD ["/usr/local/bin/pb-api", "health", "-addr", ":8791"]
 ENTRYPOINT ["/usr/local/bin/pb-api"]
 CMD ["serve", "-addr", ":8791", "-editor-dir", "/usr/share/pb/editor"]
 
@@ -110,7 +111,7 @@ COPY --from=go-build /out/${TARGETOS}-${TARGETARCH}/pb-assets /usr/local/bin/
 COPY --from=go-build --chown=65532:65532 /data /data
 WORKDIR /data
 EXPOSE 8787
-HEALTHCHECK CMD ["/usr/local/bin/pb-assets", "health", "-addr", ":8787"]
+HEALTHCHECK --interval=10s --timeout=6s --start-period=30s CMD ["/usr/local/bin/pb-assets", "health", "-addr", ":8787"]
 ENTRYPOINT ["/usr/local/bin/pb-assets"]
 CMD ["serve", "-addr", ":8787", "-store", "/data"]
 
@@ -120,6 +121,6 @@ COPY --from=node-build /src/apps/host/dist /usr/lib/pb-host/dist
 COPY --from=go-build --chown=65532:65532 /data /data
 WORKDIR /data
 EXPOSE 8790
-HEALTHCHECK CMD ["/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:8790/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+HEALTHCHECK --interval=10s --timeout=6s --start-period=30s CMD ["/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:8790/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 ENTRYPOINT ["/nodejs/bin/node", "/usr/lib/pb-host/dist/bin.js"]
 CMD ["serve", "--addr", "0.0.0.0:8790", "--root", "/data"]

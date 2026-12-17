@@ -86,11 +86,6 @@ services:
     volumes:
       - api-data:/data
       - signing-key:/keys:ro
-    healthcheck:
-      test: [CMD, /usr/local/bin/pb-api, health, -addr, ":8791"]
-      interval: 10s
-      timeout: 6s
-      start_period: 30s
     depends_on:
       keys-init:
         condition: service_completed_successfully
@@ -114,11 +109,6 @@ services:
     volumes:
       - assets-data:/data
       - deploy-keys:/keys:ro
-    healthcheck:
-      test: [CMD, /usr/local/bin/pb-assets, health, -addr, ":8787"]
-      interval: 10s
-      timeout: 6s
-      start_period: 30s
     depends_on:
       keys-public:
         condition: service_completed_successfully
@@ -142,11 +132,6 @@ services:
     volumes:
       - host-data:/data
       - deploy-keys:/keys:ro
-    healthcheck:
-      test: [CMD, /nodejs/bin/node, -e, "fetch('http://127.0.0.1:8790/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-      interval: 10s
-      timeout: 6s
-      start_period: 30s
     depends_on:
       keys-public:
         condition: service_completed_successfully
