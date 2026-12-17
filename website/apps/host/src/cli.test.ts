@@ -1,9 +1,12 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { parseServeArgs, startHost } from './cli.js';
-import { tempDir } from './test/helpers.js';
+import { main, parseServeArgs, startHost } from './cli.js';
+import { HostStore } from './store.js';
+import { deployTo, tempDir } from './test/helpers.js';
+import { buildInfo, versionLine } from './version.js';
 
 const parse = (args: string[], env: Record<string, string> = {}) => parseServeArgs(args, env);
 const message = (args: string[], env: Record<string, string> = {}) => {
@@ -123,5 +126,60 @@ describe('pb-host serve options', () => {
       await new Promise((resolve) => server.close(resolve));
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+/** Runs the command line, collecting what it prints. */
+async function runMain(...argv: string[]) {
+  let stdout = '';
+  let stderr = '';
+  const code = await main(argv, {}, { stdout: (text) => (stdout += text), stderr: (text) => (stderr += text) });
+  return { code, stdout, stderr };
+}
+
+describe('pb-host version, check and backup', () => {
+  it('prints the version', async () => {
+    expect(await runMain('version')).toEqual({ code: 0, stdout: 'pb-host 0.1.0-dev\n', stderr: '' });
+    expect(JSON.parse((await runMain('version', '--json')).stdout)).toEqual({ version: '0.1.0-dev', commit: '', date: '' });
+  });
+
+  it('reads a release build\'s version beside the module', async () => {
+    const dir = await tempDir();
+    try {
+      const base = pathToFileURL(join(dir, 'dist', 'version.js')).href;
+      expect(buildInfo(base).version).toBe('0.0.0-dev');
+      await mkdir(join(dir, 'dist'));
+      await writeFile(join(dir, 'dist', 'build-info.json'), '{"version":"1.2.3","commit":"0123456789abcdef0123","date":"2026-12-01T00:00:00.000Z"}');
+      const info = buildInfo(base);
+      expect(versionLine('pb-host', info)).toBe('pb-host 1.2.3 (commit 0123456789ab, 2026-12-01T00:00:00.000Z)\n');
+      await writeFile(join(dir, 'dist', 'build-info.json'), '{"version":"1.2.4"}');
+      expect(buildInfo(base)).toEqual({ version: '1.2.4', commit: '', date: '' });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('checks and backs up a store', async () => {
+    const dir = await tempDir();
+    try {
+      const root = join(dir, 'store');
+      const store = await HostStore.open(root);
+      await deployTo(store, 'blog', { 'index.html': 'home' }, { production: true });
+      expect(await runMain('backup', '--root', root, '--out', join(dir, 'backup'))).toMatchObject({ code: 0, stdout: `backed up 1 sites, 1 deploys and 1 files to ${join(dir, 'backup')}\n` });
+      expect(await runMain('check', '--root', join(dir, 'backup'), '--verify')).toMatchObject({ code: 0, stdout: 'checked 1 sites, 1 deploys and 1 files: 0 problems\n' });
+      await writeFile(join(root, 'sites', 'blog', 'site.json'), '{}');
+      const damaged = await runMain('check', '--root', root);
+      expect(damaged.code).toBe(1);
+      expect(damaged.stdout).toContain('problem: site blog: site.json has no production deploy id');
+      expect(await runMain('check', '--root', join(dir, 'none'))).toMatchObject({ code: 1, stderr: expect.stringContaining('There is no pb-host store') });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('explains bad options', async () => {
+    expect(await runMain('backup')).toMatchObject({ code: 2, stderr: expect.stringContaining('needs --out') });
+    expect(await runMain('check', '--out', 'x')).toMatchObject({ code: 2, stderr: expect.stringContaining('--out is not an option of "pb-host check"') });
+    expect(await runMain('version', 'extra')).toMatchObject({ code: 2 });
   });
 });

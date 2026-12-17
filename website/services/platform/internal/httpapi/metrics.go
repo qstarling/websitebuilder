@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/buildinfo"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/observe"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 )
@@ -53,6 +54,9 @@ func newMetrics(s *Server) *metrics {
 	}
 	r.NewGaugeFunc("pb_api_db_open_connections", "Open database connections.",
 		func() float64 { return float64(s.store.OpenConnections()) })
+	build := buildinfo.Get()
+	r.NewInfo("pb_api_build_info", "The running build: its version, commit and Go version.",
+		"version", build.Version, "commit", build.Commit, "goversion", build.Go)
 	if s.cfg.Signer != nil {
 		r.NewInfo("pb_api_signing_key_info", "The kid of the key deploy and upload tokens are signed with.", "kid", s.cfg.Signer.Kid())
 	}

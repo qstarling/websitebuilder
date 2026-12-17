@@ -1,4 +1,7 @@
-/** `pb-host serve`: the command line of the host. Parsing is separate from starting, so it can be tested. */
+/**
+ * The command line of the host: `serve`, and the operator's `check`, `backup` and `version`. Parsing `serve` is
+ * separate from starting, so it can be tested.
+ */
 
 import { createServer, type Server } from 'node:http';
 import { isIP } from 'node:net';
@@ -7,7 +10,10 @@ import { parseArgs } from 'node:util';
 import { isUrlSource, watchDomains } from './domain-map.js';
 import { watchKeyFile } from './key-file.js';
 import { createHost, hostName, isLoopback, type Host, type LogEntry } from './server.js';
+import { backupStore } from './backup.js';
+import { checkStore } from './check.js';
 import { HostStore, type StoreLimits } from './store.js';
+import { buildInfo, versionLine } from './version.js';
 
 export interface Io {
   stdout(text: string): void;
@@ -15,6 +21,9 @@ export interface Io {
 }
 
 export const USAGE = `Usage: pb-host serve [options]
+       pb-host check [--root <dir>] [--verify]
+       pb-host backup [--root <dir>] --out <dir>
+       pb-host version [--json]
 
 Hosts sites deployed with "pb deploy" or the editor: each site at its own subdomain, every deploy at a
 preview address of its own, and production switchable between deploys (promote and roll back).
@@ -38,6 +47,12 @@ Options:
       --max-deploy-mb <n>      Largest deploy, all files together (default: 1024)
       --allow-no-token         Listen on a non-loopback address, or allow every origin, without a token or keys
   -h, --help                   Show this help
+
+Other commands:
+  check                        Check a store (--root), or a backup of one, changing nothing; exit 1 on any problem.
+                               --verify also reads every file and compares it with its SHA-256
+  backup                       Copy the store (--root) to a new folder (--out), safe while the host runs
+  version                      Print the build's version and commit (--json: as JSON)
 
 With --deploy-keys, deploys need a deploy token from pb-api for their site. The legacy single token, which
 may deploy to every site, is read from $PB_HOST_TOKEN; $PB_HOST_METRICS_TOKEN, when set, also reads /metrics.
@@ -212,8 +227,56 @@ export async function startHost(options: ServeOptions, io: Io): Promise<{ server
   return { server, host };
 }
 
-/** Runs the command line. Returns the exit code for a usage error; otherwise keeps serving. */
+const TOOLS = { check: ['root', 'verify'], backup: ['root', 'out'], version: ['json'] } as const;
+type Tool = keyof typeof TOOLS;
+const isTool = (value: string | undefined): value is Tool => value !== undefined && Object.hasOwn(TOOLS, value);
+
+/** Reads the options of `check`, `backup` or `version`, refusing another command's. */
+function parseToolArgs(command: Tool, argv: readonly string[]) {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: { root: { type: 'string' }, out: { type: 'string' }, verify: { type: 'boolean' }, json: { type: 'boolean' } },
+  });
+  const extra = Object.keys(values).find((key) => !(TOOLS[command] as readonly string[]).includes(key));
+  if (extra !== undefined) throw new Error(`--${extra} is not an option of "pb-host ${command}".`);
+  if (command === 'backup' && values.out === undefined) throw new Error('"pb-host backup" needs --out <dir>.');
+  return { ...values, root: values.root ?? './host-store' };
+}
+
+/** Runs `check`, `backup` or `version`, returning the exit code. */
+async function tool(command: Tool, argv: readonly string[], io: Io): Promise<number> {
+  let values: ReturnType<typeof parseToolArgs>;
+  try {
+    values = parseToolArgs(command, argv);
+  } catch (error) {
+    io.stderr(`${error instanceof Error ? error.message : String(error)}\n\n${USAGE}`);
+    return 2;
+  }
+  try {
+    if (command === 'version') {
+      io.stdout(values.json ? `${JSON.stringify(buildInfo())}\n` : versionLine('pb-host', buildInfo()));
+      return 0;
+    }
+    if (command === 'backup') {
+      const done = await backupStore(values.root, values.out!, (line) => io.stderr(`${line}\n`));
+      io.stdout(`backed up ${done.sites} sites, ${done.deploys} deploys and ${done.blobs} files to ${values.out}\n`);
+      return 0;
+    }
+    const report = await checkStore(values.root, { verify: values.verify ?? false });
+    for (const [label, lines] of [['problem', report.problems], ['warning', report.warnings], ['note', report.notes]] as const) {
+      for (const line of lines) io.stdout(`${label}: ${line}\n`);
+    }
+    io.stdout(`checked ${report.sites} sites, ${report.deploys} deploys and ${report.blobs} files: ${report.problems.length} problems\n`);
+    return report.problems.length > 0 ? 1 : 0;
+  } catch (error) {
+    io.stderr(`${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
+/** Runs the command line. Returns the exit code, or null while `serve` keeps serving. */
 export async function main(argv: readonly string[], env: Record<string, string | undefined>, io: Io): Promise<number | null> {
+  if (isTool(argv[0])) return tool(argv[0], argv.slice(1), io);
   const parsed = parseServeArgs(argv, env);
   if (!parsed.ok) {
     if (parsed.message === '') {

@@ -117,6 +117,7 @@ describe('the host’s access log and metrics', () => {
       'pb_host_http_requests_total{route="site",status="200"} 1',
       'pb_host_http_requests_total{route="GET /metrics",status="401"} 1',
       'pb_host_http_request_duration_seconds_count{route="site"} 1',
+      'pb_host_build_info{version="0.1.0-dev",commit=""} 1',
     ]) expect(metrics.text).toContain(`${line}\n`);
   });
 });

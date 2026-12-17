@@ -1,0 +1,172 @@
+# The whole platform on one machine (README.md here): Caddy in front, with HTTPS certificates; pb-api with the
+# editor; pb-assets; pb-host; and a first-start step that makes pb-api's token signing key.
+#
+#   cp .env.example .env     # and fill it in
+#   docker compose up -d
+#
+# With PostgreSQL instead of SQLite: set PB_API_DATABASE_URL and POSTGRES_PASSWORD in .env, and
+# docker compose --profile postgres up -d.
+name: pb
+
+x-image: &image
+  # The release's images; PB_VERSION pins one (v1.2.3).
+  image: ${PB_REGISTRY:-ghcr.io/qstarling}/pb-api:${PB_VERSION:-latest}
+
+services:
+  caddy:
+    image: caddy:2.11.8@sha256:4fcafa98afd1c2e642e353e3c5cf9ddbe892fcee14bc990e7ba2c5b78e51f9cf
+    restart: unless-stopped
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp
+    environment:
+      PB_SCHEME: ${PB_SCHEME:-https}
+      BUILDER_DOMAIN: ${BUILDER_DOMAIN:?set BUILDER_DOMAIN in .env}
+      ASSETS_DOMAIN: ${ASSETS_DOMAIN:?set ASSETS_DOMAIN in .env}
+      DEPLOY_DOMAIN: ${DEPLOY_DOMAIN:?set DEPLOY_DOMAIN in .env}
+      SITES_DOMAIN: ${SITES_DOMAIN:?set SITES_DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      default:
+        # pb-api believes X-Forwarded-For from this address only (-trusted-proxy).
+        ipv4_address: 172.31.89.2
+    depends_on:
+      pb-api:
+        condition: service_healthy
+      pb-assets:
+        condition: service_healthy
+      pb-host:
+        condition: service_healthy
+
+  # Makes the signing key on the first start, and keeps it after.
+  keys-init:
+    <<: *image
+    command: [keys, generate, -out, /data/signing.pem, -if-missing]
+    network_mode: none
+    volumes:
+      - signing-key:/data
+
+  # The public key list pb-host and pb-assets check tokens with, written beside nothing secret.
+  keys-public:
+    <<: *image
+    command: [keys, public, -out, /data/deploy-keys.json, /keys/signing.pem]
+    network_mode: none
+    volumes:
+      - signing-key:/keys:ro
+      - deploy-keys:/data
+    depends_on:
+      keys-init:
+        condition: service_completed_successfully
+
+  pb-api:
+    <<: *image
+    restart: unless-stopped
+    command:
+      - serve
+      - -addr=:8791
+      - -migrate
+      - -editor-dir=/usr/share/pb/editor
+      - -public-url=${PB_SCHEME:-https}://${BUILDER_DOMAIN}
+      - -sites-url=${PB_SCHEME:-https}://${SITES_DOMAIN}
+      - -assets-url=${PB_SCHEME:-https}://${ASSETS_DOMAIN}
+      - -host-url=${PB_SCHEME:-https}://${DEPLOY_DOMAIN}
+      - -trusted-proxy=172.31.89.2/32
+      - -signup=${PB_SIGNUP:-invite}
+    environment:
+      PB_API_DATABASE_URL: ${PB_API_DATABASE_URL:-sqlite:/data/pb-api.db}
+      PB_API_SECRET: ${PB_API_SECRET:?set PB_API_SECRET in .env}
+      PB_API_SIGNING_KEY_FILE: /keys/signing.pem
+      PB_API_HOST_TOKEN: ${PB_DOMAINS_TOKEN:?set PB_DOMAINS_TOKEN in .env}
+      PB_API_METRICS_TOKEN: ${PB_METRICS_TOKEN:-}
+    volumes:
+      - api-data:/data
+      - signing-key:/keys:ro
+    depends_on:
+      # keys-public too, so that whenever pb-api starts, perhaps with a new key, the verifiers' list says the same.
+      keys-public:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+        required: false
+
+  pb-assets:
+    image: ${PB_REGISTRY:-ghcr.io/qstarling}/pb-assets:${PB_VERSION:-latest}
+    restart: unless-stopped
+    command:
+      - serve
+      - -addr=:8787
+      - -store=/data
+      - -public-url=${PB_SCHEME:-https}://${ASSETS_DOMAIN}
+      - -allow-origin=${PB_SCHEME:-https}://${BUILDER_DOMAIN}
+      - -deploy-keys=/keys/deploy-keys.json
+      - -log-format=json
+    environment:
+      PB_ASSETS_METRICS_TOKEN: ${PB_METRICS_TOKEN:-}
+    volumes:
+      - assets-data:/data
+      - deploy-keys:/keys:ro
+    depends_on:
+      keys-public:
+        condition: service_completed_successfully
+
+  pb-host:
+    image: ${PB_REGISTRY:-ghcr.io/qstarling}/pb-host:${PB_VERSION:-latest}
+    restart: unless-stopped
+    command:
+      - serve
+      - --addr=0.0.0.0:8790
+      - --root=/data
+      - --sites-url=${PB_SCHEME:-https}://${SITES_DOMAIN}
+      - --api-url=${PB_SCHEME:-https}://${DEPLOY_DOMAIN}
+      - --allow-origin=${PB_SCHEME:-https}://${BUILDER_DOMAIN}
+      - --deploy-keys=/keys/deploy-keys.json
+      # The custom domains pb-api has verified, over the internal network.
+      - --domains=http://pb-api:8791/api/v1/host/domains
+    environment:
+      PB_HOST_DOMAINS_TOKEN: ${PB_DOMAINS_TOKEN}
+      PB_HOST_METRICS_TOKEN: ${PB_METRICS_TOKEN:-}
+    volumes:
+      - host-data:/data
+      - deploy-keys:/keys:ro
+    depends_on:
+      keys-public:
+        condition: service_completed_successfully
+
+  postgres:
+    image: postgres:17.11@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+    profiles: [postgres]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pb
+      POSTGRES_DB: pb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, pb, -d, pb]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.89.0/24
+          # Other containers get addresses from the upper half, so Caddy's fixed 172.31.89.2 is always free.
+          ip_range: 172.31.89.128/25
+
+volumes:
+  api-data:
+  signing-key:
+  deploy-keys:
+  assets-data:
+  host-data:
+  caddy-data:
+  caddy-config:
+  postgres-data:

@@ -1,0 +1,44 @@
+# Caddy in front of the platform (compose.yaml): HTTPS certificates from Let's Encrypt, and each name to its service.
+# The names come from .env. PB_SCHEME=http serves the first three over plain HTTP, for a trial on localhost names.
+{
+	email {$ACME_EMAIL}
+	# A certificate for a published site's name is asked for when its first visitor arrives; pb-host approves
+	# only the names it serves (sites with a production deploy, and verified custom domains).
+	on_demand_tls {
+		ask http://pb-host:8790/tls/ask
+	}
+}
+
+# The editor and the API.
+{$PB_SCHEME:https}://{$BUILDER_DOMAIN} {
+	reverse_proxy pb-api:8791
+}
+
+# Uploads and the processed images and models.
+{$PB_SCHEME:https}://{$ASSETS_DOMAIN} {
+	reverse_proxy pb-assets:8787
+}
+
+# pb-host's deploy API.
+{$PB_SCHEME:https}://{$DEPLOY_DOMAIN} {
+	reverse_proxy pb-host:8790
+}
+
+# Published sites: <site>.{$SITES_DOMAIN} and custom domains.
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy pb-host:8790
+}
+
+# Previews, <deploy>--<site>.{$SITES_DOMAIN}, are too many for a certificate each: they need one wildcard certificate,
+# which Let's Encrypt issues only through a DNS challenge. Build Caddy with your DNS provider's module
+# (https://caddyserver.com/docs/modules/, e.g. dns.providers.cloudflare), set its token, and uncomment:
+#
+# *.{$SITES_DOMAIN} {
+# 	tls {
+# 		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+# 	}
+# 	reverse_proxy pb-host:8790
+# }

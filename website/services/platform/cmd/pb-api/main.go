@@ -9,6 +9,8 @@
 //	                                     print a new set of an account's recovery codes
 //	pb-api keys generate -out <file>     write a new token signing key, print its public key
 //	pb-api keys public <pem>...          print the public key list of signing keys
+//	pb-api version [-json]               print the build's version, commit and Go version
+//	pb-api health [-addr host:port]      exit 0 if the pb-api at that address is healthy
 //	pb-api backup -out <file>            copy the SQLite database
 //	pb-api restore -from <file>          put a SQLite backup in the database's place
 //	pb-api check [-after-restore]        check the database, after ending restored credentials
@@ -37,10 +39,12 @@ import (
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/buildinfo"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/config"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/docschema"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/domains"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/httpapi"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/observe"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/ops"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/retention"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
@@ -57,9 +61,12 @@ const usage = `Usage:
   pb-api user recovery-codes <username>
                                    Replace an account's recovery codes and print the new ones once
                                    (the way back in for an account with no passkey)
-  pb-api keys generate -out <file> Write a new deploy-token signing key (PKCS #8 PEM, mode 0600)
+  pb-api keys generate -out <file> [-if-missing]
+                                   Write a new deploy-token signing key (PKCS #8 PEM, mode 0600)
                                    and print its public key list for pb-host and pb-assets
-  pb-api keys public <pem>...      Print the public key list of signing keys (for verifiers and -publish-keys)
+                                   (-if-missing: keep a key already there)
+  pb-api keys public [-out <file>] <pem>...
+                                   Print the public key list of signing keys (for verifiers and -publish-keys)
   pb-api site claim -name <site> -owner <username>
                                    Give a site that already exists on pb-host an owner here
   pb-api retention run [-dry-run] [retention flags]
@@ -72,6 +79,8 @@ const usage = `Usage:
   pb-api check [-after-restore [-revoke-api-tokens] [-review-verbose]]
                                    Check the database (SQLite or PostgreSQL); exit 1 on any problem.
                                    -after-restore first ends restored credentials (after pg_restore)
+  pb-api version [-json]           Print the build's version, commit, date and Go version
+  pb-api health [-addr host:port]  Exit 0 if the pb-api listening there answers /healthz (for containers)
 
 Run "pb-api serve -h" for the server's flags. The database is $PB_API_DATABASE_URL
 (default sqlite:./pb-api.db, or postgres://...).
@@ -112,9 +121,26 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return check(ctx, args[1:], stdout, stderr, getenv)
 	case "retention":
 		return retentionRun(ctx, args[1:], stdout, stderr, getenv)
+	case "version":
+		return buildinfo.Command("pb-api", args[1:], stdout, stderr)
+	case "health":
+		return health(ctx, args[1:], stderr)
 	}
 	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 	return 2
+}
+
+// health asks a running pb-api for /healthz: the container image's health check, as it has no shell or curl.
+func health(ctx context.Context, args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("health", flag.ContinueOnError)
+	addr := fs.String("addr", config.DefaultAddr, "the address pb-api listens on (its -addr)")
+	if !parseFlags(fs, args, "Usage: pb-api health [-addr host:port]\n", stderr, func() bool { return true }) {
+		return 2
+	}
+	if err := observe.CheckHealth(ctx, *addr); err != nil {
+		return fail(stderr, err)
+	}
+	return 0
 }
 
 // openStore opens the database a URL names: sqlite:<path> or postgres://...
@@ -178,7 +204,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		log.Info("metrics are off: set " + config.EnvMetricsToken + " to serve /metrics")
 	}
 	logSigningKeys(log, cfg)
-	log.Info("pb-api listening", "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
+	log.Info("pb-api listening", "version", buildinfo.Get().String(), "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
 	go sweep(ctx, st, &retention.Sweeper{Store: st, Policy: cfg.Retention}, srv, log)
 	if sq, ok := st.(*sqlitestore.Store); ok {
 		go checkpoint(ctx, sq, 5*time.Second, log)

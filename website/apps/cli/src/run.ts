@@ -28,6 +28,7 @@ import { contentExport, contentImport } from './content/commands.js';
 import { ContentError, kindAt } from './content/files.js';
 import { pull, push } from './content/sync.js';
 import { CONFIGURATION_NAME, createPlatform, isPlainHttpElsewhere, requireSecureUrl, type DeployAccess } from './platform.js';
+import { buildInfo, versionLine } from './version.js';
 import { writeSite } from './write.js';
 
 export interface Io {
@@ -49,6 +50,7 @@ export const USAGE = `Usage:
   pb pull --project <id|name> --dir <dir>            Fetch a project's posts and projects from the account server into
                                                      a folder; later pulls merge its changes with the folder's
   pb push [--dir <dir>] [-m <message>]               Send the folder's changes to the project as its next revision
+  pb version [--json]                                Print the CLI's version and commit
 
 Publishing options (publish and deploy):
   -o, --out <dir>        Folder to write the site to (publish; required; content import: see below)
@@ -192,13 +194,13 @@ const ONLY_FOR: Record<string, readonly string[]> = {
   delete: ['content import', 'push'],
   'ignore-unknown': ['content import', 'push'],
   'dry-run': ['content import', 'pull', 'push'],
-  json: ['content import', 'pull', 'push'],
+  json: ['content import', 'pull', 'push', 'version'],
   project: ['pull'],
   configuration: ['pull'],
   message: ['push'],
 };
 
-const COMMANDS = ['publish', 'deploy', 'deploys', 'promote', 'login', 'logout', 'whoami', 'content', 'pull', 'push'];
+const COMMANDS = ['publish', 'deploy', 'deploys', 'promote', 'login', 'logout', 'whoami', 'content', 'pull', 'push', 'version'];
 
 class UsageError extends Error {}
 
@@ -247,6 +249,9 @@ export async function run(argv: readonly string[], io: Io, env: Env = process.en
         return await syncCommand(command, values, io, env, deps);
       case 'login':
         return await loginCommand(loginOptions(values), io, env, deps);
+      case 'version':
+        io.stdout(values.json ? `${JSON.stringify(buildInfo())}\n` : versionLine('pb', buildInfo()));
+        return 0;
     }
     return command === 'logout' ? await logoutCommand(io, env, deps) : await whoamiCommand(io, env, deps);
   } catch (error) {

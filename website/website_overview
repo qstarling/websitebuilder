@@ -13,9 +13,9 @@ Rust/Wasm module (website/crates/scene-interaction) does the orbit camera, keys 
 markup that works without JavaScript (website/packages/scene-runtime), and editing scenes in the editor (models,
 hotspots placed on the model in a live 3D view, the camera, lights and keys). The Go security and infrastructure
 layer has begun: pb-api (website/services/platform) has accounts with passkeys, sessions, sites, and projects with
-append-only revisions and named configurations, on SQLite or PostgreSQL. Not built yet: the editor saving to it,
-deploys and uploads through its accounts (the host still uses a single deploy token), backups and key rotation. See
-README.md at the repository root for the current state.
+append-only revisions and named configurations, on SQLite or PostgreSQL. Releases ship every service as
+binaries, npm packages and container images, with a Docker Compose setup for one machine (website/deploy), each
+service has backup and check commands, and pb-api's signing key rotates without downtime. See README.md at the repository root for the current state.
 
 User Goal
 The objective is to build a high-performance, "Product-grade" Web Builder Platform for a portfolio blog. The platform must allow for a high degree of customization, including a custom vector-based UI editor, interactive 3D models with hotspots, and a data architecture that can be modified outside of the source code. It must support responsive layouts, complex animations, multi-configuration saves, and a robust publishing pipeline.

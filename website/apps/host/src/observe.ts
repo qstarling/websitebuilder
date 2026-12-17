@@ -113,6 +113,16 @@ export class Sampled implements Metric {
   }
 }
 
+/** A gauge that is always 1, whose labels say something about the service, such as its version. */
+export class Info implements Metric {
+  constructor(readonly name: string, private readonly help: string, private readonly labels: Readonly<Record<string, string>>) {}
+
+  write(out: string[]): void {
+    header(out, this.name, this.help, 'gauge');
+    out.push(`${this.name}${labelText(Object.keys(this.labels), Object.values(this.labels))} 1`);
+  }
+}
+
 /** A set of metrics written together for a scrape, sorted by name. */
 export class Registry {
   private readonly metrics: Metric[] = [];
@@ -127,6 +137,10 @@ export class Registry {
 
   sampled(name: string, help: string, type: 'gauge' | 'counter', read: () => number): Sampled {
     return this.add(new Sampled(name, help, type, read));
+  }
+
+  info(name: string, help: string, labels: Readonly<Record<string, string>>): Info {
+    return this.add(new Info(name, help, labels));
   }
 
   private add<T extends Metric>(metric: T): T {

@@ -222,3 +222,37 @@ func BenchmarkReserve(b *testing.B) {
 		})
 	}
 }
+
+// ParseLedger reads a ledger without cutting off a torn last line, for pb-assets check.
+func TestParseLedger(t *testing.T) {
+	a := fmt.Sprintf(`{"sub":"u1","sha256":"%s","bytes":10}`+"\n", hashOf("a"))
+	b := fmt.Sprintf(`{"sub":"u2","sha256":"%s","bytes":20}`+"\n", hashOf("b"))
+	for _, tc := range []struct {
+		data          string
+		entries, torn int
+		err           string
+	}{
+		{data: ""},
+		{data: a + b, entries: 2},
+		{data: a + b[:10], entries: 1, torn: 10},
+		{data: a + b[:len(b)-1], entries: 1, torn: len(b) - 1},
+		{data: a + "{}\n", entries: 1, torn: 3},
+		{data: a + "{}\n" + b, err: "line 2 is not a ledger entry"},
+		{data: `{"sub":"u","sha256":"x","bytes":1}` + "\n" + a, err: "line 1"},
+	} {
+		entries, whole, err := ParseLedger([]byte(tc.data))
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%q: %v, want %s", tc.data, err, tc.err)
+			}
+			continue
+		}
+		if err != nil || len(entries) != tc.entries || whole != len(tc.data)-tc.torn {
+			t.Errorf("%q: %d entries, whole %d, %v", tc.data, len(entries), whole, err)
+		}
+	}
+	entries, _, _ := ParseLedger([]byte(a))
+	if entries[0] != (LedgerEntry{Sub: "u1", SHA256: hashOf("a"), Bytes: 10}) {
+		t.Errorf("entry %+v", entries[0])
+	}
+}

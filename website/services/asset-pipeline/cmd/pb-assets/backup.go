@@ -1,0 +1,199 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
+)
+
+// backup copies a store to a new folder with the same layout, while the
+// server may be running: records first, then the files they name, then the
+// ledger up to its last whole line (or M3's ledger.json, converted). Files
+// never change once written, and a record is copied only with every file it
+// names. Copying the ledger last means an upload stored meanwhile is mostly
+// counted without its record, which overcharges its user's quota. The server
+// appends an upload's ledger line just after storing its record, though, so a
+// backup that ends in that moment can hold the record without the charge: the
+// restored store then undercounts that user by that one upload.
+func backup(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := storeFlag(fs)
+	out := fs.String("out", "", "the folder to write the backup to (it must not exist)")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *out == "" {
+		fmt.Fprint(stderr, "Usage: pb-assets backup [-store dir] -out <dir>\n")
+		return 2
+	}
+	n, err := copyStore(*root, *out, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "backed up %d assets and %d files to %s\n", n.assets, n.files, *out)
+	return 0
+}
+
+type copied struct{ assets, files int }
+
+// copyStore makes dest at once, so it must not exist yet, and copies the store
+// into dest.partial beside it, which takes dest's place only once complete: a
+// backup that did not finish leaves an empty dest, which pb-assets check refuses.
+func copyStore(root, dest string, warn io.Writer) (copied, error) {
+	var n copied
+	if _, err := os.Stat(filepath.Join(root, "assets")); err != nil {
+		return n, fmt.Errorf("no asset store at %s: %w", root, err)
+	}
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		return n, err
+	}
+	out := filepath.Clean(dest) + ".partial"
+	if err := os.Mkdir(out, 0o755); err != nil {
+		return n, err
+	}
+	if err := copyInto(root, out, warn, &n); err != nil {
+		return n, err
+	}
+	if err := os.Remove(dest); err != nil {
+		return n, err
+	}
+	return n, os.Rename(out, dest)
+}
+
+func copyInto(root, out string, warn io.Writer, n *copied) error {
+	for _, dir := range []string{"assets", "files"} {
+		if err := os.Mkdir(filepath.Join(out, dir), 0o755); err != nil {
+			return err
+		}
+	}
+	records, err := readRecords(root)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for _, rec := range records {
+		ok := true
+		for _, name := range rec.asset.Files() {
+			if !pipeline.IsFileName(name) {
+				return fmt.Errorf("asset record %s names %q, not a file (pb-assets check says more)", rec.asset.ID, name)
+			}
+			if have[name] {
+				continue
+			}
+			err := copyFile(filepath.Join(root, "files", name), filepath.Join(out, "files", name))
+			if errors.Is(err, fs.ErrNotExist) {
+				fmt.Fprintf(warn, "skipped asset %s: its file %s is gone\n", rec.asset.ID, name)
+				ok = false
+				break
+			}
+			if err != nil {
+				return err
+			}
+			have[name] = true
+			n.files++
+		}
+		if ok {
+			if err := os.WriteFile(filepath.Join(out, "assets", rec.asset.ID+".json"), rec.data, 0o644); err != nil {
+				return err
+			}
+			n.assets++
+		}
+	}
+	ledger, err := readLedger(root)
+	if err != nil || ledger == nil {
+		return err
+	}
+	// A line being appended right now is left for the next backup.
+	ledger = ledger[:bytes.LastIndexByte(ledger, '\n')+1]
+	return os.WriteFile(filepath.Join(out, "ledger.jsonl"), ledger, 0o600)
+}
+
+// readLedger reads the store's ledger.jsonl or, in a store the server has not
+// started on since M3, converts its ledger.json, which the server would
+// convert when it starts. It is nil when the store has neither.
+func readLedger(root string) ([]byte, error) {
+	// Twice: the server converts ledger.json into ledger.jsonl when it starts,
+	// and may do so between the two reads.
+	for range 2 {
+		ledger, err := os.ReadFile(filepath.Join(root, "ledger.jsonl"))
+		if !errors.Is(err, fs.ErrNotExist) {
+			return ledger, err
+		}
+		legacy, err := os.ReadFile(filepath.Join(root, "ledger.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		lines, err := server.LegacyLedgerLines(legacy)
+		if err != nil {
+			return nil, fmt.Errorf("ledger.json is not valid JSON (pb-assets check says more): %w", err)
+		}
+		return lines, nil
+	}
+	return nil, nil
+}
+
+type record struct {
+	asset pipeline.Asset
+	data  []byte
+}
+
+// readRecords reads every asset record, skipping one deleted meanwhile.
+func readRecords(root string) ([]record, error) {
+	entries, err := os.ReadDir(filepath.Join(root, "assets"))
+	if err != nil {
+		return nil, err
+	}
+	var records []record
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".json")
+		if !ok || !pipeline.IDPattern.MatchString(id) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, "assets", entry.Name()))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var asset pipeline.Asset
+		if err := json.Unmarshal(data, &asset); err != nil || asset.ID != id {
+			return nil, fmt.Errorf("asset record %s is corrupt (pb-assets check says more): %v", id, err)
+		}
+		records = append(records, record{asset, data})
+	}
+	return records, nil
+}
+
+// copyFile copies from to a new file, synced to disk.
+func copyFile(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	if err == nil {
+		err = dst.Sync()
+	}
+	if closeErr := dst.Close(); err == nil {
+		err = closeErr
+	}
+	return err
+}

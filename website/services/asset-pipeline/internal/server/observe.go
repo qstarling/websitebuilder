@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/buildinfo"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/observe"
 )
 
@@ -39,6 +40,9 @@ func newMetrics(s *Server) *metrics {
 		func() float64 { _, used := s.memory.stats(); return float64(used) })
 	r.NewGaugeFunc("pb_assets_memory_budget_bytes", "The whole memory budget (-memory-budget-mb).",
 		func() float64 { return float64(s.memory.size) })
+	build := buildinfo.Get()
+	r.NewInfo("pb_assets_build_info", "The running build: its version, commit and Go version.",
+		"version", build.Version, "commit", build.Commit, "goversion", build.Go)
 	if s.cfg.DeployKeys != nil {
 		r.NewGaugeFunc("pb_assets_deploy_keys", "Deploy keys in use (-deploy-keys).",
 			func() float64 { return float64(len(s.cfg.DeployKeys())) })

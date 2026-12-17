@@ -3,15 +3,21 @@
 `pb-assets` turns an uploaded image into the files a fast site needs: the same picture at several widths, in AVIF,
 WebP and a JPEG (or PNG, for images with transparency) fallback, each named by its content hash so it can be cached
 forever. It turns an uploaded 3D model (glTF or GLB) into one small, self-contained GLB (see [3D models](#3d-models)).
-It is written in Go, as `website/website_overview` plans, and has two commands:
+It is written in Go, as `website/website_overview` plans:
 
 ```sh
 cd website/services/asset-pipeline
 go run ./cmd/pb-assets serve                           # the upload API the editor talks to, on http://127.0.0.1:8787
 go run ./cmd/pb-assets add photo.jpg logo.png chair.glb # process files into the store and print their AssetRefs as JSON
+go run ./cmd/pb-assets check -verify                   # check the store, changing nothing
+mkdir -p backups                                       # once: backup makes -out, not its parent
+go run ./cmd/pb-assets backup -out backups/$(date +%F) # copy it, safe while the server runs
+go run ./cmd/pb-assets version                         # the build's version, commit, date and Go version
+go run ./cmd/pb-assets health                          # exit 0 if the server on 127.0.0.1:8787 answers /healthz
 ```
 
-Both keep their output in a store folder (`-store`, default `./asset-store`):
+Releases ship it as binaries and an image ([RELEASING.md](../../RELEASING.md)); installing, backing up, restoring,
+checking and upgrading it are in [OPERATIONS.md](OPERATIONS.md). `serve` and `add` keep their output in a store folder (`-store`, default `./asset-store`):
 
 ```
 asset-store/files/hero-640w.3f9a1c2b7d4e.avif   encoded images, named <name>-<width>w.<first 12 hex of SHA-256>.<ext>

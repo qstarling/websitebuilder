@@ -1,0 +1,20 @@
+# The build context is website/; the Dockerfile builds from a clean source tree, as CI checks it out.
+**/node_modules
+**/dist
+**/.turbo
+**/*.tsbuildinfo
+**/coverage
+target
+crates/*/fuzz/target
+crates/*/fuzz/corpus
+crates/*/fuzz/artifacts
+asset-store
+host-store
+**/asset-store
+**/host-store
+deploy
+# What the build writes into source folders; the committed stand-ins stay.
+packages/layout/src/generated/*
+!packages/layout/src/generated/*.d.ts
+packages/scene-runtime/src/generated/*
+!packages/scene-runtime/src/generated/*.d.ts

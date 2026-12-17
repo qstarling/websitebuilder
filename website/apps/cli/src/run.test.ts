@@ -1,10 +1,12 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyDocument } from '@portfolio-blog/document';
 import { MANIFEST, run, writeSite } from './index.js';
 import { assetHostWarnings } from './run.js';
+import { buildInfo, versionLine } from './version.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -212,6 +214,35 @@ describe('pb pull and pb push: usage', () => {
     for (const text of ['pb pull --project <id|name> --dir <dir>', 'pb push [--dir <dir>] [-m <message>]', '--scope <scope>', '<name>.remote.md', 'pulled or\npushed']) {
       expect(c.out()).toContain(text);
     }
+  });
+});
+
+describe('pb version', () => {
+  it('prints the version, as a line or as JSON', async () => {
+    const c = capture();
+    expect(await run(['version'], c.io)).toBe(0);
+    expect(c.out()).toBe('pb 0.1.0-dev\n');
+    const json = capture();
+    expect(await run(['version', '--json'], json.io)).toBe(0);
+    expect(JSON.parse(json.out())).toEqual({ version: '0.1.0-dev', commit: '', date: '' });
+    const bad = capture();
+    expect(await run(['version', 'extra'], bad.io)).toBe(2);
+    expect(await run(['publish', 'a.json', '--json'], bad.io)).toBe(2);
+  });
+
+  it('reads a release build\'s version beside the module', async () => {
+    const base = pathToFileURL(join(dir, 'dist', 'pb.mjs')).href;
+    expect(buildInfo(base).version).toBe('0.0.0-dev');
+    await mkdir(join(dir, 'dist'));
+    await writeFile(join(dir, 'package.json'), '{"version":"1.2.3"}');
+    expect(buildInfo(base).version).toBe('1.2.3-dev');
+    // What a development build writes (scripts/build-info.mjs).
+    await writeFile(join(dir, 'dist', 'build-info.json'), '{}\n');
+    expect(buildInfo(base)).toEqual({ version: '1.2.3-dev', commit: '', date: '' });
+    await writeFile(join(dir, 'dist', 'build-info.json'), '{"version":"1.2.3","commit":"0123456789abcdef","date":"2026-12-01T00:00:00.000Z"}');
+    expect(versionLine('pb', buildInfo(base))).toBe('pb 1.2.3 (commit 0123456789ab, 2026-12-01T00:00:00.000Z)\n');
+    await writeFile(join(dir, 'dist', 'build-info.json'), '{"version":"1.2.4"}');
+    expect(buildInfo(base)).toEqual({ version: '1.2.4', commit: '', date: '' });
   });
 });
 

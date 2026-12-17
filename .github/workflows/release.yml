@@ -1,0 +1,147 @@
+# Publishes a release when a version tag (v1.2.3, or v1.2.3-rc.1 for a pre-release) is pushed; see
+# website/RELEASING.md. It builds everything once, from website/Dockerfile:
+#
+#   - the files of the GitHub release (pb-api and pb-assets for Linux and macOS, the pb CLI and pb-host as npm
+#     packages, the editor, SHA256SUMS), with a signed build provenance attestation for each;
+#   - the images ghcr.io/<owner>/pb-api, pb-assets and pb-host for linux/amd64 and linux/arm64, tagged with the
+#     version, and latest unless it is a pre-release, with BuildKit's provenance and SBOM and a signed attestation.
+#
+# Run it by hand (Actions > Release > Run workflow) with dry-run to build everything without publishing anything.
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build everything, publish nothing
+        type: boolean
+        default: true
+
+# One publishing release at a time, whatever its tag, since releases share the latest tags; never cancel one
+# half-published. A dry run publishes nothing, so it only waits for another dry run of the same ref.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run && format('release-dry-run-{0}', github.ref) || 'release' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    # Every platform's binaries and images, the Rust Wasm and the editor, without a cache: about 25 minutes.
+    timeout-minutes: 60
+    permissions:
+      contents: write # the GitHub release
+      packages: write # the images
+      id-token: write # signing the attestations
+      attestations: write
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # VERSION is the tag; a dry run on a branch builds as v0.0.0-dry-run. The images and archives are dated from
+      # the commit, so building the same commit again gives the same files.
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=$GITHUB_REF_NAME
+          elif [ "$DRY_RUN" = true ]; then
+            version=v0.0.0-dry-run
+          else
+            echo "::error::Only a tag can be released; run from a tag, or with dry-run."
+            exit 1
+          fi
+          case "$version" in
+            *-*) prerelease=true ;;
+            *) prerelease=false ;;
+          esac
+          {
+            echo "VERSION=$version"
+            echo "PRERELEASE=$prerelease"
+            echo "LATEST=$([ "$prerelease" = false ] && echo true || echo false)"
+            echo "COMMIT=$GITHUB_SHA"
+            echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)"
+            echo "REGISTRY=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}"
+            echo "SOURCE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          } >> "$GITHUB_ENV"
+          echo "registry=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the release files
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: ./website
+          files: ./docker-bake.hcl
+          targets: artifacts
+
+      - name: Release files
+        working-directory: website/dist
+        run: |
+          ls -l
+          sha256sum -c SHA256SUMS
+
+      - name: Attest the release files
+        if: env.DRY_RUN != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: website/dist/SHA256SUMS
+
+      - name: Log in to ghcr.io
+        if: env.DRY_RUN != 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # A dry run builds the images for both platforms and keeps them nowhere.
+      - name: Build and push the images
+        id: images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: ./website
+          files: ./docker-bake.hcl
+          targets: release
+          push: ${{ env.DRY_RUN != 'true' }}
+
+      - name: Attest pb-api's image
+        if: env.DRY_RUN != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.version.outputs.registry }}/pb-api
+          subject-digest: ${{ fromJSON(steps.images.outputs.metadata)['pb-api-release']['containerimage.digest'] }}
+          push-to-registry: true
+
+      - name: Attest pb-assets' image
+        if: env.DRY_RUN != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.version.outputs.registry }}/pb-assets
+          subject-digest: ${{ fromJSON(steps.images.outputs.metadata)['pb-assets-release']['containerimage.digest'] }}
+          push-to-registry: true
+
+      - name: Attest pb-host's image
+        if: env.DRY_RUN != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.version.outputs.registry }}/pb-host
+          subject-digest: ${{ fromJSON(steps.images.outputs.metadata)['pb-host-release']['containerimage.digest'] }}
+          push-to-registry: true
+
+      - name: Publish the GitHub release
+        if: env.DRY_RUN != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags=(--verify-tag --generate-notes --title "$VERSION")
+          if [ "$PRERELEASE" = true ]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$VERSION" "${flags[@]}" website/dist/*

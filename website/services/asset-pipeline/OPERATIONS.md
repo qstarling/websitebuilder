@@ -1,0 +1,78 @@
+# Operating pb-assets
+
+How to run pb-assets in production: install it, back up its store, restore it, check it, upgrade it and monitor it.
+Its flags, tokens and limits are in the [README](README.md); [`website/deploy`](../../deploy/README.md) runs it with
+the rest of the platform in Docker.
+
+## Install
+
+Each release ([RELEASING.md](../../RELEASING.md)) has:
+
+- the image `ghcr.io/qstarling/pb-assets:<version>`, which serves `-store /data` on port 8787 as a non-root user;
+- `pb-assets_<version>_<os>_<arch>.tar.gz` for Linux and macOS on amd64 and arm64: one static binary, which needs no
+  C library (the AVIF and WebP encoders and gltfpack run in WebAssembly).
+
+`pb-assets version` prints the release, commit, build date and Go version; `pb_assets_build_info` says the same in the
+metrics.
+
+```sh
+pb-assets serve -addr 127.0.0.1:8787 -store /var/lib/pb-assets -public-url https://assets.example.com \
+  -allow-origin https://builder.example.com -deploy-keys /etc/pb/deploy-keys.json -log-format json
+```
+
+One `pb-assets serve` owns a store. Run it as its own user, owning `-store`, behind a proxy that terminates TLS.
+
+## Back up
+
+```sh
+install -d -m 0700 /var/backups/pb-assets   # once
+pb-assets backup -store /var/lib/pb-assets -out /var/backups/pb-assets/$(date +%F)
+```
+
+It is safe while the server runs. It copies the asset records, then the files they name (skipping a record whose
+files vanished meanwhile), then the quota ledger (`ledger.jsonl`, or an older release's `ledger.json`, converted)
+up to its last whole line. The ledger goes last, so a restored store mostly counts an upload stored meanwhile
+without holding it, which overcharges its user a little. The server records an upload in the ledger just after
+storing it, though, so a backup that finishes in that instant can hold the upload without its charge: that user's
+quota then undercounts by that one upload. Files are named by their hash and never change, so a backup never holds
+a half-written one. `-out` must not exist yet; its parent must. The copy is made in `<out>.partial` and renamed
+to `<out>` once complete: a backup that did not finish leaves `<out>` empty, which `check` refuses, and
+`<out>.partial`, to delete.
+
+Uploaded files are users' own work and cannot be made again: copy the backups off the machine, and keep them as
+private as the store.
+
+## Restore
+
+Stop pb-assets, check the backup, and put it in the store's place:
+
+```sh
+pb-assets check -store /var/backups/pb-assets/2026-01-31 -verify
+mv /var/lib/pb-assets /var/lib/pb-assets.old && cp -a /var/backups/pb-assets/2026-01-31 /var/lib/pb-assets
+```
+
+Images uploaded after the backup are gone: documents that use them show them as missing until they are uploaded
+again.
+
+## Check
+
+`pb-assets check -store <dir>` reads a store, or a backup, and changes nothing. It checks that every asset record
+parses and is named for its id, and that every file it names exists with the hash prefix in its name (`-verify` also
+reads each and compares its full SHA-256); that the ledger parses (a torn last line, from a crash mid-write, is a
+warning: the server drops it when it starts); and it warns of temporary files older than an hour. Files no record
+names and ledger lines with no asset are notes. It exits 1 on any problem.
+
+Run it after a restore, after an upgrade, and now and then with `-verify` to catch a disk that rots.
+
+## Upgrade
+
+Back up, read the release notes, then replace the binary or image and restart. Uploads in progress fail: the
+editor shows the error, and the user uploads the file again once the server is back. When a release changes the upload tokens or the key list, upgrade pb-assets before pb-api:
+verifiers accept the old and the new form.
+
+## Monitor
+
+`GET /healthz` answers while the server serves; `pb-assets health -addr 127.0.0.1:8787` checks it from the same
+machine (the image's health check). With `$PB_ASSETS_METRICS_TOKEN`, `GET /metrics` serves the metrics listed in
+pb-api's [OPERATIONS.md](../platform/OPERATIONS.md#monitor), with the alerts worth having. Watch the store's disk too:
+uploads fail when it is full.

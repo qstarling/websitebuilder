@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -146,6 +147,7 @@ func TestMetrics(t *testing.T) {
 		"pb_assets_memory_budget_waiting 0",
 		"pb_assets_memory_budget_used_bytes 0",
 		"pb_assets_memory_budget_bytes 2.147483648e+09",
+		`pb_assets_build_info{version="dev",commit="",goversion="` + runtime.Version() + `"} 1`,
 	} {
 		if !strings.Contains(body, want+"\n") {
 			t.Errorf("metrics lack %q:\n%s", want, body)
