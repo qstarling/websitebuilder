@@ -159,11 +159,16 @@ func TestCheckCommand(t *testing.T) {
 	if code, stdout, _ := runIn(t, "check", "-store", root, "-verify"); code != 0 || stdout != "checked 1 assets and 1 files: 0 problems\n" {
 		t.Errorf("sound: %d %q", code, stdout)
 	}
-	_ = os.WriteFile(ledger, []byte(line(pipeline.SourceHash(data))+line(strings.Repeat("b", 64))+`{"sub`), 0o600)
+	torn := line(pipeline.SourceHash(data)) + line(strings.Repeat("b", 64)) + `{"sub`
+	_ = os.WriteFile(ledger, []byte(torn), 0o600)
 	code, stdout, _ := runIn(t, "check", "-store", root)
 	if code != 0 || !strings.Contains(stdout, "warning: ledger.jsonl: the last line is incomplete") ||
 		!strings.Contains(stdout, "note: 1 of the ledger's 2 uploads have no asset record") {
 		t.Errorf("torn ledger: %d %s", code, stdout)
+	}
+	// check reports the torn line, and leaves cutting it off to the server.
+	if after, _ := os.ReadFile(ledger); string(after) != torn {
+		t.Errorf("check changed the ledger to %q", after)
 	}
 	_ = os.WriteFile(ledger, []byte("nonsense\n"+line(pipeline.SourceHash(data))), 0o600)
 	if code, stdout, _ := runIn(t, "check", "-store", root); code != 1 || !strings.Contains(stdout, "problem: ledger.jsonl: line 1") {

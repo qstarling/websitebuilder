@@ -74,6 +74,8 @@ target "artifacts" {
   inherits   = ["_common"]
   target     = "artifacts"
   output     = ["type=local,dest=dist"]
+  # A provenance attestation would be written into dist/ as provenance.json; the release attests its files instead.
+  attest     = ["type=provenance,disabled=true"]
   cache-from = cache_from()
   cache-to   = cache_to()
 }

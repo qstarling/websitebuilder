@@ -5,7 +5,8 @@
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "../schema/**"],
       "outputs": ["dist/**"],
-      "env": ["PB_VERSION", "PB_COMMIT", "SOURCE_DATE_EPOCH"]
+      "env": ["PB_VERSION", "PB_COMMIT", "SOURCE_DATE_EPOCH"],
+      "passThroughEnv": ["RUSTUP_HOME", "CARGO_HOME"]
     },
     "dev": {
       "dependsOn": ["^build"],

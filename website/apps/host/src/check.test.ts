@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { checkStore } from './check.js';
@@ -83,5 +83,7 @@ describe('pb-host check', () => {
 
   it('refuses a folder that is not a store', async () => {
     await expect(checkStore(join(root, 'nothing'))).rejects.toThrow('There is no pb-host store');
+    // Unlike HostStore.open, it creates nothing.
+    await expect(stat(join(root, 'nothing'))).rejects.toThrow('ENOENT');
   });
 });

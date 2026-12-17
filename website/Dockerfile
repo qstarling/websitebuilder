@@ -47,12 +47,13 @@ ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/ca
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo /usr/local/cargo
 WORKDIR /src
-# pnpm's version comes from package.json's packageManager.
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store corepack enable && pnpm fetch
+# pnpm's version comes from package.json's packageManager; rustup installs the toolchain, components and wasm32
+# target pinned in rust-toolchain.toml. The packages are fetched into this layer, not a cache mount: a layer restored
+# from the Actions cache comes without the mount, and the offline install below would find nothing.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml rust-toolchain.toml ./
+RUN corepack enable && pnpm fetch && rustup toolchain install
 COPY . .
-# The toolchain, components and wasm32 target pinned in rust-toolchain.toml.
-RUN --mount=type=cache,target=/root/.local/share/pnpm/store pnpm install --offline --frozen-lockfile && rustup toolchain install
+RUN pnpm install --offline --frozen-lockfile
 ARG VERSION=dev
 ARG COMMIT=
 ARG SOURCE_DATE_EPOCH=
