@@ -23,6 +23,7 @@ COPY services .
 ARG VERSION=dev
 ARG COMMIT=
 ARG SOURCE_DATE_EPOCH=
+# nodynamic: without it the image codecs' purego path links the binary dynamically, which the static images can't run.
 # Also an empty /data for the images.
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     set -e; date=${SOURCE_DATE_EPOCH:+$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)}; \
@@ -32,7 +33,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
         module=${cmd%%/cmd/*}; \
         info=$(cd "$module" && go list -m)/internal/buildinfo; \
         mkdir -p "/out/${platform%/*}-${platform#*/}"; \
-        (cd "$module" && GOOS=${platform%/*} GOARCH=${platform#*/} go build -trimpath \
+        (cd "$module" && GOOS=${platform%/*} GOARCH=${platform#*/} go build -trimpath -tags nodynamic \
           -ldflags "-s -w -X $info.Version=$VERSION -X $info.Commit=$COMMIT -X $info.Date=$date" \
           -o "/out/${platform%/*}-${platform#*/}/" "./cmd/${cmd##*/}") || exit 1; \
       done; \
