@@ -12,7 +12,7 @@ import { needsSceneRuntime, publishSite, type PublishOptions, type PublishedFile
  * Version 12 adds to what is published, and the record is compared without those additions, so that everything else
  * is shown unchanged: with the site's address (the `site` variant), the canonical link, Open Graph,
  * `article:published_time` and Twitter card lines are left out of each page's head, and in both variants the new
- * `missing-alt` warnings are left out of the warnings.
+ * `missing-alt` warnings are left out of the warnings. The `_headers` file, written since, is left out too.
  */
 const GOLDEN = new URL('./test/golden/', import.meta.url);
 const OUTPUT = new URL('./test/v10-output.json', import.meta.url);
@@ -52,7 +52,7 @@ function outputHashes(change: (saved: Record<string, unknown>) => unknown = (sav
     for (const [variant, options] of Object.entries(VARIANTS)) {
       const result = publishSite(doc, { ...options, ...(needsSceneRuntime(doc) ? { sceneRuntime: RUNTIME } : {}) });
       if (!result.ok) throw new Error(`${fixture}/${variant} does not publish`);
-      for (const file of result.files) hashes[`${fixture}/${variant}/${file.path}`] = sha256(asBefore(variant, file));
+      for (const file of result.files.filter((candidate) => candidate.path !== '_headers')) hashes[`${fixture}/${variant}/${file.path}`] = sha256(asBefore(variant, file));
       hashes[`${fixture}/${variant}/@assets`] = sha256(JSON.stringify(result.assets));
       hashes[`${fixture}/${variant}/@warnings`] = sha256(JSON.stringify(result.warnings.filter((warning) => warning.code !== 'missing-alt')));
     }

@@ -19,6 +19,8 @@ import { createReadStream } from 'node:fs';
 import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
+import { contentTypeFor } from './content-types.js';
+import { MAX_HEADERS_BYTES, readHeadersFile, type PageHeaders } from './headers.js';
 import { isDeployId, isSha256, isSiteName, sitePathProblem } from './names.js';
 
 /** A failure to report to the client, with the HTTP status and error code it is sent with. */
@@ -53,6 +55,12 @@ export interface DeployRecord {
   fileCount: number;
   bytes: number;
   files: Record<string, DeployFile>;
+  /** Pages' own headers from the deploy's `_headers` file, by file path; set when the deploy is finished. */
+  headers?: Record<string, PageHeaders>;
+  /** What the host ignored in `_headers`. */
+  warnings?: string[];
+  /** The asset pipeline's file names the deploy's text files mention (see linkedFiles); set when it is finished. */
+  linkedFiles?: string[];
 }
 
 export interface SiteRecord {
@@ -119,6 +127,36 @@ async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
     throw error;
   }
 }
+
+/**
+ * The file of a deploy a URL path names, given as its decoded segments: the file itself, or the folder's
+ * `index.html`. With a trailing slash only the folder's `index.html`.
+ */
+export function resolveFile(files: Record<string, DeployFile>, segments: string[], trailingSlash: boolean): string | undefined {
+  const has = (path: string) => Object.hasOwn(files, path);
+  const joined = segments.join('/');
+  if (segments.length === 0) return has('index.html') ? 'index.html' : undefined;
+  if (!trailingSlash && has(joined)) return joined;
+  return has(`${joined}/index.html`) ? `${joined}/index.html` : undefined;
+}
+
+/** The segments of a URL path, decoded, or undefined when one does not decode. */
+export function pathSegments(path: string): string[] | undefined {
+  try {
+    return path.split('/').filter((segment) => segment !== '').map((segment) => decodeURIComponent(segment));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The asset pipeline's file names, as pb-assets' FilePattern and ModelFilePattern (internal/pipeline/pipeline.go)
+ * match them, anywhere in a text: what a page links from an asset server, which its garbage collector must keep.
+ */
+export const LINKED_FILE = /[a-z0-9][a-z0-9-]{0,47}(?:-[0-9]{1,5}w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)|\.[0-9a-f]{12}\.glb)/g;
+
+/** Text files: those whose links are searched. */
+const isText = (path: string) => /^(?:text\/|application\/(?:json|xml|manifest)|image\/svg)/.test(contentTypeFor(path));
 
 /** A file to deploy, as the client lists it. */
 export interface DeployFileInput {
@@ -356,7 +394,7 @@ export class HostStore {
       if (missing.length > 0) {
         throw new HostError(409, 'missing-files', `${missing.length} file(s) have not been uploaded yet.`, { missing: missing.sort() });
       }
-      const ready: DeployRecord = { ...deploy, status: 'ready', finishedAt: new Date(this.now()).toISOString() };
+      const ready: DeployRecord = { ...deploy, ...(await this.inspect(deploy)), status: 'ready', finishedAt: new Date(this.now()).toISOString() };
       await writeJsonAtomic(this.deployPath(site, id), ready);
       this.deploys.set(`${site}/${id}`, ready);
       if (ready.production) await this.writeProduction(site, id);
@@ -365,6 +403,58 @@ export class HostStore {
     // Cleaning up is housekeeping: the deploy is finished either way, and the next prune tries again.
     await this.prune().catch(() => undefined);
     return record;
+  }
+
+  /** A deploy's `_headers`, read into its pages' headers, and the files it links. */
+  private async inspect(deploy: DeployRecord): Promise<Pick<DeployRecord, 'headers' | 'warnings' | 'linkedFiles'>> {
+    const result: Pick<DeployRecord, 'headers' | 'warnings' | 'linkedFiles'> = { linkedFiles: await this.scanLinks(deploy) };
+    const file = deploy.files['_headers'];
+    if (file === undefined) return result;
+    if (file.size > MAX_HEADERS_BYTES) return { ...result, warnings: [`_headers is over ${MAX_HEADERS_BYTES} bytes, so it is not read.`] };
+    const text = await readFile(this.blobPath(file.sha256), 'utf8');
+    const { headers, warnings } = readHeadersFile(text, (path) => {
+      const segments = pathSegments(path);
+      return segments === undefined ? undefined : resolveFile(deploy.files, segments, path.endsWith('/') && segments.length > 0);
+    });
+    return { ...result, headers, ...(warnings.length > 0 ? { warnings } : {}) };
+  }
+
+  /** The asset pipeline's file names the deploy's text files mention, sorted; files not uploaded yet are skipped. */
+  private async scanLinks(deploy: DeployRecord): Promise<string[]> {
+    const names = new Set<string>();
+    for (const [path, file] of Object.entries(deploy.files)) {
+      if (!isText(path)) continue;
+      let text: string;
+      try {
+        text = await readFile(this.blobPath(file.sha256), 'utf8');
+      } catch {
+        continue;
+      }
+      for (const match of text.matchAll(LINKED_FILE)) names.add(match[0]);
+    }
+    return [...names].sort();
+  }
+
+  /**
+   * Every asset pipeline file a kept deploy of any site links (production, previews and unfinished ones): what
+   * pb-api adds to the asset garbage collector's live set. A deploy finished before the host recorded them is
+   * read once and remembered; an unfinished one is read each time.
+   */
+  linkedFiles(): Promise<string[]> {
+    return this.serial(async () => {
+      const names = new Set<string>();
+      for (const site of await this.listSites()) {
+        for (const deploy of await this.listDeploys(site)) {
+          let linked = deploy.linkedFiles;
+          if (linked === undefined) {
+            linked = await this.scanLinks(deploy);
+            if (deploy.status === 'ready') this.deploys.set(`${site}/${deploy.id}`, { ...deploy, linkedFiles: linked });
+          }
+          for (const name of linked) names.add(name);
+        }
+      }
+      return [...names].sort();
+    });
   }
 
   /** Makes a finished deploy live: promoting a preview, or rolling back to an earlier deploy. */

@@ -61,7 +61,7 @@ describe('publishSite: animations', () => {
       { timelineId: 'fade', trigger: 'scroll', scroll: { source: 'view' } },
       { timelineId: 'fade', trigger: 'scroll', scroll: { source: 'page' } },
     ]));
-    expect(result.files.map((file) => file.path)).toEqual(['about/index.html', 'index.html']);
+    expect(result.files.map((file) => file.path)).toEqual(['_headers', 'about/index.html', 'index.html']);
     const html = fileOf(result, 'index.html')?.content ?? '';
     expect(html).toContain('@keyframes pb-anim-fade');
     expect(html).toContain('@media screen and (prefers-reduced-motion: no-preference)');

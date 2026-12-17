@@ -1,6 +1,6 @@
 import type { AssetRef, SiteDocument } from '@portfolio-blog/schema-ts';
 import { describe, expect, it } from 'vitest';
-import { loadAssets, needsSceneRuntime, publishSite, type PublishedFile } from './index.js';
+import { loadAssets, needsSceneRuntime, publishSite, type PublishOptions, type PublishedFile } from './index.js';
 import { makeDoc, node } from './test/fixtures.js';
 
 const codes = (issues: { code: string }[]) => issues.map((issue) => issue.code);
@@ -55,6 +55,7 @@ describe('publishing 3D scenes', () => {
     const result = publishSite(sceneDoc(), { sceneRuntime: runtime, basePath: '/site' });
     expect(result.ok).toBe(true);
     expect(result.files.map((file) => file.path)).toEqual([
+      '_headers',
       'about/index.html',
       'assets/scene-boot.0123456789ab.js',
       'assets/scene-interaction.0123456789ad.wasm',
@@ -69,10 +70,23 @@ describe('publishing 3D scenes', () => {
     expect(codes(result.warnings)).toEqual(['needs-wasm-csp']);
   });
 
+  it('lets only the pages with a scene run Wasm, and fetch linked models from their asset server', () => {
+    const policies = (options: PublishOptions) => Object.fromEntries(
+      text(publishSite(sceneDoc(), { sceneRuntime: runtime, ...options }), '_headers').trim().split(/\n(?=\/)/)
+        .map((rule) => rule.split('\n  Content-Security-Policy: ')),
+    );
+    const { '/about/': about, '/': home } = policies({});
+    expect(about).not.toMatch(/wasm|blob/);
+    expect(home).toContain("script-src 'self' 'wasm-unsafe-eval';");
+    expect(home).toContain("img-src 'self' https: blob:;");
+    expect(home).toContain("connect-src 'self' blob: https://assets.example.com;");
+    expect(policies({ bundleAssets: true })['/']).toContain("connect-src 'self' blob:;");
+  });
+
   it('writes no runtime for a site without scenes, even when it is given', () => {
     const result = publishSite(makeDoc({ home: '/' }), { sceneRuntime: runtime });
     expect(result.ok).toBe(true);
-    expect(result.files.map((file) => file.path)).toEqual(['index.html']);
+    expect(result.files.map((file) => file.path)).toEqual(['_headers', 'index.html']);
     expect(result.warnings).toEqual([]);
   });
 
@@ -127,7 +141,7 @@ describe('publishing 3D scenes', () => {
     expect(needsSceneRuntime(doc)).toBe(false);
     const result = publishSite(doc);
     expect(result.ok).toBe(true);
-    expect(result.files.map((file) => file.path)).toEqual(['about/index.html', 'index.html']);
+    expect(result.files.map((file) => file.path)).toEqual(['_headers', 'about/index.html', 'index.html']);
   });
 
   // publishSite does not validate first, so a scene can be anything an imported file holds.

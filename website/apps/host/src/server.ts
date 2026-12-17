@@ -4,7 +4,7 @@
  * - **Sites**, at `<site>.<domain>` (production), `<deploy id>--<site>.<domain>` (one deploy's preview), and any
  *   custom domain mapped to a site, statically or by pb-api's domain map. Read-only: GET and HEAD of the deployed files.
  * - **Internal** names, an IP address or a single label (`pb-host`, as a proxy's container reaches it): only
- *   `/healthz`, `/metrics` and `/tls/ask`. Public site names always have a dot.
+ *   `/healthz`, `/metrics`, `/tls/ask` and `/v1/admin/linked-files`. Public site names always have a dot.
  * - **The deploy API**, at the API address (by default the bare `<domain>`, and always the loopback names):
  *
  *       GET  /healthz                                          liveness
@@ -16,6 +16,7 @@
  *       PUT  /v1/sites/{site}/deploys/{id}/files/{sha256}      upload one file the deploy is missing (raw body)
  *       POST /v1/sites/{site}/deploys/{id}/finish              finish it: serve its preview, and go live if asked
  *       POST /v1/sites/{site}/production                       make a finished deploy live: { deploy }
+ *       GET  /v1/admin/linked-files                            the asset pipeline files kept deploys link (for pb-api)
  *
  * Every API request needs a deploy token from pb-api (`Authorization: Bearer pbdt1.…`, checked with `deployKeys`) for
  * its site and action, or the host's own token when one is set (the legacy single token, which reaches every site);
@@ -29,6 +30,11 @@
  *     POST finish                deploy, and promote when the deploy is for production
  *     POST production            promote
  *
+ * `GET /v1/admin/linked-files` needs the token pb-api and the host share (`adminToken`), and answers 404 without one.
+ *
+ * Sites are served with the security headers in headers.ts: each page's Content-Security-Policy from its deploy's
+ * `_headers` (or the host default), and HSTS when the sites URL is https.
+ *
  * Every answer carries an `X-Request-ID` (the client's, when it sent a plausible one), and is logged once, with it,
  * as a structured entry. Entries never hold the token, other headers or query strings.
  */
@@ -40,10 +46,11 @@ import type { DomainMap, DomainSource } from './domain-map.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { contentTypeFor, isFingerprinted } from './content-types.js';
+import { DEFAULT_CSP, SITE_HEADERS, forHttp, type CspMode } from './headers.js';
 import { METRICS_CONTENT_TYPE, REQUEST_ID_HEADER, Registry, requestId } from './observe.js';
 import { buildInfo } from './version.js';
 import { PREVIEW_SEPARATOR, isDeployId, isSiteName } from './names.js';
-import { HostError, type DeployRecord, type HostStore, type SiteRecord } from './store.js';
+import { HostError, pathSegments, resolveFile, type DeployRecord, type HostStore, type SiteRecord } from './store.js';
 
 export const DEPLOY_HEADER = 'X-PB-Deploy';
 
@@ -71,6 +78,12 @@ export interface HostConfig {
   deployKeys?: KeySource;
   /** A token for `GET /metrics` alone, for a host with deploy keys and no legacy token. */
   metricsToken?: string;
+  /** The token pb-api reads `GET /v1/admin/linked-files` with (the domain map's, PB_API_HOST_TOKEN); unset turns it off. */
+  adminToken?: string;
+  /** Where pages' Content-Security-Policy comes from (default `manifest`: the deploy's `_headers`, else DEFAULT_CSP). */
+  csp?: CspMode;
+  /** HSTS's max-age in seconds, sent only when `sitesUrl` is https; 0 sends none. Default one year. */
+  hstsMaxAge?: number;
   /** The clock, in milliseconds (tests move it). */
   now?: () => number;
   /** Extra host names that serve a site's production deploy, e.g. `{ 'www.example.com': 'blog' }`. */
@@ -253,6 +266,12 @@ export function createHost(config: HostConfig): Host {
   const now = config.now ?? Date.now;
   const legacyToken = config.token || undefined;
   const metricsToken = config.metricsToken || undefined;
+  const adminToken = config.adminToken || undefined;
+  const cspMode = config.csp ?? 'manifest';
+  const https = sites.protocol === 'https:';
+  const hstsMaxAge = config.hstsMaxAge ?? 31_536_000;
+  /** A policy as sent: over plain http, without the upgrade to https that would break every request. */
+  const policy = (csp: string) => (https ? csp : forHttp(csp));
 
   const siteOrigin = (label: string) => `${sites.protocol}//${label}.${sites.host}`;
   const productionUrl = (site: string) => {
@@ -286,6 +305,7 @@ export function createHost(config: HostConfig): Host {
       ...(deploy.finishedAt !== undefined ? { finishedAt: deploy.finishedAt } : {}),
       fileCount: deploy.fileCount,
       bytes: deploy.bytes,
+      ...(deploy.warnings !== undefined ? { warnings: deploy.warnings } : {}),
       previewUrl: previewUrl(deploy.site, deploy.id),
       production: deploy.id === live,
     };
@@ -452,6 +472,7 @@ export function createHost(config: HostConfig): Host {
         const deploy = await store.finishDeploy(site, rest[1]!);
         const live = (await store.getSite(site)).production;
         log({ msg: 'deploy ready', site, deploy: deploy.id, live: deploy.id === live, ...who(auth) });
+        for (const warning of deploy.warnings ?? []) log({ msg: 'deploy warning', site, deploy: deploy.id, warning });
         sendJson(res, 200, { deploy: describeDeploy(deploy, live) });
         return;
       }
@@ -481,8 +502,8 @@ export function createHost(config: HostConfig): Host {
   }
 
   /**
-   * Answers the routes of the host's own addresses, the API's and the internal ones: health, metrics and the TLS
-   * ask. Says whether it did.
+   * Answers the routes of the host's own addresses, the API's and the internal ones: health, metrics, the TLS ask
+   * and the linked files. Says whether it did.
    */
   async function handleOwn(req: IncomingMessage, res: ServerResponse, info: RequestInfo): Promise<boolean> {
     const { path } = info;
@@ -502,6 +523,13 @@ export function createHost(config: HostConfig): Host {
       res.end(text);
       return true;
     }
+    if (path === '/v1/admin/linked-files' && req.method === 'GET') {
+      info.route = 'GET /v1/admin/linked-files';
+      if (adminToken === undefined) throw new HostError(404, 'not-found', 'There is nothing here.');
+      if (!sameToken(bearer(req), adminToken)) refuse('wrong-token', 401, 'unauthorized', 'The linked files need the token pb-api and the host share.');
+      sendJson(res, 200, { files: await store.linkedFiles() });
+      return true;
+    }
     if (path === '/tls/ask' && req.method === 'GET') {
       info.route = 'GET /tls/ask';
       const allowed = await mayCertify(hostName(new URL(req.url ?? '/', 'http://host.invalid').searchParams.get('domain') ?? ''));
@@ -512,18 +540,11 @@ export function createHost(config: HostConfig): Host {
     return false;
   }
 
-  /** The file of `deploy` a URL path names: the file itself, or the folder's `index.html`. */
-  function resolveFile(deploy: DeployRecord, segments: string[], trailingSlash: boolean): string | undefined {
-    const has = (path: string) => Object.hasOwn(deploy.files, path);
-    const joined = segments.join('/');
-    if (segments.length === 0) return has('index.html') ? 'index.html' : undefined;
-    if (!trailingSlash && has(joined)) return joined;
-    return has(`${joined}/index.html`) ? `${joined}/index.html` : undefined;
-  }
-
   async function serveFile(req: IncomingMessage, res: ServerResponse, deploy: DeployRecord, path: string, status: number): Promise<void> {
     const file = deploy.files[path]!;
     const etag = `"${file.sha256}"`;
+    const own = cspMode === 'manifest' ? deploy.headers?.[path]?.csp : undefined;
+    if (own !== undefined) res.setHeader('Content-Security-Policy', policy(own));
     res.setHeader('Content-Type', contentTypeFor(path));
     res.setHeader('ETag', etag);
     res.setHeader('Cache-Control', status === 200 && isFingerprinted(path) ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate');
@@ -548,6 +569,8 @@ export function createHost(config: HostConfig): Host {
 
   async function handleSite(req: IncomingMessage, res: ServerResponse, where: { site: string; deploy?: string }, rawPath: string): Promise<void> {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    for (const [name, value] of Object.entries(SITE_HEADERS)) res.setHeader(name, value);
+    if (cspMode !== 'off') res.setHeader('Content-Security-Policy', policy(DEFAULT_CSP));
     const preview = where.deploy !== undefined;
     // Previews are for people to look at, not for search engines to index next to the real site.
     if (preview) res.setHeader('X-Robots-Tag', 'noindex, nofollow');
@@ -563,10 +586,8 @@ export function createHost(config: HostConfig): Host {
       sendText(res, 404, preview ? 'There is no such preview.\n' : 'Nothing has been published to this site yet.\n', head);
       return;
     }
-    let segments: string[];
-    try {
-      segments = rawPath.split('/').filter((segment) => segment !== '').map((segment) => decodeURIComponent(segment));
-    } catch {
+    const segments = pathSegments(rawPath);
+    if (segments === undefined) {
       sendText(res, 400, 'Bad address.\n', head);
       return;
     }
@@ -574,9 +595,10 @@ export function createHost(config: HostConfig): Host {
       sendText(res, 200, 'User-agent: *\nDisallow: /\n', head);
       return;
     }
-    // Paths are only ever looked up in the deploy's file list, so "..", "%2F" and the like simply find nothing.
-    const path = resolveFile(deploy, segments, rawPath.endsWith('/') && segments.length > 0);
-    if (path !== undefined) {
+    // Paths are only ever looked up in the deploy's file list, so "..", "%2F" and the like simply find nothing. The
+    // host reads `_headers` itself; it is not one of the site's pages.
+    const path = resolveFile(deploy.files, segments, rawPath.endsWith('/') && segments.length > 0);
+    if (path !== undefined && path !== '_headers') {
       await serveFile(req, res, deploy, path, 200);
       return;
     }
@@ -589,6 +611,9 @@ export function createHost(config: HostConfig): Host {
 
   async function route(req: IncomingMessage, res: ServerResponse, info: RequestInfo): Promise<void> {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    // Browsers ignore HSTS over plain http, so it is only sent when the sites are https. Without includeSubDomains: a
+    // custom apex domain would otherwise force https on its owner's other subdomains.
+    if (https && hstsMaxAge > 0) res.setHeader('Strict-Transport-Security', `max-age=${hstsMaxAge}`);
     if (!info.path.startsWith('/')) {
       sendText(res, 400, 'Bad address.\n');
       return;

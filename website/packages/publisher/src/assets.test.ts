@@ -68,7 +68,7 @@ describe('publishing with bundled assets', () => {
 
   it('puts the base path in front of bundled files', () => {
     const result = publishSite(docWith([hero.ref], ['img-hero']), { bundleAssets: true, basePath: '/site' });
-    expect(result.files[0]!.content).toContain('src="/site/assets/hero-640w.');
+    expect(result.files.find((f) => f.path === 'index.html')!.content).toContain('src="/site/assets/hero-640w.');
     // The files themselves still go at the root of the output.
     expect(result.assets[0]!.path.startsWith('assets/')).toBe(true);
   });
@@ -76,7 +76,7 @@ describe('publishing with bundled assets', () => {
   it('links the pipeline instead when not bundling, and warns when it is this computer', () => {
     const result = publishSite(docWith([hero.ref], ['img-hero']));
     expect(result.assets).toEqual([]);
-    expect(result.files[0]!.content).toContain(`${SERVER}/hero-320w.`);
+    expect(result.files.find((f) => f.path === 'index.html')!.content).toContain(`${SERVER}/hero-320w.`);
     expect(result.warnings).toContainEqual(expect.objectContaining({ code: 'local-asset', assetId: 'img-hero' }));
     expect(result.warnings.find((w) => w.code === 'local-asset')!.message).toContain('127.0.0.1:8787');
 
@@ -89,7 +89,7 @@ describe('publishing with bundled assets', () => {
     const doc = docWith([plain], ['img-plain']);
     const result = publishSite(doc, { bundleAssets: true });
     expect(result.assets).toEqual([]);
-    expect(result.files[0]!.content).toContain('src="http://localhost:3000/fern.png"');
+    expect(result.files.find((f) => f.path === 'index.html')!.content).toContain('src="http://localhost:3000/fern.png"');
     expect(result.warnings.filter((w) => w.assetId === 'img-plain').map((w) => w.code)).toEqual(['local-asset']);
     // A post's cover and an image in its body are the same.
     const post = { id: 'p', route: '/blog/p', title: 'P', publishedAt: '2024-01-01T00:00:00Z', body: '![A fern](asset:img-plain)', coverImage: { assetId: 'img-plain', alt: 'A fern' } };

@@ -17,14 +17,22 @@ describe('publishSite: files', () => {
   it('writes one file per page, at the path its route maps to', () => {
     const result = publishSite(doc());
     expect(result.ok).toBe(true);
-    expect(result.files.map((file) => file.path)).toEqual(['404.html', 'about/index.html', 'blog/hello/index.html', 'index.html']);
+    expect(result.files.map((file) => file.path)).toEqual(['404.html', '_headers', 'about/index.html', 'blog/hello/index.html', 'index.html']);
     expect(result.pages).toEqual([
       { kind: 'page', pageId: 'notFound', route: '/404', path: '404.html' },
       { kind: 'page', pageId: 'about', route: '/about', path: 'about/index.html' },
       { kind: 'page', pageId: 'post', route: '/blog/hello', path: 'blog/hello/index.html' },
       { kind: 'page', pageId: 'home', route: '/', path: 'index.html' },
     ].sort((a, b) => a.route.localeCompare(b.route, 'en')) as unknown[]);
-    expect(result.files.every((file) => file.contentType === 'text/html; charset=utf-8')).toBe(true);
+    expect(result.files.filter((file) => file.path !== '_headers').every((file) => file.contentType === 'text/html; charset=utf-8')).toBe(true);
+  });
+
+  it('writes each page\'s Content-Security-Policy to _headers, at the exact path it is served at', () => {
+    const headers = fileOf(doc(), '_headers', { basePath: '/blog' })!.content;
+    const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https:; font-src 'self' https:; "
+      + "media-src 'self' https:; connect-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; "
+      + "object-src 'none'; upgrade-insecure-requests";
+    expect(headers).toBe(['/', '/404.html', '/about/', '/blog/hello/'].map((path) => `${path}\n  Content-Security-Policy: ${policy}\n`).join(''));
   });
 
   it('writes complete standalone documents with the page title', () => {
@@ -81,7 +89,7 @@ describe('publishSite: files', () => {
   it('handles page ids that are names on Object.prototype', () => {
     const odd = makeDoc({ home: '/' });
     Object.defineProperty(odd.pages, '__proto__', { value: { id: '__proto__', route: '/proto', title: 'P' }, enumerable: true });
-    expect(pathsOf(odd)).toEqual(['index.html', 'proto/index.html']);
+    expect(pathsOf(odd)).toEqual(['_headers', 'index.html', 'proto/index.html']);
   });
 });
 
@@ -89,7 +97,7 @@ describe('publishSite: sitemap and robots', () => {
   const doc = () => makeDoc({ home: '/', about: '/about', notFound: '/404' });
 
   it('adds neither without a siteUrl', () => {
-    expect(pathsOf(doc())).toEqual(['404.html', 'about/index.html', 'index.html']);
+    expect(pathsOf(doc())).toEqual(['404.html', '_headers', 'about/index.html', 'index.html']);
   });
 
   it('lists every page except the 404 page', () => {
@@ -144,7 +152,7 @@ describe('publishSite: base path', () => {
   });
 
   it('still writes the files at the root of the output', () => {
-    expect(pathsOf(linkDoc(), { basePath: '/blog' })).toEqual(['404.html', 'about/index.html', 'index.html']);
+    expect(pathsOf(linkDoc(), { basePath: '/blog' })).toEqual(['404.html', '_headers', 'about/index.html', 'index.html']);
   });
 
   it('keeps routes as written in the page list', () => {
@@ -199,7 +207,7 @@ describe('publishSite: base path', () => {
 
   it('skips robots.txt under a base path, with a warning, but keeps the sitemap', () => {
     const result = publishSite(linkDoc(), { siteUrl: 'https://me.github.io/site' });
-    expect(pathsOf(linkDoc(), { siteUrl: 'https://me.github.io/site' })).toEqual(['404.html', 'about/index.html', 'index.html', 'sitemap.xml']);
+    expect(pathsOf(linkDoc(), { siteUrl: 'https://me.github.io/site' })).toEqual(['404.html', '_headers', 'about/index.html', 'index.html', 'sitemap.xml']);
     expect(codes(result.warnings)).toEqual(['no-robots-txt']);
     expect(result.warnings[0]?.message).toContain('https://me.github.io/site/sitemap.xml');
   });

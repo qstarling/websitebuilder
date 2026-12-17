@@ -131,6 +131,28 @@ export function testSigner(): { keys: KeySource; kid: string; publicKey: string;
   };
 }
 
+/** One GET of `path` at the host name `hostName`, answered by `host` on a server of its own. */
+export async function serveOnce(host: Host, path: string, hostName: string): Promise<Response> {
+  const server = createServer(host.handle);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    return await new Promise((resolve, reject) => {
+      httpRequest({ host: '127.0.0.1', port, path, headers: { host: hostName } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, text, json: () => JSON.parse(text) });
+        });
+      }).on('error', reject).end();
+    });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
 async function* chunks(content: string) {
   yield Buffer.from(content);
 }

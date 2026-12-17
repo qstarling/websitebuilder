@@ -24,6 +24,7 @@ import {
   type RenderWarning,
 } from '@portfolio-blog/renderer';
 import { FEED_PATH, rssFeed, type FeedEntry } from './feed.js';
+import { HEADERS_PATH, headersFile } from './headers.js';
 import { findPathConflicts, routeToPath } from './routes.js';
 import { modelFile, readSceneRuntime, sceneAssetIds, type SceneRuntime } from './scenes.js';
 import type { PublishIssue, PublishOptions, PublishResult, PublishedAsset, PublishedFile, PublishedPage } from './types.js';
@@ -480,6 +481,8 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
 
   if (errors.length > 0) return { ok: false, files: [], pages, assets: [], errors, warnings };
 
+  /** The asset servers linked assets are fetched from, which a 3D page's policy lets it reach. */
+  const linkedOrigins = new Set<string>();
   for (const asset of usedAssetRefs) {
     // A model the pipeline never processed (one a version 8 document linked by URL) has no file to copy, and an image
     // whose pages would still link a file not copied (one without variants) is not bundled either.
@@ -494,6 +497,10 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     }
     if (bundled) continue;
     const urls: unknown[] = [asset.url, ...(Array.isArray(asset.variants) ? asset.variants.map((variant: unknown) => (isRecord(variant) ? variant.url : undefined)) : [])];
+    for (const url of urls) {
+      const origin = typeof url === 'string' ? /^https?:\/\/[^/?#\s]+/i.exec(url)?.[0] : undefined;
+      if (origin !== undefined) linkedOrigins.add(origin.toLowerCase());
+    }
     const local = urls.find((url): url is string => typeof url === 'string' && isLocalUrl(url));
     if (local !== undefined) {
       const host = local.replace(/^https?:\/\//i, '').split(/[/?#]/)[0];
@@ -531,6 +538,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     siteBase === null || page.path === '404.html' ? renderOptions : { ...renderOptions, siteUrl: siteBase, canonical: `${siteBase}${page.route}` };
   let needsMotionScript = false;
   const scenePages: string[] = [];
+  const sceneFiles = new Set<string>();
   const siteWarnings = warningReporter(warnings);
   for (const page of pages) {
     let rendered: RenderResult;
@@ -551,9 +559,18 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
         : { collection: page.collection!, ...(page.contentId === undefined ? {} : { contentId: page.contentId }) };
     for (const warning of rendered.warnings) siteWarnings.report(warning, about);
     if (rendered.motionScript) needsMotionScript = true;
-    if (rendered.scenes) scenePages.push(page.route);
+    if (rendered.scenes) {
+      scenePages.push(page.route);
+      sceneFiles.add(page.path);
+    }
     files.push({ path: page.path, content: rendered.html, contentType: HTML });
   }
+
+  files.push({
+    path: HEADERS_PATH,
+    content: headersFile(pages.map((page) => page.path), sceneFiles, [...linkedOrigins].sort()),
+    contentType: 'text/plain; charset=utf-8',
+  });
 
   // Only sites with animations that need it get the script; every other site stays free of JavaScript.
   if (needsMotionScript) {

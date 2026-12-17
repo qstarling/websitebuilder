@@ -1,8 +1,11 @@
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseDomainMap, type DomainMap } from './domain-map.js';
+import { DEFAULT_CSP } from './headers.js';
 import { HostStore } from './store.js';
-import { createHost, hostName } from './server.js';
-import { TOKEN, sha256, startTestHost, tempDir, type TestHost } from './test/helpers.js';
+import { createHost, hostName, type HostConfig } from './server.js';
+import { TOKEN, deployTo, serveOnce, sha256, startTestHost, tempDir, type TestHost } from './test/helpers.js';
 
 let t: TestHost;
 beforeEach(async () => {
@@ -113,6 +116,106 @@ describe('serving sites', () => {
     const started = await t.api('POST', '/v1/sites/blog/deploys', { files: [{ path: 'index.html', sha256: sha256('new'), size: 3 }] });
     const id = started.json().deploy.id;
     expect((await t.request('GET', '/', { host: `${id}--blog.localhost` })).status).toBe(404);
+  });
+});
+
+describe('security headers', () => {
+  const policy = (name: string) => `default-src 'none'; script-src 'self'${name === '3d' ? " 'wasm-unsafe-eval'" : ''}; upgrade-insecure-requests`;
+  const pages = {
+    ...site,
+    'scene/index.html': '<h1>3D</h1>',
+    _headers: [
+      '# from the publisher',
+      '/',
+      `  Content-Security-Policy: ${policy('text')}`,
+      '  Set-Cookie: session=1; Domain=localhost',
+      '/scene/',
+      `  content-security-policy: ${policy('3d')}`,
+      '/404.html',
+      `  Content-Security-Policy: ${policy('text')}`,
+      '/*',
+      '  Access-Control-Allow-Origin: *',
+      '/gone/',
+      `  Content-Security-Policy: ${policy('text')}`,
+      '',
+    ].join('\n'),
+  };
+
+  it('sends each page its policy from _headers, drops every other header, and never serves the file', async () => {
+    const deploy = await t.deploy('blog', pages, true);
+    expect(deploy.warnings).toEqual([
+      '_headers line 4: the header "Set-Cookie" is not sent; the host takes only Content-Security-Policy from _headers.',
+      '_headers line 9: only exact paths are used, not "/*".',
+      '_headers line 11: no file of the deploy is served at /gone/.',
+    ]);
+    const csp = async (path: string, host = 'blog.localhost') => (await t.request('GET', path, { host })).headers['content-security-policy'];
+    // Over plain http, without the upgrade to https.
+    expect(await csp('/')).toBe("default-src 'none'; script-src 'self'");
+    expect(await csp('/scene')).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'");
+    expect(await csp('/scene/', `${deploy.id}--blog.localhost`)).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'");
+    expect(await csp('/nope')).toBe("default-src 'none'; script-src 'self'");
+    // Pages _headers does not name, and other files, get the host's default.
+    expect(await csp('/about/')).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(await csp('/feed.xml')).toContain("default-src 'none'");
+    const home = await t.request('GET', '/', { host: 'blog.localhost' });
+    expect(home.headers['set-cookie']).toBeUndefined();
+    expect(home.headers['access-control-allow-origin']).toBeUndefined();
+    expect(home.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(home.headers['cross-origin-opener-policy']).toBe('same-origin');
+    expect(home.headers['permissions-policy']).toContain('camera=()');
+    expect(home.headers['strict-transport-security']).toBeUndefined();
+    const hidden = await t.request('GET', '/_headers', { host: 'blog.localhost' });
+    expect(hidden.status).toBe(404);
+    expect(hidden.text).toBe('<h1>lost</h1>');
+  });
+
+  it('falls back to the default for a deploy finished before the host read _headers', async () => {
+    const deploy = await t.deploy('blog', pages, true);
+    const path = join(t.root, 'sites', 'blog', 'deploys', `${deploy.id}.json`);
+    const { headers: _headers, warnings: _warnings, linkedFiles: _linked, ...old } = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify(old));
+    const fresh = await HostStore.open(t.root);
+    const host = createHost({ store: fresh, sitesUrl: 'http://localhost:8790', allowedOrigins: [], token: TOKEN });
+    const res = await serveOnce(host, '/', 'blog.localhost');
+    expect(res.headers['content-security-policy']).toContain("'wasm-unsafe-eval'");
+  });
+
+  it('sends HSTS only for https sites, and the policies as written; --csp default and off', async () => {
+    const root = await tempDir();
+    try {
+      const store = await HostStore.open(root);
+      await deployTo(store, 'blog', pages, { production: true });
+      const csp = (config: Partial<HostConfig>) => serveOnce(createHost({ store, sitesUrl: 'https://sites.example', allowedOrigins: [], token: TOKEN, ...config }), '/', 'blog.sites.example');
+      const https = await csp({});
+      expect(https.headers['strict-transport-security']).toBe('max-age=31536000');
+      expect(https.headers['content-security-policy']).toBe(policy('text'));
+      expect((await csp({ hstsMaxAge: 0 })).headers['strict-transport-security']).toBeUndefined();
+      expect((await csp({ csp: 'default' })).headers['content-security-policy']).toBe(DEFAULT_CSP);
+      expect((await csp({ csp: 'off' })).headers['content-security-policy']).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the linked files', () => {
+  it('lists the asset files every kept deploy links, for pb-api with its token, and only at the host\'s own names', async () => {
+    const shared = await startTestHost({ adminToken: 'shared-secret' });
+    try {
+      await shared.deploy('blog', { 'index.html': '<img srcset="https://assets.example/files/hero-640w.0123456789ab.avif 640w">', 'about/index.html': 'none' }, true);
+      await shared.deploy('blog', { 'index.html': '<a href="/files/cube.ba9876543210.glb">', 'feed.xml': 'hero-640w.0123456789ab.avif' });
+      await deployTo(shared.store, 'other', { 'app.js': 'load("logo-320w.aaaaaaaaaaaa.png")', 'x.png': 'pic-320w.bbbbbbbbbbbb.png' }, { finish: false });
+      const files = (host = 'localhost:8790', token = 'shared-secret') =>
+        shared.request('GET', '/v1/admin/linked-files', { host, headers: { authorization: `Bearer ${token}` } });
+      expect((await files()).json()).toEqual({ files: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif', 'logo-320w.aaaaaaaaaaaa.png'] });
+      expect((await files('pb-host:8790')).status).toBe(200);
+      expect((await files('localhost:8790', TOKEN)).status).toBe(401);
+      expect((await files('blog.localhost')).status).toBe(404);
+    } finally {
+      await shared.close();
+    }
+    // Without the shared token there is no such route.
+    expect((await t.request('GET', '/v1/admin/linked-files', { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
   });
 });
 

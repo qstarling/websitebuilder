@@ -31,6 +31,7 @@ describe('publishSite: posts and projects', () => {
     const result = publishSite(blogDoc());
     expect(result.ok).toBe(true);
     expect(result.files.map((file) => file.path)).toEqual([
+      '_headers',
       'about/index.html',
       'blog/first/index.html',
       'blog/index.html',
@@ -110,7 +111,7 @@ describe('publishSite: posts and projects', () => {
     const doc: SiteDocument = { ...makeDoc({}), content: { posts: [item('only')], projects: [], postsListing: { route: '/', title: 'Blog' } } };
     const result = publishSite(doc);
     expect(result.ok).toBe(true);
-    expect(result.files.map((file) => file.path)).toEqual(['blog/only/index.html', 'index.html']);
+    expect(result.files.map((file) => file.path)).toEqual(['_headers', 'blog/only/index.html', 'index.html']);
     expect(codes(result.warnings)).toEqual([]);
   });
 });
