@@ -6,6 +6,13 @@ The flags and variables themselves are in the [README](README.md#configuration).
 
 ## Deploy
 
+**From a release.** Each release ([RELEASING.md](../../RELEASING.md)) has `pb-api_<version>_<os>_<arch>.tar.gz` (pb-api
+and pb-load, static binaries for Linux and macOS), `pb-editor-<version>.tar.gz` (the editor, for `-editor-dir`) and
+the image `ghcr.io/qstarling/pb-api:<version>`, which holds the editor and serves on port 8791 as a non-root user,
+with `/data` for the SQLite database. [`website/deploy`](../../deploy/README.md) runs the image with pb-assets, pb-host
+and Caddy in front. `pb-api version` prints what a binary is; `pb_api_build_info{version,commit,goversion}` says it in
+the metrics.
+
 **One node, SQLite.** One pb-api process owns one database file. Put it behind a reverse proxy that terminates TLS,
 and keep pb-api on the loopback address:
 
@@ -128,7 +135,8 @@ pg_dump -Fc --no-owner -f /var/backups/pb-api/$(date +%F).dump "$PB_API_DATABASE
   compromise (see Rotate). Deploys pause until pb-host and pb-assets have the new public key.
 - `PB_API_METRICS_TOKEN` and `PB_API_HOST_TOKEN`, which can simply be replaced.
 
-pb-api's backups do not include pb-host's sites or pb-assets' files; back up their folders too.
+pb-api's backups do not include pb-host's sites or pb-assets' files: back them up with their own `backup` commands
+([pb-host](../../apps/host/OPERATIONS.md), [pb-assets](../asset-pipeline/OPERATIONS.md)).
 
 [litestream](https://litestream.io) can stream a SQLite database to object storage, for point-in-time recovery
 between nightly backups. pb-api works with it, but does not need it, and its tests do not cover it.
@@ -281,8 +289,10 @@ claims its domain first, so none is checked twice. Pending claims older than 7 d
 
 ## Monitor
 
-Each service answers `GET /healthz` (the process is up) and `GET /metrics` (Prometheus text, with its token).
-pb-api also answers `GET /readyz`, which is 200 only while the database answers: use it for the load balancer.
+Each service answers `GET /healthz` (the process is up) and `GET /metrics` (Prometheus text, with its token), and
+has a `health` command that checks `/healthz` for a container's health check (pb-api's and pb-assets'
+`health -addr host:port`). pb-api also answers `GET /readyz`, which is 200 only while the database answers: use it
+for the load balancer. Each service's metrics include a `*_build_info` gauge whose labels name the version running.
 
 Audit events are rows of `audit_events`, each with its `kind`, the user who acted and a `target`. Those a request
 makes are also log lines with `"msg":"audit"`. The others are rows only: a scheduled purge's `project-purge` (the sweep

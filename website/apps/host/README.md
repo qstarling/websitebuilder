@@ -8,7 +8,13 @@ or CDN you like.
 ```sh
 pnpm --filter @portfolio-blog/host build
 node apps/host/dist/bin.js serve          # http://localhost:8790, keeping deploys in ./host-store
+node apps/host/dist/bin.js check --verify # check the store, changing nothing
+node apps/host/dist/bin.js backup --out backups/$(date +%F)  # copy it, safe while it serves
+node apps/host/dist/bin.js version        # the release and commit it was built from
 ```
+
+Releases ship it as an npm package and an image ([RELEASING.md](../../RELEASING.md)); installing, backing up,
+restoring, checking and upgrading it are in [OPERATIONS.md](OPERATIONS.md).
 
 Then deploy from the editor's publish dialog (**Deploy preview** or **Deploy live**), or from the command line:
 

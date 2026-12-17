@@ -21,7 +21,8 @@ go run ./cmd/pb-api invite create -days 7                      # an invite code,
 go run ./cmd/pb-api user disable alice                         # disable an account and end its sessions
 go run ./cmd/pb-api user recovery-codes alice                  # print new recovery codes (an account with no passkey)
 go run ./cmd/pb-api keys generate -out signing.pem > keys.json # the token signing key, and its public key list
-go run ./cmd/pb-api keys public old.pem signing.pem > keys.json # the public key list of several signing keys
+                                                               # (-if-missing: keep the key already there)
+go run ./cmd/pb-api keys public -out keys.json old.pem signing.pem # the public key list of several signing keys
 go run ./cmd/pb-api site claim -name blog -owner alice         # a site already on pb-host, owned by alice here
 go run ./cmd/pb-api backup -out backups/$(date +%F).db         # a consistent copy of the SQLite database, mode 0600
 go run ./cmd/pb-api restore -from backups/2026-12-01.db -force # with pb-api stopped; ends restored credentials, lists users to review
@@ -29,9 +30,12 @@ go run ./cmd/pb-api check                                      # check the datab
 go run ./cmd/pb-api check -after-restore                       # after pg_restore: end restored credentials, review, check
 go run ./cmd/pb-api retention run -dry-run                     # what retention would prune and purge now
 go run ./cmd/pb-load -url https://staging.example.com -users 20 # an editor-like load test, see OPERATIONS.md#capacity
+go run ./cmd/pb-api version -json                              # the build's version, commit, date and Go version
+go run ./cmd/pb-api health -addr 127.0.0.1:8791                # exit 0 if the pb-api there answers /healthz
 ```
 
-Backups, restores, retention, monitoring, upgrades and capacity are in [OPERATIONS.md](OPERATIONS.md).
+Releases ship pb-api and pb-load as binaries and as an image ([RELEASING.md](../../RELEASING.md)). Deploying them,
+backups, restores, retention, monitoring, upgrades and capacity are in [OPERATIONS.md](OPERATIONS.md).
 
 ## Configuration
 

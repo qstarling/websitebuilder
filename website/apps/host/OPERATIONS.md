@@ -1,0 +1,64 @@
+# Operating pb-host
+
+How to run pb-host in production: install it, back up its store, restore it, check it, upgrade it and monitor it.
+Its options and what to set up around it (DNS, TLS, deploy keys) are in the [README](README.md#running-it-for-real);
+[`website/deploy`](../../deploy/README.md) runs it with the rest of the platform in Docker.
+
+## Install
+
+Each release ([RELEASING.md](../../RELEASING.md)) has:
+
+- the image `ghcr.io/qstarling/pb-host:<version>`, which serves `--root /data` on port 8790 as a non-root user;
+- `pb-host-<version>.tgz`, an npm package with no dependencies: `npm install --global ./pb-host-1.2.3.tgz` puts
+  `pb-host` on the path (Node 22 or later).
+
+`pb-host version` prints the release and commit it was built from; `pb_host_build_info{version,commit}` says the same
+in the metrics.
+
+One `pb-host` process owns a store. Run it as its own user, owning `--root`, behind a proxy that terminates TLS.
+
+## Back up
+
+```sh
+pb-host backup --root /var/lib/pb-host --out /var/backups/pb-host/$(date +%F)
+```
+
+It is safe while pb-host serves, with no lock: it copies each deploy's files and then its record, skips a deploy
+that is still being uploaded or that pruning removes meanwhile, and copies each site's `site.json` last, after the
+deploy it points to. Files are named by their hash, so a backup never holds a half-written one. `--out` must not
+exist yet.
+
+The store holds only published sites, which can always be deployed again from their projects; but a backup keeps
+their history, the production deploy and the previews. Copy backups off the machine.
+
+## Restore
+
+Stop pb-host, check the backup, and put it in the store's place:
+
+```sh
+pb-host check --root /var/backups/pb-host/2026-01-31 --verify
+mv /var/lib/pb-host /var/lib/pb-host.old && cp -a /var/backups/pb-host/2026-01-31 /var/lib/pb-host
+```
+
+Deploys made after the backup are gone; deploy them again.
+
+## Check
+
+`pb-host check --root <dir>` reads a store, or a backup, and changes nothing. It checks that every deploy record parses
+and is named for its id; that every file a finished deploy lists exists with its size (`--verify` also reads each
+and compares its SHA-256); that each site's production deploy exists and is finished; and that its history is well
+formed. Temporary files older than an hour are warnings, files no deploy lists are notes. It exits 1 on any problem.
+
+Run it after a restore, after an upgrade, and now and then with `--verify` to catch a disk that rots.
+
+## Upgrade
+
+Back up, read the release notes, then replace the package or image and restart. Deploys in progress fail and are
+retried by the editor or `pb deploy`. When a release changes the deploy tokens or the key list, upgrade pb-host before
+pb-api: verifiers accept the old and the new form.
+
+## Monitor
+
+`GET /healthz` on the API address answers while the process serves (`pb-host`'s image checks it itself). With
+`$PB_HOST_METRICS_TOKEN`, `GET /metrics` serves the metrics listed in pb-api's
+[OPERATIONS.md](../../services/platform/OPERATIONS.md#monitor), with the alerts worth having.

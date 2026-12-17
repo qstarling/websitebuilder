@@ -28,7 +28,10 @@ Everything lives in [`website/`](website/), a pnpm + Turborepo monorepo with one
 | `website/services/platform/` | (Go module) | `pb-api`: accounts that sign in with passkeys (with recovery codes and sessions), sites and their members, and projects whose documents are kept as an append-only history of revisions with named configurations. Checks documents exactly as the editor does. Issues API tokens for the CLI, and the short-lived signed deploy and upload tokens pb-host and pb-assets check. SQLite or PostgreSQL. See its [README](website/services/platform/README.md). |
 
 [`website/website_overview`](website/website_overview) describes the **target architecture** for the whole platform.
-Parts of it are not built yet, such as backups and key rotation tooling.
+Releases ship every service as binaries, npm packages and container images, and
+[`website/deploy`](website/deploy/README.md) runs the whole platform on one machine with Docker Compose (see
+[RELEASING.md](website/RELEASING.md)). Each service has backup and check commands, and pb-api's signing key rotates
+without downtime: see each service's OPERATIONS.md.
 
 ## Getting started
 
@@ -93,8 +96,9 @@ draft: it stays in the document but is not published. Each collection can have a
 The publisher writes one page per published item and one per listing, adds them to `sitemap.xml` with their dates,
 and fails (writing nothing) if an item's route clashes with a page or another item. Markdown is rendered by the
 renderer's own small, safe renderer: raw HTML in a body is shown as text, links go through the same URL checks as
-the rest of the site, and images (in the body or as a cover) must be absolute `https://` addresses; only image
-elements on pages go through the asset pipeline so far.
+the rest of the site. An image, in a body or as a cover, is either one of the document's images (`asset:<id>` in a
+body, `assetId` for a cover), which goes through the asset pipeline like an image element on a page, or an absolute
+http(s) address, shown as it is.
 
 A collection with a listing page also gets tag pages: `<listing>/tags` lists every tag of its published items, and
 `<listing>/tags/<slug>` lists the items with that tag (`Web Dev` becomes `/blog/tags/web-dev`; tags that differ only
