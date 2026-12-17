@@ -87,7 +87,8 @@ services:
       - api-data:/data
       - signing-key:/keys:ro
     depends_on:
-      keys-init:
+      # keys-public too, so that whenever pb-api starts, perhaps with a new key, the verifiers' list says the same.
+      keys-public:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy

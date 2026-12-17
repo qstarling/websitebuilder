@@ -26,8 +26,16 @@ docker compose up -d
 docker compose ps       # every service healthy, keys-init and keys-public exited 0
 ```
 
-Then open `https://BUILDER_DOMAIN` and create the first account. With `PB_SIGNUP=invite`, invite others with
-`docker compose exec pb-api pb-api invite create`.
+Then open `https://BUILDER_DOMAIN` and create the first account at once: whoever signs up first becomes the
+administrator, whatever `PB_SIGNUP` says, and the builder is public from the moment Caddy starts. Keep `PB_SIGNUP`
+at `invite` or `closed` until then, so that if sign-up refuses you, you know someone was quicker: then
+`docker compose down`, delete pb-api's data (the volume `pb_api-data`, or `pb_postgres-data` with PostgreSQL), and
+start again. With `PB_SIGNUP=invite`, invite others with `docker compose exec pb-api pb-api invite create`.
+
+**The signing key** is in the `signing-key` volume; `keys-public` writes its public key list for pb-host and
+pb-assets (which reload it) each time pb-api starts. It lists only the current key, so after a change of key the
+verifiers refuse older tokens at once, and clients get new ones (pb-api's
+[OPERATIONS.md](../services/platform/OPERATIONS.md) has the rotation with an overlap, for a setup of your own).
 
 **PostgreSQL** instead of SQLite: set `POSTGRES_PASSWORD` and `PB_API_DATABASE_URL` in `.env` (the example is
 there), and start with `docker compose --profile postgres up -d`.
@@ -37,7 +45,7 @@ end of the [Caddyfile](Caddyfile). Without it, production sites and custom domai
 demand: Caddy asks pb-host (`/tls/ask`) for each name first.
 
 **A trial on localhost**, without certificates: [compose.ci.yaml](compose.ci.yaml), as CI runs it, with
-`PB_SCHEME=http` and `*.localhost` names.
+`PB_SCHEME=http` and `*.localhost` names; the editor is then at `http://<BUILDER_DOMAIN>:8080`.
 
 ## Operate
 

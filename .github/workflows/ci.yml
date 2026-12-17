@@ -284,7 +284,8 @@ jobs:
         run: |
           # Compose starts Caddy once the three services report healthy, and fails if one does not.
           docker compose -f compose.yaml -f compose.ci.yaml up --detach caddy
-          get() { curl --fail --silent --show-error --retry 5 --retry-all-errors -H "Host: $1" "http://127.0.0.1:8080$2"; }
+          # Each name with the port, as a browser sends it: the services are told their addresses with it.
+          get() { curl --fail --silent --show-error --retry 5 --retry-all-errors -H "Host: $1:8080" "http://127.0.0.1:8080$2"; }
           get builder.localhost /healthz
           get builder.localhost /readyz
           get builder.localhost / | grep -qi '<!doctype html>'
