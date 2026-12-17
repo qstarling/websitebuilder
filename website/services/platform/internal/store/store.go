@@ -537,4 +537,12 @@ type Queries interface {
 	// deletedBefore: its configurations, revisions, blobs and itself.
 	// ErrNotFound for any other project. Run it in a transaction.
 	PurgeProject(ctx context.Context, id string, deletedBefore time.Time) error
+
+	// Asset garbage collection.
+	// ListLiveBlobsOfRevisionsSince lists the unpruned documents of the
+	// revisions created at or after since.
+	ListLiveBlobsOfRevisionsSince(ctx context.Context, since time.Time) ([]Blob, error)
+	// Setting is the value stored under key, storing value first when there
+	// is none: the first caller's value wins.
+	Setting(ctx context.Context, key, value string) (string, error)
 }

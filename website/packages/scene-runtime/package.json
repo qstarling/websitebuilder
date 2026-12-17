@@ -36,6 +36,7 @@
   },
   "devDependencies": {
     "@portfolio-blog/document": "workspace:*",
+    "@portfolio-blog/host": "workspace:*",
     "@portfolio-blog/publisher": "workspace:*",
     "@portfolio-blog/renderer": "workspace:*",
     "@portfolio-blog/schema-ts": "workspace:*",

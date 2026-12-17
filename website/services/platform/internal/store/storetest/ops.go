@@ -210,3 +210,35 @@ func testRetentionQueries(t *testing.T, s TestStore) {
 		t.Errorf("after purging: %v", ids)
 	}
 }
+
+func testAssetGCQueries(t *testing.T, s TestStore) {
+	alice := User(t, s, "alice")
+	_, _, cfg := Project(t, s, alice, "", base)
+	old, err := Push(s, &cfg, alice.ID, []byte(`{"schemaVersion":9,"n":1}`), store.KindAutosave, at(1))
+	must(t, err)
+	recent, err := Push(s, &cfg, alice.ID, []byte(`{"schemaVersion":9,"n":2}`), store.KindAutosave, at(10))
+	must(t, err)
+	_, err = Push(s, &cfg, alice.ID, []byte(`{"schemaVersion":9,"n":2}`), store.KindCheckpoint, at(11))
+	must(t, err)
+	pruned, err := Push(s, &cfg, alice.ID, []byte(`{"schemaVersion":9,"n":3}`), store.KindAutosave, at(12))
+	must(t, err)
+	_, err = s.PruneBlob(ctx, cfg.ProjectID, pruned.BlobSHA256, at(13))
+	must(t, err)
+	// Since minute 10: the second document once, though two revisions name it; not the pruned one, nor older ones.
+	blobs, err := s.ListLiveBlobsOfRevisionsSince(ctx, at(10))
+	must(t, err)
+	if len(blobs) != 1 || !bytes.Equal(blobs[0].SHA256, recent.BlobSHA256) || string(blobs[0].Bytes) != `{"schemaVersion":9,"n":2}` {
+		t.Fatalf("since minute 10: %+v", blobs)
+	}
+	if blobs, _ := s.ListLiveBlobsOfRevisionsSince(ctx, at(1)); len(blobs) != 2 || bytes.Equal(blobs[0].SHA256, old.BlobSHA256) == bytes.Equal(blobs[1].SHA256, old.BlobSHA256) {
+		t.Errorf("since minute 1: %d", len(blobs))
+	}
+
+	first, err := s.Setting(ctx, "instance", "inst_a")
+	must(t, err)
+	second, err := s.Setting(ctx, "instance", "inst_b")
+	must(t, err)
+	if first != "inst_a" || second != "inst_a" {
+		t.Errorf("settings %q %q", first, second)
+	}
+}

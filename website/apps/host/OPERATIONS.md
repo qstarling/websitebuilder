@@ -17,6 +17,12 @@ in the metrics.
 
 One `pb-host` process owns a store. Run it as its own user, owning `--root`, behind a proxy that terminates TLS.
 
+Sites are sent with security headers, each page's Content-Security-Policy from its deploy's `_headers`
+([README](README.md#security-headers)). If the proxy in front sets a policy of its own, start pb-host with
+`--csp off` so the browser does not enforce both. Set `$PB_HOST_DOMAINS_TOKEN` to pb-api's `$PB_API_HOST_TOKEN` even
+without a domain map: pb-api's asset garbage collector reads the files deploys link with it, and stops if pb-host is
+configured there but cannot be read.
+
 ## Back up
 
 ```sh

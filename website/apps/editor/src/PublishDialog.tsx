@@ -116,7 +116,8 @@ export function PublishDialog(props: { publish: PublishState; document: Accessor
                 <small class="publish-note">
                   {state.bundleImages()
                     ? 'The download carries its own copies of the images and models, fetched from the asset server.'
-                    : 'Pages link to the images and models on the asset server, so it must stay reachable at its address.'}
+                    : 'Pages link to the images and models on the asset server, so it must stay reachable at its address. '
+                      + 'It may delete files that no kept version of any project has used for a month, so a site hosted elsewhere keeps its images and models only while a project still uses them.'}
                 </small>
               </Show>
               <Show when={report().errors.length > 0}>

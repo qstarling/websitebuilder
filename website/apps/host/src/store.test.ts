@@ -85,6 +85,24 @@ describe('HostStore', () => {
     expect(await refusal(store.putBlob('blog', record.id, sha256('home'), chunks('home')))).toBe('deploy-finished');
   });
 
+  it('records the pages\' policies from _headers and the files the deploy links, when it is finished', async () => {
+    const big = `/\n  Content-Security-Policy: ${'x'.repeat(9000)}\n`;
+    const record = await deploy('blog', {
+      'index.html': '<img src="https://assets.example/files/a-320w.0123456789ab.webp">',
+      'about/index.html': 'about',
+      _headers: `/about\n  Content-Security-Policy: script-src 'self'\n/about/index.html\n  Content-Security-Policy: a\n${big}`,
+    });
+    expect(record.headers).toEqual({ 'about/index.html': { csp: "script-src 'self'" } });
+    expect(record.warnings).toEqual([
+      '_headers line 4: about/index.html has a Content-Security-Policy already; the first is kept.',
+      '_headers line 6: the Content-Security-Policy is empty, too long or not plain text, so the host\'s default is sent.',
+    ]);
+    expect(record.linkedFiles).toEqual(['a-320w.0123456789ab.webp']);
+    const reopened = await HostStore.open(root);
+    expect(await reopened.getDeploy('blog', record.id)).toEqual(record);
+    expect(await reopened.linkedFiles()).toEqual(['a-320w.0123456789ab.webp']);
+  });
+
   it('goes live when deployed for production, and promotes and rolls back', async () => {
     const first = await deploy('blog', { 'index.html': 'v1' }, true);
     expect((await store.getSite('blog')).production).toBe(first.id);

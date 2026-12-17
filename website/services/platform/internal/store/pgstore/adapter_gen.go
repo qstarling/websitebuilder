@@ -926,3 +926,17 @@ func (q queries) PurgeProject(ctx context.Context, id string, deletedBefore time
 	}
 	return affected(q.q.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: id, DeletedBefore: before}))
 }
+
+// Asset garbage collection
+
+func (q queries) ListLiveBlobsOfRevisionsSince(ctx context.Context, since time.Time) ([]store.Blob, error) {
+	rows, err := q.q.ListLiveBlobsOfRevisionsSince(ctx, toTime(since))
+	return mapRows(rows, err, blobFrom)
+}
+
+func (q queries) Setting(ctx context.Context, key, value string) (string, error) {
+	if err := q.q.InsertSettingIfAbsent(ctx, db.InsertSettingIfAbsentParams{Key: key, Value: value}); err != nil {
+		return "", mapErr(err)
+	}
+	return one(q.q.GetSetting(ctx, key))
+}

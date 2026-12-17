@@ -47,6 +47,14 @@ func newMetrics(s *Server) *metrics {
 		r.NewGaugeFunc("pb_assets_deploy_keys", "Deploy keys in use (-deploy-keys).",
 			func() float64 { return float64(len(s.cfg.DeployKeys())) })
 	}
+	if collector := s.gc; collector != nil {
+		r.NewGaugeFunc("pb_assets_gc_candidates", "Owned assets no site used at the last mark, waiting out the grace period.",
+			func() float64 { n, _, _ := collector.Counts(); return float64(n) })
+		r.NewCounterFunc("pb_assets_gc_quarantined_total", "Assets the garbage collector quarantined.",
+			func() float64 { _, n, _ := collector.Counts(); return float64(n) })
+		r.NewCounterFunc("pb_assets_gc_deleted_total", "Quarantined assets the garbage collector deleted.",
+			func() float64 { _, _, n := collector.Counts(); return float64(n) })
+	}
 	if failures := s.cfg.DeployKeyFailures; failures != nil {
 		r.NewCounterFunc("pb_assets_deploy_keys_reload_failures_total",
 			"Reloads of the deploy key file that failed; the last keys stay in use.",

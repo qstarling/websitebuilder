@@ -6,12 +6,14 @@
 //	GET  /files/{name}      an image variant or model file, cacheable forever
 //	GET  /healthz           liveness
 //	GET  /metrics           Prometheus metrics (with the token, when one is set)
+//	POST /v1/admin/gc       pb-api's mark for the garbage collector (gzipped JSON, a gc token; only with deploy keys)
 //
 // Every answer carries an X-Request-ID (the client's, when it sent a plausible
 // one) and is logged once, with it.
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -34,6 +36,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/gc"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
@@ -80,6 +83,9 @@ type Config struct {
 	Ledger *Ledger
 	// UploadsPerHour caps a user's uploads with upload tokens (default DefaultUploadsPerHour).
 	UploadsPerHour int
+	// GC sets up the garbage collector pb-api drives with POST /v1/admin/gc,
+	// which needs DeployKeys; zero is gc.DefaultOptions.
+	GC gc.Options
 	// MetricsToken, when set, also reads /metrics; with DeployKeys and no
 	// Token, it is the only way to.
 	MetricsToken string
@@ -118,9 +124,11 @@ type Server struct {
 	// uploadRate limits each upload token user's uploads.
 	uploadRate *rateLimit
 	hosts      []string
-	mux        *http.ServeMux
-	log        *slog.Logger
-	base       string
+	// gc is the garbage collector; nil without DeployKeys.
+	gc   *gc.Collector
+	mux  *http.ServeMux
+	log  *slog.Logger
+	base string
 }
 
 // New checks cfg and builds the handler.
@@ -177,6 +185,15 @@ func New(cfg Config) (*Server, error) {
 		base:    strings.TrimRight(cfg.PublicURL, "/") + "/files",
 		// The window is an hour: UploadsPerHour.
 		uploadRate: newRateLimit(cfg.UploadsPerHour, time.Hour),
+	}
+	if cfg.DeployKeys != nil {
+		if cfg.GC == (gc.Options{}) {
+			cfg.GC = gc.DefaultOptions()
+		}
+		if s.gc, err = gc.Open(cfg.Store, cfg.Ledger, cfg.GC, cfg.Now, logger); err != nil {
+			return nil, err
+		}
+		s.mux.HandleFunc("POST /v1/admin/gc", s.collect)
 	}
 	s.mux.HandleFunc("POST /v1/assets", s.upload)
 	s.mux.HandleFunc("GET /v1/assets/{id}", s.getAsset)
@@ -352,6 +369,67 @@ func (s *Server) authorise(w http.ResponseWriter, r *http.Request) (*uploadtoken
 	return refuse(http.StatusUnauthorized, "unauthorized", "Uploading needs an upload token, or the asset server's token.")
 }
 
+// maxMarkBytes caps a mark's JSON, once unzipped: a few hundred bytes for
+// each of hundreds of thousands of assets.
+const maxMarkBytes = 256 << 20
+
+// collect takes pb-api's mark for the garbage collector. It needs a token
+// pb-api signed for pb-assets with the gc action: an upload token, or the
+// legacy token, cannot.
+func (s *Server) collect(w http.ResponseWriter, r *http.Request) {
+	got := bearer(r)
+	if !strings.HasPrefix(got, uploadtoken.Prefix) {
+		status, code := http.StatusUnauthorized, "unauthorized"
+		if sameToken(got, s.cfg.Token) {
+			status, code = http.StatusForbidden, "not-allowed"
+		}
+		writeError(w, status, code, "The garbage collector takes marks only from pb-api, with a gc token.")
+		return
+	}
+	c, err := uploadtoken.Verify(s.cfg.DeployKeys(), got, uploadtoken.Audience, s.cfg.Now())
+	if err != nil {
+		s.logger(r).Info("gc token refused", "reason", uploadtoken.ReasonOf(err))
+		writeError(w, http.StatusUnauthorized, "token-invalid", "The gc token is not valid here.")
+		return
+	}
+	// pb-api's own token, for the gc action alone.
+	if uploadtoken.Authorize(c, "", uploadtoken.ActGC) != nil || len(c.Act) != 1 || c.Sub != uploadtoken.Issuer {
+		writeError(w, http.StatusForbidden, "not-allowed", "This token does not allow collecting garbage.")
+		return
+	}
+	var body io.Reader = http.MaxBytesReader(w, r.Body, maxMarkBytes)
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		zr, err := gzip.NewReader(body)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "bad-request", "The mark is not gzip.")
+			return
+		}
+		body = io.LimitReader(zr, maxMarkBytes)
+	}
+	var mark gc.Mark
+	if err := json.NewDecoder(body).Decode(&mark); err != nil || mark.Instance == "" {
+		writeError(w, http.StatusBadRequest, "bad-request", "The mark must be JSON with an instance and a live set.")
+		return
+	}
+	report, err := s.gc.Mark(mark)
+	log := s.logger(r).With("dryRun", report.DryRun, "owned", report.Owned, "live", report.Live,
+		"candidates", report.Candidates, "quarantined", len(report.Quarantined), "deleted", len(report.Deleted), "restored", len(report.Restored))
+	for code, refusal := range map[string]error{"empty-live-set": gc.ErrEmpty, "foreign-instance": gc.ErrInstance, "too-many": gc.ErrTooMany} {
+		if errors.Is(err, refusal) {
+			log.Warn("gc mark refused", "error", err)
+			writeError(w, http.StatusConflict, code, err.Error())
+			return
+		}
+	}
+	if err != nil {
+		log.Error("gc mark failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal", "The mark failed part way; the log has the details.")
+		return
+	}
+	log.Info("gc mark")
+	writeJSON(w, http.StatusOK, report)
+}
+
 // maxUploadBytes is the largest upload of any kind.
 func (s *Server) maxUploadBytes() int64 {
 	if s.cfg.Models == nil {
@@ -461,11 +539,16 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log := s.logger(r)
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	if s.gc != nil {
+		// An upload of an asset the collector is waiting to quarantine shows it is still used.
+		s.gc.Touch(hash)
+	}
 	if claims != nil {
 		log = log.With("sub", claims.Sub, "jti", claims.Jti)
 		// The quota counts each distinct file once per user, by the upload's hash, before any work is done.
-		sum := sha256.Sum256(data)
-		record, err := s.cfg.Ledger.Reserve(claims.Sub, hex.EncodeToString(sum[:]), int64(len(data)), claims.QB)
+		record, err := s.cfg.Ledger.Reserve(claims.Sub, hash, int64(len(data)), claims.QB)
 		if errors.Is(err, ErrQuota) {
 			log.Info("upload refused: over quota", "bytes", len(data), "quota", claims.QB)
 			writeError(w, http.StatusForbidden, "quota-exceeded",

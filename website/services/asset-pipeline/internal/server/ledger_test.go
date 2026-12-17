@@ -256,3 +256,44 @@ func TestParseLedger(t *testing.T) {
 		t.Errorf("entry %+v", entries[0])
 	}
 }
+
+func TestLedgerFreedLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	l := openTestLedger(t, path)
+	storeFile(t, l, "usr_alice", "a", 10)
+	storeFile(t, l, "usr_bob", "a", 10)
+	storeFile(t, l, "usr_alice", "b", 5)
+	record, err := l.Reserve("usr_bob", hashOf("c"), 1, 1<<40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, pending := l.Owners()
+	if len(owned) != 2 || !owned[hashOf("a")] || !pending[hashOf("c")] {
+		t.Fatalf("owners %v, pending %v", owned, pending)
+	}
+	record(false)
+	if err := l.Free(hashOf("a")); err != nil {
+		t.Fatal(err)
+	}
+	if l.Used("usr_alice") != 5 || l.Used("usr_bob") != 0 {
+		t.Fatalf("after freeing: %d %d", l.Used("usr_alice"), l.Used("usr_bob"))
+	}
+	// Uploaded again, it costs again; replayed in order, the counts are the same.
+	storeFile(t, l, "usr_bob", "a", 10)
+	l.file.Close()
+	l = openTestLedger(t, path)
+	if l.Used("usr_alice") != 5 || l.Used("usr_bob") != 10 {
+		t.Fatalf("replayed: %d %d", l.Used("usr_alice"), l.Used("usr_bob"))
+	}
+	if lines := strings.Count(string(readFile(t, path)), `"freed":true`); lines != 2 {
+		t.Fatalf("%d freed lines", lines)
+	}
+	// A freed line for a file not held, or one repeated, changes nothing.
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	fmt.Fprintf(f, "{\"sub\":\"usr_alice\",\"sha256\":%q,\"bytes\":10,\"freed\":true}\n", hashOf("z"))
+	f.Close()
+	l.file.Close()
+	if l = openTestLedger(t, path); l.Used("usr_alice") != 5 {
+		t.Fatalf("an unheld freed line counted: %d", l.Used("usr_alice"))
+	}
+}

@@ -1232,6 +1232,17 @@ func (q *Queries) GetSession(ctx context.Context, idHash []byte) (Session, error
 	return i, err
 }
 
+const getSetting = `-- name: GetSetting :one
+SELECT value FROM settings WHERE key = $1
+`
+
+func (q *Queries) GetSetting(ctx context.Context, key string) (string, error) {
+	row := q.db.QueryRowContext(ctx, getSetting, key)
+	var value string
+	err := row.Scan(&value)
+	return value, err
+}
+
 const getSite = `-- name: GetSite :one
 SELECT id, name, created_by, created_at FROM sites WHERE id = $1
 `
@@ -1389,6 +1400,20 @@ func (q *Queries) GetVerifiedSiteDomain(ctx context.Context, domain string) (Sit
 		&i.Problem,
 	)
 	return i, err
+}
+
+const insertSettingIfAbsent = `-- name: InsertSettingIfAbsent :exec
+INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING
+`
+
+type InsertSettingIfAbsentParams struct {
+	Key   string
+	Value string
+}
+
+func (q *Queries) InsertSettingIfAbsent(ctx context.Context, arg InsertSettingIfAbsentParams) error {
+	_, err := q.db.ExecContext(ctx, insertSettingIfAbsent, arg.Key, arg.Value)
+	return err
 }
 
 const lapseSiteDomain = `-- name: LapseSiteDomain :execrows
@@ -1729,6 +1754,42 @@ func (q *Queries) ListDomainsToRecheck(ctx context.Context, arg ListDomainsToRec
 			&i.FailingSince,
 			&i.LapsedAt,
 			&i.Problem,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLiveBlobsOfRevisionsSince = `-- name: ListLiveBlobsOfRevisionsSince :many
+SELECT DISTINCT b.project_id, b.sha256, b.bytes, b.size, b.pruned_at FROM revisions r
+JOIN document_blobs b ON b.project_id = r.project_id AND b.sha256 = r.blob_sha256
+WHERE r.created_at >= $1 AND b.pruned_at IS NULL
+ORDER BY b.project_id, b.sha256
+`
+
+func (q *Queries) ListLiveBlobsOfRevisionsSince(ctx context.Context, since time.Time) ([]DocumentBlob, error) {
+	rows, err := q.db.QueryContext(ctx, listLiveBlobsOfRevisionsSince, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DocumentBlob
+	for rows.Next() {
+		var i DocumentBlob
+		if err := rows.Scan(
+			&i.ProjectID,
+			&i.Sha256,
+			&i.Bytes,
+			&i.Size,
+			&i.PrunedAt,
 		); err != nil {
 			return nil, err
 		}

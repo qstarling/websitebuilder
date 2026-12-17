@@ -6,6 +6,8 @@
 //	pb-assets add [flags] <file>... process images and models into the store and print their AssetRefs
 //	pb-assets check [-verify]       check a store, or a backup of one; exit 1 on any problem
 //	pb-assets backup -out <dir>     copy a store, while the server runs
+//	pb-assets gc status|restore <id>|reset-instance
+//	                                 the garbage collector's state; put a quarantined asset back; take a new pb-api
 //	pb-assets version [-json]       print the build's version
 //	pb-assets health [-addr a]      exit 0 if the server listening there is healthy
 package main
@@ -18,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
@@ -26,8 +29,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/buildinfo"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/gc"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model/gltfpack"
@@ -46,6 +51,12 @@ const usage = `Usage:
                                    (-verify also reads every file and compares it with its SHA-256)
   pb-assets backup [-store dir] -out <dir>
                                    Copy the store to a new folder, safe while the server runs
+  pb-assets gc status [-store dir] Print the garbage collector's state and quarantine
+  pb-assets gc restore [-store dir] <id>
+                                   Put a quarantined asset back in the store
+  pb-assets gc reset-instance [-store dir]
+                                   Take marks from a new pb-api (one restored into a new database), and
+                                   start every grace period again
   pb-assets version [-json]        Print the build's version, commit, date and Go version
   pb-assets health [-addr host:port]
                                    Exit 0 if the server listening there answers /healthz (for containers)
@@ -90,6 +101,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return check(args[1:], stdout, stderr)
 	case "backup":
 		return backup(args[1:], stdout, stderr)
+	case "gc":
+		return gcCommand(args[1:], stdout, stderr)
 	case "version":
 		return buildinfo.Command("pb-assets", args[1:], stdout, stderr)
 	case "health":
@@ -164,6 +177,11 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	insecure := fs.Bool("allow-no-token", false, "allow uploads without a token or deploy keys on a non-loopback address")
 	keysFile := fs.String("deploy-keys", "", "pb-api's public keys (pb-api keys generate): accept its upload tokens, with a quota per user (default $"+DeployKeysEnv+")")
 	logFormat := fs.String("log-format", "text", "log lines as text (key=value) or json, one object a line")
+	gcOpts := gc.DefaultOptions()
+	fs.Var((*days)(&gcOpts.Grace), "gc-grace", "how long an owned asset no site uses is kept before quarantine, e.g. 30d")
+	fs.Var((*days)(&gcOpts.MaxGap), "gc-max-gap", "a longer time between pb-api's marks starts every grace period again")
+	fs.Var((*days)(&gcOpts.Quarantine), "gc-quarantine", "how long a quarantined asset is kept before it is deleted")
+	fs.Float64Var(&gcOpts.MaxFraction, "gc-max-fraction", gcOpts.MaxFraction, "largest share of owned assets one mark may quarantine, unless forced")
 	storeDir, build := pipelineFlags(fs)
 	buildModels := modelFlags(fs)
 	fs.Usage = func() {
@@ -217,6 +235,10 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintln(stderr, "-memory-budget-mb and -uploads-per-hour must be positive")
 		return 2
 	}
+	if gcOpts.Grace <= 0 || gcOpts.MaxGap <= 0 || gcOpts.Quarantine <= 0 || gcOpts.MaxFraction <= 0 || gcOpts.MaxFraction > 1 {
+		fmt.Fprintln(stderr, "-gc-grace, -gc-max-gap and -gc-quarantine must be positive, and -gc-max-fraction above 0 and at most 1")
+		return 2
+	}
 	budget := int64(*budgetMB) << 20
 	if getenv("GOMEMLIMIT") == "" {
 		// Collect garbage harder near the budget instead of letting the heap
@@ -250,6 +272,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		MaxUploadBytes:    int64(*maxMB) << 20,
 		MaxConcurrent:     *concurrent,
 		UploadsPerHour:    *uploadsPerHour,
+		GC:                gcOpts,
 		MemoryBudget:      budget,
 		Logger:            logger,
 	})
@@ -421,4 +444,79 @@ func joinInts(values []int) string {
 		parts[i] = strconv.Itoa(v)
 	}
 	return strings.Join(parts, ",")
+}
+
+// days is a duration flag that also takes whole days, as 30d.
+type days time.Duration
+
+func (d *days) String() string {
+	if *d > 0 && *d%days(gc.Day) == 0 {
+		return strconv.FormatInt(int64(*d/days(gc.Day)), 10) + "d"
+	}
+	return time.Duration(*d).String()
+}
+
+func (d *days) Set(s string) error {
+	if n, ok := strings.CutSuffix(s, "d"); ok {
+		count, err := strconv.Atoi(n)
+		if err != nil {
+			return fmt.Errorf("%q is not a number of days", s)
+		}
+		*d = days(time.Duration(count) * gc.Day)
+		return nil
+	}
+	v, err := time.ParseDuration(s)
+	*d = days(v)
+	return err
+}
+
+// gcCommand prints the garbage collector's state, or restores a quarantined asset.
+func gcCommand(args []string, stdout, stderr io.Writer) int {
+	const gcUsage = "Usage: pb-assets gc status [-store dir]\n       pb-assets gc restore [-store dir] <id>\n       pb-assets gc reset-instance [-store dir]\n"
+	operands, known := -1, false
+	if len(args) > 0 {
+		operands, known = map[string]int{"status": 0, "restore": 1, "reset-instance": 0}[args[0]]
+	}
+	if !known {
+		fmt.Fprint(stderr, gcUsage)
+		return 2
+	}
+	fs := flag.NewFlagSet("gc "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := storeFlag(fs)
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != operands {
+		fmt.Fprint(stderr, gcUsage)
+		return 2
+	}
+	switch args[0] {
+	case "restore":
+		if err := gc.Restore(*root, fs.Arg(0), time.Now()); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "restored %s\n", fs.Arg(0))
+		return 0
+	case "reset-instance":
+		if err := gc.ResetInstance(*root, time.Now()); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "the next mark's pb-api is this store's, and every grace period starts again")
+		return 0
+	}
+	st, err := gc.ReadStatus(*root)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if st.Instance == "" {
+		fmt.Fprintln(stdout, "no mark yet")
+	} else {
+		fmt.Fprintf(stdout, "pb-api instance %s, last mark %s\n", st.Instance, st.LastMarkAt.Format(time.RFC3339))
+	}
+	fmt.Fprintf(stdout, "%d candidates\n", st.Candidates)
+	for _, day := range slices.Sorted(maps.Keys(st.Quarantined)) {
+		fmt.Fprintf(stdout, "quarantined %s: %s\n", day, strings.Join(st.Quarantined[day], " "))
+	}
+	return 0
 }

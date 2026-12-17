@@ -30,14 +30,14 @@ pb-assets backup -store /var/lib/pb-assets -out /var/backups/pb-assets/$(date +%
 ```
 
 It is safe while the server runs. It copies the asset records, then the files they name (skipping a record whose
-files vanished meanwhile), then the quota ledger (`ledger.jsonl`, or an older release's `ledger.json`, converted)
-up to its last whole line. The ledger goes last, so a restored store mostly counts an upload stored meanwhile
-without holding it, which overcharges its user a little. The server records an upload in the ledger just after
-storing it, though, so a backup that finishes in that instant can hold the upload without its charge: that user's
-quota then undercounts by that one upload. Files are named by their hash and never change, so a backup never holds
-a half-written one. `-out` must not exist yet; its parent must. The copy is made in `<out>.partial` and renamed
-to `<out>` once complete: a backup that did not finish leaves `<out>` empty, which `check` refuses, and
-`<out>.partial`, to delete.
+files vanished meanwhile), then the garbage collector's state and quarantine (`gc/`), then the quota ledger
+(`ledger.jsonl`, or an older release's `ledger.json`, converted) up to its last whole line. The ledger goes last, so
+a restored store mostly counts an upload stored meanwhile without holding it, which overcharges its user a little.
+The server records an upload in the ledger just after storing it, though, so a backup that finishes in that instant
+can hold the upload without its charge: that user's quota then undercounts by that one upload. Files are named by
+their hash and never change, so a backup never holds a half-written one. `-out` must not exist yet; its parent must.
+The copy is made in `<out>.partial` and renamed to `<out>` once complete: a backup that did not finish leaves
+`<out>` empty, which `check` refuses, and `<out>.partial`, to delete.
 
 Uploaded files are users' own work and cannot be made again: copy the backups off the machine, and keep them as
 private as the store.
@@ -63,6 +63,29 @@ warning: the server drops it when it starts); and it warns of temporary files ol
 names and ledger lines with no asset are notes. It exits 1 on any problem.
 
 Run it after a restore, after an upgrade, and now and then with `-verify` to catch a disk that rots.
+
+## Garbage collection
+
+pb-api sends a mark once a day ([README](README.md#garbage-collection)); pb-assets quarantines owned assets no kept
+version uses after 30 days, and deletes them 7 days later. `pb-assets gc status -store <dir>` prints the pinned
+pb-api instance, the last mark, the candidates and the quarantine by day. To bring an asset back before it is
+deleted, run `pb-assets gc restore -store <dir> <id>`; it then counts as new, with a full grace period. A mark that
+names a quarantined asset puts it back by itself. Restore is safe while the server runs: it waits for a mark in
+progress (`<store>/.gc-lock`). Watch `pb_assets_gc_quarantined_total` and `pb_assets_gc_deleted_total`.
+
+pb-api's dry-run marks (its default) change nothing here, so the 30 days start only once pb-api sends real marks
+(`-assets-gc on`); until then the reports count candidates and never list anything to quarantine.
+
+After restoring pb-api's backup into a new database, the new pb-api has a new instance id and its marks are refused
+as `foreign-instance`. Check that it holds every project (a backup older than the asset store lacks the projects
+made since, whose assets would then be collected), then run `pb-assets gc reset-instance -store <dir>`, which is
+safe while the server runs: the next mark's pb-api is pinned, and every grace period starts again.
+
+pb-api reaches pb-assets and pb-host over compose's internal network, in plain http (`-assets-gc-assets-url
+http://pb-assets:8787`, `-assets-gc-host-url http://pb-host:8790`). The mark's token is signed for pb-assets alone,
+for the `gc` action alone, and expires in 5 minutes; pb-host's token is the shared secret pb-api already holds. Only
+the containers on that network can see them. When the services run on different machines, give pb-api their https
+addresses instead.
 
 ## Upgrade
 

@@ -170,6 +170,12 @@ func TestCheckCommand(t *testing.T) {
 	if after, _ := os.ReadFile(ledger); string(after) != torn {
 		t.Errorf("check changed the ledger to %q", after)
 	}
+	// A freed line takes its upload out, replayed in order.
+	freed := line(pipeline.SourceHash(data)) + line(strings.Repeat("b", 64)) + strings.Replace(line(strings.Repeat("b", 64)), "}", `,"freed":true}`, 1)
+	_ = os.WriteFile(ledger, []byte(freed), 0o600)
+	if code, stdout, _ := runIn(t, "check", "-store", root); code != 0 || strings.Contains(stdout, "no asset record") {
+		t.Errorf("freed: %d %s", code, stdout)
+	}
 	_ = os.WriteFile(ledger, []byte("nonsense\n"+line(pipeline.SourceHash(data))), 0o600)
 	if code, stdout, _ := runIn(t, "check", "-store", root); code != 1 || !strings.Contains(stdout, "problem: ledger.jsonl: line 1") {
 		t.Errorf("bad ledger: %d %s", code, stdout)
@@ -196,6 +202,52 @@ func TestVersionAndHealth(t *testing.T) {
 	srv.Close()
 	if code, _, stderr := runIn(t, "health", "-addr", addr); code != 1 || stderr == "" {
 		t.Errorf("health of nothing: %d %s", code, stderr)
+	}
+}
+
+func TestGCCommandsAndBackup(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "store")
+	st, _ := store.Open(root)
+	asset := ingest(t, st, 4)
+	if code, stdout, _ := runIn(t, "gc", "status", "-store", root); code != 0 || stdout != "no mark yet\n0 candidates\n" {
+		t.Fatalf("status: %d %q", code, stdout)
+	}
+	// Quarantine it as the collector does.
+	day := filepath.Join(root, "gc", "quarantine", "2026-03-01")
+	for _, sub := range []string{"assets", "files"} {
+		_ = os.MkdirAll(filepath.Join(day, sub), 0o755)
+	}
+	_ = os.Rename(filepath.Join(root, "assets", asset.ID+".json"), filepath.Join(day, "assets", asset.ID+".json"))
+	_ = os.Rename(filepath.Join(root, "files", asset.File), filepath.Join(day, "files", asset.File))
+	_ = os.WriteFile(filepath.Join(root, "gc", "state.json"), []byte(`{"instance":"inst_a","lastMarkAt":"2026-03-01T12:00:00Z","candidates":{"img-0000000000000001":"2026-02-01T12:00:00Z"}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "gc", "events.jsonl"), []byte("{\"event\":\"quarantine\"}\n{\"ev"), 0o644)
+
+	out := filepath.Join(dir, "b")
+	if code, _, stderr := runIn(t, "backup", "-store", root, "-out", out); code != 0 {
+		t.Fatalf("backup: %s", stderr)
+	}
+	if events, _ := os.ReadFile(filepath.Join(out, "gc", "events.jsonl")); string(events) != "{\"event\":\"quarantine\"}\n" {
+		t.Errorf("events %q", events)
+	}
+	code, stdout, _ := runIn(t, "gc", "status", "-store", out)
+	if code != 0 || !strings.Contains(stdout, "pb-api instance inst_a") || !strings.Contains(stdout, "1 candidates") || !strings.Contains(stdout, "quarantined 2026-03-01: "+asset.ID) {
+		t.Fatalf("status of the backup: %d %s", code, stdout)
+	}
+	if code, stdout, stderr := runIn(t, "gc", "restore", "-store", out, asset.ID); code != 0 || stdout != "restored "+asset.ID+"\n" {
+		t.Fatalf("restore: %d %s %s", code, stdout, stderr)
+	}
+	if code, stdout, _ := runIn(t, "check", "-store", out, "-verify"); code != 0 || !strings.Contains(stdout, "checked 1 assets") {
+		t.Errorf("check after restoring: %d %s", code, stdout)
+	}
+	if code, _, stderr := runIn(t, "gc", "restore", "-store", out, asset.ID); code != 1 || !strings.Contains(stderr, "not in quarantine") {
+		t.Errorf("restoring twice: %d %s", code, stderr)
+	}
+	if code, _, stderr := runIn(t, "gc", "reset-instance", "-store", out); code != 0 {
+		t.Errorf("reset-instance: %d %s", code, stderr)
+	}
+	if code, stdout, _ := runIn(t, "gc", "status", "-store", out); code != 0 || stdout != "no mark yet\n0 candidates\n" {
+		t.Errorf("status after reset-instance: %d %q", code, stdout)
 	}
 }
 
