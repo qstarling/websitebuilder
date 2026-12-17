@@ -61,13 +61,21 @@ func TestAPITokenLifecycle(t *testing.T) {
 				t.Errorf("%v: got %d %s, want %s", tc.body, r.status, r.body, tc.code)
 			}
 		}
+		// Scope refusals name every scope there is.
+		for _, scopes := range [][]string{{"admin"}, {"projects:write", "projects:write"}} {
+			r := alice.do("POST", api+"/account/tokens", map[string]any{"name": "x", "sites": []string{"blog"}, "scopes": scopes})
+			if !strings.Contains(string(r.body), "Scopes are deploy, promote, projects:read, projects:write, each at most once.") {
+				t.Errorf("%v: %s", scopes, r.body)
+			}
+		}
 
 		secret, view := alice.token(map[string]any{"name": "laptop", "sites": []string{"blog", "blog"},
-			"scopes": []string{"deploy", "projects:read"}, "expiresInDays": 30})
+			"scopes": []string{"deploy", "projects:read", "projects:write"}, "expiresInDays": 30})
 		if !strings.HasPrefix(secret, "pbt_"+view.ID+"_") || len(secret) != 56 {
 			t.Fatalf("token %q for %+v", secret, view)
 		}
-		if !slices.Equal(view.Sites, []string{"blog"}) || view.AllSites || !view.ExpiresAt.Equal(h.clock.now().Add(30*24*time.Hour)) {
+		if !slices.Equal(view.Sites, []string{"blog"}) || !slices.Equal(view.Scopes, []string{"deploy", "projects:read", "projects:write"}) ||
+			view.AllSites || !view.ExpiresAt.Equal(h.clock.now().Add(30*24*time.Hour)) {
 			t.Fatalf("view %+v", view)
 		}
 		// Listed, but never with its secret.
@@ -265,7 +273,7 @@ func TestCLILoginFlow(t *testing.T) {
 		expect(t, alice.do("POST", api+"/cli/login/approve", map[string]any{"userCode": code, "scopes": []string{"deploy"}}),
 			http.StatusUnprocessableEntity, "sites-required")
 		expect(t, alice.do("POST", api+"/cli/login/approve", map[string]any{"userCode": code, "sites": []string{"blog"},
-			"scopes": []string{"deploy", "promote"}}), http.StatusNoContent, "")
+			"scopes": []string{"deploy", "promote", "projects:write"}}), http.StatusNoContent, "")
 		// Approved once only.
 		expect(t, alice.do("POST", api+"/cli/login/approve", map[string]any{"userCode": code, "sites": []string{"blog"},
 			"scopes": []string{"deploy"}}), http.StatusNotFound, "not-found")
@@ -276,7 +284,7 @@ func TestCLILoginFlow(t *testing.T) {
 		var got cliTokenView
 		r.decode(t, &got)
 		if got.User.Username != "alice" || got.APIToken.Name != "work laptop" || !slices.Equal(got.APIToken.Sites, []string{"blog"}) ||
-			!slices.Equal(got.APIToken.Scopes, []string{"deploy", "promote"}) {
+			!slices.Equal(got.APIToken.Scopes, []string{"deploy", "promote", "projects:write"}) {
 			t.Fatalf("poll %s", r.body)
 		}
 		expect(t, h.bearer(got.Token).do("GET", api+"/session", nil), http.StatusOK, "")

@@ -12,7 +12,7 @@ import { MAIN_CONFIGURATION, createRemoteProjects, type ProjectSummary } from '.
 import type { AccountSite } from './account-hosting';
 import { createAccountState, type Session } from './account-state';
 import { dialogOf } from './account-ui';
-import { createAccountHosting } from './api-tokens';
+import { createAccountHosting, knownScopes } from './api-tokens';
 import { AccountMenu } from './AccountMenu';
 import { ConfigurationsMenu } from './ConfigurationsMenu';
 import { HistoryPanel } from './HistoryPanel';
@@ -74,8 +74,9 @@ export interface SitesReturn {
 const siteDomainsDialog = onDemand(() => import('./SiteDomainsDialog').then((module) => module.default), 'The domains dialog');
 const siteMembersDialog = onDemand(() => import('./SiteMembersDialog').then((module) => module.default), 'The members dialog');
 
-/** The query parameter of the address `pb login` prints: `?cli-login=CODE`. */
+/** The query parameters of the address `pb login` prints: `?cli-login=CODE`, and `&scope=ID` for each scope it asks for. */
 const CLI_LOGIN_PARAM = 'cli-login';
+const SCOPE_PARAM = 'scope';
 
 export type Platform = ReturnType<typeof startPlatform>;
 
@@ -119,7 +120,10 @@ export function startPlatform(deps: PlatformDeps) {
   }
 
   /** A `pb login` waiting for approval, from the page's address, until it is shown. */
-  const cliLogin = new URLSearchParams(location.search).get(CLI_LOGIN_PARAM) ?? '';
+  const query = new URLSearchParams(location.search);
+  const cliLogin = query.get(CLI_LOGIN_PARAM) ?? '';
+  /** The scopes the login asked for, pre-checked on its approval; only known ones, and none if it asked for none. */
+  const cliLoginScopes = query.has(SCOPE_PARAM) ? knownScopes(query.getAll(SCOPE_PARAM)) : undefined;
   let cliLoginPending = cliLogin !== '';
   /** Shows the pending `pb login`'s approval, once; whether there was one. */
   function showCliLogin(): boolean {
@@ -139,6 +143,7 @@ export function startPlatform(deps: PlatformDeps) {
   function cliLoginDone() {
     const url = new URL(location.href);
     url.searchParams.delete(CLI_LOGIN_PARAM);
+    url.searchParams.delete(SCOPE_PARAM);
     history.replaceState(history.state, '', url);
     setDialog(null);
   }
@@ -294,6 +299,7 @@ export function startPlatform(deps: PlatformDeps) {
     openInEditor: deps.openInEditor,
     flushSave: deps.flushSave,
     linkChanged,
+    cliLoginScopes,
     cliLoginDone,
     takeSitesReturn() {
       const site = sitesReturn;
@@ -400,6 +406,8 @@ export type PlatformContext = {
   openInEditor(meta: ProjectMeta, doc: SiteDocument): void;
   flushSave(): void;
   linkChanged(): void;
+  /** The scopes the pending `pb login` asked for (`&scope=`), which its approval pre-checks; undefined if it named none. */
+  cliLoginScopes: readonly string[] | undefined;
   cliLoginDone(): void;
   /** The site whose domains or members were just closed back to the account dialog, once: its button gets focus. */
   takeSitesReturn(): SitesReturn | null;

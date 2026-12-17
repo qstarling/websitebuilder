@@ -26,6 +26,8 @@ export interface MarkdownContext {
    * image. Left out, every asset image is missing.
    */
   resolveAsset?: (id: string) => PictureSources | 'missing' | 'not-image';
+  /** Told the destination of each image, as written, whether it is shown or left out. */
+  image?: (url: string) => void;
 }
 
 /** What one render of a body shares: the context, and how many images it has met, to name them in warnings. */
@@ -462,6 +464,7 @@ function urlImage(url: string, alt: string, title: string | null, ctx: BodyConte
 /** An image, counted, and a `missing-alt` warning that names it when it is shown without alt text. */
 function image(url: string, alt: string, title: string | null, ctx: BodyContext): { html: string; missingAlt?: RenderWarning } {
   ctx.images += 1;
+  ctx.image?.(url);
   const trimmed = url.trim();
   // Only space after the id is let go: `< asset:x>` is not an asset image, as document's `markdownAssetIds` agrees,
   // which decides what is bundled and what an editor keeps.
@@ -741,6 +744,13 @@ export function renderMarkdown(source: string, ctx: MarkdownContext): string {
   if (typeof source !== 'string' || source.trim() === '') return '';
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   return renderBlocks(lines, 0, { ...ctx, images: 0 });
+}
+
+/** The destination of every image in `source`, in order: what `renderMarkdown` reads as one, so none in code. */
+export function markdownImageUrls(source: string): string[] {
+  const urls: string[] = [];
+  renderMarkdown(source, { basePath: '', warn() {}, image: (url) => urls.push(url) });
+  return urls;
 }
 
 /**

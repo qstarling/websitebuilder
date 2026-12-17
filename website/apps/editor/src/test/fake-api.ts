@@ -39,6 +39,7 @@ const sessions: SessionRow[] = [
 
 const tokens: ApiToken[] = [
   { id: 'tok_1', name: 'CI deploys', scopes: ['deploy'], allSites: false, sites: ['avery-blog'], createdAt: AT, expiresAt: '2027-03-01T10:00:00Z', lastUsedAt: null },
+  { id: 'tok_2', name: 'pb on laptop', scopes: ['projects:read', 'projects:write'], allSites: false, sites: ['avery-blog'], createdAt: AT, expiresAt: '2027-03-01T10:00:00Z', lastUsedAt: AT },
 ];
 
 const sites: AccountSite[] = [{ name: 'avery-blog', role: 'owner' }, { name: 'team-notes', role: 'editor' }];

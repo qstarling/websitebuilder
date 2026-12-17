@@ -111,9 +111,9 @@ func newMatrixFixture(t *testing.T, open func(testing.TB) storetest.TestStore) *
 		sites  []string
 		scopes []string
 	}{
-		{tokenAll, []string{"shared"}, []string{"deploy", "promote", "projects:read"}},
+		{tokenAll, []string{"shared"}, []string{"deploy", "promote", "projects:read", "projects:write"}},
 		{tokenRead, []string{"shared"}, []string{"projects:read"}},
-		{tokenOther, []string{"alice-other"}, []string{"deploy", "promote", "projects:read"}},
+		{tokenOther, []string{"alice-other"}, []string{"deploy", "promote", "projects:read", "projects:write"}},
 	} {
 		secret, view := alice.token(map[string]any{"name": tc.actor, "sites": tc.sites, "scopes": tc.scopes})
 		f.clients[tc.actor] = h.bearer(secret)
@@ -204,6 +204,7 @@ var (
 	readProjectS = withTokens(fullSignInS, ok, ok, ok)
 	readProject  = withTokens(useProjectS, ok, ok, notFound)
 	deploySite   = withTokens(useProjectS, ok, wrongScope, notFound)
+	writeProject = withTokens(useProjectS, ok, wrongScope, notFound)
 	deployScope  = withTokens(fullSignInS, ok, wrongScope, ok)
 	onlyTokens   = withTokens(map[string]string{anonymous: unauth, owner: tokenRequired, editor: tokenRequired, nonMember: tokenRequired,
 		other: tokenRequired, recovery: tokenRequired, expired: unauth}, ok, ok, ok)
@@ -366,8 +367,8 @@ func matrix() map[string]row {
 		}, want: readProject},
 		"POST /api/v1/projects/{id}/configurations/{name}/revisions": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p("/configurations/main/revisions"), header: []string{"If-Match", etag(f.first)},
-				body: map[string]any{"document": corpusDocument(f.h.t, "valid/rich.json"), "kind": "checkpoint"}}
-		}, want: useProject, fresh: true},
+				body: map[string]any{"document": corpusDocument(f.h.t, "valid/rich.json"), "kind": "import"}}
+		}, want: writeProject, fresh: true},
 		"POST /api/v1/projects/{id}/configurations/{name}/restore": {call: func(f *matrixFixture, _ string) call {
 			return call{path: f.p("/configurations/main/restore"), header: []string{"If-Match", etag(f.first)},
 				body: map[string]any{"revisionId": f.first}}

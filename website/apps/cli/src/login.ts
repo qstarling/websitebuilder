@@ -25,6 +25,15 @@ export interface LoginDeps {
   readStdin?(): Promise<string>;
 }
 
+/** The scopes a token can have, which `pb login --scope` may ask for. */
+export const SCOPES = ['deploy', 'promote', 'projects:read', 'projects:write'] as const;
+
+/** The editor's approval address, asking it to pre-check `scopes` (the person still chooses). */
+function withScopes(verificationUrl: string, scopes: readonly string[]): string {
+  if (scopes.length === 0) return verificationUrl;
+  return `${verificationUrl}${verificationUrl.includes('?') ? '&' : '?'}${scopes.map((scope) => `scope=${encodeURIComponent(scope)}`).join('&')}`;
+}
+
 const sleepFor = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function readAllStdin(): Promise<string> {
@@ -49,7 +58,7 @@ async function apiAddress(api: string | undefined, env: Env): Promise<string> {
   return url;
 }
 
-export async function loginCommand(options: { api?: string; withToken: boolean }, io: LoginIo, env: Env, deps: LoginDeps): Promise<number> {
+export async function loginCommand(options: { api?: string; withToken: boolean; /** Scopes the approval pre-checks (SCOPES only). */ scopes?: readonly string[] }, io: LoginIo, env: Env, deps: LoginDeps): Promise<number> {
   const apiUrl = await apiAddress(options.api, env);
   const platform = createPlatform(apiUrl, deps.fetch);
   let token: string;
@@ -62,7 +71,7 @@ export async function loginCommand(options: { api?: string; withToken: boolean }
   } else {
     const login = await platform.startLogin(`pb on ${hostname().slice(0, 50)}`);
     io.stderr(
-      `To sign in, open ${login.verificationUrl}\n` +
+      `To sign in, open ${withScopes(login.verificationUrl, options.scopes ?? [])}\n` +
         `and check that it shows the code ${login.userCode}. Waiting for the approval…\n`,
     );
     const sleep = deps.sleep ?? sleepFor;

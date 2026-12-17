@@ -40,12 +40,14 @@ const (
 	ScopeDeploy       = "deploy"
 	ScopePromote      = "promote"
 	ScopeProjectsRead = "projects:read"
+	// ScopeProjectsWrite lets a token push revisions, of kind import only.
+	ScopeProjectsWrite = "projects:write"
 	// AnyToken, as a route's Token, admits every API token.
 	AnyToken = "*"
 )
 
 // Scopes are the scopes a token may have.
-var Scopes = []string{ScopeDeploy, ScopePromote, ScopeProjectsRead}
+var Scopes = []string{ScopeDeploy, ScopePromote, ScopeProjectsRead, ScopeProjectsWrite}
 
 // SudoWindow is how recently a session must have authenticated for a Sudo policy.
 const SudoWindow = 15 * time.Minute

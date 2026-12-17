@@ -1,5 +1,6 @@
-import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { SiteFile } from '@portfolio-blog/publisher';
 
 /** Lists what the last publish wrote, so the next one can remove files that are no longer produced. */
@@ -11,7 +12,7 @@ export interface WriteSummary {
 }
 
 /** True only for a relative path that stays inside `root` once resolved. */
-function isInside(root: string, candidate: string): boolean {
+export function isInside(root: string, candidate: string): boolean {
   const rel = relative(root, candidate);
   return rel !== '' && !isAbsolute(rel) && rel.split(sep)[0] !== '..';
 }
@@ -70,6 +71,25 @@ async function assertSafeWrite(root: string, abs: string, label: string): Promis
     // Does not exist yet: nothing to follow.
   }
   if (isLink) throw new Error(`Refusing to write to a symlink: ${label}`);
+}
+
+/**
+ * Writes `content` to `abs` at once: to a new file beside it, then renamed over it, so a reader never sees half of
+ * it. Like every write here, refused if the folder leads outside `root` (by default the file's own folder) through a
+ * symlink, or if `abs` is a symlink.
+ */
+export async function writeFileAtomic(abs: string, content: string | Uint8Array, root = dirname(abs), label = abs): Promise<void> {
+  await assertSafeWrite(root, abs, label);
+  const temp = join(dirname(abs), `.${basename(abs)}.${randomBytes(6).toString('hex')}.tmp`);
+  // The new file keeps the permissions of the one it replaces, so a private document stays private.
+  const mode = await stat(abs).then((stats) => stats.mode & 0o777, () => undefined);
+  try {
+    await writeFile(temp, content, { flag: 'wx', ...(mode === undefined ? {} : { mode }) });
+    await rename(temp, abs);
+  } catch (error) {
+    await rm(temp, { force: true });
+    throw error;
+  }
 }
 
 /** Reads the manifest; anything unexpected (missing, corrupt, wrong shape) means "no previous publish". */

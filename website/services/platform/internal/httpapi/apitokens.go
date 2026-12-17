@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
@@ -76,12 +77,12 @@ type grant struct {
 // a member of. It answers the request itself when the grant is refused.
 func (s *Server) checkGrant(ctx context.Context, w http.ResponseWriter, r *http.Request, user string, g grant) ([]store.SiteRef, bool) {
 	if len(g.Scopes) == 0 || len(g.Scopes) > len(authz.Scopes) {
-		writeError(w, http.StatusBadRequest, "bad-request", "Choose at least one scope: deploy, promote or projects:read.")
+		writeError(w, http.StatusBadRequest, "bad-request", "Choose at least one scope: "+strings.Join(authz.Scopes, ", ")+".")
 		return nil, false
 	}
 	for i, scope := range g.Scopes {
 		if !slices.Contains(authz.Scopes, scope) || slices.Contains(g.Scopes[:i], scope) {
-			writeError(w, http.StatusBadRequest, "bad-request", "Scopes are deploy, promote and projects:read, each at most once.")
+			writeError(w, http.StatusBadRequest, "bad-request", "Scopes are "+strings.Join(authz.Scopes, ", ")+", each at most once.")
 			return nil, false
 		}
 	}
