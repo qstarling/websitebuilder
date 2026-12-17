@@ -121,7 +121,8 @@ func TestVersionLdflags(t *testing.T) {
 	}
 	bin := filepath.Join(t.TempDir(), "pb-api")
 	const pkg = "github.com/qstarling/websitebuilder/website/services/platform/internal/buildinfo"
-	build := exec.Command("go", "build", "-trimpath", "-o", bin,
+	// -buildvcs=false: the checkout's state (vcs.modified) is no part of what the linker was given.
+	build := exec.Command("go", "build", "-trimpath", "-buildvcs=false", "-o", bin,
 		"-ldflags", "-X "+pkg+".Version=v9.8.7 -X "+pkg+".Commit=0123abc -X "+pkg+".Date=2026-12-01T00:00:00Z", ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {

@@ -105,11 +105,17 @@ func checkRecord(r *Report, root, id string, verify bool, named map[string]bool)
 	if len(files) == 0 {
 		r.problem("asset %s names no files", id)
 	}
+	defaultNamed := asset.Type == pipeline.TypeModel
 	for _, f := range files {
 		named[f.name] = true
+		defaultNamed = defaultNamed || f.name == asset.File
 		if err := checkFile(root, f, verify); err != nil {
 			r.problem("asset %s: %s: %v", id, f.name, err)
 		}
+	}
+	// An image's default URL (Asset.Ref) is its file, which must be one of its variants.
+	if len(files) > 0 && !defaultNamed {
+		r.problem("asset %s: its default file %q is not one of its variants", id, asset.File)
 	}
 }
 

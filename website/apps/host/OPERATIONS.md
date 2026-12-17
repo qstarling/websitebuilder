@@ -26,13 +26,16 @@ configured there but cannot be read.
 ## Back up
 
 ```sh
+install -d -m 0700 /var/backups/pb-host   # once
 pb-host backup --root /var/lib/pb-host --out /var/backups/pb-host/$(date +%F)
 ```
 
 It is safe while pb-host serves, with no lock: it copies each deploy's files and then its record, skips a deploy
 that is still being uploaded or that pruning removes meanwhile, and copies each site's `site.json` last, after the
-deploy it points to. Files are named by their hash, so a backup never holds a half-written one. `--out` must not
-exist yet.
+deploy it points to (it fails rather than write a `site.json` without that deploy). Files are named by their hash,
+so a backup never holds a half-written one. `--out` must not exist yet; its parent must. The copy is made in
+`<out>.partial` and renamed to `<out>` once complete: a backup that did not finish leaves `<out>` empty, which
+`check` refuses, and `<out>.partial`, to delete.
 
 The store holds only published sites, which can always be deployed again from their projects; but a backup keeps
 their history, the production deploy and the previews. Copy backups off the machine.

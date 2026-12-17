@@ -244,3 +244,51 @@ func TestGCCommandsAndBackup(t *testing.T) {
 		t.Errorf("restoring twice: %d %s", code, stderr)
 	}
 }
+
+// A store with only M3's ledger.json: backup converts it, as the server would, and check reads it; neither changes it.
+func TestBackupAndCheckLegacyLedger(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "store")
+	st, _ := store.Open(root)
+	data := pngOf(t, 4)
+	ingest(t, st, 4)
+	legacyPath := filepath.Join(root, "ledger.json")
+	legacy := `{"users":{"u":{"` + pipeline.SourceHash(data) + `":7}}}`
+	_ = os.WriteFile(legacyPath, []byte(legacy), 0o600)
+
+	if code, stdout, _ := runIn(t, "check", "-store", root); code != 0 || !strings.Contains(stdout, "note: ledger.json is the ledger of an older release") {
+		t.Errorf("legacy ledger: %d %s", code, stdout)
+	}
+	out := filepath.Join(dir, "b")
+	if code, stdout, stderr := runIn(t, "backup", "-store", root, "-out", out+"/"); code != 0 {
+		t.Fatalf("backup: %d %s %s", code, stdout, stderr)
+	}
+	want := `{"sub":"u","sha256":"` + pipeline.SourceHash(data) + `","bytes":7}` + "\n"
+	if got, _ := os.ReadFile(filepath.Join(out, "ledger.jsonl")); string(got) != want {
+		t.Errorf("backed up ledger %q, want %q", got, want)
+	}
+	if code, stdout, _ := runIn(t, "check", "-store", out, "-verify"); code != 0 || stdout != "checked 1 assets and 1 files: 0 problems\n" {
+		t.Errorf("the backup: %d %q", code, stdout)
+	}
+	if after, err := os.ReadFile(legacyPath); err != nil || string(after) != legacy {
+		t.Errorf("the source's ledger.json is now %q, %v", after, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "ledger.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the source has a ledger.jsonl: %v", err)
+	}
+
+	_ = os.WriteFile(legacyPath, []byte("{"), 0o600)
+	if code, stdout, _ := runIn(t, "check", "-store", root); code != 1 || !strings.Contains(stdout, "problem: ledger.json: ") {
+		t.Errorf("malformed legacy ledger: %d %s", code, stdout)
+	}
+	if code, _, stderr := runIn(t, "backup", "-store", root, "-out", filepath.Join(dir, "c")); code != 1 || !strings.Contains(stderr, "ledger.json is not valid JSON") {
+		t.Errorf("backup of a malformed legacy ledger: %d %s", code, stderr)
+	}
+	// A backup that did not finish leaves its folder empty, which check refuses, and the copy beside it.
+	if code, _, _ := runIn(t, "check", "-store", filepath.Join(dir, "c")); code != 1 {
+		t.Errorf("check of an unfinished backup: %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "c.partial", "assets")); err != nil {
+		t.Error(err)
+	}
+}

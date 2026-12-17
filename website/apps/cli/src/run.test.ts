@@ -236,6 +236,9 @@ describe('pb version', () => {
     await mkdir(join(dir, 'dist'));
     await writeFile(join(dir, 'package.json'), '{"version":"1.2.3"}');
     expect(buildInfo(base).version).toBe('1.2.3-dev');
+    // What a development build writes (scripts/build-info.mjs).
+    await writeFile(join(dir, 'dist', 'build-info.json'), '{}\n');
+    expect(buildInfo(base)).toEqual({ version: '1.2.3-dev', commit: '', date: '' });
     await writeFile(join(dir, 'dist', 'build-info.json'), '{"version":"1.2.3","commit":"0123456789abcdef","date":"2026-12-01T00:00:00.000Z"}');
     expect(versionLine('pb', buildInfo(base))).toBe('pb 1.2.3 (commit 0123456789ab, 2026-12-01T00:00:00.000Z)\n');
     await writeFile(join(dir, 'dist', 'build-info.json'), '{"version":"1.2.4"}');

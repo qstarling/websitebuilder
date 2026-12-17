@@ -19,9 +19,10 @@ on:
         type: boolean
         default: true
 
-# One release at a time; never cancel one half-published.
+# One publishing release at a time, whatever its tag, since releases share the latest tags; never cancel one
+# half-published. A dry run publishes nothing, so it only waits for another dry run of the same ref.
 concurrency:
-  group: release-${{ github.ref }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run && format('release-dry-run-{0}', github.ref) || 'release' }}
   cancel-in-progress: false
 
 permissions:

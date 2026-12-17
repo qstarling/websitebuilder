@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { backupStore } from './backup.js';
@@ -58,5 +58,31 @@ describe('pb-host backup', () => {
     await writeFile(join(dir, 'store', 'sites', 'blog', 'deploys', `${live.id}.json`), '{');
     await expect(backupStore(join(dir, 'store'), join(dir, 'c'), () => undefined)).rejects.toThrow('the record does not parse');
     await expect(backupStore(join(dir, 'none'), join(dir, 'd'), () => undefined)).rejects.toThrow('There is no pb-host store');
+  });
+
+  it('backs up an empty store to a store that checks', async () => {
+    await HostStore.open(join(dir, 'store'));
+    expect(await backupStore(join(dir, 'store'), `${join(dir, 'out')}/`, () => undefined)).toEqual({ sites: 0, deploys: 0, blobs: 0 });
+    expect(await checkStore(join(dir, 'out'))).toMatchObject({ sites: 0, problems: [] });
+  });
+
+  it('fails rather than leave out a production deploy or a deploys folder it cannot read', async () => {
+    const store = await HostStore.open(join(dir, 'store'));
+    const live = await deployTo(store, 'blog', { 'index.html': 'home' }, { production: true });
+    await rm(join(dir, 'store', 'sites', 'blog', 'deploys', `${live.id}.json`));
+    await expect(backupStore(join(dir, 'store'), join(dir, 'a'), () => undefined)).rejects.toThrow(
+      `site blog: its production deploy ${live.id} could not be copied`,
+    );
+    // A backup that did not finish leaves its folder empty, which check refuses, and the copy beside it.
+    await expect(checkStore(join(dir, 'a'))).rejects.toThrow('There is no pb-host store');
+    await expect(checkStore(join(dir, 'a.partial'))).resolves.toMatchObject({ sites: 1 });
+
+    // A site with no deploys folder is fine; one that cannot be read is not.
+    await mkdir(join(dir, 'store', 'sites', 'empty'));
+    await rm(join(dir, 'store', 'sites', 'blog'), { recursive: true });
+    expect(await backupStore(join(dir, 'store'), join(dir, 'b'), () => undefined)).toEqual({ sites: 1, deploys: 0, blobs: 0 });
+    await mkdir(join(dir, 'store', 'sites', 'blog'));
+    await writeFile(join(dir, 'store', 'sites', 'blog', 'deploys'), '');
+    await expect(backupStore(join(dir, 'store'), join(dir, 'c'), () => undefined)).rejects.toThrow('ENOTDIR');
   });
 });

@@ -1,5 +1,7 @@
 # Runs compose.yaml on one computer over plain HTTP, as CI's packaging job does: with PB_SCHEME=http and localhost
-# names (*.localhost reach this computer), Caddy gets no certificates and listens on 127.0.0.1:8080 only.
+# names (*.localhost reach this computer), Caddy gets no certificates and listens on 127.0.0.1:8080 only. The
+# services are told their addresses with that port (http://builder.localhost:8080 and so on), which browsers send as
+# their origin; Caddy, listening on 80 inside its container, matches names without the port.
 #
 #   docker compose -f compose.yaml -f compose.ci.yaml up -d caddy
 services:
@@ -15,16 +17,35 @@ services:
       - -addr=:8791
       - -migrate
       - -editor-dir=/usr/share/pb/editor
-      - -public-url=http://${BUILDER_DOMAIN}
-      - -sites-url=http://${SITES_DOMAIN}
-      - -assets-url=http://${ASSETS_DOMAIN}
-      - -host-url=http://${DEPLOY_DOMAIN}
+      - -public-url=http://${BUILDER_DOMAIN}:8080
+      - -sites-url=http://${SITES_DOMAIN}:8080
+      - -assets-url=http://${ASSETS_DOMAIN}:8080
+      - -host-url=http://${DEPLOY_DOMAIN}:8080
       - -assets-gc-assets-url=http://pb-assets:8787
       - -assets-gc-host-url=http://pb-host:8790
       - -trusted-proxy=172.31.89.2/32
       - -signup=${PB_SIGNUP:-invite}
 
+  pb-assets:
+    command:
+      - serve
+      - -addr=:8787
+      - -store=/data
+      - -public-url=http://${ASSETS_DOMAIN}:8080
+      - -allow-origin=http://${BUILDER_DOMAIN}:8080
+      - -deploy-keys=/keys/deploy-keys.json
+      - -log-format=json
+
   # Its certificate asks, from this computer.
   pb-host:
+    command:
+      - serve
+      - --addr=0.0.0.0:8790
+      - --root=/data
+      - --sites-url=http://${SITES_DOMAIN}:8080
+      - --api-url=http://${DEPLOY_DOMAIN}:8080
+      - --allow-origin=http://${BUILDER_DOMAIN}:8080
+      - --deploy-keys=/keys/deploy-keys.json
+      - --domains=http://pb-api:8791/api/v1/host/domains
     ports:
       - 127.0.0.1:8790:8790

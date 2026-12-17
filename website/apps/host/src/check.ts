@@ -96,7 +96,15 @@ export async function checkStore(root: string, options: { verify?: boolean; now?
     report.sites += 1;
     const dir = join(store.root, 'sites', site, 'deploys');
     const statuses = new Map<string, string>();
-    for (const entry of await list(dir).catch(() => [])) {
+    let entries: Dirent[] = [];
+    try {
+      entries = await list(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        report.problems.push(`sites/${site}/deploys cannot be read: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    for (const entry of entries) {
       const id = /^(.*)\.json$/.exec(entry.name)?.[1];
       if (entry.name.includes('.tmp-')) {
         await temp(dir, entry);

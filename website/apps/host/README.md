@@ -9,6 +9,7 @@ or CDN you like.
 pnpm --filter @portfolio-blog/host build
 node apps/host/dist/bin.js serve          # http://localhost:8790, keeping deploys in ./host-store
 node apps/host/dist/bin.js check --verify # check the store, changing nothing
+mkdir -p backups                          # once: backup makes --out, not its parent
 node apps/host/dist/bin.js backup --out backups/$(date +%F)  # copy it, safe while it serves
 node apps/host/dist/bin.js version        # the release and commit it was built from
 ```
