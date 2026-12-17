@@ -157,6 +157,8 @@ networks:
     ipam:
       config:
         - subnet: 172.31.89.0/24
+          # Other containers get addresses from the upper half, so Caddy's fixed 172.31.89.2 is always free.
+          ip_range: 172.31.89.128/25
 
 volumes:
   api-data:
