@@ -106,12 +106,16 @@ func TestUsageErrors(t *testing.T) {
 		"public token":      {"serve", "-addr", "0.0.0.0:0"},
 		"bad public url":    {"serve", "-public-url", "ftp://x"},
 		// H1: with *, every website could upload; it needs a token.
-		"any origin, no token":  {"serve", "-allow-origin", "*"},
-		"no memory budget":      {"serve", "-memory-budget-mb", "0"},
-		"no uploads per hour":   {"serve", "-uploads-per-hour", "0"},
-		"bad simplify":          {"add", "-model-simplify", "2", "x.glb"},
-		"too much model memory": {"add", "-model-memory-mb", "5000", "x.glb"},
-		"bad log format":        {"serve", "-log-format", "yaml"},
+		"any origin, no token":   {"serve", "-allow-origin", "*"},
+		"no memory budget":       {"serve", "-memory-budget-mb", "0"},
+		"no uploads per hour":    {"serve", "-uploads-per-hour", "0"},
+		"bad simplify":           {"add", "-model-simplify", "2", "x.glb"},
+		"too much model memory":  {"add", "-model-memory-mb", "5000", "x.glb"},
+		"bad log format":         {"serve", "-log-format", "yaml"},
+		"check with arguments":   {"check", "x"},
+		"backup without -out":    {"backup"},
+		"health with arguments":  {"health", "x"},
+		"version with arguments": {"version", "x"},
 	}
 	for name, args := range cases {
 		var stdout, stderr bytes.Buffer

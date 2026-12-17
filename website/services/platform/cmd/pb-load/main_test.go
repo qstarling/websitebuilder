@@ -24,3 +24,10 @@ func TestFlags(t *testing.T) {
 		t.Fatalf("%+v %+v %v", tg, sc, err)
 	}
 }
+
+func TestVersion(t *testing.T) {
+	var out, errs strings.Builder
+	if code := run(context.Background(), []string{"version"}, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "pb-load ") {
+		t.Errorf("version: %d %q", code, out.String())
+	}
+}

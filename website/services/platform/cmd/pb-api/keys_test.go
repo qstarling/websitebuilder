@@ -53,11 +53,37 @@ func TestKeysAndSiteClaim(t *testing.T) {
 	if code, _, stderr := runCmd(t, env, "keys", "public", second); code != 1 || !strings.Contains(stderr, "chmod 600") {
 		t.Errorf("a readable key: %d %s", code, stderr)
 	}
-	// It never overwrites a key.
+	// It never overwrites a key; with -if-missing it keeps it, and prints its public key.
 	if code, _, _ := runCmd(t, env, "keys", "generate", "-out", key); code != 1 {
 		t.Errorf("overwrote a key: %d", code)
 	}
-	for _, args := range [][]string{{"keys"}, {"keys", "generate"}, {"keys", "public"}, {"site"}, {"site", "claim", "-name", "blog"},
+	if code, stdout, stderr := runCmd(t, env, "keys", "generate", "-out", key, "-if-missing"); code != 0 ||
+		!strings.Contains(stderr, "kept") || stdout != mustJSON(t, list) {
+		t.Errorf("-if-missing: %d %s %s", code, stdout, stderr)
+	}
+	if after, _ := os.ReadFile(key); string(after) != string(data) {
+		t.Error("-if-missing replaced the key")
+	}
+	fresh := filepath.Join(dir, "fresh.pem")
+	if code, _, _ := runCmd(t, env, "keys", "generate", "-out", fresh, "-if-missing"); code != 0 {
+		t.Error("-if-missing without a key")
+	}
+	// keys public -out replaces the list, readable by the verifiers.
+	listFile := filepath.Join(dir, "deploy-keys.json")
+	_ = os.WriteFile(listFile, []byte("old"), 0o600)
+	if code, stdout, _ := runCmd(t, env, "keys", "public", "-out", listFile, key); code != 0 || stdout != "" {
+		t.Errorf("keys public -out: %d %q", code, stdout)
+	}
+	if got, _ := os.ReadFile(listFile); string(got) != mustJSON(t, list) {
+		t.Errorf("list file %q", got)
+	}
+	if info, err := os.Stat(listFile); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("list file mode: %v %v", info, err)
+	}
+	if code, _, _ := runCmd(t, env, "keys", "public", "-out", filepath.Join(dir, "none", "keys.json"), key); code != 1 {
+		t.Errorf("keys public -out to a missing folder: %d", code)
+	}
+	for _, args := range [][]string{{"keys"}, {"keys", "generate"}, {"keys", "public"}, {"keys", "public", "-out", "x"}, {"site"}, {"site", "claim", "-name", "blog"},
 		{"site", "claim", "-name", "Bad Name", "-owner", "a"}} {
 		if code, _, _ := runCmd(t, env, args...); code != 2 {
 			t.Errorf("%v: %d", args, code)
@@ -102,4 +128,13 @@ func TestKeysAndSiteClaim(t *testing.T) {
 	if role, err := st.GetSiteRole(ctx, site.ID, alice.ID); err != nil || role != store.RoleOwner {
 		t.Errorf("role %q %v", role, err)
 	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data) + "\n"
 }

@@ -47,7 +47,7 @@ func legacyLines(old legacyLedger) []byte {
 	var out []byte
 	for _, sub := range slices.Sorted(maps.Keys(old.Users)) {
 		for _, hash := range slices.Sorted(maps.Keys(old.Users[sub])) {
-			line, _ := json.Marshal(ledgerLine{Sub: sub, SHA256: hash, Bytes: old.Users[sub][hash]})
+			line, _ := json.Marshal(LedgerEntry{Sub: sub, SHA256: hash, Bytes: old.Users[sub][hash]})
 			out = append(append(out, line...), '\n')
 		}
 	}

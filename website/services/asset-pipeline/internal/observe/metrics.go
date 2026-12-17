@@ -233,3 +233,19 @@ func (g *gaugeFunc) write(w io.Writer) {
 	g.header(w, g.kind)
 	fmt.Fprintf(w, "%s %s\n", g.metricName, formatFloat(g.read()))
 }
+
+// info is a gauge that is always 1, whose labels say something about the service.
+type info struct {
+	desc
+	pairs []string
+}
+
+// NewInfo registers a gauge of 1 with labels, given as name, value, name, value….
+func (r *Registry) NewInfo(name, help string, pairs ...string) {
+	r.add(&info{desc: desc{metricName: name, help: help}, pairs: pairs})
+}
+
+func (i *info) write(w io.Writer) {
+	i.header(w, "gauge")
+	fmt.Fprintf(w, "%s%s 1\n", i.metricName, labelText(nil, nil, i.pairs...))
+}

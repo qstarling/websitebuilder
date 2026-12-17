@@ -57,8 +57,8 @@ type reservation struct {
 	recorded bool
 }
 
-// ledgerLine is one line of ledger.jsonl.
-type ledgerLine struct {
+// LedgerEntry is one line of ledger.jsonl: sub uploaded a file of Bytes whose SHA-256 is SHA256.
+type LedgerEntry struct {
 	Sub    string `json:"sub"`
 	SHA256 string `json:"sha256"`
 	Bytes  int64  `json:"bytes"`
@@ -102,32 +102,45 @@ func (l *Ledger) replay() error {
 	if err != nil {
 		return err
 	}
-	for start, n := 0, 1; start < len(data); n++ {
-		end := bytes.IndexByte(data[start:], '\n')
-		last := end < 0 || start+end+1 == len(data)
-		if end < 0 || !l.add(data[start:start+end]) {
-			if !last {
-				return fmt.Errorf("the upload ledger %s: line %d is not a ledger entry", l.path, n)
-			}
-			l.log.Warn("the upload ledger's last line is incomplete; cutting it off", "file", l.path, "line", n)
-			return os.Truncate(l.path, int64(start))
+	entries, whole, err := ParseLedger(data)
+	if err != nil {
+		return fmt.Errorf("the upload ledger %s: %w", l.path, err)
+	}
+	for _, e := range entries {
+		// A file listed again is ignored.
+		if _, have := l.used[e.Sub][e.SHA256]; !have {
+			l.record(e)
 		}
-		start += end + 1
+	}
+	if whole < len(data) {
+		l.log.Warn("the upload ledger's last line is incomplete; cutting it off", "file", l.path, "line", len(entries)+1)
+		return os.Truncate(l.path, int64(whole))
 	}
 	return nil
 }
 
-// add records one ledger line, reporting whether it is one. A file listed
-// again is ignored.
-func (l *Ledger) add(line []byte) bool {
-	var e ledgerLine
-	if json.Unmarshal(line, &e) != nil || e.Sub == "" || e.Bytes < 0 || !isSHA256(e.SHA256) {
-		return false
+// ParseLedger reads ledger.jsonl's lines, changing nothing, and returns them
+// with where the last whole line ends: before a torn last line, from a write
+// that did not finish, or len(data). A bad line anywhere else is an error.
+func ParseLedger(data []byte) (entries []LedgerEntry, whole int, err error) {
+	for start, n := 0, 1; start < len(data); n++ {
+		end := bytes.IndexByte(data[start:], '\n')
+		var e LedgerEntry
+		if end < 0 || !parseEntry(data[start:start+end], &e) {
+			if end >= 0 && start+end+1 < len(data) {
+				return nil, 0, fmt.Errorf("line %d is not a ledger entry", n)
+			}
+			return entries, start, nil
+		}
+		entries = append(entries, e)
+		start += end + 1
 	}
-	if _, have := l.used[e.Sub][e.SHA256]; !have {
-		l.record(e)
-	}
-	return true
+	return entries, len(data), nil
+}
+
+// parseEntry reads one ledger line into e, reporting whether it is one.
+func parseEntry(line []byte, e *LedgerEntry) bool {
+	return json.Unmarshal(line, e) == nil && e.Sub != "" && e.Bytes >= 0 && isSHA256(e.SHA256)
 }
 
 func isSHA256(s string) bool {
@@ -136,7 +149,7 @@ func isSHA256(s string) bool {
 }
 
 // record adds an entry to the counts. The caller holds mu, or is replaying.
-func (l *Ledger) record(e ledgerLine) {
+func (l *Ledger) record(e LedgerEntry) {
 	if l.used[e.Sub] == nil {
 		l.used[e.Sub] = map[string]int64{}
 	}
@@ -185,7 +198,7 @@ func (l *Ledger) Reserve(sub, hash string, size, quota int64) (func(stored bool)
 func (l *Ledger) release(sub, hash string, r *reservation, stored bool) error {
 	var err error
 	if stored && !r.recorded {
-		e := ledgerLine{Sub: sub, SHA256: hash, Bytes: r.size}
+		e := LedgerEntry{Sub: sub, SHA256: hash, Bytes: r.size}
 		if err = l.append(e); err == nil {
 			r.recorded = true
 			l.pendingBytes[sub] -= r.size
@@ -207,7 +220,7 @@ func (l *Ledger) release(sub, hash string, r *reservation, stored bool) error {
 }
 
 // append writes one line in one write, and syncs it. The caller holds mu.
-func (l *Ledger) append(e ledgerLine) error {
+func (l *Ledger) append(e LedgerEntry) error {
 	line, err := json.Marshal(e)
 	if err != nil {
 		return err

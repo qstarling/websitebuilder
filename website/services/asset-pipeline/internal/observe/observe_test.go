@@ -2,6 +2,9 @@ package observe
 
 import (
 	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -77,5 +80,47 @@ func TestRequestID(t *testing.T) {
 	ctx := WithRequestID(context.Background(), "x1")
 	if RequestIDFrom(ctx) != "x1" || RequestIDFrom(context.Background()) != "" {
 		t.Error("the context does not carry the ID")
+	}
+}
+
+func TestInfo(t *testing.T) {
+	r := &Registry{}
+	r.NewInfo("t_build_info", "The build.", "version", "v1.2.3", "commit", `a"b`)
+	var out strings.Builder
+	r.WriteText(&out)
+	want := "# HELP t_build_info The build.\n# TYPE t_build_info gauge\nt_build_info{version=\"v1.2.3\",commit=\"a\\\"b\"} 1\n"
+	if out.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", out.String(), want)
+	}
+}
+
+func TestCheckHealth(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(status)
+	}))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	ctx := context.Background()
+	// A server listening on every interface is asked on loopback.
+	for _, addr := range []string{srv.Listener.Addr().String(), ":" + port, "0.0.0.0:" + port} {
+		if err := CheckHealth(ctx, addr); err != nil {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	status = http.StatusServiceUnavailable
+	if err := CheckHealth(ctx, ":"+port); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Errorf("unhealthy: %v", err)
+	}
+	if err := CheckHealth(ctx, "nonsense"); err == nil || !strings.Contains(err.Error(), "-addr") {
+		t.Errorf("bad address: %v", err)
+	}
+	srv.Close()
+	if err := CheckHealth(ctx, ":"+port); err == nil {
+		t.Error("nothing listening")
 	}
 }

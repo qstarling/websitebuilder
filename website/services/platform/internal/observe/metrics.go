@@ -229,20 +229,20 @@ func (r *Registry) NewGaugeFunc(name, help string, read func() float64) {
 	r.add(&gaugeFunc{desc: desc{metricName: name, help: help}, read: read})
 }
 
-// info is a gauge that is always 1, whose label says something about the service.
+// info is a gauge that is always 1, whose labels say something about the service.
 type info struct {
 	desc
-	value string
+	pairs []string
 }
 
-// NewInfo registers a gauge of 1 with one label set to value.
-func (r *Registry) NewInfo(name, help, label, value string) {
-	r.add(&info{desc: desc{name, help, []string{label}}, value: value})
+// NewInfo registers a gauge of 1 with labels, given as name, value, name, value….
+func (r *Registry) NewInfo(name, help string, pairs ...string) {
+	r.add(&info{desc: desc{metricName: name, help: help}, pairs: pairs})
 }
 
 func (i *info) write(w io.Writer) {
 	i.header(w, "gauge")
-	fmt.Fprintf(w, "%s%s 1\n", i.metricName, labelText(i.labels, []string{i.value}))
+	fmt.Fprintf(w, "%s%s 1\n", i.metricName, labelText(nil, nil, i.pairs...))
 }
 
 func (g *gaugeFunc) write(w io.Writer) {

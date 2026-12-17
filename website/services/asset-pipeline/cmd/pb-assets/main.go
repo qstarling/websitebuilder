@@ -4,6 +4,10 @@
 //
 //	pb-assets serve [flags]         run the upload API the editor talks to
 //	pb-assets add [flags] <file>... process images and models into the store and print their AssetRefs
+//	pb-assets check [-verify]       check a store, or a backup of one; exit 1 on any problem
+//	pb-assets backup -out <dir>     copy a store, while the server runs
+//	pb-assets version [-json]       print the build's version
+//	pb-assets health [-addr a]      exit 0 if the server listening there is healthy
 package main
 
 import (
@@ -23,9 +27,11 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/buildinfo"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model/gltfpack"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/observe"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
@@ -35,6 +41,14 @@ import (
 const usage = `Usage:
   pb-assets serve [flags]          Run the upload API for the editor
   pb-assets add [flags] <file>...  Process images and glTF/GLB models into the store and print their AssetRefs as JSON
+  pb-assets check [-store dir] [-verify]
+                                   Check a store, or a backup of one, changing nothing; exit 1 on any problem
+                                   (-verify also reads every file and compares it with its SHA-256)
+  pb-assets backup [-store dir] -out <dir>
+                                   Copy the store to a new folder, safe while the server runs
+  pb-assets version [-json]        Print the build's version, commit, date and Go version
+  pb-assets health [-addr host:port]
+                                   Exit 0 if the server listening there answers /healthz (for containers)
 
 Run "pb-assets <command> -h" for the flags of a command.
 `
@@ -49,6 +63,9 @@ const (
 	DeployKeysEnv   = "PB_ASSETS_DEPLOY_KEYS"
 	MetricsTokenEnv = "PB_ASSETS_METRICS_TOKEN"
 )
+
+// defaultAddr is where serve listens unless -addr says otherwise.
+const defaultAddr = "127.0.0.1:8787"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -69,6 +86,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, getenv fu
 		return serve(ctx, args[1:], stderr, getenv)
 	case "add":
 		return add(ctx, args[1:], stdout, stderr)
+	case "check":
+		return check(args[1:], stdout, stderr)
+	case "backup":
+		return backup(args[1:], stdout, stderr)
+	case "version":
+		return buildinfo.Command("pb-assets", args[1:], stdout, stderr)
+	case "health":
+		return health(ctx, args[1:], stderr)
 	}
 	fmt.Fprintf(stderr, "Unknown command %q.\n\n%s", args[0], usage)
 	return 2
@@ -125,7 +150,7 @@ func modelFlags(fs *flag.FlagSet) func() (model.Options, error) {
 func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(string) string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	addr := fs.String("addr", "127.0.0.1:8787", "address to listen on")
+	addr := fs.String("addr", defaultAddr, "address to listen on")
 	publicURL := fs.String("public-url", "", "address the server is reached at, used in file URLs (default http://<addr>)")
 	origins := fs.String("allow-origin", "http://localhost:5173,http://127.0.0.1:5173",
 		"comma-separated browser origins allowed to call the API (the editor's), or *")
@@ -232,11 +257,27 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	logger.Info("asset pipeline listening", "addr", *addr, "public", public, "store", *storeDir, "token", token != "", "deployKeys", deployKeys != nil)
+	logger.Info("asset pipeline listening", "version", buildinfo.Get().String(), "addr", *addr, "public", public, "store", *storeDir, "token", token != "", "deployKeys", deployKeys != nil)
 	if token != "" {
 		logger.Warn("$" + TokenEnv + " is the legacy upload token: it uploads without any quota. Prefer -deploy-keys with pb-api's upload tokens.")
 	}
 	if err := server.Run(ctx, *addr, srv); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// health asks a running server for /healthz: the container image's health check, as it has no shell or curl.
+func health(ctx context.Context, args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet("health", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	addr := fs.String("addr", defaultAddr, "the address the server listens on (its -addr)")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		fmt.Fprint(stderr, "Usage: pb-assets health [-addr host:port]\n")
+		return 2
+	}
+	if err := observe.CheckHealth(ctx, *addr); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}

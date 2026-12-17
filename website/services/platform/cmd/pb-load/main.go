@@ -2,6 +2,7 @@
 // each route's latency and statuses.
 //
 //	pb-load -url https://builder.example.com -users 20 -duration 2m
+//	pb-load version [-json]
 //
 // Each user signs up with a software passkey, so the server must take
 // sign-ups (-signup open, or -invite for one user) at the rate asked:
@@ -21,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/buildinfo"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/loadtest"
 )
 
@@ -31,6 +33,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "version" {
+		return buildinfo.Command("pb-load", args[1:], stdout, stderr)
+	}
 	t, sc, err := parse(args, stderr)
 	if err != nil {
 		return 2

@@ -40,6 +40,9 @@ const (
 	EnvSigningKeyFile = "PB_API_SIGNING_KEY_FILE"
 )
 
+// DefaultAddr is where serve listens unless -addr says otherwise.
+const DefaultAddr = "127.0.0.1:8791"
+
 // DefaultDatabaseURL is a SQLite file next to where the server runs.
 const DefaultDatabaseURL = "sqlite:./pb-api.db"
 
@@ -203,7 +206,7 @@ type flags struct {
 
 func registerFlags(fs *flag.FlagSet) *flags {
 	f := &flags{
-		addr:          fs.String("addr", "127.0.0.1:8791", "address to listen on"),
+		addr:          fs.String("addr", DefaultAddr, "address to listen on"),
 		publicURL:     fs.String("public-url", "", "origin the editor and API are reached at, e.g. https://builder.example.com (default http://localhost:<port> with -dev)"),
 		rpID:          fs.String("rp-id", "", "WebAuthn relying party ID (default -public-url's host)"),
 		rpName:        fs.String("rp-name", "Portfolio Builder", "WebAuthn relying party name shown by authenticators"),
