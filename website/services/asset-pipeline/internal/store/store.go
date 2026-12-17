@@ -150,7 +150,7 @@ func (s *Store) Put(asset pipeline.Asset, files []pipeline.File) error {
 		if _, err := os.Stat(target); err == nil {
 			continue
 		}
-		if err := writeAtomic(target, f.Data); err != nil {
+		if err := WriteAtomic(target, f.Data); err != nil {
 			return err
 		}
 	}
@@ -158,7 +158,7 @@ func (s *Store) Put(asset pipeline.Asset, files []pipeline.File) error {
 	if err != nil {
 		return err
 	}
-	if err := writeAtomic(filepath.Join(s.root, "assets", asset.ID+".json"), append(record, '\n')); err != nil {
+	if err := WriteAtomic(filepath.Join(s.root, "assets", asset.ID+".json"), append(record, '\n')); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -212,7 +212,9 @@ func (s *Store) FilePath(name string) (string, error) {
 	return p, nil
 }
 
-func writeAtomic(target string, data []byte) error {
+// WriteAtomic writes data to target through a synced temporary file beside
+// it, so a reader sees the old content or the new, never part of it.
+func WriteAtomic(target string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-*")
 	if err != nil {
 		return err

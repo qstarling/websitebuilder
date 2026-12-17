@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -148,20 +149,13 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 	if prev.Instance != "" && prev.Instance != m.Instance {
 		return report, ErrInstance
 	}
+	// A dry run leaves the touches for the next mark.
 	c.touchMu.Lock()
-	touched := c.touched
-	c.touched = map[string]bool{}
-	c.touchMu.Unlock()
-	if m.DryRun {
-		// The touches still count at the next mark.
-		defer func() {
-			c.touchMu.Lock()
-			for hash := range touched {
-				c.touched[hash] = true
-			}
-			c.touchMu.Unlock()
-		}()
+	touched := maps.Clone(c.touched)
+	if !m.DryRun {
+		c.touched = map[string]bool{}
 	}
+	c.touchMu.Unlock()
 
 	now := c.now()
 	next := state{Instance: m.Instance, LastMarkAt: now, Candidates: map[string]time.Time{}}

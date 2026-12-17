@@ -118,9 +118,7 @@ func copyInto(root, out string, warn io.Writer, n *copied) error {
 	if err != nil || ledger == nil {
 		return err
 	}
-	// A line being appended right now is left for the next backup.
-	ledger = ledger[:bytes.LastIndexByte(ledger, '\n')+1]
-	return os.WriteFile(filepath.Join(out, "ledger.jsonl"), ledger, 0o600)
+	return os.WriteFile(filepath.Join(out, "ledger.jsonl"), wholeLines(ledger), 0o600)
 }
 
 // readLedger reads the store's ledger.jsonl or, in a store the server has not
@@ -178,8 +176,11 @@ func copyGC(from, to string) error {
 	return err
 }
 
-// copyLines copies an append-only JSON lines file up to its last whole line:
-// a line being appended right now is left for the next backup.
+// wholeLines is an append-only JSON lines file up to its last whole line: a
+// line being appended right now is left for the next backup.
+func wholeLines(data []byte) []byte { return data[:bytes.LastIndexByte(data, '\n')+1] }
+
+// copyLines copies an append-only JSON lines file's whole lines.
 func copyLines(from, to string, perm os.FileMode) error {
 	data, err := os.ReadFile(from)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -188,7 +189,7 @@ func copyLines(from, to string, perm os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(to, data[:bytes.LastIndexByte(data, '\n')+1], perm)
+	return os.WriteFile(to, wholeLines(data), perm)
 }
 
 type record struct {

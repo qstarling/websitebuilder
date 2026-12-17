@@ -22,6 +22,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
 )
 
 // Options are the collector's settings: pb-assets serve's -gc-* flags.
@@ -90,22 +92,7 @@ func (st state) write(root string) error {
 	if err := os.MkdirAll(dir(root), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir(root), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(append(data, '\n'))
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), filepath.Join(dir(root), "state.json"))
+	return store.WriteAtomic(filepath.Join(dir(root), "state.json"), append(data, '\n'))
 }
 
 // Event is one line of gc/events.jsonl.
