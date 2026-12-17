@@ -81,6 +81,12 @@ describe('pb-host check', () => {
     expect((await checkStore(root)).problems).toContain('site docs: site.json has no production deploy id (or null)');
   });
 
+  it('reports a deploys folder it cannot read', async () => {
+    await mkdir(join(root, 'sites', 'blog'));
+    await writeFile(join(root, 'sites', 'blog', 'deploys'), '');
+    expect((await checkStore(root)).problems).toEqual([expect.stringMatching(/^sites\/blog\/deploys cannot be read: ENOTDIR/)]);
+  });
+
   it('refuses a folder that is not a store', async () => {
     await expect(checkStore(join(root, 'nothing'))).rejects.toThrow('There is no pb-host store');
     // Unlike HostStore.open, it creates nothing.

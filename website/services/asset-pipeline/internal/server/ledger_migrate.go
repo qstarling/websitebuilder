@@ -32,14 +32,25 @@ func migrateLedger(path string) error {
 	if err != nil {
 		return err
 	}
-	var old legacyLedger
-	if err := json.Unmarshal(data, &old); err != nil {
+	lines, err := LegacyLedgerLines(data)
+	if err != nil {
 		return errors.New("the upload ledger " + legacy + " is not valid JSON")
 	}
-	if err := writeSynced(path, legacyLines(old)); err != nil {
+	if err := writeSynced(path, lines); err != nil {
 		return err
 	}
 	return os.Rename(legacy, legacy+".migrated")
+}
+
+// LegacyLedgerLines converts M3's ledger.json into ledger.jsonl's lines, as
+// the server does when it starts on such a store; backup and check use it
+// without changing the store.
+func LegacyLedgerLines(data []byte) ([]byte, error) {
+	var old legacyLedger
+	if err := json.Unmarshal(data, &old); err != nil {
+		return nil, err
+	}
+	return legacyLines(old), nil
 }
 
 // legacyLines are a legacy ledger's entries as ledger.jsonl lines, in order.

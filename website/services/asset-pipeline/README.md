@@ -10,6 +10,7 @@ cd website/services/asset-pipeline
 go run ./cmd/pb-assets serve                           # the upload API the editor talks to, on http://127.0.0.1:8787
 go run ./cmd/pb-assets add photo.jpg logo.png chair.glb # process files into the store and print their AssetRefs as JSON
 go run ./cmd/pb-assets check -verify                   # check the store, changing nothing
+mkdir -p backups                                       # once: backup makes -out, not its parent
 go run ./cmd/pb-assets backup -out backups/$(date +%F) # copy it, safe while the server runs
 go run ./cmd/pb-assets version                         # the build's version, commit, date and Go version
 go run ./cmd/pb-assets health                          # exit 0 if the server on 127.0.0.1:8787 answers /healthz

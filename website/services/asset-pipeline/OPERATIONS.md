@@ -25,14 +25,19 @@ One `pb-assets serve` owns a store. Run it as its own user, owning `-store`, beh
 ## Back up
 
 ```sh
+install -d -m 0700 /var/backups/pb-assets   # once
 pb-assets backup -store /var/lib/pb-assets -out /var/backups/pb-assets/$(date +%F)
 ```
 
 It is safe while the server runs. It copies the asset records, then the files they name (skipping a record whose
-files vanished meanwhile), then the quota ledger (`ledger.jsonl`) up to its last whole line. The ledger goes last,
-so a restored store can only count an upload against a user's quota that it no longer holds, never hold one it does
-not count. Files are named by their hash and never change, so a backup never holds a half-written one. `-out` must
-not exist yet.
+files vanished meanwhile), then the quota ledger (`ledger.jsonl`, or an older release's `ledger.json`, converted)
+up to its last whole line. The ledger goes last, so a restored store mostly counts an upload stored meanwhile
+without holding it, which overcharges its user a little. The server records an upload in the ledger just after
+storing it, though, so a backup that finishes in that instant can hold the upload without its charge: that user's
+quota then undercounts by that one upload. Files are named by their hash and never change, so a backup never holds
+a half-written one. `-out` must not exist yet; its parent must. The copy is made in `<out>.partial` and renamed
+to `<out>` once complete: a backup that did not finish leaves `<out>` empty, which `check` refuses, and
+`<out>.partial`, to delete.
 
 Uploaded files are users' own work and cannot be made again: copy the backups off the machine, and keep them as
 private as the store.
@@ -61,8 +66,8 @@ Run it after a restore, after an upgrade, and now and then with `-verify` to cat
 
 ## Upgrade
 
-Back up, read the release notes, then replace the binary or image and restart. Uploads in progress fail and the
-editor retries them. When a release changes the upload tokens or the key list, upgrade pb-assets before pb-api:
+Back up, read the release notes, then replace the binary or image and restart. Uploads in progress fail: the
+editor shows the error, and the user uploads the file again once the server is back. When a release changes the upload tokens or the key list, upgrade pb-assets before pb-api:
 verifiers accept the old and the new form.
 
 ## Monitor

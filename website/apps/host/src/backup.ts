@@ -3,12 +3,12 @@
  * files never change once written, and records are replaced whole, so each site is copied as: each finished deploy's
  * files followed by its record, then its site.json. A file that vanished meanwhile was pruned with its deploy: the
  * record is read again, and the deploy is left out when it is gone too. Unfinished deploys are left out; their uploads
- * would not continue against a restored store.
+ * would not continue against a restored store. The backup gets its name only once complete.
  */
 
 import { constants } from 'node:fs';
-import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { copyFile, mkdir, readFile, readdir, rename, rmdir, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { isDeployId, isSha256, isSiteName } from './names.js';
 import { HostStore } from './store.js';
 
@@ -36,8 +36,19 @@ function readyBlobs(text: string, label: string): string[] | undefined {
   return [...new Set(Object.values(record.files ?? {}).map((file) => file.sha256))].filter(isSha256);
 }
 
-export async function backupStore(root: string, out: string, warn: (line: string) => void): Promise<BackupResult> {
+/** The names in a site's deploys folder: none when there is no such folder, as in a site that never deployed. */
+const listDeploys = (dir: string): Promise<string[]> =>
+  readdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+
+export async function backupStore(root: string, dest: string, warn: (line: string) => void): Promise<BackupResult> {
   const store = await HostStore.openExisting(root);
+  // dest is made empty at once, so it must not exist yet; the copy goes to dest.partial beside it and takes dest's
+  // place only once complete. A backup that did not finish leaves an empty dest, which pb-host check refuses.
+  await mkdir(dest);
+  const out = `${resolve(dest)}.partial`;
   await mkdir(out);
   const result: BackupResult = { sites: 0, deploys: 0, blobs: 0 };
   const copied = new Set<string>();
@@ -79,21 +90,33 @@ export async function backupStore(root: string, out: string, warn: (line: string
   };
 
   await mkdir(join(out, 'blobs'));
+  await mkdir(join(out, 'sites'));
   for (const site of (await readdir(join(store.root, 'sites'))).filter(isSiteName).sort()) {
     await mkdir(join(out, 'sites', site, 'deploys'), { recursive: true });
     result.sites += 1;
     const copiedDeploys = new Set<string>();
-    for (const name of (await readdir(join(store.root, 'sites', site, 'deploys')).catch(() => [])).sort()) {
+    for (const name of (await listDeploys(join(store.root, 'sites', site, 'deploys'))).sort()) {
       const id = /^(.*)\.json$/.exec(name)?.[1];
       if (isDeployId(id) && (await copyDeploy(site, id))) copiedDeploys.add(id);
     }
-    // site.json last, with the deploy it makes live: production may have moved since the deploys were listed, but
-    // the host never prunes production.
-    const siteJson = await readText(join(store.root, 'sites', site, 'site.json'));
-    if (siteJson === undefined) continue;
-    const production = (JSON.parse(siteJson) as { production?: unknown }).production;
-    if (isDeployId(production) && !copiedDeploys.has(production)) await copyDeploy(site, production);
-    await writeFile(join(out, 'sites', site, 'site.json'), siteJson);
+    // site.json last, with the deploy it makes live: production may have moved since the deploys were listed, and
+    // the host prunes only deploys that are not production now, so a production deploy that is gone by the time it
+    // is copied means production moved again: site.json is read again until the deploy it names is copied.
+    for (let attempt = 1; ; attempt += 1) {
+      const siteJson = await readText(join(store.root, 'sites', site, 'site.json'));
+      if (siteJson === undefined) break;
+      const production = (JSON.parse(siteJson) as { production?: unknown }).production;
+      if (!isDeployId(production) || copiedDeploys.has(production) || (await copyDeploy(site, production))) {
+        await writeFile(join(out, 'sites', site, 'site.json'), siteJson);
+        break;
+      }
+      const now = await readText(join(store.root, 'sites', site, 'site.json'));
+      if (now === siteJson || attempt >= 10) {
+        throw new Error(`site ${site}: its production deploy ${production} could not be copied (pb-host check says more)`);
+      }
+    }
   }
+  await rmdir(dest);
+  await rename(out, dest);
   return result;
 }

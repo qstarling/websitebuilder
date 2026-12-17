@@ -63,6 +63,9 @@ func TestCheck(t *testing.T) {
 	write("assets/img-0000000000000005.json", "{")
 	write("assets/img-0000000000000006.json", `{"id":"img-0000000000000001"}`)
 	write("assets/mdl-0000000000000007.json", `{"id":"mdl-0000000000000007","type":"model","file":"m.0123456789ab.glb"}`)
+	noDefault, files := asset("img-0000000000000008", "no default")
+	noDefault.File = "pic-200w.0123456789ab.jpg"
+	_ = s.Put(noDefault, files)
 	write("assets/notes.txt", "")
 	write("files/pic-1w.0123456789ab.jpg", "nobody's")
 	write("files/.tmp-old", "")
@@ -76,12 +79,13 @@ func TestCheck(t *testing.T) {
 		"img-0000000000000005: unexpected end of JSON input",
 		`img-0000000000000006: the record is of "img-0000000000000001"`,
 		"mdl-0000000000000007 names no files",
+		`img-0000000000000008: its default file "pic-200w.0123456789ab.jpg" is not one of its variants`,
 	} {
 		if !strings.Contains(strings.Join(r.Problems, "\n"), "asset "+want) {
 			t.Errorf("no problem %q in %v", want, r.Problems)
 		}
 	}
-	if len(r.Problems) != 6 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "files/.tmp-old") ||
+	if len(r.Problems) != 7 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "files/.tmp-old") ||
 		strings.Join(r.Notes, "\n") != "assets/notes.txt is not an asset record\n2 files in files/ are named by no asset record" {
 		t.Errorf("problems %v, warnings %v, notes %v", r.Problems, r.Warnings, r.Notes)
 	}

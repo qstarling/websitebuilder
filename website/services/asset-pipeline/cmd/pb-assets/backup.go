@@ -13,14 +13,18 @@ import (
 	"strings"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
 )
 
 // backup copies a store to a new folder with the same layout, while the
 // server may be running: records first, then the files they name, then the
-// ledger up to its last whole line. Files never change once written, and a
-// record is copied only with every file it names. Copying the ledger last
-// means an upload stored meanwhile can only be counted without its record,
-// which overcharges its user's quota and never undercharges it.
+// ledger up to its last whole line (or M3's ledger.json, converted). Files
+// never change once written, and a record is copied only with every file it
+// names. Copying the ledger last means an upload stored meanwhile is mostly
+// counted without its record, which overcharges its user's quota. The server
+// appends an upload's ledger line just after storing its record, though, so a
+// backup that ends in that moment can hold the record without the charge: the
+// restored store then undercounts that user by that one upload.
 func backup(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -41,29 +45,46 @@ func backup(args []string, stdout, stderr io.Writer) int {
 
 type copied struct{ assets, files int }
 
-func copyStore(root, out string, warn io.Writer) (copied, error) {
+// copyStore makes dest at once, so it must not exist yet, and copies the store
+// into dest.partial beside it, which takes dest's place only once complete: a
+// backup that did not finish leaves an empty dest, which pb-assets check refuses.
+func copyStore(root, dest string, warn io.Writer) (copied, error) {
 	var n copied
 	if _, err := os.Stat(filepath.Join(root, "assets")); err != nil {
 		return n, fmt.Errorf("no asset store at %s: %w", root, err)
 	}
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		return n, err
+	}
+	out := filepath.Clean(dest) + ".partial"
 	if err := os.Mkdir(out, 0o755); err != nil {
 		return n, err
 	}
+	if err := copyInto(root, out, warn, &n); err != nil {
+		return n, err
+	}
+	if err := os.Remove(dest); err != nil {
+		return n, err
+	}
+	return n, os.Rename(out, dest)
+}
+
+func copyInto(root, out string, warn io.Writer, n *copied) error {
 	for _, dir := range []string{"assets", "files"} {
 		if err := os.Mkdir(filepath.Join(out, dir), 0o755); err != nil {
-			return n, err
+			return err
 		}
 	}
 	records, err := readRecords(root)
 	if err != nil {
-		return n, err
+		return err
 	}
 	have := map[string]bool{}
 	for _, rec := range records {
 		ok := true
 		for _, name := range rec.asset.Files() {
 			if !pipeline.IsFileName(name) {
-				return n, fmt.Errorf("asset record %s names %q, not a file (pb-assets check says more)", rec.asset.ID, name)
+				return fmt.Errorf("asset record %s names %q, not a file (pb-assets check says more)", rec.asset.ID, name)
 			}
 			if have[name] {
 				continue
@@ -75,28 +96,52 @@ func copyStore(root, out string, warn io.Writer) (copied, error) {
 				break
 			}
 			if err != nil {
-				return n, err
+				return err
 			}
 			have[name] = true
 			n.files++
 		}
 		if ok {
 			if err := os.WriteFile(filepath.Join(out, "assets", rec.asset.ID+".json"), rec.data, 0o644); err != nil {
-				return n, err
+				return err
 			}
 			n.assets++
 		}
 	}
-	ledger, err := os.ReadFile(filepath.Join(root, "ledger.jsonl"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return n, nil
-	}
-	if err != nil {
-		return n, err
+	ledger, err := readLedger(root)
+	if err != nil || ledger == nil {
+		return err
 	}
 	// A line being appended right now is left for the next backup.
 	ledger = ledger[:bytes.LastIndexByte(ledger, '\n')+1]
-	return n, os.WriteFile(filepath.Join(out, "ledger.jsonl"), ledger, 0o600)
+	return os.WriteFile(filepath.Join(out, "ledger.jsonl"), ledger, 0o600)
+}
+
+// readLedger reads the store's ledger.jsonl or, in a store the server has not
+// started on since M3, converts its ledger.json, which the server would
+// convert when it starts. It is nil when the store has neither.
+func readLedger(root string) ([]byte, error) {
+	// Twice: the server converts ledger.json into ledger.jsonl when it starts,
+	// and may do so between the two reads.
+	for range 2 {
+		ledger, err := os.ReadFile(filepath.Join(root, "ledger.jsonl"))
+		if !errors.Is(err, fs.ErrNotExist) {
+			return ledger, err
+		}
+		legacy, err := os.ReadFile(filepath.Join(root, "ledger.json"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		lines, err := server.LegacyLedgerLines(legacy)
+		if err != nil {
+			return nil, fmt.Errorf("ledger.json is not valid JSON (pb-assets check says more): %w", err)
+		}
+		return lines, nil
+	}
+	return nil, nil
 }
 
 type record struct {

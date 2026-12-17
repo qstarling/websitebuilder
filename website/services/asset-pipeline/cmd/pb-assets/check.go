@@ -56,6 +56,7 @@ func check(args []string, stdout, stderr io.Writer) int {
 func checkLedger(report *store.Report, path string) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		checkLegacyLedger(report, filepath.Join(filepath.Dir(path), "ledger.json"))
 		return
 	}
 	if err != nil {
@@ -79,4 +80,22 @@ func checkLedger(report *store.Report, path string) {
 	if orphans > 0 {
 		report.Notes = append(report.Notes, fmt.Sprintf("%d of the ledger's %d uploads have no asset record", orphans, len(entries)))
 	}
+}
+
+// checkLegacyLedger adds what is wrong with M3's ledger.json, which the server
+// converts into ledger.jsonl when it starts, to report; it converts nothing.
+// A store with neither ledger has nobody's uploads counted yet.
+func checkLegacyLedger(report *store.Report, path string) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err == nil {
+		_, err = server.LegacyLedgerLines(data)
+	}
+	if err != nil {
+		report.Problems = append(report.Problems, "ledger.json: "+err.Error())
+		return
+	}
+	report.Notes = append(report.Notes, "ledger.json is the ledger of an older release; pb-assets serve converts it to ledger.jsonl when it starts")
 }
