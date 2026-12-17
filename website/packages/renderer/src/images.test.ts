@@ -4,7 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { assetPicture } from './assets.js';
 import { renderContentItem, renderContentListing } from './content.js';
-import { markdownAssetIdsResolved, renderMarkdown } from './markdown.js';
+import { markdownAssetIdsResolved, markdownImageUrls, renderMarkdown } from './markdown.js';
 import { renderPage } from './page.js';
 import { makeDoc, node } from './test/fixtures.js';
 import type { RenderWarning } from './types.js';
@@ -137,6 +137,13 @@ function randomBody(seed: number, length: number): string {
   const next = () => (state = (state * 1103515245 + 12345) % 2147483648) / 2147483648;
   return Array.from({ length }, () => FRAGMENTS[Math.floor(next() * FRAGMENTS.length)]).join('');
 }
+
+describe('markdownImageUrls', () => {
+  it('lists every image destination as written, but none in code', () => {
+    const body = '![a](images/a.png) `![b](b.png)`\n\n```\n![c](c.png)\n```\n\n![d](<https://x.example/d.png>) ![e](asset:e)';
+    expect(markdownImageUrls(body)).toEqual(['images/a.png', 'https://x.example/d.png', 'asset:e']);
+  });
+});
 
 describe('markdownAssetIdsResolved', () => {
   const isSubset = (body: string) => {

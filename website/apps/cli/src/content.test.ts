@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createEmptyDocument, type ContentItem, type SiteDocument } from '@portfolio-blog/document';
+import { settleFiles } from './content/files.js';
 import { run, writeFileAtomic } from './index.js';
 
 const FIXTURES = fileURLToPath(new URL('./test/content/', import.meta.url));
@@ -254,7 +255,7 @@ describe('pb content export and import', () => {
     state.items['posts/hello'].path = '../../etc/passwd';
     await writeFile(join(folder, '.pb/state.json'), JSON.stringify(state));
     expect((await importDoc()).err).toContain('.pb/state.json is not one pb wrote');
-    const api = { kind: 'api', api: 'https://pb.example.com', projectId: 'prj_1', configuration: 'main', revision: 'rev_1' };
+    const api = { kind: 'api', api: 'https://pb.example.com', projectId: 'prj_1', configuration: 'main', revision: 'rev_1', folder: '0'.repeat(32) };
     await writeFile(join(folder, '.pb/state.json'), JSON.stringify({ ...state, items: {}, source: api }));
     expect((await importDoc()).err).toContain('is synced with https://pb.example.com: use pb pull and pb push');
     expect((await exportDoc()).err).toContain('is synced with https://pb.example.com');
@@ -341,6 +342,66 @@ describe('pb content export and import', () => {
     await writeDoc();
     await writeFile(join(dir, 'file'), 'x');
     expect((await pb('content', 'import', docPath, '--dir', join(dir, 'file'))).err).toContain('is not a folder');
+  });
+
+  it('refuses, before writing anything, an export the next read would refuse', async () => {
+    const tooMuch: [ContentItem[], string][] = [
+      [[post('long', { excerpt: 'x'.repeat(17_000) })], 'posts/long.md: the front matter is larger than 16 KiB'],
+      [Array.from({ length: 5001 }, (_, i) => post(`p${i}`)), 'posts/ would hold 5001 files, more than 5000'],
+    ];
+    for (const [posts, message] of tooMuch) {
+      await writeDoc(makeDoc(posts));
+      const refused = await exportDoc();
+      expect(refused).toMatchObject({ code: 1, err: expect.stringContaining(message) });
+      expect(refused.err).toContain('nothing was written');
+      expect(await listing()).toEqual([]);
+    }
+    // A document whose path the state cannot hold.
+    const odd = join(dir, 'a\nb.json');
+    await writeFile(odd, JSON.stringify(makeDoc()));
+    expect((await pb('content', 'export', odd, '--dir', folder)).err).toContain('pb cannot record the path of');
+    expect(await listing()).toEqual([]);
+  });
+
+  it('refuses an import larger than pb reads back, before writing anything', async () => {
+    const body = 'a'.repeat(200_000);
+    await writeDoc(makeDoc(Array.from({ length: 40 }, (_, i) => post(`p${i}`, { body }))));
+    expect((await exportDoc()).code).toBe(0);
+    const before = await readFile(docPath, 'utf8');
+    for (const name of ['x', 'y', 'z']) await writeFile(join(folder, `posts/${name}.md`), `---\ntitle: ${name}\nroute: /blog/${name}\n---\n\n${body}\n`);
+    const refused = await importDoc();
+    expect(refused).toMatchObject({ code: 1, err: expect.stringContaining(`${docPath} would be larger than 8 MiB`) });
+    expect(await readFile(docPath, 'utf8')).toBe(before);
+    expect(await read('posts/x.md')).not.toContain('id:');
+  });
+
+  it('writes new ids into their files before the document, so a retry after a failed write adds each item once', async () => {
+    await writeDoc();
+    await exportDoc();
+    await writeFile(join(folder, 'posts/idea.md'), '---\ntitle: Idea\nroute: /blog/idea\n---\n\nSoon.\n');
+    const out = join(dir, 'out.json');
+    await mkdir(join(out, 'blocked'), { recursive: true });
+    const failed = await pb('content', 'import', docPath, '--dir', folder, '--out', out);
+    expect(failed).toMatchObject({ code: 1, err: expect.stringContaining(`Cannot write ${out}`) });
+    const id = /id: "([^"]+)"/.exec(await read('posts/idea.md'))?.[1];
+    expect(id).toMatch(/^post-/);
+
+    await rm(out, { recursive: true });
+    expect((await pb('content', 'import', docPath, '--dir', folder, '--out', out)).code).toBe(0);
+    expect((await readDoc(out)).content!.posts.filter((item) => item.route === '/blog/idea').map((item) => item.id)).toEqual([id]);
+  });
+
+  it('changes no file that changed since it was read', async () => {
+    await mkdir(join(folder, 'posts'), { recursive: true });
+    await writeFile(join(folder, 'posts/a.md'), 'edited');
+    await writeFile(join(folder, 'posts/b.md'), 'b');
+    for (const change of [{ path: 'posts/a.md', text: 'new', was: 'read' }, { path: 'posts/b.md', text: 'new', was: null }, { path: 'posts/c.md', was: 'c' }]) {
+      await expect(settleFiles(folder, [{ path: 'posts/b.md', was: 'b' }, change])).rejects.toThrow(`${change.path} changed while pb was running. Nothing was written`);
+    }
+    expect([await read('posts/a.md'), await read('posts/b.md')]).toEqual(['edited', 'b']);
+    await settleFiles(folder, [{ path: 'posts/a.md', text: 'new', was: 'edited' }, { path: 'posts/b.md', was: 'b' }, { path: 'posts/c.md', text: 'c', was: null }]);
+    expect(await listing()).toEqual(['posts', 'posts/a.md', 'posts/c.md']);
+    expect(await read('posts/a.md')).toBe('new');
   });
 
   it.each([

@@ -5,17 +5,20 @@
  * `pb pull` and `pb push` (sync.ts) share the reading, checking, reporting and rewriting steps here.
  */
 
-import { relative, resolve } from 'node:path';
-import { CONTENT_KINDS, getContent, migrateDocument, type SiteDocument } from '@portfolio-blog/document';
+import { resolve } from 'node:path';
+import { CONTENT_KINDS, getContent, migrateDocument, type ContentItem, type SiteDocument } from '@portfolio-blog/document';
 import type { Io } from '../run.js';
 import { writeFileAtomic } from '../write.js';
-import { checkContent, type Located } from './check.js';
+import { checkContent } from './check.js';
 import { changedFields, fileToItem, itemToFile, type FileItem, type Issue, type Issues } from './codec.js';
-import { ContentError, readCapped, readContentFolder, removeContentFile, requireFolder, writeContentFile, type ContentFile } from './files.js';
-import { fileNameFor, itemKey, toPosix } from './layout.js';
+import {
+  ContentError, MAX_FILE_BYTES, MAX_FILES, readCapped, readContentFolder, removeContentFile, requireFolder, settleFiles, writeContentFile,
+  type ContentFile, type FileChange,
+} from './files.js';
+import { fileNameFor, itemKey, kindOf } from './layout.js';
 import { applyFiles, threeWay, type Applied, type Conflict, type TrackedItems } from './merge.js';
 import { formatChanges, formatIssues, reportJson, shown, summarize, type Report } from './report.js';
-import { MAX_DOCUMENT_BYTES, readState, sha256, writeState } from './state.js';
+import { MAX_DOCUMENT_BYTES, fileSource, readState, requireStorable, sha256, writeState } from './state.js';
 
 export interface ExportOptions {
   dir: string;
@@ -80,7 +83,32 @@ async function readFileState(root: string, dir: string): ReturnType<typeof readS
   return previous;
 }
 
-const fileSource = (root: string, document: string) => ({ kind: 'file' as const, document: toPosix(relative(root, resolve(document))) });
+/** A document's items by `<kind>/<id>`. */
+export const itemsOf = (doc: SiteDocument): Map<string, ContentItem> =>
+  new Map(CONTENT_KINDS.flatMap((kind) => getContent(doc)[kind].map((item) => [itemKey(kind, item.id), item] as const)));
+
+/**
+ * Refuses, before anything is written, files the next read would refuse: one too large or whose front matter it
+ * cannot read back, or more in a collection than it reads. `present` are the folder's content files before `edits`.
+ */
+export function requireReadable(present: Iterable<string>, edits: readonly Pick<FileChange, 'path' | 'text'>[]): void {
+  const after = new Set(present);
+  for (const { path, text } of edits) {
+    if (text === undefined) after.delete(path);
+    else if (!path.endsWith('.remote.md')) after.add(path);
+  }
+  const problems: string[] = [];
+  for (const kind of CONTENT_KINDS) {
+    const count = [...after].filter((path) => kindOf(path) === kind).length;
+    if (count > MAX_FILES) problems.push(`${kind}/ would hold ${count} files, more than ${MAX_FILES}`);
+  }
+  for (const { path, text } of edits) {
+    if (text === undefined) continue;
+    const error = Buffer.byteLength(text) > MAX_FILE_BYTES ? `the file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MiB` : fileToItem(text, path).errors[0]?.message;
+    if (error !== undefined) problems.push(`${path}: ${error}`);
+  }
+  if (problems.length > 0) throw new ContentError(`pb could not read back what it would write, so nothing was written: ${problems.join('; ')}.`);
+}
 
 export async function contentExport(document: string, options: ExportOptions, io: Io): Promise<number> {
   const { bytes, doc } = await readDocument(document);
@@ -121,11 +149,13 @@ export async function contentExport(document: string, options: ExportOptions, io
   if (edited.length > 0 && !options.force) {
     throw new ContentError(`These files changed since they were exported: ${edited.join(', ')}. Import them first, or pass --force to overwrite them.`);
   }
+  const source = fileSource(root, document);
+  requireReadable([...onDisk.keys(), ...unreadable], [...writes, ...stale.map(([, item]) => ({ path: item.path }))]);
 
   await writing(options.dir, async () => {
     for (const { path, text } of writes) await writeContentFile(root, path, text);
     for (const [, item] of stale) await removeContentFile(root, item.path);
-    await writeState(root, { version: 1, source: fileSource(root, document), baseSha256: sha256(bytes), items, conflicts: [] }, bytes, doc);
+    await writeState(root, { version: 1, source, baseSha256: sha256(bytes), items, conflicts: [] }, bytes, doc);
   });
   const content = getContent(doc);
   io.stdout(
@@ -176,11 +206,13 @@ export async function contentImport(document: string, options: ImportOptions, io
     return 0;
   }
   const bytes = doc === target.doc ? target.bytes : new TextEncoder().encode(formatLike(target.text, doc));
+  requireStorable(bytes, out);
+  const outSource = fileSource(root, out);
+  const rewrite = planRewrite(doc, applied, read, previous?.state.items ?? {});
+  // The files first: new ones get their ids before the document has them, so a retry after a failed write gives them the same.
+  await writing(options.dir, () => settleFiles(root, rewrite.files));
   if (doc !== target.doc || out !== document) await writing(out, () => writeFileAtomic(resolve(out), bytes));
-  await writing(options.dir, async () => {
-    const items = await rewriteFiles(root, doc, applied, read, previous?.state.items ?? {});
-    await writeState(root, { version: 1, source: fileSource(root, out), baseSha256: sha256(bytes), items, conflicts: [] }, bytes, doc);
-  });
+  await writing(options.dir, () => writeState(root, { version: 1, source: outSource, baseSha256: sha256(bytes), items: rewrite.items, conflicts: [] }, bytes, doc));
   notes(doc === target.doc ? `Nothing to import: ${out} is up to date.\n` : `Imported ${summarize(applied.changes)} into ${out}.\n`);
   return 0;
 }
@@ -238,48 +270,34 @@ export function printReport(report: Report, options: { json?: boolean }, io: Io,
 }
 
 /**
- * After the files were applied and `doc` written or pushed: brings the files in line with it (syncFiles), and
- * returns what the state tracks. Items deleted here stay tracked until --delete deletes them, so that a later run
- * can; not when a new file took the name, since each file is one item's.
+ * What brings the files in line with `doc`, the files applied (and merged), before it is written or pushed: a file
+ * without its item's id gets it, a file whose item the document changed meanwhile is written again, and one whose
+ * item it deleted is removed. `items` is what the state then tracks: each item's file, and the file's SHA-256. Items
+ * deleted here stay tracked until --delete deletes them, so that a later run can; not when a new file took the name,
+ * since each file is one item's.
  */
-export async function rewriteFiles(root: string, doc: SiteDocument, applied: Applied, read: ReadFiles, tracked: TrackedItems): Promise<Record<string, TrackedItems[string]>> {
-  const items = await syncFiles(root, doc, applied.located, read.items, read.files);
+export function planRewrite(doc: SiteDocument, applied: Applied, read: ReadFiles, tracked: TrackedItems): { files: FileChange[]; items: Record<string, TrackedItems[string]> } {
+  const texts = new Map(read.files.map((file) => [file.path, file.text]));
+  const fields = new Map(read.items.map((file) => [file.path, file.item]));
+  const byKey = itemsOf(doc);
+  const files: FileChange[] = [];
+  const items: Record<string, TrackedItems[string]> = {};
+  for (const { kind, id, path } of applied.located) {
+    const key = itemKey(kind, id);
+    const item = byKey.get(key);
+    const was = texts.get(path)!;
+    if (!item) {
+      files.push({ path, was });
+      continue;
+    }
+    const text = changedFields(fields.get(path)!, item).length > 0 ? itemToFile(item) : was;
+    if (text !== was) files.push({ path, text, was });
+    items[key] = { path, sha256: sha256(text) };
+  }
   const paths = new Set(Object.values(items).map((item) => item.path));
   for (const change of applied.changes.filter((candidate) => candidate.needsDelete && !paths.has(candidate.path))) {
     const key = itemKey(change.kind, change.id);
     items[key] = tracked[key]!;
   }
-  return items;
-}
-
-/**
- * Brings the files in line with the imported document: a file without its item's id gets it, a file whose item the
- * document changed meanwhile is written again, and one whose item it deleted is removed. Returns what the state
- * tracks: each item's file, and the file's SHA-256.
- */
-async function syncFiles(
-  root: string,
-  doc: SiteDocument,
-  located: readonly Located[],
-  fileItems: readonly FileItem[],
-  files: readonly ContentFile[],
-): Promise<Record<string, TrackedItems[string]>> {
-  const texts = new Map(files.map((file) => [file.path, file.text]));
-  const fields = new Map(fileItems.map((file) => [file.path, file.item]));
-  const items = new Map(CONTENT_KINDS.flatMap((kind) => getContent(doc)[kind].map((item) => [itemKey(kind, item.id), item] as const)));
-  const tracked: Record<string, TrackedItems[string]> = {};
-  for (const { kind, id, path } of located) {
-    const key = itemKey(kind, id);
-    const item = items.get(key);
-    if (!item) {
-      await removeContentFile(root, path);
-      continue;
-    }
-    if (changedFields(fields.get(path)!, item).length > 0) {
-      texts.set(path, itemToFile(item));
-      await writeContentFile(root, path, texts.get(path)!);
-    }
-    tracked[key] = { path, sha256: sha256(texts.get(path)!) };
-  }
-  return tracked;
+  return { files, items };
 }

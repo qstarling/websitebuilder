@@ -18,7 +18,7 @@ import {
   type SiteDocument,
 } from '@portfolio-blog/document';
 import { publishSite, routeToPath, type PublishIssueCode } from '@portfolio-blog/publisher';
-import { tagSlug } from '@portfolio-blog/renderer';
+import { markdownImageUrls, tagIndexRoute, tagRoute, tagSlug } from '@portfolio-blog/renderer';
 import type { Issue, Issues } from './codec.js';
 import { NOUN, itemKey } from './layout.js';
 
@@ -32,8 +32,6 @@ export interface Located {
 
 /** The publisher's errors that are about routes, which an import can cause. */
 const PUBLISH_ERRORS: ReadonlySet<PublishIssueCode> = new Set(['invalid-route', 'duplicate-route', 'path-conflict']);
-/** An image in Markdown and its destination; the alt text holds no brackets, which keeps the scan linear. */
-const MARKDOWN_IMAGE = /!\[[^[\]\n]*\]\(\s*<?([^\s)>]*)/g;
 
 /** Says where an issue is: the item's file and key line, or `<kind>/<id>` for an item without a file here. */
 function locator(files: readonly Located[]) {
@@ -45,7 +43,10 @@ function locator(files: readonly Located[]) {
   };
 }
 
-/** Ids are unique per collection; every route is valid and used once. Clashes are told at changed items when they can be. */
+/**
+ * Ids are unique per collection; every route is valid and used once, drafts' too, and none is a tag page's that the
+ * items which are or will be published generate. Clashes are told at changed items when they can be.
+ */
 function checkRoutes(doc: SiteDocument, touched: ReadonlySet<string>, at: ReturnType<typeof locator>, errors: Issue[]): void {
   const content = getContent(doc);
   const owners = new Map<string, string>();
@@ -53,6 +54,13 @@ function checkRoutes(doc: SiteDocument, touched: ReadonlySet<string>, at: Return
   for (const kind of CONTENT_KINDS) {
     const listing = content[LISTING_FIELD[kind]];
     if (listing) owners.set(routeKey(listing.route), `the ${NOUN[kind]} listing`);
+    const tags = content[kind].filter((item) => item.publishedAt != null).flatMap((item) => (item.tags ?? []).map((tag) => tagSlug(tag.trim())));
+    if (listing && routeToPath(listing.route).ok) {
+      for (const slug of new Set(tags.filter(Boolean))) {
+        owners.set(routeKey(tagIndexRoute(listing.route)), `the ${NOUN[kind]} tag index`);
+        owners.set(routeKey(tagRoute(listing.route, slug)), `the page of the ${NOUN[kind]} tag "${slug}"`);
+      }
+    }
     const ids = new Set<string>();
     for (const { id } of content[kind]) {
       if (ids.has(id)) errors.push({ ...at(kind, id, 'id'), code: 'duplicate-id', message: `two ${kind} have the id "${id}"` });
@@ -108,7 +116,7 @@ function checkImages(doc: SiteDocument, item: ContentItem, at: (key?: string) =>
     if (!asset) issues.errors.push({ ...where, code: 'missing-asset', message: `the image asset:${id} is not in the document's assets` });
     else if (asset.type !== 'image') issues.errors.push({ ...where, code: 'not-image', message: `asset:${id} is a ${asset.type}, not an image` });
   }
-  const images = Array.from(item.body.matchAll(MARKDOWN_IMAGE), (match): [url: string, key?: string] => [match[1]!]);
+  const images = markdownImageUrls(item.body).map((url): [url: string, key?: string] => [url.trim()]);
   if (cover?.url !== undefined) images.push([cover.url, 'coverImage']);
   for (const [url, key] of images) {
     if (/^asset\\?:/i.test(url)) continue;

@@ -14,8 +14,8 @@ import { isStatePath, toNative } from './layout.js';
 /** A content folder, a state file or a document that cannot be used: exit 1, with this message. */
 export class ContentError extends Error {}
 
-const MAX_FILE_BYTES = 1024 * 1024;
-const MAX_FILES = 5000;
+export const MAX_FILE_BYTES = 1024 * 1024;
+export const MAX_FILES = 5000;
 const NAME = /^[a-z0-9-]{1,63}\.md$/;
 
 export interface ContentFile {
@@ -113,4 +113,35 @@ export async function writeContentFile(root: string, path: string, text: string)
 export async function removeContentFile(root: string, path: string): Promise<void> {
   const abs = contentPath(root, path);
   if ((await kindAt(abs)) === 'file') await rm(abs);
+}
+
+/** A content file to write (`text`) or remove (no `text`), and what it held when it was read: null for nothing. */
+export interface FileChange {
+  path: string;
+  text?: string;
+  was: string | null;
+}
+
+/** Whether the content file at `path` still holds `was` (null: there is none). */
+async function holds(root: string, path: string, was: string | null): Promise<boolean> {
+  const abs = contentPath(root, path);
+  const kind = await kindAt(abs);
+  if (kind === null || was === null) return kind === null && was === null;
+  if (kind !== 'file' || (await lstat(abs)).size > MAX_FILE_BYTES) return false;
+  try {
+    return decoder.decode(await readFile(abs)) === was;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Writes and removes content files, once each still holds what was read: an edit saved since then is never lost.
+ * Refuses, before any change, when one does not.
+ */
+export async function settleFiles(root: string, changes: readonly FileChange[]): Promise<void> {
+  const changed: string[] = [];
+  for (const { path, was } of changes) if (!(await holds(root, path, was))) changed.push(path);
+  if (changed.length > 0) throw new ContentError(`${changed.join(', ')} changed while pb was running. Nothing was written: run it again.`);
+  for (const { path, text } of changes) await (text === undefined ? removeContentFile(root, path) : writeContentFile(root, path, text));
 }

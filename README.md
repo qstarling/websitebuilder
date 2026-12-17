@@ -347,7 +347,8 @@ pb-api site claim -name blog -owner alice      # a site that already exists on p
   `pb pull` merges the project's changes with the folder's, field by field. A field changed on both sides keeps the
   file's value and writes the project's version beside it as `<name>.remote.md`; `pb push` refuses until each one is
   deleted. If someone pushed since the last pull, `pb push` sends nothing and says who, when and which revision: pull,
-  then push again. `--dry-run` and `--json` show what either would do. The folder's `.pb/` names its account server,
+  then push again. New files get their ids before `pb push` sends anything, so a push retried after a lost answer is
+  the same request, which the account server answers as before. `--dry-run` and `--json` show what either would do. The folder's `.pb/` names its account server,
   but the token only ever goes to the one `pb login` signed in to.
 - Without pb-api, `$PB_HOST_TOKEN` and the editor's token fields work as before.
 

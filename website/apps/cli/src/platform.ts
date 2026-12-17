@@ -5,7 +5,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { trimTrailingSlashes } from '@portfolio-blog/document';
+import { isRecord, trimTrailingSlashes } from '@portfolio-blog/document';
 import { DeployError } from '@portfolio-blog/publisher';
 import { printable } from './content/report.js';
 
@@ -62,10 +62,10 @@ export interface IssuedDeployToken {
   hostUrl: string;
 }
 
-/** pb-api's address as given (`https://builder.example.com`), without a trailing slash; null when it is not one. */
+/** pb-api's address as given (`https://builder.example.com`), with a lowercase scheme and no trailing slash; null when it is not one. */
 export function normalizeApiUrl(value: string): string | null {
   const trimmed = trimTrailingSlashes(value.trim()).replace(/\/api\/v1$/, '');
-  return /^https?:\/\/[^\s/?#@]+$/i.test(trimmed) ? trimmed : null;
+  return /^https?:\/\/[^\s/?#@]+$/i.test(trimmed) ? trimmed.replace(/^\w+/, (scheme) => scheme.toLowerCase()) : null;
 }
 
 /** Whether a URL is plain http to another machine than this one (localhost, *.localhost, 127.0.0.0/8 or ::1). */
@@ -129,27 +129,42 @@ function base32(bytes: Uint8Array): string {
   return bits > 0 ? out + alphabet[(value << (5 - bits)) & 31] : out;
 }
 
+/** What a push sends: `document` (JSON text) as the next revision of a configuration at `base`. */
+export interface Push {
+  base: string;
+  document: string;
+  message: string;
+  /** The pushing folder's random id: another folder's push of the same document is another request. */
+  folder: string;
+}
+
 /**
- * The Idempotency-Key of a push: the same document pushed onto the same base gets the same key, so a retry after a
- * lost answer is replayed rather than pushed twice.
+ * The Idempotency-Key of a push: the same folder pushing the same document onto the same base, with the same message,
+ * gets the same key, so a retry after a lost answer is replayed rather than pushed twice.
  */
-export const pushKey = (base: string, document: string): string =>
-  base32(createHash('sha256').update(base + createHash('sha256').update(document).digest('hex')).digest());
+export const pushKey = ({ base, document, message, folder }: Push): string =>
+  base32(createHash('sha256').update(JSON.stringify([base, folder, message, createHash('sha256').update(document).digest('hex')])).digest());
+
+/** Drops a response's body; a failure to do so changes nothing about the error being raised. */
+const discard = (response: Response): Promise<void> | undefined => response.body?.cancel().catch(() => undefined);
 
 /** A response's body, refused once it is larger than `max` bytes, however it is sent. */
 async function readBody(response: Response, max: number): Promise<Uint8Array> {
   const tooLarge = () => new PlatformError(`The account server sent a document larger than ${max / 1024 / 1024} MiB.`);
   if (Number(response.headers.get('Content-Length')) > max) {
-    await response.body?.cancel();
+    await discard(response);
     throw tooLarge();
   }
   const chunks: Uint8Array[] = [];
   let size = 0;
   const reader = response.body?.getReader();
-  for (let chunk = await reader?.read(); chunk && !chunk.done; chunk = await reader!.read()) {
+  const next = () => reader?.read().catch(() => {
+    throw new PlatformError('The account server stopped sending the document.');
+  });
+  for (let chunk = await next(); chunk && !chunk.done; chunk = await next()) {
     size += chunk.value.length;
     if (size > max) {
-      await reader!.cancel();
+      await reader!.cancel().catch(() => undefined);
       throw tooLarge();
     }
     chunks.push(chunk.value);
@@ -182,8 +197,8 @@ function refusal(response: Response, data: unknown): PlatformError {
   const wait = response.headers.get('Retry-After');
   if (code === 'rate-limited' && wait !== null && /^\d{1,6}$/.test(wait)) message = `Too many requests to the account server; try again in ${wait} seconds.`;
   if (Array.isArray(error?.issues)) {
-    const issues = error.issues as { path?: unknown; message?: unknown }[];
-    message += issues.slice(0, 20).map((issue) => `\n  ${printable(String(issue.path ?? ''))}: ${printable(String(issue.message ?? ''))}`).join('');
+    const text = (value: unknown) => (typeof value === 'string' ? printable(value) : '');
+    message += error.issues.filter(isRecord).slice(0, 20).map((issue) => `\n  ${text(issue.path)}: ${text(issue.message)}`).join('');
   }
   return new PlatformError(message, response.status, code);
 }
@@ -253,9 +268,10 @@ export function createPlatform(apiUrl: string, fetcher: PlatformFetch = (url, in
       const projects: ProjectSummary[] = [];
       let cursor: string | undefined;
       do {
-        const page = await call<{ items?: ProjectSummary[]; nextCursor?: string }>('GET', `/projects${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, token);
-        projects.push(...(page?.items ?? []));
-        cursor = page?.nextCursor;
+        const page = await call<unknown>('GET', `/projects${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, token);
+        if (!isRecord(page) || !Array.isArray(page.items)) throw new PlatformError('The account server sent back something that is not a list of projects.');
+        projects.push(...page.items.filter((item): item is ProjectSummary => isRecord(item) && typeof item.id === 'string' && typeof item.name === 'string'));
+        cursor = typeof page.nextCursor === 'string' ? page.nextCursor : undefined;
       } while (cursor);
       return projects;
     },
@@ -270,7 +286,7 @@ export function createPlatform(apiUrl: string, fetcher: PlatformFetch = (url, in
       if (!response.ok) throw refusal(response, await readJson(response));
       const revision = /^"([^"]*)"$/.exec(response.headers.get('ETag') ?? '')?.[1];
       if (revision === undefined || !REVISION_ID.test(revision)) {
-        await response.body?.cancel();
+        await discard(response);
         throw new PlatformError('The account server sent a document without the revision it is.');
       }
       return { bytes: await readBody(response, maxBytes), revision };
@@ -280,11 +296,11 @@ export function createPlatform(apiUrl: string, fetcher: PlatformFetch = (url, in
      * Pushes `document` (JSON text) as the configuration's next revision, of kind import, if its head is still
      * `base`; returns the new revision. A moved head is a HeadMovedError.
      */
-    async pushRevision(token: string, projectId: string, configuration: string, push: { base: string; document: string; message: string }): Promise<string> {
+    async pushRevision(token: string, projectId: string, configuration: string, push: Push): Promise<string> {
       const body = `{"document":${push.document},"kind":"import","message":${JSON.stringify(push.message)}}`;
       const created = await call<{ revision?: { id?: unknown } } | null>('POST', `${configurationPath(projectId, configuration)}/revisions`, token, body, {
         'If-Match': `"${push.base}"`,
-        'Idempotency-Key': pushKey(push.base, push.document),
+        'Idempotency-Key': pushKey(push),
       });
       const id = created?.revision?.id;
       if (typeof id !== 'string' || !REVISION_ID.test(id)) throw new PlatformError('The account server sent back something that is not a revision.');

@@ -59,8 +59,12 @@ export function canonicalBody(body: string): string {
   return lines.slice(start, end).join('\n');
 }
 
-const orderedCover = (cover: ContentImage): Record<string, string | boolean> =>
-  Object.fromEntries(COVER_FIELDS.flatMap((key) => (key in cover ? [[key, (cover as Record<string, string | boolean>)[key]!]] : [])));
+/** A cover's keys in the order export writes them; any others (which the schema check refuses) after them. */
+const orderedCover = (cover: ContentImage): Record<string, unknown> => {
+  const keys = Object.keys(cover);
+  const order = [...COVER_FIELDS.filter((key) => keys.includes(key)), ...keys.filter((key) => !(COVER_FIELDS as readonly string[]).includes(key)).sort()];
+  return Object.fromEntries(order.map((key) => [key, (cover as Record<string, unknown>)[key]]));
+};
 
 /** A field of an item in canonical form. */
 function canonicalField(item: Partial<ContentItem>, field: ItemField): unknown {
@@ -98,7 +102,7 @@ export function itemToFile(item: ContentItem): string {
     excerpt: item.excerpt ?? null,
     tags: item.tags ?? [],
   };
-  if (item.coverImage) fields.coverImage = orderedCover(item.coverImage);
+  if (item.coverImage) fields.coverImage = orderedCover(item.coverImage) as Record<string, string | boolean>;
   const body = canonicalBody(item.body);
   return `---\n${emitFrontMatter(fields)}---\n${body === '' ? '' : `\n${body}\n`}`;
 }

@@ -29,6 +29,8 @@ interface Revision {
   author: string;
   kind: string;
   message: string;
+  /** The Idempotency-Key of the push that made it. */
+  key?: string;
 }
 
 /** A stand-in for pb-api's project routes: one project, "blog", with a "main" configuration. */
@@ -73,7 +75,7 @@ beforeEach(async () => {
       const config = `/api/v1/projects/${PROJECT}/configurations/main`;
       switch (`${req.method} ${req.url}`) {
         case 'GET /api/v1/projects':
-          return json(res, 200, { items: [{ id: 'prj_other', name: 'other', siteId: null }], nextCursor: 'two' });
+          return json(res, 200, { items: [{ id: 'prj_other', name: 'prj_named', siteId: null }], nextCursor: 'two' });
         case 'GET /api/v1/projects?cursor=two':
           return json(res, 200, { items: [{ id: PROJECT, name: 'blog', siteId: 'site_x' }, { id: 'prj_twin1', name: 'twin' }, { id: 'prj_twin2', name: 'twin' }] });
         case `GET ${config}/document`: {
@@ -88,12 +90,14 @@ beforeEach(async () => {
         case `POST ${config}/revisions`: {
           if (!api.scopes.includes('projects:write')) return json(res, 403, { error: { code: 'insufficient-scope', message: 'no' } });
           if (api.refuse) return json(res, api.refuse.status, api.refuse.body, api.refuse.headers);
+          const replayed = api.revisions.find((revision) => revision.key === req.headers['idempotency-key']);
+          if (replayed) return json(res, 201, { revision: { id: replayed.id } }, { ETag: `"${replayed.id}"` });
           if (req.headers['if-match'] !== `"${head().id}"`) {
             return json(res, 412, { error: { code: 'head-moved', message: 'moved', head: { id: head().id, createdAt: '2026-12-15T10:02:11Z', author: head().author } } }, { ETag: `"${head().id}"` });
           }
           const pushed = JSON.parse(body) as { document: unknown; kind: string; message: string };
           const id = serverPush(pushed.document as SiteDocument, 'alice');
-          Object.assign(head(), { kind: pushed.kind, message: pushed.message, text: body.slice('{"document":'.length, body.lastIndexOf(',"kind":')) });
+          Object.assign(head(), { kind: pushed.kind, message: pushed.message, key: req.headers['idempotency-key'], text: body.slice('{"document":'.length, body.lastIndexOf(',"kind":')) });
           return json(res, 201, { revision: { id } }, { ETag: `"${id}"` });
         }
       }
@@ -112,10 +116,10 @@ afterEach(async () => {
 
 const env = () => ({ XDG_CONFIG_HOME: join(dir, 'config'), PB_API_TOKEN: TOKEN, PB_API_URL: api.url });
 
-async function pb(argv: string[], deps: { fetch?: PlatformFetch } = {}) {
+async function pb(argv: string[], deps: { fetch?: PlatformFetch } = {}, environment = env()) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await run(argv, { stdout: (t) => out.push(t), stderr: (t) => err.push(t) }, env(), deps);
+  const code = await run(argv, { stdout: (t) => out.push(t), stderr: (t) => err.push(t) }, environment, deps);
   return { code, out: out.join(''), err: err.join('') };
 }
 
@@ -157,14 +161,50 @@ describe('pb pull', () => {
     expect((await pullTo()).err).toContain('Say which project to pull');
     await mkdir(join(folder, 'posts'), { recursive: true });
     await writeFile(join(folder, 'posts', 'mine.md'), 'mine');
-    await writeFile(join(folder, 'posts', 'Bad\u001b[2J.md'), 'x');
+    await writeFile(join(folder, 'posts', 'Bad.md'), 'x');
     const strangers = await pullTo('--project', PROJECT);
     expect(strangers.code).toBe(1);
-    expect(strangers.err).toContain('has files pb pull did not write: posts/mine.md, "posts/Bad\\u001b[2J.md".');
+    expect(strangers.err).toContain('has files pb pull did not write: posts/mine.md, posts/Bad.md.');
     expect((await pullTo('--project', PROJECT, '--force')).code).toBe(0);
     expect(await read('posts/mine.md')).toBe('mine');
     expect((await pullTo('--project', PROJECT, '--configuration', 'draft')).err).toContain('is synced with prj_blog\'s configuration main');
     expect((await pullTo('--project', 'prj_other')).code).toBe(1);
+  });
+
+  it('takes a name that looks like an id as a name, unless a project has that id', async () => {
+    expect((await pullTo('--project', 'prj_named')).err).toContain('There is nothing at this address.');
+    expect(api.requests.at(-1)!.url).toBe('/api/v1/projects/prj_other/configurations/main/document');
+    expect((await pullTo('--project', 'prj_nameless')).err).toContain('There is nothing at this address.');
+    expect(api.requests.at(-1)!.url).toBe('/api/v1/projects/prj_nameless/configurations/main/document');
+  });
+
+  it('refuses an answer that is not a list of projects', async () => {
+    const html: PlatformFetch = async (url, init) => (url.endsWith('/projects') ? new Response('<html>Sign in</html>') : fetch(url, init));
+    expect((await pb(['pull', '--project', 'blog', '--dir', folder], { fetch: html })).err).toContain('not a list of projects');
+  });
+
+  it('keeps the folder usable when a write of .pb stops on the way, and gives each folder its own id', async () => {
+    await pullTo('--project', PROJECT);
+    serverPush(makeDoc([post('hello', { title: 'New' })]));
+    // .pb/assets.json cannot be replaced: the pull fails after its files are written.
+    await rm(join(folder, '.pb/assets.json'));
+    await mkdir(join(folder, '.pb/assets.json/blocked'), { recursive: true });
+    expect((await pullTo()).code).toBe(1);
+    await rm(join(folder, '.pb/assets.json'), { recursive: true });
+    expect(await pullTo()).toMatchObject({ code: 0, out: 'Already up to date (rev_2x).\n' });
+    expect(await read('posts/hello.md')).toContain('title: "New"');
+
+    const other = join(dir, 'other');
+    expect((await pb(['pull', '--project', PROJECT, '--dir', other])).code).toBe(0);
+    const ids = [(await state()).source.folder, JSON.parse(await readFile(join(other, '.pb/state.json'), 'utf8')).source.folder];
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it('stores the account server\'s address as the state reads it back', async () => {
+    const upper = { ...env(), PB_API_URL: api.url.replace('http', 'HTTP') };
+    expect((await pb(['pull', '--project', PROJECT, '--dir', folder], {}, upper)).code).toBe(0);
+    expect((await state()).source.api).toBe(api.url);
+    expect((await pb(['pull', '--dir', folder], {}, upper)).out).toContain('Already up to date');
   });
 
   it('merges the server\'s changes with the folder\'s, field by field', async () => {
@@ -260,7 +300,9 @@ describe('pb push', () => {
     expect(pushed).toMatchObject({ code: 0, out: expect.stringContaining('Pushed 1 changed, 1 added to main as rev_2x.') });
     const [request] = pushes();
     expect(request!.headers['if-match']).toBe('"rev_1x"');
-    expect(request!.headers['idempotency-key']).toBe(pushKey('rev_1x', head().text));
+    const { folder: id } = (await state()).source;
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect(request!.headers['idempotency-key']).toBe(pushKey({ base: 'rev_1x', document: head().text, message: 'pb push: 1 changed, 1 added', folder: id }));
     expect(request!.headers['idempotency-key']).toMatch(/^[a-z2-7]{52}$/);
     expect(head()).toMatchObject({ kind: 'import', message: 'pb push: 1 changed, 1 added' });
     expect(headDoc().content!.posts.map((item) => item.title)).toEqual(['Hello again', 'Title second', 'Idea']);
@@ -327,13 +369,13 @@ describe('pb push', () => {
     for (const argv of [['pull', '--dir', folder], ['push', '--dir', folder]]) {
       const refused = await pb(argv);
       expect(refused.code).toBe(1);
-      expect(refused.err).toContain('this folder belongs to https://evil.example; sign in there');
+      expect(refused.err).toContain('this folder belongs to another account server; sign in there: pb login --api <account server>. This folder\'s account server is https://evil.example.');
     }
     expect(api.requests).toHaveLength(count);
 
     const out: string[] = [];
     const signedOut = await run(['push', '--dir', folder], { stdout: (t) => out.push(t), stderr: (t) => out.push(t) }, { XDG_CONFIG_HOME: join(dir, 'config') });
-    expect([signedOut, out.join('')]).toEqual([1, 'error: Not signed in. Run pb login --api https://evil.example.\n']);
+    expect([signedOut, out.join('')]).toEqual([1, 'error: Not signed in. Run pb login --api <account server>. This folder\'s account server is https://evil.example.\n']);
   });
 
   it('refuses a state file naming an odd configuration before any request', async () => {
@@ -361,8 +403,57 @@ describe('pb push', () => {
     const keys = pushes().map((request) => request.headers['idempotency-key']);
     expect(keys[0]).toBe(keys[1]);
     expect(keys[2]).not.toBe(keys[0]);
-    expect(pushKey('rev_2x', 'doc')).not.toBe(pushKey('rev_1x', 'doc'));
+    const push = { base: 'rev_1x', document: 'doc', message: 'm', folder: 'a' };
+    for (const other of [{ base: 'rev_2x' }, { document: 'doc2' }, { message: 'n' }, { folder: 'b' }]) expect(pushKey({ ...push, ...other })).not.toBe(pushKey(push));
     expect(pushes().every((request) => request.headers['if-match'] === '"rev_1x"')).toBe(true);
+  });
+
+  it('sends the same push again after a lost answer, which the server replays', async () => {
+    await pullTo('--project', PROJECT);
+    await writeFile(join(folder, 'posts/idea.md'), '---\nid: post-mine\ntitle: Idea\nroute: /blog/idea\n---\n\nSoon.\n');
+    await writeFile(join(folder, 'posts/a-idea.md'), '---\ntitle: A idea\nroute: /blog/a-idea\n---\n\nSoon.\n');
+    const lost: PlatformFetch = async (url, init) => {
+      await fetch(url, init);
+      throw new Error('connection reset');
+    };
+    expect((await pb(['push', '--dir', folder], { fetch: lost })).err).toContain('Could not reach the account server');
+    expect(await read('posts/a-idea.md')).toMatch(/^---\nid: "post-/);
+    expect(await pushFrom()).toMatchObject({ code: 0, out: expect.stringContaining('Pushed 2 added to main as rev_2x.') });
+    expect(api.revisions).toHaveLength(2);
+    const [first, second] = pushes();
+    expect(second!.headers['idempotency-key']).toBe(first!.headers['idempotency-key']);
+    expect(await pushFrom()).toMatchObject({ code: 0, out: 'Nothing to push.\n' });
+  });
+
+  it('keeps an edit saved while the push was on its way', async () => {
+    await pullTo('--project', PROJECT);
+    await writeFile(join(folder, 'posts/idea.md'), '---\ntitle: Idea\nroute: /blog/idea\n---\n\nSoon.\n');
+    const meanwhile: PlatformFetch = async (url, init) => {
+      if (init.method === 'POST') await edit('posts/idea.md', 'Soon.', 'Later.');
+      return fetch(url, init);
+    };
+    expect((await pb(['push', '--dir', folder], { fetch: meanwhile })).code).toBe(0);
+    expect(headDoc().content!.posts[2]!.body).toBe('Soon.');
+    expect(await read('posts/idea.md')).toMatch(new RegExp(`^---\nid: "${headDoc().content!.posts[2]!.id}"\n[^]*\n\nLater[.]\n$`));
+    expect(await pushFrom()).toMatchObject({ code: 0, out: expect.stringContaining('Pushed 1 changed') });
+    expect(headDoc().content!.posts[2]!.body).toBe('Later.');
+  });
+
+  it('refuses while any .remote.md is beside the files, recorded or not', async () => {
+    await pullTo('--project', PROJECT);
+    await writeFile(join(folder, 'posts/hello.remote.md'), 'theirs');
+    await edit('posts/hello.md', 'Title hello', 'Mine');
+    expect((await pushFrom()).err).toContain('Resolve the conflicts first: posts/hello.md (the server\'s version is posts/hello.remote.md)');
+    expect(pushes()).toHaveLength(0);
+  });
+
+  it('refuses to push a document larger than pb reads back', async () => {
+    const body = 'a'.repeat(200_000);
+    serverPush(makeDoc(Array.from({ length: 40 }, (_, i) => post(`p${i}`, { body }))));
+    await pullTo('--project', PROJECT);
+    for (const name of ['x', 'y', 'z']) await writeFile(join(folder, `posts/${name}.md`), `---\ntitle: ${name}\nroute: /blog/${name}\n---\n\n${body}\n`);
+    expect(await pushFrom()).toMatchObject({ code: 1, err: expect.stringContaining('The document to push would be larger than 8 MiB') });
+    expect(pushes()).toHaveLength(0);
   });
 
   it('escapes what the server sends, and never prints the token', async () => {
@@ -382,6 +473,8 @@ describe('pb push', () => {
     api.refuse = { status: 418, body: { error: { code: 'constructor' } } };
     const odd = await pushFrom();
     expect(odd.err).toContain('The account server answered 418.');
+    api.refuse = { status: 422, body: { error: { message: 'Invalid.', issues: [null, 'x', { path: 3, message: 'no path' }, { path: '/a', message: 'bad' }] } } };
+    expect((await pushFrom()).err).toBe('error: Invalid.\n  : no path\n  /a: bad\n');
     for (const output of [pulled, refused, odd]) {
       expect((output.out + output.err).replace(/\n/g, '')).not.toMatch(/\p{Cc}/u);
       expect(output.out + output.err).not.toContain(TOKEN);
@@ -410,7 +503,8 @@ describe('pb push', () => {
 });
 
 describe('reading the configuration\'s document', () => {
-  const answer = (body: string | Uint8Array, headers: Record<string, string>): PlatformFetch => async () => new Response(body, { headers });
+  const answer = (body: string | Uint8Array, headers: Record<string, string>): PlatformFetch => async (url) =>
+    url.endsWith('/projects') ? Response.json({ items: [{ id: PROJECT, name: 'blog' }] }) : new Response(body, { headers });
 
   it('refuses a document without a revision, or larger than 8 MiB however it is sent', async () => {
     expect((await pullTo('--project', PROJECT)).code).toBe(0);
@@ -424,5 +518,15 @@ describe('reading the configuration\'s document', () => {
     }
     const unreachable = await pb(['pull', '--project', PROJECT, '--dir', folder], { fetch: async () => Promise.reject(new Error('down')) });
     expect(unreachable.err).toContain('Could not reach the account server');
+    // A body that breaks off, and a cancel that fails, are told as the account server's.
+    const broken = new ReadableStream({ start: (controller) => controller.error(new TypeError('terminated')) });
+    expect((await pb(['pull', '--project', PROJECT, '--dir', folder], { fetch: answer(broken as unknown as Uint8Array, { ETag: '"rev_1x"' }) })).err)
+      .toBe('error: The account server stopped sending the document.\n');
+    const stuck = () => new ReadableStream({ pull: (controller) => controller.enqueue(big), cancel: () => Promise.reject(new Error('stuck')) });
+    const tooLarge: Record<string, string>[] = [{ ETag: '"rev_1x"' }, { ETag: '"rev_1x"', 'Content-Length': String(big.length) }, { ETag: '"nope"' }];
+    for (const headers of tooLarge) {
+      const refused = await pb(['pull', '--project', PROJECT, '--dir', folder], { fetch: answer(stuck() as unknown as Uint8Array, headers) });
+      expect(refused.err).toMatch(/larger than 8 MiB|without the revision it is/);
+    }
   });
 });

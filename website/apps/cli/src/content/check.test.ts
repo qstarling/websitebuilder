@@ -64,6 +64,16 @@ describe('checkContent', () => {
     ]);
   });
 
+  it('refuses a route, a draft’s too, that a published item’s tag page or the tag index has', () => {
+    const doc = site([post('a', { tags: ['News'] }), post('b', { route: '/blog/tags/news', publishedAt: null }), post('c', { route: '/blog/tags', publishedAt: null, tags: ['x'] })]);
+    expect(checkContent(doc, files('b', 'c')).errors.map((issue) => `${issue.path}:${issue.line} ${issue.message}`)).toEqual([
+      'posts/b.md:4 "/blog/tags/news" is also the page of the post tag "news"',
+      'posts/c.md:4 "/blog/tags" is also the post tag index',
+    ]);
+    // A draft's tags get no page until it is published.
+    expect(codes(site([post('a', { tags: ['news'], publishedAt: null }), post('b', { route: '/blog/tags/news' })]), 'b').errors).toEqual([]);
+  });
+
   it('refuses empty and repeated tags, and warns about tags that get no page or share one', () => {
     const doc = site([post('a', { tags: ['', 'x', 'x', '😀', 'Type Script', 'type-script'] }), post('b', { tags: ['TYPE script'] })]);
     expect(codes(doc, 'a')).toEqual({
@@ -83,6 +93,11 @@ describe('checkContent', () => {
         'posts/a.md: local-image', 'posts/a.md: local-image'],
       warnings: ['posts/a.md insecure-image', 'posts/a.md local-url', 'posts/b.md local-url'],
     });
+  });
+
+  it('reads images as the renderer does: none in code', () => {
+    const body = '`![a](images/a.png)`\n\n```\n![b](images/b.png)\n```\n\n~~~md\n![c](c.png)\n~~~\n\n![d](images/d.png)';
+    expect(codes(site([post('a', { body })]), 'a').errors).toEqual(['posts/a.md: local-image']);
   });
 
   it('leaves items no file changed alone, but for routes and ids', () => {

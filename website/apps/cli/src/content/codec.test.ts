@@ -111,6 +111,9 @@ describe('canonical form', () => {
     expect(normalizeText('\uFEFFa\r\nb\r')).toBe('a\nb\r');
     const stored: ContentItem = { id: 'a', route: '/a', title: 'A', body: 'x\r\n', excerpt: null, tags: [], coverImage: { url: 'https://e.com/a.jpg', alt: '' } };
     expect(changedFields(stored, { id: 'a', route: '/a', title: 'A', body: '\nx', coverImage: { alt: '', url: 'https://e.com/a.jpg' } })).toEqual([]);
+    // A key a cover should not have is a change, which the schema check then refuses.
+    const typo = { ...stored, coverImage: { ...stored.coverImage, decortive: true } as unknown as ContentItem['coverImage'] };
+    expect(changedFields(stored, typo)).toEqual(['coverImage']);
     expect(changedFields(stored, { id: 'a', route: '/b', title: 'A', body: 'y', tags: ['t'], publishedAt: '2026-01-01T00:00:00Z' })).toEqual([
       'route', 'publishedAt', 'tags', 'coverImage', 'body',
     ]);

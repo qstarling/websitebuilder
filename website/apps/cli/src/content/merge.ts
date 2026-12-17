@@ -124,7 +124,8 @@ function matchFiles(kind: ContentKind, items: readonly ContentItem[], files: rea
     claimed.set(id, file.path);
     matches.push({ file, id, ...(base ? { base } : { assigned: true as const }) });
   }
-  return matches;
+  // In the files' order, which ids do not change: new items are added in the same order once their files have ids.
+  return matches.sort((a, b) => (a.file.path < b.file.path ? -1 : 1));
 }
 
 /**
