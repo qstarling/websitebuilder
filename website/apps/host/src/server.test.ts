@@ -211,11 +211,30 @@ describe('the linked files', () => {
       expect((await files('pb-host:8790')).status).toBe(200);
       expect((await files('localhost:8790', TOKEN)).status).toBe(401);
       expect((await files('blog.localhost')).status).toBe(404);
+      // The hold and its release: the same token, and only at the host's own names.
+      const post = (route: string, host = 'localhost:8790', token = 'shared-secret') =>
+        shared.request('POST', route, { host, headers: { authorization: `Bearer ${token}` } });
+      // Sites are read-only.
+      expect((await post('/v1/admin/linked-files/hold', 'blog.localhost')).status).toBe(405);
+      expect((await post('/v1/admin/linked-files/hold', 'localhost:8790', TOKEN)).status).toBe(401);
+      expect((await post('/v1/admin/linked-files/release?hold=x', 'localhost:8790', TOKEN)).status).toBe(401);
+      const held = await post('/v1/admin/linked-files/hold', 'pb-host:8790');
+      expect(held.status).toBe(200);
+      const { files: heldFiles, hold } = held.json() as { files: string[]; hold: string };
+      expect(heldFiles).toEqual((await files()).json().files);
+      expect(hold).toMatch(/^[\w-]{8,}$/);
+      const finish = deployTo(shared.store, 'other', { 'index.html': 'later' });
+      const waited = await Promise.race([finish.then(() => 'finished'), new Promise((resolve) => setTimeout(() => resolve('waiting'), 150))]);
+      expect(waited).toBe('waiting');
+      expect((await post('/v1/admin/linked-files/release?hold=other')).json()).toEqual({});
+      expect((await post(`/v1/admin/linked-files/release?hold=${hold}`, 'pb-host:8790')).json()).toEqual({});
+      await finish;
     } finally {
       await shared.close();
     }
     // Without the shared token there is no such route.
     expect((await t.request('GET', '/v1/admin/linked-files', { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
+    expect((await t.request('POST', '/v1/admin/linked-files/hold', { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
   });
 });
 

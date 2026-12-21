@@ -64,7 +64,14 @@ Run it after a restore, after an upgrade, and now and then with `--verify` to ca
 
 Back up, read the release notes, then replace the package or image and restart. Deploys in progress fail and are
 retried by the editor or `pb deploy`. When a release changes the deploy tokens or the key list, upgrade pb-host before
-pb-api: verifiers accept the old and the new form.
+pb-api: verifiers accept the old and the new form. pb-api's image garbage collection needs a pb-host that takes its
+hold on deploy finishes (`POST /v1/admin/linked-files/hold`); until pb-host has it, pb-api's real marks fail and
+send nothing.
+
+Once a day, for a few seconds, pb-api holds deploy finishes while it marks the images in use (pb-api's
+[OPERATIONS.md](../../services/platform/OPERATIONS.md#asset-garbage-collection)): a finish waits for the release,
+which pb-host gives itself after 5 minutes at the latest, and one that waits 2 minutes is refused with a 503
+`deploy-held`, for the editor or `pb deploy` to retry.
 
 ## Monitor
 

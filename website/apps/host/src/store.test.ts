@@ -119,6 +119,63 @@ describe('HostStore', () => {
     expect(await reopened.linkedFiles()).toEqual([]);
   });
 
+  describe('the hold on deploy finishes', () => {
+    const img = '<img src="/files/held-320w.0123456789ab.webp">';
+    async function upload(on: HostStore, files: Record<string, string>) {
+      const { deploy: record, missing } = await on.createDeploy('blog', Object.entries(files).map(([p, c]) => entry(p, c)), true);
+      for (const hash of missing) await on.putBlob('blog', record.id, hash, chunks(Object.values(files).find((c) => sha256(c) === hash)!));
+      return record.id;
+    }
+    const settled = async (promise: Promise<unknown>, ms: number) =>
+      Promise.race([promise.then(() => true, () => true), new Promise((resolve) => setTimeout(() => resolve(false), ms))]);
+
+    it('makes a finish wait for the release, and the next list has its links', async () => {
+      // Uploaded once the list was read, so the list leaves it out: it must not go live until the mark is in.
+      const { files, hold } = await store.holdLinkedFiles();
+      expect(files).toEqual([]);
+      const id = await upload(store, { 'index.html': img });
+      const finish = store.finishDeploy('blog', id);
+      expect(await settled(finish, 200)).toBe(false);
+      // Another call's release, or one for an older hold, leaves this one in place.
+      expect(store.releaseHold('not-the-hold')).toBe(false);
+      expect(await settled(finish, 50)).toBe(false);
+      expect(store.releaseHold(hold)).toBe(true);
+      expect((await finish).status).toBe('ready');
+      expect((await store.getSite('blog')).production).toBe(id);
+      expect(await store.linkedFiles()).toEqual(['held-320w.0123456789ab.webp']);
+      expect(store.releaseHold(hold)).toBe(false);
+    });
+
+    it('runs out by itself, so a pb-api that never releases it cannot stop deploys', async () => {
+      const short = await HostStore.open(root, { holdMs: 150 });
+      const id = await upload(short, { 'index.html': img });
+      await short.holdLinkedFiles();
+      const started = Date.now();
+      expect((await short.finishDeploy('blog', id)).status).toBe('ready');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    });
+
+    it('refuses a finish that waits too long, for the client to try again', async () => {
+      const short = await HostStore.open(root, { holdMs: 60_000, holdWaitMs: 100 });
+      const id = await upload(short, { 'index.html': img });
+      const { hold } = await short.holdLinkedFiles();
+      expect(await refusal(short.finishDeploy('blog', id))).toBe('deploy-held');
+      expect((await short.getDeploy('blog', id))?.status).toBe('pending');
+      short.releaseHold(hold);
+      expect((await short.finishDeploy('blog', id)).status).toBe('ready');
+    });
+
+    it('does not hold back a plain list, or a deploy already finished', async () => {
+      const done = await deploy('blog', { 'index.html': 'v1' });
+      expect(await store.linkedFiles()).toEqual([]);
+      const id = await upload(store, { 'index.html': img });
+      expect((await store.finishDeploy('blog', id)).status).toBe('ready');
+      const { hold } = await store.holdLinkedFiles();
+      expect((await store.finishDeploy('blog', done.id)).status).toBe('ready');
+      store.releaseHold(hold);
+    });
+  });
+
   it('goes live when deployed for production, and promotes and rolls back', async () => {
     const first = await deploy('blog', { 'index.html': 'v1' }, true);
     expect((await store.getSite('blog')).production).toBe(first.id);

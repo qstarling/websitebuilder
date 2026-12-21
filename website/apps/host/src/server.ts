@@ -4,7 +4,7 @@
  * - **Sites**, at `<site>.<domain>` (production), `<deploy id>--<site>.<domain>` (one deploy's preview), and any
  *   custom domain mapped to a site, statically or by pb-api's domain map. Read-only: GET and HEAD of the deployed files.
  * - **Internal** names, an IP address or a single label (`pb-host`, as a proxy's container reaches it): only
- *   `/healthz`, `/metrics`, `/tls/ask` and `/v1/admin/linked-files`. Public site names always have a dot.
+ *   `/healthz`, `/metrics`, `/tls/ask` and `/v1/admin/linked-files*`. Public site names always have a dot.
  * - **The deploy API**, at the API address (by default the bare `<domain>`, and always the loopback names):
  *
  *       GET  /healthz                                          liveness
@@ -17,6 +17,8 @@
  *       POST /v1/sites/{site}/deploys/{id}/finish              finish it: serve its preview, and go live if asked
  *       POST /v1/sites/{site}/production                       make a finished deploy live: { deploy }
  *       GET  /v1/admin/linked-files                            the asset pipeline files kept deploys link (for pb-api)
+ *       POST /v1/admin/linked-files/hold                       the same, and hold deploy finishes: { files, hold }
+ *       POST /v1/admin/linked-files/release?hold=<id>          end that hold
  *
  * Every API request needs a deploy token from pb-api (`Authorization: Bearer pbdt1.…`, checked with `deployKeys`) for
  * its site and action, or the host's own token when one is set (the legacy single token, which reaches every site);
@@ -30,7 +32,11 @@
  *     POST finish                deploy, and promote when the deploy is for production
  *     POST production            promote
  *
- * `GET /v1/admin/linked-files` needs the token pb-api and the host share (`adminToken`), and answers 404 without one.
+ * The `/v1/admin/linked-files` routes need the token pb-api and the host share (`adminToken`), and answer 404 without
+ * one. pb-api holds deploy finishes while its image garbage collection marks what is in use, so no deploy goes live
+ * linking an image the mark left out: finishes wait for the release, which comes within seconds, or for the hold to run
+ * out (`holdMs`, 5 minutes), and a finish that waits longer than `holdWaitMs` (2 minutes) is refused with a 503
+ * `deploy-held`, to try again.
  *
  * Sites are served with the security headers in headers.ts: each page's Content-Security-Policy from its deploy's
  * `_headers` (or the host default), and HSTS when the sites URL is https.
@@ -528,6 +534,20 @@ export function createHost(config: HostConfig): Host {
       if (adminToken === undefined) throw new HostError(404, 'not-found', 'There is nothing here.');
       if (!sameToken(bearer(req), adminToken)) refuse('wrong-token', 401, 'unauthorized', 'The linked files need the token pb-api and the host share.');
       sendJson(res, 200, { files: await store.linkedFiles() });
+      return true;
+    }
+    if ((path === '/v1/admin/linked-files/hold' || path === '/v1/admin/linked-files/release') && req.method === 'POST') {
+      info.route = `POST ${path}`;
+      if (adminToken === undefined) throw new HostError(404, 'not-found', 'There is nothing here.');
+      if (!sameToken(bearer(req), adminToken)) refuse('wrong-token', 401, 'unauthorized', 'The linked files need the token pb-api and the host share.');
+      if (path.endsWith('/hold')) {
+        sendJson(res, 200, await store.holdLinkedFiles());
+      } else {
+        const hold = new URL(req.url ?? '/', 'http://host.invalid').searchParams.get('hold') ?? '';
+        // A hold that already ended (its time ran out, or a newer one replaced it) needs nothing more.
+        store.releaseHold(hold);
+        sendJson(res, 200, {});
+      }
       return true;
     }
     if (path === '/tls/ask' && req.method === 'GET') {

@@ -82,6 +82,10 @@ export interface StoreLimits {
   keepDeploys: number;
   /** How long an unfinished deploy is kept, and how old an unreferenced file must be before it is deleted. */
   pendingTtlMs: number;
+  /** The longest pb-api's hold on finishing deploys lasts, unless it releases it sooner (holdLinkedFiles). */
+  holdMs: number;
+  /** How long a deploy finish waits for a hold to end before it is refused, to try again. */
+  holdWaitMs: number;
 }
 
 export const DEFAULT_LIMITS: StoreLimits = {
@@ -90,6 +94,8 @@ export const DEFAULT_LIMITS: StoreLimits = {
   maxDeployBytes: 1 << 30,
   keepDeploys: 20,
   pendingTtlMs: 60 * 60 * 1000,
+  holdMs: 5 * 60 * 1000,
+  holdWaitMs: 2 * 60 * 1000,
 };
 
 const HISTORY_LENGTH = 50;
@@ -167,6 +173,9 @@ export interface DeployFileInput {
 
 export class HostStore {
   private queue: Promise<unknown> = Promise.resolve();
+  /** pb-api's hold on finishing deploys (holdLinkedFiles), and the finishes waiting for it to end. */
+  private hold: { id: string; timer: NodeJS.Timeout } | undefined;
+  private holdWaiters: (() => void)[] = [];
   private readonly deploys = new Map<string, DeployRecord>();
   private readonly sites = new Map<string, SiteRecord>();
 
@@ -383,10 +392,21 @@ export class HostStore {
    * was started for production, it also goes live. Then old deploys and unused files are cleaned up.
    */
   async finishDeploy(site: string, id: string): Promise<DeployRecord> {
-    const record = await this.serial(async () => {
+    const deadline = Date.now() + this.limits.holdWaitMs;
+    let record: DeployRecord | undefined;
+    while ((record = await this.finishUnlessHeld(site, id)) === undefined) await this.holdEnded(deadline);
+    // Cleaning up is housekeeping: the deploy is finished either way, and the next prune tries again.
+    await this.prune().catch(() => undefined);
+    return record;
+  }
+
+  /** finishDeploy's work, or undefined while pb-api holds deploys back. */
+  private finishUnlessHeld(site: string, id: string): Promise<DeployRecord | undefined> {
+    return this.serial(async () => {
       const deploy = await this.getDeploy(site, id);
       if (!deploy) throw new HostError(404, 'not-found', 'There is no such deploy.');
       if (deploy.status === 'ready') return deploy;
+      if (this.hold !== undefined) return undefined;
       const missing: string[] = [];
       for (const hash of new Set(Object.values(deploy.files).map((file) => file.sha256))) {
         if (!(await this.hasBlob(hash))) missing.push(hash);
@@ -400,9 +420,22 @@ export class HostStore {
       if (ready.production) await this.writeProduction(site, id);
       return ready;
     });
-    // Cleaning up is housekeeping: the deploy is finished either way, and the next prune tries again.
-    await this.prune().catch(() => undefined);
-    return record;
+  }
+
+  /** Resolves when the hold ends; refuses, for the client to try again, at the deadline. */
+  private holdEnded(deadline: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (this.hold === undefined) return resolve();
+      const timer = setTimeout(() => {
+        this.holdWaiters = this.holdWaiters.filter((waiter) => waiter !== done);
+        reject(new HostError(503, 'deploy-held', 'Deploys are held for a moment while unused images are collected; finish the deploy again shortly.'));
+      }, Math.max(0, deadline - Date.now()));
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      this.holdWaiters.push(done);
+    });
   }
 
   /** A deploy's `_headers`, read into its pages' headers, and the files it links. */
@@ -446,20 +479,55 @@ export class HostStore {
    * read once and remembered; an unfinished one is read each time.
    */
   linkedFiles(): Promise<string[]> {
+    return this.serial(() => this.collectLinkedFiles());
+  }
+
+  /**
+   * linkedFiles, and a hold on finishing deploys from the moment it is read, so no deploy goes live linking a file
+   * the list leaves out while pb-api's garbage collection mark is under way. The hold lasts until releaseHold with its
+   * id, or `holdMs`, so a pb-api that never releases it cannot stop deploys for long. A new hold replaces one in place.
+   */
+  holdLinkedFiles(): Promise<{ files: string[]; hold: string }> {
     return this.serial(async () => {
-      const names = new Set<string>();
-      for (const site of await this.listSites()) {
-        for (const deploy of await this.listDeploys(site)) {
-          let linked = deploy.linkedFiles;
-          if (linked === undefined) {
-            linked = await this.scanLinks(deploy);
-            if (deploy.status === 'ready') this.deploys.set(`${site}/${deploy.id}`, { ...deploy, linkedFiles: linked });
-          }
-          for (const name of linked) names.add(name);
-        }
-      }
-      return [...names].sort();
+      const files = await this.collectLinkedFiles();
+      const hold = randomBytes(9).toString('base64url');
+      this.endHold();
+      const timer = setTimeout(() => this.endHold(), this.limits.holdMs);
+      timer.unref();
+      this.hold = { id: hold, timer };
+      return { files, hold };
     });
+  }
+
+  /** Ends the hold `id`, if it is the one in place, and lets the finishes waiting for it go on. */
+  releaseHold(id: string): boolean {
+    if (this.hold?.id !== id) return false;
+    this.endHold();
+    return true;
+  }
+
+  private endHold(): void {
+    if (this.hold === undefined) return;
+    clearTimeout(this.hold.timer);
+    this.hold = undefined;
+    const waiters = this.holdWaiters;
+    this.holdWaiters = [];
+    for (const waiter of waiters) waiter();
+  }
+
+  private async collectLinkedFiles(): Promise<string[]> {
+    const names = new Set<string>();
+    for (const site of await this.listSites()) {
+      for (const deploy of await this.listDeploys(site)) {
+        let linked = deploy.linkedFiles;
+        if (linked === undefined) {
+          linked = await this.scanLinks(deploy);
+          if (deploy.status === 'ready') this.deploys.set(`${site}/${deploy.id}`, { ...deploy, linkedFiles: linked });
+        }
+        for (const name of linked) names.add(name);
+      }
+    }
+    return [...names].sort();
   }
 
   /** Makes a finished deploy live: promoting a preview, or rolling back to an earlier deploy. */
