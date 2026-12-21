@@ -48,6 +48,14 @@ describe('locked blocks', () => {
     expect(lockData(result.html).lock).toEqual(lock);
   });
 
+  it('leave a stray start out of a hidden-start lock, whose start is part of its secret', () => {
+    const { start, ...rest } = lock;
+    const hidden = { ...rest, mode: 'hidden-start' };
+    const result = renderPage(locked({ label: 'L', lock: { ...hidden, start } }), 'home');
+    expect(result.html).not.toContain(start);
+    expect(lockData(result.html).lock).toEqual(hidden);
+  });
+
   it('escape what they show and keep the data script closed whatever the document holds', () => {
     const hostile = '</script><script>alert(1)</script>\u2028';
     const result = renderPage(locked({ label: '<b>"x"</b>', prompt: hostile, lock: { ...lock, start: hostile } }, 'a"b'), 'home');

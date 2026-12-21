@@ -6,7 +6,7 @@
  * renderer's safe Markdown. Nothing on the page says whether a move is "right"; only the final decryption does, and
  * its failure never says which part was wrong.
  */
-import { loadRules, unlock, type GameRules } from '@portfolio-blog/puzzle-lock';
+import { checkHeader, loadRules, unlock, type GameRules } from '@portfolio-blog/puzzle-lock';
 import { renderMarkdown, type LockData } from '@portfolio-blog/renderer';
 import { addStyles, createBoard, type Board } from './board.js';
 import { button, el, radios, textForm } from './dom.js';
@@ -19,13 +19,16 @@ const startsWith = (path: readonly string[], prefix: readonly string[]) => prefi
 /** For radio group names, which must be unique on the page. */
 let mounted = 0;
 
-/** The block's lock data, or null when it is not in a shape this runtime knows. */
+/**
+ * The block's lock data, or null when it is not in a shape this runtime knows. The lock's header is checked as
+ * unlocking checks it, with its bounds, before any board is drawn from it.
+ */
 function readData(block: HTMLElement): LockData | null {
   try {
     const data = JSON.parse(block.querySelector('script.pb-lock-data')?.textContent ?? '') as Partial<LockData> | null;
-    const lock = data?.lock;
-    if (data?.version !== 1 || typeof data.blockId !== 'string' || typeof data.basePath !== 'string' || typeof lock !== 'object' || lock === null) return null;
-    return Object.hasOwn(VIEWS, lock.game) && (lock.mode === 'recall' || lock.mode === 'hidden-start') ? (data as LockData) : null;
+    if (data?.version !== 1 || typeof data.blockId !== 'string' || typeof data.basePath !== 'string' || typeof data.lock !== 'object' || data.lock === null) return null;
+    checkHeader(data.lock);
+    return data as LockData;
   } catch {
     return null;
   }
@@ -186,8 +189,12 @@ class Puzzle {
     this.list!.replaceChildren(...this.moves.map((move) => el('li', {}, move)));
   }
 
+  private sayFull(): void {
+    this.say(`All ${count(this.plies)} are played. Unlock, or undo a move.`);
+  }
+
   private press(cell: string): void {
-    if (this.full) return this.say(`All ${count(this.plies)} are played. Unlock, or undo a move.`);
+    if (this.full) return this.sayFull();
     const extended = [...this.path, cell];
     if (this.candidates(extended).length > 0) return this.select(extended);
     if (this.path.length === 1 && this.path[0] === cell) return this.select([]);
@@ -235,7 +242,7 @@ class Puzzle {
 
   private typed(move: string): boolean {
     if (this.full) {
-      this.say(`All ${count(this.plies)} are played. Unlock, or undo a move.`);
+      this.sayFull();
       return false;
     }
     if (!this.rules.legalMoves(this.current).includes(move)) {
@@ -273,7 +280,8 @@ class Puzzle {
     this.say('Unlocking…');
     const { blockId, lock } = this.data;
     try {
-      const attempt = { blockId, moves: this.moves, ...(this.hidden ? { start: this.start } : {}), ...(lock.secret === 'passphrase' ? { passphrase } : {}) };
+      // A copy: the visitor can still undo while the key is derived.
+      const attempt = { blockId, moves: [...this.moves], ...(this.hidden ? { start: this.start } : {}), ...(lock.secret === 'passphrase' ? { passphrase } : {}) };
       this.reveal(await unlock(lock, attempt));
     } catch (error) {
       this.say(this.failure(error));
@@ -309,15 +317,18 @@ class Puzzle {
   }
 }
 
-/** Turns a locked block into its puzzle. */
+/** Turns a locked block into its puzzle, or says it cannot be unlocked when its lock is not one this runtime knows. */
 export async function mount(block: HTMLElement): Promise<void> {
   const note = block.querySelector('.pb-lock-note');
   const data = readData(block);
-  if (data === null) {
+  // Failing to load the rules is the boot script's to report (a reload may help); a lock that is not valid is not.
+  const rules = data && (await loadRules(data.lock.game));
+  try {
+    if (!data || !rules) throw new Error('The lock data is not in a format this runtime knows.');
+    addStyles();
+    new Puzzle(block, data, rules).mount(note);
+  } catch (error) {
+    console.warn('[pb-lock] This lock cannot be shown.', error);
     if (note) note.textContent = 'This content cannot be unlocked on this page.';
-    return;
   }
-  const rules = await loadRules(data.lock.game);
-  addStyles();
-  new Puzzle(block, data, rules).mount(note);
 }

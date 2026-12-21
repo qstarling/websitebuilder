@@ -29,12 +29,14 @@ const pick = (record: Record<string, unknown>, keys: readonly string[]) =>
 
 /**
  * The envelope's own fields and nothing else, as stored: the runtime checks them before it derives anything, and a
- * field the format does not have (an editor's stray plaintext, say) never reaches the page. `null` without content.
+ * field the format does not have (an editor's stray plaintext, say) never reaches the page. Only a recall lock has a
+ * start: a hidden-start lock's start is part of its secret, so a stray one stays out too. `null` without content.
  */
 function envelope(raw: unknown): LockEnvelope | null {
   if (!isRecord(raw) || !isRecord(raw.content)) return null;
   const kdf = isRecord(raw.kdf) ? pick(raw.kdf, ['alg', 'iter']) : raw.kdf;
-  return { ...pick(raw, ['v', 'game', 'mode', 'start', 'secret', 'salt', 'plies']), kdf, content: pick(raw.content, ['iv', 'ct']) } as LockEnvelope;
+  const fields = ['v', 'game', 'mode', ...(raw.mode === 'recall' ? ['start'] : []), 'secret', 'salt', 'plies'];
+  return { ...pick(raw, fields), kdf, content: pick(raw.content, ['iv', 'ct']) } as LockEnvelope;
 }
 
 export function renderLocked(node: Node, ctx: NodeContext, common: Record<string, string | undefined>): string {

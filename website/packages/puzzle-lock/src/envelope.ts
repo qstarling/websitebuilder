@@ -77,9 +77,9 @@ const headerOf = ({ v, game, mode, start, secret, kdf, salt, plies }: LockHeader
 
 /**
  * Refuses a header outside the format before anything is derived from it, so an envelope that no schema checked
- * cannot ask for an unbounded key derivation.
+ * cannot ask for an unbounded key derivation. A page checks it before it shows a board.
  */
-function checkHeader(header: LockHeader): void {
+export function checkHeader(header: LockHeader): void {
   const { v, game, mode, start, secret, kdf, salt, plies } = header as Partial<Record<keyof LockHeader, unknown>> & { kdf?: { alg?: unknown; iter?: unknown } };
   if (v !== 1 || kdf?.alg !== 'PBKDF2-SHA256' || !GAMES.includes(game as Game) || (mode !== 'recall' && mode !== 'hidden-start') || (secret !== 'none' && secret !== 'passphrase')) {
     throw new LockError('unsupported', 'This lock was made by a newer version.');

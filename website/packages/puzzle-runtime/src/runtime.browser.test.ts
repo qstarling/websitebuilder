@@ -12,7 +12,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { createEmptyDocument, type SiteDocument } from '@portfolio-blog/document';
-import { createLock, ITERATIONS, sealContent, type Game, type Mode } from '@portfolio-blog/puzzle-lock';
+import { createLock, ITERATIONS, sealContent, type Game, type LockEnvelope, type Mode } from '@portfolio-blog/puzzle-lock';
 import { publishSite, type PublishResult } from '@portfolio-blog/publisher';
 import type { AxeResults } from 'axe-core';
 import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
@@ -37,12 +37,15 @@ interface Case {
   passphrase?: string;
 }
 
-/** One page per case, at `/<name>`, with one locked block whose content is `# Opened <name>`. */
+/**
+ * One page per case, at `/<name>`, with one locked block whose content is `# Opened <name>`, a link, and Markdown that
+ * would run script if it were not rendered safely. `/broken` has a lock whose iteration count is out of bounds.
+ */
 const CASES: Record<string, Case> = {
   'tictactoe-recall': { game: 'tictactoe', mode: 'recall', start: '.........:x', moves: ['4', '0', '8'] },
   'tictactoe-hidden': { game: 'tictactoe', mode: 'hidden-start', start: 'x...o....:x', moves: ['8'] },
   'checkers-recall': { game: 'checkers', mode: 'recall', start: 'B:W21,22,23,24,25,26,27,28,29,30,31,32:B1,2,3,4,5,6,7,8,9,10,11,12', moves: ['11-15', '23-19', '8-11'] },
-  'checkers-hidden': { game: 'checkers', mode: 'hidden-start', start: 'B:W6,7,14,15,28:BK18', moves: ['18x11x2x9x18'] },
+  'checkers-hidden': { game: 'checkers', mode: 'hidden-start', start: 'B:W6,7,14,15,28:BK18', moves: ['18x11x2x9x18'], passphrase: 'crown' },
   'chess-recall': { game: 'chess', mode: 'recall', start: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1', moves: ['e2e4', 'e7e5', 'g1f3'], passphrase: 'fish tank' },
   'chess-hidden': { game: 'chess', mode: 'hidden-start', start: 'k7/4P3/8/8/8/8/8/K7 w - - 0 1', moves: ['e7e8q'] },
 };
@@ -54,18 +57,24 @@ let origin = '';
 let published: PublishResult;
 const site = new Map<string, { body: string; type: string }>();
 
+const HOSTILE = '<img src=x onerror="window.pwned=1"> [run](javascript:window.pwned=1) ![pic](https://example.com/x.png)';
+
 async function siteDocument(): Promise<SiteDocument> {
   const doc = createEmptyDocument();
   doc.pages = {};
-  for (const [name, { game, mode, start, moves, passphrase }] of Object.entries(CASES)) {
-    const lock = await createLock({ game, mode, blockId: `lock-${name}`, start, moves, passphrase, iterations: ITERATIONS.min });
-    const envelope = await sealContent(lock, `# Opened ${name}\n\nA [link](/about) and **bold** text.`);
+  const add = (name: string, lock: LockEnvelope) => {
     doc.pages[name] = { id: name, route: `/${name}`, title: name };
     doc.nodes[`lock-${name}`] = {
       id: `lock-${name}`, type: 'locked', parentId: name, order: 0,
-      properties: { label: `Locked ${name}`, prompt: 'Replay the line.', teaser: 'A public teaser.', lock: envelope },
+      properties: { label: `Locked ${name}`, prompt: 'Replay the line.', teaser: 'A public teaser.', lock },
     };
+  };
+  for (const [name, { game, mode, start, moves, passphrase }] of Object.entries(CASES)) {
+    const lock = await createLock({ game, mode, blockId: `lock-${name}`, start, moves, passphrase, iterations: ITERATIONS.min });
+    add(name, await sealContent(lock, `# Opened ${name}\n\nA [link](/about) and **bold** text. ${HOSTILE}`));
   }
+  const broken = await sealContent(await createLock({ ...CASES['tictactoe-recall']!, blockId: 'lock-broken', iterations: ITERATIONS.min }), 'x');
+  add('broken', { ...broken, kdf: { alg: 'PBKDF2-SHA256', iter: 1 } });
   return doc;
 }
 
@@ -153,7 +162,11 @@ async function unlockWith(page: Page, passphrase?: string): Promise<void> {
 
 async function expectOpened(page: Page, name: string): Promise<void> {
   await expect.poll(() => content(page).locator('h1').textContent()).toBe(`Opened ${name}`);
-  expect(await content(page).locator('a').getAttribute('href')).toBe('/about');
+  // Through the renderer's Markdown: the link kept, the HTML shown as text, no script link and no image.
+  expect(await content(page).locator('a').evaluateAll((links) => links.map((link) => link.getAttribute('href')))).toEqual(['/about']);
+  expect(await content(page).textContent()).toContain('<img src=x onerror="window.pwned=1">');
+  expect(await content(page).locator('img').count()).toBe(0);
+  expect(await page.evaluate(() => 'pwned' in window)).toBe(false);
   expect(await status(page).textContent()).toBe('Unlocked.');
   expect(await page.evaluate(() => document.activeElement?.textContent)).toBe(`Opened ${name}`);
   expect(await page.locator('.pb-lock-ui').count()).toBe(0);
@@ -173,6 +186,10 @@ describe(`locked content in ${engine}`, () => {
       const html = site.get(`/${name}`)!.body;
       expect(html).toContain('A public teaser.');
       expect(html).not.toContain(`Opened ${name}`);
+      const { mode, passphrase } = CASES[name]!;
+      if (passphrase) expect(html).not.toContain(passphrase);
+      // A hidden-start lock's start is part of its secret.
+      expect(html.includes('"start":')).toBe(mode === 'recall');
     }
     for (const file of published.files) expect(String(file.content)).not.toMatch(/Opened /);
   });
@@ -221,7 +238,7 @@ describe(`locked content in ${engine}`, () => {
     expect(await square(page, 'checkers', '18').getAttribute('aria-label')).toBe('square 18, black king');
     await page.getByRole('button', { name: 'Start playing' }).click();
     await playWithMouse(page, 'checkers', CASES['checkers-hidden']!.moves);
-    await unlockWith(page);
+    await unlockWith(page, 'crown');
     await expectOpened(page, 'checkers-hidden');
     await close(page);
   });
@@ -275,6 +292,38 @@ describe(`locked content in ${engine}`, () => {
     expect(await content(page).count()).toBe(0);
     await unlockWith(page, 'fish tank');
     await expectOpened(page, 'chess-recall');
+    await close(page);
+  });
+
+  it('refuses a wrong hidden start like a wrong line, and starts over from the setup', async () => {
+    const page = await open('tictactoe-hidden');
+    const play = async () => {
+      await page.getByRole('button', { name: 'Start playing' }).click();
+      await playWithMouse(page, 'tictactoe', ['8']);
+      await unlockWith(page);
+    };
+    await page.getByRole('radio', { name: 'X', exact: true }).check();
+    await square(page, 'tictactoe', '0').click();
+    await page.getByRole('radio', { name: 'O', exact: true }).check();
+    await square(page, 'tictactoe', '3').click();
+    await play();
+    await expect.poll(() => status(page).textContent()).toBe('That did not unlock it. Check the position and the moves, then try again.');
+    // Starting over keeps the setup, to be corrected: the O moves from cell 3 to cell 4.
+    await page.getByRole('button', { name: 'Start over' }).click();
+    await page.getByRole('radio', { name: 'Empty square', exact: true }).check();
+    await square(page, 'tictactoe', '3').click();
+    await page.getByRole('radio', { name: 'O', exact: true }).check();
+    await square(page, 'tictactoe', '4').click();
+    expect(await square(page, 'tictactoe', '0').getAttribute('aria-label')).toBe('cell 0, X');
+    await play();
+    await expectOpened(page, 'tictactoe-hidden');
+    await close(page);
+  });
+
+  it('shows no board for a lock outside the format, and says it cannot be unlocked', async () => {
+    const page = await open('broken');
+    await expect.poll(() => page.locator('.pb-lock-note').textContent()).toBe('This content cannot be unlocked on this page.');
+    expect(await page.locator('.pb-lock-board').count()).toBe(0);
     await close(page);
   });
 
