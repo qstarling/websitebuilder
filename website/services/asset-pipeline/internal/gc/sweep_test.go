@@ -1,11 +1,11 @@
 package gc
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -63,7 +63,21 @@ type env struct {
 	ledger *fakeLedger
 	now    time.Time
 	c      *Collector
+	// notAfter is the marks' deadline; onLog, when set, sees each message the collector logs.
+	notAfter time.Time
+	onLog    func(msg string)
 }
+
+// hookHandler passes each message to fn.
+type hookHandler struct{ fn func(string) }
+
+func (h hookHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h hookHandler) Handle(_ context.Context, r slog.Record) error {
+	h.fn(r.Message)
+	return nil
+}
+func (h hookHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h hookHandler) WithGroup(string) slog.Handler      { return h }
 
 func newEnv(t *testing.T, opts Options) *env {
 	t.Helper()
@@ -78,7 +92,12 @@ func newEnv(t *testing.T, opts Options) *env {
 
 func (e *env) open(opts Options) *Collector {
 	e.t.Helper()
-	c, err := Open(e.st, e.ledger, opts, func() time.Time { return e.now }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	log := slog.New(hookHandler{func(msg string) {
+		if e.onLog != nil {
+			e.onLog(msg)
+		}
+	}})
+	c, err := Open(e.st, e.ledger, opts, func() time.Time { return e.now }, log)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -126,7 +145,7 @@ func (e *env) mark(m Mark) (Report, error) {
 	if m.Instance == "" {
 		m.Instance = "inst_a"
 	}
-	return e.c.Mark(m)
+	return e.c.Mark(context.Background(), m, e.notAfter)
 }
 
 // daily marks once a day from the current time to day days after t0, with the live ids, returning the last report.
@@ -296,7 +315,7 @@ func TestBreakers(t *testing.T) {
 		t.Fatalf("forced: %+v %v", r, err)
 	}
 	// The pinned instance survives a restart.
-	if _, err := e.open(DefaultOptions()).Mark(Mark{Instance: "inst_b", Live: Live{IDs: []string{"x"}}}); !errors.Is(err, ErrInstance) {
+	if _, err := e.open(DefaultOptions()).Mark(context.Background(), Mark{Instance: "inst_b", Live: Live{IDs: []string{"x"}}}, time.Time{}); !errors.Is(err, ErrInstance) {
 		t.Fatalf("after a restart: %v", err)
 	}
 }
@@ -650,5 +669,87 @@ func TestResetInstanceAndTheLock(t *testing.T) {
 	}
 	if st, _ := ReadStatus(e.st.Root()); st.Instance != "inst_b" {
 		t.Fatalf("pinned %q", st.Instance)
+	}
+}
+
+// A real mark refuses to begin at its deadline, and stops before the next
+// quarantine, or day of the quarantine to delete, once it has passed, keeping
+// its state; a dry run, or a cancelled request, too.
+func TestDeadlineStopsTheMark(t *testing.T) {
+	e := newEnv(t, lenient())
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	b := e.put("b", true, "b-640w.bbbbbbbbbbbb.webp")
+	c := e.put("c", true, "c-640w.cccccccccccc.webp")
+	// b is seen first a day later than a and c, so it is due a day later.
+	live := func(ids ...string) Mark { return Mark{Live: Live{IDs: append(ids, "img-keepsetnonempty")}} }
+	if _, err := e.mark(live(b.ID)); err != nil {
+		t.Fatal(err)
+	}
+	for e.now = e.now.Add(Day); e.now.Before(t0.Add(30 * Day)); e.now = e.now.Add(Day) {
+		if _, err := e.mark(live()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func() []byte {
+		data, _ := os.ReadFile(filepath.Join(e.st.Root(), "gc", "state.json"))
+		return data
+	}
+	before := state()
+
+	// At the deadline, nothing is done; a dry run ignores it; a cancelled request does nothing either.
+	e.notAfter = e.now
+	if r, err := e.mark(live()); !errors.Is(err, ErrLate) || len(r.Quarantined) != 0 || e.exists("gc", "quarantine") || string(state()) != string(before) {
+		t.Fatalf("at the deadline: %+v %v", r, err)
+	}
+	if r, err := e.mark(Mark{Live: live().Live, DryRun: true}); err != nil || len(r.Quarantined) != 2 {
+		t.Fatalf("a dry run at the deadline: %+v %v", r, err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.c.Mark(cancelled, Mark{Instance: "inst_a", Live: live().Live}, time.Time{}); !errors.Is(err, context.Canceled) || e.exists("gc", "quarantine") {
+		t.Fatalf("cancelled: %v", err)
+	}
+
+	// The deadline passes as the first asset is quarantined: the second stays, and the state is not committed.
+	e.notAfter = e.now.Add(time.Hour)
+	at := e.now
+	e.onLog = func(msg string) {
+		if msg == "asset quarantined" {
+			e.now = e.notAfter
+		}
+	}
+	r, err := e.mark(live())
+	if !errors.Is(err, ErrLate) || len(r.Quarantined) != 1 || string(state()) != string(before) {
+		t.Fatalf("the deadline passed during the mark: %+v %v", r, err)
+	}
+	stayed := a
+	if r.Quarantined[0] == a.ID {
+		stayed = c
+	}
+	if _, err := e.st.Get(stayed.ID); err != nil {
+		t.Fatalf("quarantined past the deadline: %v", err)
+	}
+	e.onLog, e.notAfter = nil, time.Time{}
+	for e.now = at; e.now.Before(t0.Add(32 * Day)); e.now = e.now.Add(Day) {
+		if _, err := e.mark(live()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !e.exists("gc", "quarantine", t0.Add(30*Day).Format(time.DateOnly)) || !e.exists("gc", "quarantine", t0.Add(31*Day).Format(time.DateOnly)) {
+		t.Fatal("not quarantined on two days")
+	}
+
+	// Both days are over: the deadline passes as the first is deleted, and the second stays.
+	e.now = t0.Add(39 * Day)
+	e.notAfter = e.now.Add(time.Hour)
+	e.onLog = func(msg string) {
+		if msg == "asset deleted" {
+			e.now = e.notAfter
+		}
+	}
+	r, err = e.mark(live())
+	if !errors.Is(err, ErrLate) || len(r.Deleted) != 2 || e.exists("gc", "quarantine", t0.Add(30*Day).Format(time.DateOnly)) ||
+		!e.exists("gc", "quarantine", t0.Add(31*Day).Format(time.DateOnly)) {
+		t.Fatalf("the deadline passed during the purge: %+v %v", r, err)
 	}
 }

@@ -486,8 +486,9 @@ export class HostStore {
    * linkedFiles, and a hold on finishing deploys from the moment it is read, so no deploy goes live linking a file
    * the list leaves out while pb-api's garbage collection mark is under way. The hold lasts until releaseHold with its
    * id, or `holdMs`, so a pb-api that never releases it cannot stop deploys for long. A new hold replaces one in place.
+   * The answer has `holdMs` too: pb-api's mark must be over before then.
    */
-  holdLinkedFiles(): Promise<{ files: string[]; hold: string }> {
+  holdLinkedFiles(): Promise<{ files: string[]; hold: string; holdMs: number }> {
     return this.serial(async () => {
       const files = await this.collectLinkedFiles();
       const hold = randomBytes(9).toString('base64url');
@@ -495,7 +496,7 @@ export class HostStore {
       const timer = setTimeout(() => this.endHold(), this.limits.holdMs);
       timer.unref();
       this.hold = { id: hold, timer };
-      return { files, hold };
+      return { files, hold, holdMs: this.limits.holdMs };
     });
   }
 

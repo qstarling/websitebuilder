@@ -60,7 +60,7 @@ func fakeAssets(t *testing.T, e *env, status int, marks *[]Mark) *httptest.Serve
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		v := tokens.Verifier{Keys: map[string]ed25519.PublicKey{e.signer.Kid(): e.public}, Audience: tokens.AudienceAssets, Now: func() time.Time { return e.now }}
 		c, err := v.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
-		if err != nil || r.URL.Path != "/v1/admin/gc" || !slices.Equal(c.Act, []string{tokens.ActGC}) || c.Sub != "pb-api" || c.Exp-c.Iat != 300 {
+		if err != nil || r.URL.Path != "/v1/admin/gc" || !slices.Equal(c.Act, []string{tokens.ActGC}) || c.Sub != "pb-api" || c.Exp-c.Iat > 300 || c.Exp-c.Iat < 240 {
 			t.Errorf("token %+v %v, path %s", c, err, r.URL.Path)
 		}
 		zr, err := gzip.NewReader(r.Body)
@@ -364,5 +364,59 @@ func TestMarkHoldsPushesAndDeploys(t *testing.T) {
 	}
 	if got := calls.list(); len(got) != 3 || got[2] != "GET /v1/admin/linked-files" {
 		t.Errorf("a dry run's pb-host calls: %v", got)
+	}
+}
+
+// A mark pb-assets does not answer may still be under way: pushes and deploys
+// stay held until its deadline, pb-host's hold less the margin, which is its
+// token's expiry.
+func TestHoldsLastUntilTheDeadlineWithoutAnAnswer(t *testing.T) {
+	e := newEnv(t)
+	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now.Add(-time.Hour))
+	var released time.Time
+	var mu sync.Mutex
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/admin/linked-files/release" {
+			mu.Lock()
+			released = time.Now()
+			mu.Unlock()
+		}
+		json.NewEncoder(w).Encode(map[string]any{"files": []string{}, "hold": "hold-1", "holdMs": 1500})
+	}))
+	t.Cleanup(host.Close)
+	start := time.Now()
+	deadline := start.Add(time.Second) // 1.5 s less the margin
+	pushed := make(chan time.Time, 1)
+	assets := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		v := tokens.Verifier{Keys: map[string]ed25519.PublicKey{e.signer.Kid(): e.public}, Audience: tokens.AudienceAssets, Now: time.Now}
+		if c, err := v.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")); err != nil || c.Exp > deadline.Add(time.Second).Unix() {
+			t.Errorf("token %+v %v: it expires after the deadline", c, err)
+		}
+		time.Sleep(200 * time.Millisecond) // pb-api has given up by now
+		go func() {
+			if _, err := storetest.Push(e.st, &e.cfg, e.user.ID, doc("img-00000000000000f6", "late-640w.ffffffffffff.webp"), store.KindCheckpoint, e.now); err != nil {
+				t.Error(err)
+			}
+			pushed <- time.Now()
+		}()
+		w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(assets.Close)
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: assets.URL, HostURL: host.URL, HostToken: "host-secret",
+		Client: &http.Client{Timeout: 100 * time.Millisecond}, Margin: 500 * time.Millisecond}
+	if _, err := r.Run(ctx, e.now, false); err == nil || !strings.Contains(err.Error(), "Timeout") {
+		t.Fatalf("%v", err)
+	}
+	ended := time.Now()
+	mu.Lock()
+	defer mu.Unlock()
+	if ended.Before(deadline) || released.Before(deadline) {
+		t.Errorf("the holds ended %v and %v after the start, before the deadline", ended.Sub(start), released.Sub(start))
+	}
+	if at := <-pushed; at.Before(deadline) {
+		t.Errorf("a push got through %v after the start, before the deadline", at.Sub(start))
+	}
+	if got := e.audit(t); len(got) != 1 || !strings.HasPrefix(got[0], "dry-run false: failed") {
+		t.Errorf("audit %q", got)
 	}
 }

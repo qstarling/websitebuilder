@@ -411,10 +411,19 @@ func (s *Server) collect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad-request", "The mark must be JSON with an instance and a live set.")
 		return
 	}
-	report, err := s.gc.Mark(mark)
+	// The token's expiry is the mark's deadline: pb-api holds new references
+	// back until then (and no longer), so a real mark stops there, and when
+	// pb-api gives up on the request.
+	report, err := s.gc.Mark(r.Context(), mark, time.Unix(c.Exp, 0))
 	// pb-api's audit event for the mark names its jti too.
 	log := s.logger(r).With("jti", c.Jti, "dryRun", report.DryRun, "owned", report.Owned, "live", report.Live,
 		"candidates", report.Candidates, "quarantined", len(report.Quarantined), "deleted", len(report.Deleted), "restored", len(report.Restored))
+	if errors.Is(err, gc.ErrLate) {
+		log.Warn("gc mark stopped at its deadline", "error", err)
+		writeError(w, http.StatusConflict, "too-late", fmt.Sprintf("%v; it quarantined %d assets and deleted %d before it stopped.",
+			err, len(report.Quarantined), len(report.Deleted)))
+		return
+	}
 	for code, refusal := range map[string]error{"empty-live-set": gc.ErrEmpty, "foreign-instance": gc.ErrInstance, "too-many": gc.ErrTooMany} {
 		if errors.Is(err, refusal) {
 			log.Warn("gc mark refused", "error", err)

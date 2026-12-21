@@ -104,9 +104,14 @@ func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]pip
 // once that upload has ended without storing the asset, and adds those it
 // leaves now, committing next before it deletes their quarantined records.
 // A dry run's next is nil.
-func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state) ([]string, error) {
+//
+// A real purge returns stop's error, if any, before each day it deletes.
+func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state, stop func() error) ([]string, error) {
 	root := c.store.Root()
 	if !dryRun {
+		if err := stop(); err != nil {
+			return []string{}, err
+		}
 		for id, hash := range maps.Clone(next.Unfreed) {
 			if err := c.free(id, hash, next.Unfreed); err != nil {
 				return []string{}, err
@@ -119,6 +124,11 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state)
 		start, parseErr := time.Parse(time.DateOnly, day)
 		if parseErr != nil || now.Before(start.Add(Day+c.opts.Quarantine)) {
 			continue
+		}
+		if !dryRun {
+			if err := stop(); err != nil {
+				return deleted, err
+			}
 		}
 		ids, err := quarantinedIDs(root, day)
 		if err != nil {

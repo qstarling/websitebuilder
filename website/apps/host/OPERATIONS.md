@@ -71,7 +71,9 @@ send nothing.
 Once a day, for a few seconds, pb-api holds deploy finishes while it marks the images in use (pb-api's
 [OPERATIONS.md](../../services/platform/OPERATIONS.md#asset-garbage-collection)): a finish waits for the release,
 which pb-host gives itself after 5 minutes at the latest, and one that waits 2 minutes is refused with a 503
-`deploy-held`, for the editor or `pb deploy` to retry.
+`deploy-held`, for the editor or `pb deploy` to retry. The hold's answer says how long it lasts (`holdMs`): pb-api's
+mark must be over 30 seconds before then, and when pb-assets does not answer pb-api keeps the hold until that
+deadline: finishes are then held back, and refused for retry after 2 minutes, for up to 4.5 minutes.
 
 ## Monitor
 

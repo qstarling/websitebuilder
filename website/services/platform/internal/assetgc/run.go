@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -37,6 +38,19 @@ const SecondPass = 10 * time.Minute
 
 const blobPage = 100
 
+// MarkWindow is the longest a real mark may hold pushes back, and its token's
+// life. DeadlineMargin is how long before the first of its holds ends (this
+// window, or pb-host's) pb-assets must stop: room for the clocks of pb-api's
+// and pb-assets' hosts to differ (they should run NTP), and for the step
+// pb-assets is in to end.
+const (
+	MarkWindow     = 5 * time.Minute
+	DeadlineMargin = 30 * time.Second
+)
+
+// hostHold is how long pb-host holds deploys back, when its answer does not say.
+const hostHold = 5 * time.Minute
+
 // Runner computes the live set and sends it to pb-assets.
 type Runner struct {
 	Store  store.Store
@@ -52,6 +66,8 @@ type Runner struct {
 	// Now is when the mark's token is issued; store.Now when nil. The scan
 	// may take minutes, so the token's time is not the scan's.
 	Now func() time.Time
+	// Margin is DeadlineMargin, when zero.
+	Margin time.Duration
 }
 
 // Mark is what pb-assets takes: POST /v1/admin/gc.
@@ -99,7 +115,7 @@ func (r *Runner) Live(ctx context.Context, now time.Time) (Live, error) {
 	if err != nil {
 		return Live{}, err
 	}
-	release, err := r.lastLook(ctx, r.Store, set, now, false)
+	release, _, err := r.lastLook(ctx, r.Store, set, now, false)
 	release()
 	return set.live(), err
 }
@@ -130,36 +146,41 @@ func (r *Runner) scan(ctx context.Context) (liveSet, error) {
 // lastLook adds to set the documents of the revisions pushed since a little
 // before now (SecondPass), read with q, and pb-host's linked files. With hold,
 // pb-host holds deploys back from finishing until the returned function
-// releases them, or its own timeout does; call it in any case.
-func (r *Runner) lastLook(ctx context.Context, q store.Queries, set liveSet, now time.Time, hold bool) (func(), error) {
+// releases them, or its own timeout does, at the latest at the time returned
+// (zero without a hold); call it in any case.
+func (r *Runner) lastLook(ctx context.Context, q store.Queries, set liveSet, now time.Time, hold bool) (func(), time.Time, error) {
 	release := func() {}
 	recent, err := q.ListLiveBlobsOfRevisionsSince(ctx, now.Add(-SecondPass))
 	if err != nil {
-		return release, fmt.Errorf("list recent documents: %w", err)
+		return release, time.Time{}, fmt.Errorf("list recent documents: %w", err)
 	}
 	for _, b := range recent {
 		set.scan(b.Bytes)
 	}
+	var until time.Time
 	if r.HostURL != "" {
-		files, holdID, err := r.linkedFiles(ctx, hold)
+		// pb-host's hold begins once it has the request, so it ends after this.
+		asked := r.clock()
+		files, holdID, holdFor, err := r.linkedFiles(ctx, hold)
 		if holdID != "" {
 			release = func() { r.releaseHost(holdID) }
+			until = asked.Add(holdFor)
 		}
 		if err != nil {
-			return release, fmt.Errorf("pb-host's linked files (%s): %w", r.HostURL, err)
+			return release, until, fmt.Errorf("pb-host's linked files (%s): %w", r.HostURL, err)
 		}
 		for _, f := range files {
 			set.files[f] = true
 		}
 	}
-	return release, nil
+	return release, until, nil
 }
 
 // linkedFiles fetches pb-host's linked files; with hold, it has pb-host hold
-// deploys back meanwhile, and returns the hold's id.
-func (r *Runner) linkedFiles(ctx context.Context, hold bool) ([]string, string, error) {
+// deploys back meanwhile, and returns the hold's id and longest length.
+func (r *Runner) linkedFiles(ctx context.Context, hold bool) ([]string, string, time.Duration, error) {
 	if r.HostToken == "" {
-		return nil, "", errors.New("$PB_API_HOST_TOKEN is not set")
+		return nil, "", 0, errors.New("$PB_API_HOST_TOKEN is not set")
 	}
 	method, path := http.MethodGet, "/v1/admin/linked-files"
 	if hold {
@@ -167,20 +188,26 @@ func (r *Runner) linkedFiles(ctx context.Context, hold bool) ([]string, string, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(r.HostURL, "/")+path, nil)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+r.HostToken)
 	var body struct {
 		Files []string `json:"files"`
 		Hold  string   `json:"hold"`
+		// HoldMs is the hold's longest length; a pb-host before it was in the answer held for hostHold.
+		HoldMs int64 `json:"holdMs"`
 	}
 	if err := r.do(req, &body); err != nil {
-		return nil, "", err
+		return nil, "", 0, err
+	}
+	holdFor := hostHold
+	if body.HoldMs > 0 {
+		holdFor = time.Duration(body.HoldMs) * time.Millisecond
 	}
 	if body.Files == nil || hold && body.Hold == "" {
-		return nil, body.Hold, errors.New("the answer has no files, or no hold")
+		return nil, body.Hold, holdFor, errors.New("the answer has no files, or no hold")
 	}
-	return body.Files, body.Hold, nil
+	return body.Files, body.Hold, holdFor, nil
 }
 
 // releaseHost ends pb-host's hold. A release that fails leaves pb-host to end
@@ -210,6 +237,13 @@ func (r *Runner) releaseHost(id string) {
 // (store.HoldAssetRefs) and deploys too (pb-host's hold), until pb-assets
 // answers: no reference pb-assets could act on unseen lands meanwhile. A dry
 // run changes nothing, so it holds nothing.
+//
+// The holds have a deadline: MarkWindow from when pushes are held, or pb-host's
+// hold, whichever ends first, less the margin. It is the token's expiry, and
+// pb-assets stops a real mark there; when pb-assets does not answer (the
+// request failed, timed out or was cancelled) the holds stay until it has
+// passed, as the mark may still be under way. The lock on pushes stays even
+// when ctx is cancelled.
 func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, got func(Live) error) (Report, error) {
 	set, err := r.scan(ctx)
 	if err != nil {
@@ -224,10 +258,20 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 	var sendErr error
 	sent := false
 	send := func(q store.Queries, hold bool) error {
-		release, err := r.lastLook(ctx, q, set, now, hold)
+		var deadline time.Time
+		if hold {
+			deadline = r.clock().Add(MarkWindow)
+		}
+		release, until, err := r.lastLook(ctx, q, set, now, hold)
 		defer release()
 		if err != nil {
 			return err
+		}
+		if !until.IsZero() && until.Before(deadline) {
+			deadline = until
+		}
+		if hold {
+			deadline = deadline.Add(-r.margin())
 		}
 		live := set.live()
 		if got != nil {
@@ -235,14 +279,21 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 				return err
 			}
 		}
+		if hold && !r.clock().Before(deadline) {
+			return errors.New("the holds ran out before the mark was sent")
+		}
 		sent = true
-		report, sendErr = r.send(ctx, Mark{Instance: instance, GeneratedAt: now, Live: live, DryRun: dryRun, Force: force}, jti)
+		report, sendErr = r.send(ctx, Mark{Instance: instance, GeneratedAt: now, Live: live, DryRun: dryRun, Force: force}, jti, deadline)
+		if hold && errors.As(sendErr, new(noAnswer)) {
+			// pb-assets may still be marking: it stops at the deadline.
+			time.Sleep(deadline.Sub(r.clock()))
+		}
 		return nil
 	}
 	if dryRun {
 		err = send(r.Store, false)
 	} else {
-		err = r.Store.HoldAssetRefs(ctx, func(q store.Queries) error { return send(q, true) })
+		err = r.Store.HoldAssetRefs(context.WithoutCancel(ctx), func(q store.Queries) error { return send(q, true) })
 	}
 	if !sent {
 		return Report{}, err
@@ -259,15 +310,16 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 	return report, errors.Join(sendErr, err, audit)
 }
 
-// send posts m to pb-assets with a token issued now, with jti.
-func (r *Runner) send(ctx context.Context, m Mark, jti string) (Report, error) {
-	issued := store.Now()
-	if r.Now != nil {
-		issued = r.Now()
+// send posts m to pb-assets with a token issued now, with jti, that expires
+// at deadline, or in MarkWindow when it is zero.
+func (r *Runner) send(ctx context.Context, m Mark, jti string, deadline time.Time) (Report, error) {
+	issued := r.clock()
+	if deadline.IsZero() {
+		deadline = issued.Add(MarkWindow)
 	}
 	token, err := r.Signer.Sign(tokens.Claims{
 		Iss: tokens.Issuer, Aud: tokens.AudienceAssets, Sub: tokens.Issuer, Act: []string{tokens.ActGC},
-		Iat: issued.Unix(), Nbf: issued.Unix(), Exp: issued.Add(5 * time.Minute).Unix(), Jti: jti,
+		Iat: issued.Unix(), Nbf: issued.Unix(), Exp: deadline.Unix(), Jti: jti,
 	})
 	if err != nil {
 		return Report{}, err
@@ -290,6 +342,25 @@ func (r *Runner) send(ctx context.Context, m Mark, jti string) (Report, error) {
 	return report, err
 }
 
+func (r *Runner) clock() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return store.Now()
+}
+
+func (r *Runner) margin() time.Duration {
+	if r.Margin > 0 {
+		return r.Margin
+	}
+	return DeadlineMargin
+}
+
+// noAnswer is a request sent that got no answer: the other side may still act on it.
+type noAnswer struct{ error }
+
+func (e noAnswer) Unwrap() error { return e.error }
+
 // Run computes the live set and sends it.
 func (r *Runner) Run(ctx context.Context, now time.Time, dryRun bool) (Report, error) {
 	return r.Mark(ctx, now, dryRun, false, nil)
@@ -302,8 +373,10 @@ func (r *Runner) do(req *http.Request, v any) error {
 		client = &http.Client{Timeout: 5 * time.Minute}
 	}
 	resp, err := client.Do(req)
-	if err != nil {
-		return err
+	if dial := (*net.OpError)(nil); errors.As(err, &dial) && dial.Op == "dial" {
+		return err // never sent
+	} else if err != nil {
+		return noAnswer{err}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))

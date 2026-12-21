@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/gc"
 )
@@ -61,6 +62,17 @@ func TestGCMark(t *testing.T) {
 	if rec := postMark(s, token, mark, false); rec.Code != http.StatusOK {
 		t.Fatalf("mark: %d %s", rec.Code, rec.Body)
 	}
+	// Past its token's expiry (within the leeway for clocks), a real mark is
+	// refused; a dry run, which holds nothing, goes on.
+	late := gcToken(t, func(c map[string]any) { c["exp"] = time.Now().Unix() - 10 })
+	if rec := postMark(s, late, mark, false); rec.Code != http.StatusConflict || errorCode(t, rec) != "too-late" {
+		t.Errorf("past the deadline: %d %s", rec.Code, rec.Body)
+	}
+	mark.DryRun = true
+	if rec := postMark(s, late, mark, false); rec.Code != http.StatusOK {
+		t.Errorf("a dry run past the deadline: %d %s", rec.Code, rec.Body)
+	}
+	mark.DryRun = false
 	mark.Instance = "inst_b"
 	if rec := postMark(s, token, mark, false); rec.Code != http.StatusConflict || errorCode(t, rec) != "foreign-instance" {
 		t.Errorf("another instance: %d %s", rec.Code, rec.Body)

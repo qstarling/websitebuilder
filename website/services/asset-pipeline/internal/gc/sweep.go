@@ -1,6 +1,7 @@
 package gc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -70,6 +71,9 @@ var (
 	ErrInstance = errors.New("the mark comes from another pb-api than the one this store took its first mark from " +
 		"(after restoring pb-api's database, or with a new one, check it holds every project, then run pb-assets gc reset-instance)")
 	ErrTooMany = errors.New("the mark would quarantine more assets than -gc-max-fraction allows")
+	// ErrLate is a real mark at or past its deadline: pb-api's holds on new
+	// references may have ended, so its live set may miss some.
+	ErrLate = errors.New("the mark's deadline has passed (pb-api's holds on new references may have ended)")
 )
 
 // Collector runs marks against a store. One mark runs at a time, and holds
@@ -135,10 +139,28 @@ type record struct {
 
 // Mark takes pb-api's live set: it updates the candidates, quarantines those
 // past the grace period and deletes those past the quarantine period.
-func (c *Collector) Mark(m Mark) (Report, error) {
+//
+// A real mark stops, with ErrLate, once notAfter has passed (zero: never; a
+// dry run, which holds nothing, ignores it), and with ctx's error once it is done: it refuses to begin, and checks again
+// before each quarantine, each day of the quarantine it deletes and each
+// commit of its state. What it did before is in the report. Putting back the
+// assets the live set names goes on: it only adds uses.
+func (c *Collector) Mark(ctx context.Context, m Mark, notAfter time.Time) (Report, error) {
 	report := Report{DryRun: m.DryRun, Quarantined: []string{}, Deleted: []string{}, Restored: []string{}}
 	if len(m.Live.IDs)+len(m.Live.Hashes)+len(m.Live.Files) == 0 {
 		return report, ErrEmpty
+	}
+	stop := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !m.DryRun && !notAfter.IsZero() && !c.now().Before(notAfter) {
+			return ErrLate
+		}
+		return nil
+	}
+	if err := stop(); err != nil {
+		return report, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -148,6 +170,10 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 		return report, err
 	}
 	defer unlock()
+	// The lock may have waited, behind a backup or another mark.
+	if err := stop(); err != nil {
+		return report, err
+	}
 	prev, err := readState(root)
 	if err != nil {
 		return report, err
@@ -213,7 +239,9 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 	if limit := int(math.Floor(c.opts.MaxFraction * float64(report.Owned))); len(due) > limit && !m.Force {
 		if !m.DryRun {
 			// The sightings still count: the grace period goes on.
-			err = c.commit(next)
+			if err = stop(); err == nil {
+				err = c.commit(next)
+			}
 		}
 		return report, errors.Join(fmt.Errorf("%w: %d of %d owned assets, at most %d", ErrTooMany, len(due), report.Owned, limit), err)
 	}
@@ -221,11 +249,16 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 		for _, r := range due {
 			report.Quarantined = append(report.Quarantined, r.asset.ID)
 		}
-		report.Deleted, err = c.purge(now, live, true, nil)
+		report.Deleted, err = c.purge(now, live, true, nil, stop)
 		return report, err
 	}
 	day := filepath.Join(dir(root), "quarantine", now.UTC().Format(time.DateOnly))
 	for _, r := range due {
+		// Stopped, the state stays as it was: the sightings since are not lost
+		// for long, the next mark makes them again.
+		if err := stop(); err != nil {
+			return report, err
+		}
 		moved, err := c.quarantine(r, day, named)
 		if err != nil {
 			return report, errors.Join(err, c.commit(next))
@@ -238,7 +271,13 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 	if next.Unfreed == nil {
 		next.Unfreed = map[string]string{}
 	}
-	report.Deleted, err = c.purge(now, live, false, &next)
+	report.Deleted, err = c.purge(now, live, false, &next, stop)
+	if stopped := stop(); stopped != nil {
+		if !errors.Is(err, stopped) {
+			err = errors.Join(err, stopped)
+		}
+		return report, err
+	}
 	return report, errors.Join(err, c.commit(next))
 }
 

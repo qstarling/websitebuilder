@@ -17,7 +17,7 @@
  *       POST /v1/sites/{site}/deploys/{id}/finish              finish it: serve its preview, and go live if asked
  *       POST /v1/sites/{site}/production                       make a finished deploy live: { deploy }
  *       GET  /v1/admin/linked-files                            the asset pipeline files kept deploys link (for pb-api)
- *       POST /v1/admin/linked-files/hold                       the same, and hold deploy finishes: { files, hold }
+ *       POST /v1/admin/linked-files/hold                       the same, and hold deploy finishes: { files, hold, holdMs }
  *       POST /v1/admin/linked-files/release?hold=<id>          end that hold
  *
  * Every API request needs a deploy token from pb-api (`Authorization: Bearer pbdt1.…`, checked with `deployKeys`) for

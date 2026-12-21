@@ -303,7 +303,7 @@ pb-api assets gc -force -assets-url http://pb-assets:8787 -host-url http://pb-ho
 A mark that is not a dry run needs `-host-url` (with `$PB_API_HOST_TOKEN`), or `-host-url none` when there is no
 pb-host: without pb-host's linked files, the assets only published sites use would be collected. In compose, pb-api
 reaches both over the internal network in plain http; the gc token is for pb-assets and the `gc` action alone, and
-expires in 5 minutes. Plain http is accepted only for a name without a dot (a compose service) or a loopback or
+expires in 5 minutes (a real mark's sooner, at its deadline, below). Plain http is accepted only for a name without a dot (a compose service) or a loopback or
 private address; give https addresses when they run on other machines.
 
 A mark that is not a dry run pauses, for a few seconds a day, the writes that could add a use the mark misses:
@@ -314,6 +314,17 @@ another process takes too), and so do deploy finishes on pb-host (`POST /v1/admi
 full scan; the request is answered once it ends. pb-host ends its hold by itself after 5 minutes, so a pb-api that
 crashes cannot stop deploys, and refuses a finish that waited 2 minutes with a 503 `deploy-held`, for the editor to
 retry. Dry runs and `-out` pause nothing.
+
+The pause has a deadline, so that a mark pb-assets is slow to run (waiting behind a backup, say) cannot change assets
+once new uses are let through: 5 minutes from when pushes are held, or pb-host's hold (its answer says how long),
+whichever ends first, less 30 seconds. It is the mark's token's expiry. pb-assets refuses a real mark that reaches it
+at or past it (409 `too-late`, audited as refused), and stops one under way there, before its next quarantine, day
+of the quarantine to delete, or state write, answering `too-late` with how many it did; the next mark goes on from
+there. When pb-assets gives no answer (the request timed out, the connection broke, or pb-api was stopped), pb-api
+keeps both holds until the deadline has passed, since the mark may still be under way. The 30 seconds are for the
+step pb-assets is in to end, and for the clocks of pb-api's and pb-assets' hosts, which must agree to within a few
+seconds: run NTP on both. A pb-api that crashes drops its hold on pushes at once, and pb-host's ends by itself, so a
+crash during a mark leaves a short gap before the deadline in which a new use can land unseen.
 
 Known gaps: a site published with linked assets and hosted elsewhere than pb-host is protected only while a kept
 revision uses its assets (the publish dialog says so). A pruned revision's document is gone, so assets only it used

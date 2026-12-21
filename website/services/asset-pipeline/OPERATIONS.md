@@ -90,6 +90,13 @@ a day), pb-api holds back revision pushes and new projects, and pb-host holds ba
 using an asset the mark is about to quarantine or delete; they go on once pb-assets answers. pb-host lets its hold go
 after 5 minutes at most. Dry-run marks hold nothing back.
 
+A real mark's token expires at the holds' deadline (pb-api's OPERATIONS.md has how it is set), and pb-assets keeps
+to it: it refuses a mark at or past it with a 409 `too-late`, and stops one under way there (waiting for the store's
+lock behind a backup, say), before its next quarantine, day of the quarantine to delete, or write of `state.json`,
+answering `too-late` with how many it quarantined and deleted. It stops too when pb-api gives up on the request. A
+stopped mark leaves `state.json` as it was; the next mark makes its sightings again. The hosts' clocks must agree to
+within a few seconds (run NTP). Dry runs ignore the deadline.
+
 pb-api reaches pb-assets and pb-host over compose's internal network, in plain http (`-assets-gc-assets-url
 http://pb-assets:8787`, `-assets-gc-host-url http://pb-host:8790`). The mark's token is signed for pb-assets alone,
 for the `gc` action alone, and expires in 5 minutes; pb-host's token is the shared secret pb-api already holds. Only
@@ -100,7 +107,9 @@ addresses instead: it takes plain http only for a name without a dot, or a loopb
 
 Back up, read the release notes, then replace the binary or image and restart. Uploads in progress fail: the
 editor shows the error, and the user uploads the file again once the server is back. When a release changes the upload tokens or the key list, upgrade pb-assets before pb-api:
-verifiers accept the old and the new form.
+verifiers accept the old and the new form. The marks' deadline needs both upgraded: a pb-assets before it checks the
+token's expiry only when a mark arrives, and a pb-api before it lets its holds go as its request ends; neither breaks
+the other, so upgrade pb-assets first.
 
 ## Monitor
 

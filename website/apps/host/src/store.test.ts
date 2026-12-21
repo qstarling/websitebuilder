@@ -131,8 +131,9 @@ describe('HostStore', () => {
 
     it('makes a finish wait for the release, and the next list has its links', async () => {
       // Uploaded once the list was read, so the list leaves it out: it must not go live until the mark is in.
-      const { files, hold } = await store.holdLinkedFiles();
+      const { files, hold, holdMs } = await store.holdLinkedFiles();
       expect(files).toEqual([]);
+      expect(holdMs).toBe(5 * 60 * 1000);
       const id = await upload(store, { 'index.html': img });
       const finish = store.finishDeploy('blog', id);
       expect(await settled(finish, 200)).toBe(false);
