@@ -34,6 +34,8 @@ services:
       - -public-url=http://${ASSETS_DOMAIN}:8080
       - -allow-origin=http://${BUILDER_DOMAIN}:8080
       - -deploy-keys=/keys/deploy-keys.json
+      # A command replaces compose.yaml's whole: keep pb-api's garbage collection marks over the internal network.
+      - -allow-host=pb-assets
       - -log-format=json
 
   # Its certificate asks, from this computer.

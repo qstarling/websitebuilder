@@ -420,8 +420,9 @@ export class HostStore {
   }
 
   /**
-   * The asset pipeline's file names the deploy's text files mention, sorted; files not uploaded yet are skipped. Any
-   * other failure to read one fails, so pb-api never sends a partial list.
+   * The asset pipeline's file names the deploy's text files mention, sorted. An unfinished deploy's files not uploaded
+   * yet are skipped; any other failure to read one, a finished deploy's missing file included, fails, so pb-api never
+   * sends a partial list.
    */
   private async scanLinks(deploy: DeployRecord): Promise<string[]> {
     const names = new Set<string>();
@@ -431,7 +432,7 @@ export class HostStore {
       try {
         text = await readFile(this.blobPath(file.sha256), 'utf8');
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && deploy.status !== 'ready') continue;
         throw error;
       }
       for (const match of text.matchAll(LINKED_FILE)) names.add(match[0]);

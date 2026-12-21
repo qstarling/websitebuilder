@@ -87,6 +87,13 @@ describe('publishing 3D scenes', () => {
     const withOdd = text(publishSite(odd, { sceneRuntime: runtime }), '_headers');
     expect(withOdd).not.toContain('evil');
     expect(withOdd).toContain("connect-src 'self' blob: https://assets.example.com;");
+    // A protocol-relative URL (each asset's own; its variants keep https) is fetched with the page's scheme: its host goes in without one.
+    const relative = sceneDoc();
+    for (const asset of Object.values(relative.assets!)) {
+      const ref = asset as { url: string };
+      ref.url = ref.url.replace(/^https:/, '');
+    }
+    expect(text(publishSite(relative, { sceneRuntime: runtime }), '_headers')).toContain("connect-src 'self' blob: assets.example.com https://assets.example.com;");
   });
 
   it('writes no runtime for a site without scenes, even when it is given', () => {

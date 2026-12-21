@@ -81,7 +81,8 @@ export function readHeadersFile(text: string, resolve: (path: string) => string 
     if (file === undefined) continue;
     const colon = line.indexOf(':');
     const name = (colon === -1 ? line : line.slice(0, colon)).trim();
-    const value = line.slice(colon + 1).trim();
+    // A line without a colon has no value: never the name read as one.
+    const value = colon === -1 ? '' : line.slice(colon + 1).trim();
     if (name.toLowerCase() !== 'content-security-policy') {
       warn(`${where}: the header ${JSON.stringify(name.slice(0, 100))} is not sent; the host takes only Content-Security-Policy from _headers.`);
     } else if (value === '' || value.length > MAX_POLICY || /[^\x20-\x7e]/.test(value)) {

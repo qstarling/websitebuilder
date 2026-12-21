@@ -499,8 +499,9 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     const urls: unknown[] = [asset.url, ...(Array.isArray(asset.variants) ? asset.variants.map((variant: unknown) => (isRecord(variant) ? variant.url : undefined)) : [])];
     for (const url of urls) {
       // Only a plain host and port: anything else in an author's URL must not reach the policy (`;` would start a directive).
-      const origin = typeof url === 'string' ? /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?(?=[/?#]|$)/i.exec(url)?.[0] : undefined;
-      if (origin !== undefined) linkedOrigins.add(origin.toLowerCase());
+      // A protocol-relative `//host` is fetched with the page's scheme, which a source without one allows.
+      const match = typeof url === 'string' ? /^(https?:)?\/\/([a-z0-9.-]+(?::\d{1,5})?)(?=[/?#]|$)/i.exec(url) : null;
+      if (match) linkedOrigins.add((match[1] === undefined ? match[2]! : `${match[1]}//${match[2]!}`).toLowerCase());
     }
     const local = urls.find((url): url is string => typeof url === 'string' && isLocalUrl(url));
     if (local !== undefined) {

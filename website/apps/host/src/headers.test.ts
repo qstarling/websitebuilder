@@ -25,6 +25,13 @@ describe('_headers', () => {
     ]);
   });
 
+  it('reads a policy line without a colon as no policy, not as its own name', () => {
+    expect(readHeadersFile('/\n  Content-Security-Policy\n', resolve)).toEqual({
+      headers: {},
+      warnings: ["_headers line 2: the Content-Security-Policy is empty, too long or not plain text, so the host's default is sent."],
+    });
+  });
+
   it('keeps at most 20 warnings', () => {
     const { warnings } = readHeadersFile('/\n'.concat('  Set-Cookie: a=1\n'.repeat(30)), resolve);
     expect(warnings).toHaveLength(21);

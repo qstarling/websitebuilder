@@ -1,4 +1,4 @@
-import { readdir, rm, utimes } from 'node:fs/promises';
+import { readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HostError, HostStore } from './store.js';
@@ -101,6 +101,22 @@ describe('HostStore', () => {
     const reopened = await HostStore.open(root);
     expect(await reopened.getDeploy('blog', record.id)).toEqual(record);
     expect(await reopened.linkedFiles()).toEqual(['a-320w.0123456789ab.webp']);
+  });
+
+  it('fails the linked files of a finished deploy whose file is gone, rather than leave its links out', async () => {
+    const record = await deploy('blog', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp">', 'about/index.html': 'about' });
+    // Finished before the host recorded the links, and a file lost since.
+    const path = join(root, 'sites', 'blog', 'deploys', `${record.id}.json`);
+    const { linkedFiles: _linked, ...old } = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+    await writeFile(path, JSON.stringify(old));
+    await rm(store.blobPath(sha256('<img src="/files/a-320w.0123456789ab.webp">')));
+    const reopened = await HostStore.open(root);
+    await expect(reopened.linkedFiles()).rejects.toThrow(/ENOENT/);
+    // An unfinished deploy's files not uploaded yet are only skipped.
+    const { deploy: pending } = await reopened.createDeploy('blog', [entry('index.html', '<img src="/files/b-320w.0123456789ab.webp">')], false);
+    expect(pending.status).toBe('pending');
+    await rm(path);
+    expect(await reopened.linkedFiles()).toEqual([]);
   });
 
   it('goes live when deployed for production, and promotes and rolls back', async () => {
