@@ -1,0 +1,9 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "passThroughEnv": ["LOCK_BENCH", "PB_BROWSER", "PLAYWRIGHT_BROWSERS_PATH"]
+    }
+  }
+}

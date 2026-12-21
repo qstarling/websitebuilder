@@ -29,6 +29,11 @@
     "branches": 85,
     "functions": 97
   },
+  "packages/puzzle-lock": {
+    "lines": 99,
+    "branches": 96,
+    "functions": 99
+  },
   "packages/renderer": {
     "lines": 97,
     "branches": 90,
