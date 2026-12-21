@@ -273,6 +273,16 @@ INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, crea
 -- one at a time. The key is hashed to the lock's 64-bit number.
 SELECT pg_advisory_xact_lock(hashtextextended(sqlc.arg(key)::text, 0));
 
+-- name: LockSchemaKey :exec
+-- LockKey for this schema's database alone: two pb-api databases in one
+-- PostgreSQL server, or two tests, do not wait for each other.
+SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || sqlc.arg(key)::text, 0));
+
+-- name: LockSchemaKeyShared :exec
+-- LockSchemaKey shared: held with others that lock the key shared, never
+-- with one that locks it alone.
+SELECT pg_advisory_xact_lock_shared(hashtextextended(current_schema() || ':' || sqlc.arg(key)::text, 0));
+
 -- name: CreateAPIToken :exec
 INSERT INTO api_tokens (id, user_id, name, secret_hash, scopes, all_sites, created_at, expires_at, last_used_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);

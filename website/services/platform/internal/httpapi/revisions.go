@@ -146,7 +146,7 @@ func (s *Server) appendRevision(w http.ResponseWriter, r *http.Request, rq *requ
 	}
 	var cfg store.Configuration
 	var event *store.AuditEvent
-	err := s.writeTx(r, rq, func(q store.Queries) error {
+	err := s.refWriteTx(r, rq, func(q store.Queries) error {
 		var err error
 		if cfg, err = q.GetConfiguration(ctx, p.ID, r.PathValue("name")); err != nil {
 			return err

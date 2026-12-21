@@ -37,6 +37,7 @@ func Run(t *testing.T, open func(testing.TB) TestStore) {
 		{"Transactions", testTransactions},
 		{"ConcurrentAdvance", testConcurrentAdvance},
 		{"LockKeySerializes", testLockKey},
+		{"HoldAssetRefs", testHoldAssetRefs},
 		{"Audit", testAudit},
 		{"APITokens", testAPITokens},
 		{"CLILogins", testCLILogins},
@@ -731,4 +732,64 @@ func testLockKey(t *testing.T, s TestStore) {
 	if !through.Load() {
 		t.Error("the second transaction never took the lock")
 	}
+}
+
+// testHoldAssetRefs checks HoldAssetRefs against RefTx: it waits for one under
+// way and then sees its document, and one that begins meanwhile waits for it.
+func testHoldAssetRefs(t *testing.T, s TestStore) {
+	user := User(t, s, "alice")
+	_, _, cfg := Project(t, s, user, "", at(0))
+	since := at(0)
+	// A push under way: the hold waits for it, and then sees its document.
+	pushing, finish := make(chan struct{}), make(chan struct{})
+	pushed := make(chan error, 1)
+	go func() {
+		pushed <- s.RefTx(ctx, func(q store.Queries) error {
+			close(pushing)
+			<-finish
+			return nil
+		})
+	}()
+	<-pushing
+	var held atomic.Bool
+	holding, release := make(chan struct{}), make(chan struct{})
+	hold := make(chan error, 1)
+	go func() {
+		hold <- s.HoldAssetRefs(ctx, func(q store.Queries) error {
+			held.Store(true)
+			close(holding)
+			<-release
+			return nil
+		})
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if held.Load() {
+		t.Fatal("the hold began while a push was under way")
+	}
+	close(finish)
+	must(t, <-pushed)
+	<-holding
+	// A push that begins during the hold waits for it.
+	var through atomic.Bool
+	second := make(chan error, 1)
+	go func() {
+		_, err := Push(s, &cfg, user.ID, []byte(`{"schemaVersion":9,"held":1}`), store.KindCheckpoint, at(1))
+		through.Store(true)
+		second <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if through.Load() {
+		t.Fatal("a push got through the hold")
+	}
+	close(release)
+	must(t, <-hold)
+	must(t, <-second)
+	// The next hold sees it.
+	must(t, s.HoldAssetRefs(ctx, func(q store.Queries) error {
+		blobs, err := q.ListLiveBlobsOfRevisionsSince(ctx, since)
+		if err == nil && !slices.ContainsFunc(blobs, func(b store.Blob) bool { return string(b.Bytes) == `{"schemaVersion":9,"held":1}` }) {
+			t.Errorf("the hold does not see the push: %d documents", len(blobs))
+		}
+		return err
+	}))
 }

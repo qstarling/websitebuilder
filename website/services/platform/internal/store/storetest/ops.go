@@ -126,14 +126,15 @@ func testRestoredCredentials(t *testing.T, s TestStore) {
 	}
 }
 
-// Push appends doc to cfg as pb-api does: it stores the document unless the
-// project has it, charging its size, and advances cfg's head (cfg is updated).
+// Push appends doc to cfg as pb-api does, in a RefTx: it stores the document
+// unless the project has it, charging its size, and advances cfg's head (cfg
+// is updated).
 func Push(s store.Store, cfg *store.Configuration, authorID string, doc []byte, kind string, at time.Time) (store.Revision, error) {
 	rev := store.Revision{
 		ID: store.NewID(store.PrefixRevision), ProjectID: cfg.ProjectID, ParentID: cfg.RevisionID, ConfigurationID: cfg.ID,
 		BlobSHA256: Sum(doc), Size: int64(len(doc)), SchemaVersion: 9, AuthorID: authorID, Kind: kind, CreatedAt: at,
 	}
-	err := s.Tx(ctx, func(q store.Queries) error {
+	err := s.RefTx(ctx, func(q store.Queries) error {
 		stored, err := q.PutBlob(ctx, store.Blob{ProjectID: cfg.ProjectID, SHA256: rev.BlobSHA256, Bytes: doc, Size: rev.Size})
 		if err != nil {
 			return err

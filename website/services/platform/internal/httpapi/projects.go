@@ -130,7 +130,7 @@ func (s *Server) createProject(w http.ResponseWriter, r *http.Request, rq *reque
 		Size: int64(len(doc.raw)), SchemaVersion: doc.schema, AuthorID: user.ID, Kind: store.KindImport, IdempotencyKey: key,
 		CreatedAt: rq.now}
 	cfg.RevisionID = rev.ID
-	err := s.writeTx(r, rq, func(q store.Queries) error {
+	err := s.refWriteTx(r, rq, func(q store.Queries) error {
 		if body.SiteID != "" {
 			if err := authz.SiteForProject(ctx, q, rq.actor, body.SiteID); err != nil {
 				return err

@@ -306,6 +306,15 @@ reaches both over the internal network in plain http; the gc token is for pb-ass
 expires in 5 minutes. Plain http is accepted only for a name without a dot (a compose service) or a loopback or
 private address; give https addresses when they run on other machines.
 
+A mark that is not a dry run pauses, for a few seconds a day, the writes that could add a use the mark misses:
+revision pushes and restores and new projects wait for it (a PostgreSQL advisory lock, `asset-refs`, which they take
+shared and the mark exclusively; on SQLite a lock on the file `<db>-asset-refs.lock`, which `pb-api assets gc` in
+another process takes too), and so do deploy finishes on pb-host (`POST /v1/admin/linked-files/hold` and
+`/release`). The pause covers only the second look at recent revisions, pb-host's list and pb-assets' answer, not the
+full scan; the request is answered once it ends. pb-host ends its hold by itself after 5 minutes, so a pb-api that
+crashes cannot stop deploys, and refuses a finish that waited 2 minutes with a 503 `deploy-held`, for the editor to
+retry. Dry runs and `-out` pause nothing.
+
 Known gaps: a site published with linked assets and hosted elsewhere than pb-host is protected only while a kept
 revision uses its assets (the publish dialog says so). A pruned revision's document is gone, so assets only it used
 are collected; pushing it again later from an editor's local history brings back a document whose images may be

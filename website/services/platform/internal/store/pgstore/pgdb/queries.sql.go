@@ -2349,6 +2349,28 @@ func (q *Queries) LockKey(ctx context.Context, key string) error {
 	return err
 }
 
+const lockSchemaKey = `-- name: LockSchemaKey :exec
+SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || $1::text, 0))
+`
+
+// LockKey for this schema's database alone: two pb-api databases in one
+// PostgreSQL server, or two tests, do not wait for each other.
+func (q *Queries) LockSchemaKey(ctx context.Context, key string) error {
+	_, err := q.db.ExecContext(ctx, lockSchemaKey, key)
+	return err
+}
+
+const lockSchemaKeyShared = `-- name: LockSchemaKeyShared :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended(current_schema() || ':' || $1::text, 0))
+`
+
+// LockSchemaKey shared: held with others that lock the key shared, never
+// with one that locks it alone.
+func (q *Queries) LockSchemaKeyShared(ctx context.Context, key string) error {
+	_, err := q.db.ExecContext(ctx, lockSchemaKeyShared, key)
+	return err
+}
+
 const markSiteDomainProblem = `-- name: MarkSiteDomainProblem :execrows
 UPDATE site_domains SET failing_since = COALESCE(failing_since, $1), problem = $2
 WHERE id = $3 AND checked_at = $4

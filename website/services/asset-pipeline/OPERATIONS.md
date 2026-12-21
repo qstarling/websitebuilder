@@ -84,6 +84,11 @@ project (a backup older than the asset store lacks the projects made since, whos
 then run `pb-assets gc reset-instance -store <dir>`, which is safe while the server runs: the next mark's pb-api is
 pinned, and every grace period starts again.
 
+While a real mark is under way (from pb-api's second look at recent revisions until pb-assets answers, a few seconds
+a day), pb-api holds back revision pushes and new projects, and pb-host holds back deploy finishes, so nothing starts
+using an asset the mark is about to quarantine or delete; they go on once pb-assets answers. pb-host lets its hold go
+after 5 minutes at most. Dry-run marks hold nothing back.
+
 pb-api reaches pb-assets and pb-host over compose's internal network, in plain http (`-assets-gc-assets-url
 http://pb-assets:8787`, `-assets-gc-host-url http://pb-host:8790`). The mark's token is signed for pb-assets alone,
 for the `gc` action alone, and expires in 5 minutes; pb-host's token is the shared secret pb-api already holds. Only

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,8 @@ type env struct {
 	signer *tokens.Signer
 	public ed25519.PublicKey
 	now    time.Time
+	// onMark, when set, runs as fakeAssets takes each mark, before it answers.
+	onMark func(Mark)
 }
 
 func newEnv(t *testing.T) *env {
@@ -69,6 +72,9 @@ func fakeAssets(t *testing.T, e *env, status int, marks *[]Mark) *httptest.Serve
 			t.Errorf("the mark: %v", err)
 		}
 		*marks = append(*marks, m)
+		if e.onMark != nil {
+			e.onMark(m)
+		}
 		w.WriteHeader(status)
 		if status == http.StatusOK {
 			json.NewEncoder(w).Encode(Report{DryRun: m.DryRun, Owned: 3, Live: 2, Candidates: 1, Quarantined: []string{}, Deleted: []string{}})
@@ -80,16 +86,50 @@ func fakeAssets(t *testing.T, e *env, status int, marks *[]Mark) *httptest.Serve
 	return srv
 }
 
+// hostCalls are the routes a fakeHost answered, in order.
+type hostCalls struct {
+	sync.Mutex
+	routes []string
+}
+
+func (c *hostCalls) list() []string {
+	c.Lock()
+	defer c.Unlock()
+	return slices.Clone(c.routes)
+}
+
 func fakeHost(t *testing.T, files ...string) *httptest.Server {
+	srv, _ := fakeHostCalls(t, files...)
+	return srv
+}
+
+// fakeHostCalls is pb-host: its linked files, its hold and release.
+func fakeHostCalls(t *testing.T, files ...string) (*httptest.Server, *hostCalls) {
+	calls := &hostCalls{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer host-secret" || r.URL.Path != "/v1/admin/linked-files" {
+		route := r.Method + " " + r.URL.Path
+		ok := map[string]bool{"GET /v1/admin/linked-files": true, "POST /v1/admin/linked-files/hold": true, "POST /v1/admin/linked-files/release": true}[route]
+		if r.Header.Get("Authorization") != "Bearer host-secret" || !ok {
 			http.Error(w, `{"error":{"code":"unauthorized"}}`, http.StatusUnauthorized)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string][]string{"files": files})
+		calls.Lock()
+		calls.routes = append(calls.routes, route)
+		calls.Unlock()
+		switch route {
+		case "POST /v1/admin/linked-files/release":
+			if r.URL.Query().Get("hold") != "hold-1" {
+				t.Errorf("released %q", r.URL.Query().Get("hold"))
+			}
+			w.Write([]byte(`{}`))
+		case "POST /v1/admin/linked-files/hold":
+			json.NewEncoder(w).Encode(map[string]any{"files": files, "hold": "hold-1"})
+		default:
+			json.NewEncoder(w).Encode(map[string][]string{"files": files})
+		}
 	}))
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, calls
 }
 
 func (e *env) audit(t *testing.T) []string {
@@ -237,5 +277,68 @@ func TestTokenIssuedWhenSent(t *testing.T) {
 	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL, Now: func() time.Time { return e.now }}
 	if _, err := r.Run(ctx, scan, true); err != nil || len(marks) != 1 || !marks[0].GeneratedAt.Equal(scan) {
 		t.Fatalf("%v %+v", err, marks)
+	}
+}
+
+// A push that arrives while a mark is sent waits for pb-assets' answer, and is
+// in the next mark; pb-host holds deploys meanwhile. A dry run holds nothing.
+func TestMarkHoldsPushesAndDeploys(t *testing.T) {
+	e := newEnv(t)
+	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now.Add(-time.Hour))
+	var marks []Mark
+	host, calls := fakeHostCalls(t, "deployed-64w.eeeeeeeeeeee.jpg")
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL, HostURL: host.URL, HostToken: "host-secret"}
+	late := doc("img-00000000000000f6", "late-640w.ffffffffffff.webp")
+	pushed := make(chan error, 1)
+	e.onMark = func(m Mark) {
+		if !slices.Equal(calls.list(), []string{"POST /v1/admin/linked-files/hold"}) {
+			t.Errorf("pb-host's calls during the mark: %v", calls.list())
+		}
+		go func() {
+			_, err := storetest.Push(e.st, &e.cfg, e.user.ID, late, store.KindCheckpoint, e.now)
+			pushed <- err
+		}()
+		select {
+		case err := <-pushed:
+			t.Errorf("a push got through while the mark was sent: %v", err)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	if _, err := r.Run(ctx, e.now, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-pushed; err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.list(); !slices.Equal(got, []string{"POST /v1/admin/linked-files/hold", "POST /v1/admin/linked-files/release"}) {
+		t.Errorf("pb-host's calls: %v", got)
+	}
+	if slices.Contains(marks[0].Live.IDs, "img-00000000000000f6") {
+		t.Error("the held mark has the push that waited for it")
+	}
+
+	// A dry run holds neither: the push goes through while it is sent, and it is in the next mark.
+	e.onMark = func(Mark) {
+		go func() {
+			_, err := storetest.Push(e.st, &e.cfg, e.user.ID, doc("img-00000000000000b7", "dry-640w.cccccccccccc.webp"), store.KindCheckpoint, e.now)
+			pushed <- err
+		}()
+		select {
+		case err := <-pushed:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("a dry run held a push")
+		}
+	}
+	if _, err := r.Run(ctx, e.now, true); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(marks[1].Live.IDs, "img-00000000000000f6") {
+		t.Errorf("the push that waited is not in the next mark: %v", marks[1].Live.IDs)
+	}
+	if got := calls.list(); len(got) != 3 || got[2] != "GET /v1/admin/linked-files" {
+		t.Errorf("a dry run's pb-host calls: %v", got)
 	}
 }

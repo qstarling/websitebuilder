@@ -41,6 +41,12 @@ const (
 // Lock keys for Queries.LockKey.
 const LockSignup = "signup"
 
+// LockAssetRefs is held shared by each write that may store a document naming
+// assets (Store.RefTx), and alone by a garbage collection mark from its last
+// look at the documents until pb-assets answers (Store.HoldAssetRefs): no
+// document pb-assets could act on unseen is committed meanwhile.
+const LockAssetRefs = "asset-refs"
+
 // LockUser and LockSite are the lock keys of one user's or site's invariants.
 func LockUser(id string) string { return "user:" + id }
 func LockSite(id string) string { return "site:" + id }
@@ -322,6 +328,14 @@ type Store interface {
 	Queries
 	// Tx runs fn in a transaction, committed when fn returns nil.
 	Tx(ctx context.Context, fn func(q Queries) error) error
+	// RefTx is Tx for a write that may store a document naming assets (a
+	// push, a new project): it waits while HoldAssetRefs runs.
+	RefTx(ctx context.Context, fn func(q Queries) error) error
+	// HoldAssetRefs runs fn once every RefTx under way has ended, and lets
+	// none begin until it returns: what fn reads with q holds every document
+	// committed before it ends. Across processes and, on PostgreSQL (an
+	// advisory lock, with fn in a transaction), across nodes.
+	HoldAssetRefs(ctx context.Context, fn func(q Queries) error) error
 	Ping(ctx context.Context) error
 	// OpenConnections is the pool's open connections, for a metric.
 	OpenConnections() int

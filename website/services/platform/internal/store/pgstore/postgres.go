@@ -87,6 +87,26 @@ func (s *Store) Tx(ctx context.Context, fn func(store.Queries) error) error {
 	return store.RunTx(ctx, s.db, func(tx *sql.Tx) error { return fn(queries{db.New(tx)}) })
 }
 
+func (s *Store) RefTx(ctx context.Context, fn func(store.Queries) error) error {
+	return store.RunTx(ctx, s.db, func(tx *sql.Tx) error {
+		q := queries{db.New(tx)}
+		if err := q.q.LockSchemaKeyShared(ctx, store.LockAssetRefs); err != nil {
+			return mapErr(err)
+		}
+		return fn(q)
+	})
+}
+
+func (s *Store) HoldAssetRefs(ctx context.Context, fn func(store.Queries) error) error {
+	return store.RunTx(ctx, s.db, func(tx *sql.Tx) error {
+		q := queries{db.New(tx)}
+		if err := q.q.LockSchemaKey(ctx, store.LockAssetRefs); err != nil {
+			return mapErr(err)
+		}
+		return fn(q)
+	})
+}
+
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *Store) OpenConnections() int           { return s.db.Stats().OpenConnections }
 func (s *Store) Close() error                   { return s.db.Close() }

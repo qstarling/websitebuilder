@@ -219,7 +219,7 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		log.Info("asset garbage collection is off: " + gc.Missing)
 	default:
 		go collectAssets(ctx, &assetgc.Runner{Store: st, Signer: tokens.NewSigner(cfg.SigningKey), AssetsURL: gc.AssetsURL,
-			HostURL: gc.HostURL, HostToken: cfg.HostToken}, gc, log)
+			HostURL: gc.HostURL, HostToken: cfg.HostToken, Log: log}, gc, log)
 	}
 	if sq, ok := st.(*sqlitestore.Store); ok {
 		go checkpoint(ctx, sq, 5*time.Second, log)

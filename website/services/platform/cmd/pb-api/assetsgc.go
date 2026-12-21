@@ -81,18 +81,22 @@ func assetsGC(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	}
 	r := &assetgc.Runner{Store: st, AssetsURL: *assetsURL, HostURL: *hostURL, HostToken: getenv(config.EnvHostToken)}
 	now := store.Now()
-	live, err := r.Live(ctx, now)
-	if err != nil {
-		return fail(stderr, err)
-	}
-	fmt.Fprintf(stdout, "live: %d ids, %d hashes, %d files\n", len(live.IDs), len(live.Hashes), len(live.Files))
-	if *out != "" {
-		data, _ := json.MarshalIndent(live, "", "  ")
-		if err := os.WriteFile(*out, append(data, '\n'), 0o644); err != nil {
-			return fail(stderr, err)
+	got := func(live assetgc.Live) error {
+		fmt.Fprintf(stdout, "live: %d ids, %d hashes, %d files\n", len(live.IDs), len(live.Hashes), len(live.Files))
+		if *out == "" {
+			return nil
 		}
+		data, _ := json.MarshalIndent(live, "", "  ")
+		return os.WriteFile(*out, append(data, '\n'), 0o644)
 	}
 	if *assetsURL == "" {
+		live, err := r.Live(ctx, now)
+		if err == nil {
+			err = got(live)
+		}
+		if err != nil {
+			return fail(stderr, err)
+		}
 		return 0
 	}
 	data, err := os.ReadFile(getenv(config.EnvSigningKeyFile))
@@ -101,7 +105,7 @@ func assetsGC(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 		return fail(stderr, fmt.Errorf("the signing key ($%s): %w", config.EnvSigningKeyFile, err))
 	}
 	r.Signer = tokens.NewSigner(key)
-	report, err := r.Send(ctx, live, now, *dry, *force)
+	report, err := r.Mark(ctx, now, *dry, *force, got)
 	if err != nil {
 		return fail(stderr, err)
 	}

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -45,6 +47,8 @@ type Runner struct {
 	// linked-files route takes.
 	HostURL, HostToken string
 	Client             *http.Client
+	// Log, when set, is told of a pb-host hold that could not be released.
+	Log *slog.Logger
 	// Now is when the mark's token is issued; store.Now when nil. The scan
 	// may take minutes, so the token's time is not the scan's.
 	Now func() time.Time
@@ -87,16 +91,29 @@ func (e *Refusal) Error() string {
 	return fmt.Sprintf("pb-assets refused the mark (%d %s): %s", e.Status, e.Code, e.Message)
 }
 
-// Live computes the live set at now. Without pb-host's linked files, when
-// it has a pb-host, there is no live set: a partial one is never sent.
+// Live computes the live set at now, holding nothing: for a dry run, or to
+// look at. Without pb-host's linked files, when it has a pb-host, there is no
+// live set: a partial one is never sent.
 func (r *Runner) Live(ctx context.Context, now time.Time) (Live, error) {
+	set, err := r.scan(ctx)
+	if err != nil {
+		return Live{}, err
+	}
+	release, err := r.lastLook(ctx, r.Store, set, now, false)
+	release()
+	return set.live(), err
+}
+
+// scan reads every unpruned document, holding nothing: it is most of the
+// work, and the last look (lastLook) sees what lands behind its cursor.
+func (r *Runner) scan(ctx context.Context) (liveSet, error) {
 	set := newLiveSet()
 	var after string
 	var sha []byte
 	for {
 		page, err := r.Store.ListBlobsPage(ctx, after, sha, blobPage)
 		if err != nil {
-			return Live{}, fmt.Errorf("list documents: %w", err)
+			return set, fmt.Errorf("list documents: %w", err)
 		}
 		for _, b := range page {
 			if b.PrunedAt == nil {
@@ -104,64 +121,149 @@ func (r *Runner) Live(ctx context.Context, now time.Time) (Live, error) {
 			}
 		}
 		if len(page) < blobPage {
-			break
+			return set, nil
 		}
 		after, sha = page[len(page)-1].ProjectID, page[len(page)-1].SHA256
 	}
-	recent, err := r.Store.ListLiveBlobsOfRevisionsSince(ctx, now.Add(-SecondPass))
+}
+
+// lastLook adds to set the documents of the revisions pushed since a little
+// before now (SecondPass), read with q, and pb-host's linked files. With hold,
+// pb-host holds deploys back from finishing until the returned function
+// releases them, or its own timeout does; call it in any case.
+func (r *Runner) lastLook(ctx context.Context, q store.Queries, set liveSet, now time.Time, hold bool) (func(), error) {
+	release := func() {}
+	recent, err := q.ListLiveBlobsOfRevisionsSince(ctx, now.Add(-SecondPass))
 	if err != nil {
-		return Live{}, fmt.Errorf("list recent documents: %w", err)
+		return release, fmt.Errorf("list recent documents: %w", err)
 	}
 	for _, b := range recent {
 		set.scan(b.Bytes)
 	}
 	if r.HostURL != "" {
-		files, err := r.linkedFiles(ctx)
+		files, holdID, err := r.linkedFiles(ctx, hold)
+		if holdID != "" {
+			release = func() { r.releaseHost(holdID) }
+		}
 		if err != nil {
-			return Live{}, fmt.Errorf("pb-host's linked files (%s): %w", r.HostURL, err)
+			return release, fmt.Errorf("pb-host's linked files (%s): %w", r.HostURL, err)
 		}
 		for _, f := range files {
 			set.files[f] = true
 		}
 	}
-	return set.live(), nil
+	return release, nil
 }
 
-func (r *Runner) linkedFiles(ctx context.Context) ([]string, error) {
+// linkedFiles fetches pb-host's linked files; with hold, it has pb-host hold
+// deploys back meanwhile, and returns the hold's id.
+func (r *Runner) linkedFiles(ctx context.Context, hold bool) ([]string, string, error) {
 	if r.HostToken == "" {
-		return nil, errors.New("$PB_API_HOST_TOKEN is not set")
+		return nil, "", errors.New("$PB_API_HOST_TOKEN is not set")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.HostURL, "/")+"/v1/admin/linked-files", nil)
+	method, path := http.MethodGet, "/v1/admin/linked-files"
+	if hold {
+		method, path = http.MethodPost, "/v1/admin/linked-files/hold"
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(r.HostURL, "/")+path, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+r.HostToken)
 	var body struct {
 		Files []string `json:"files"`
+		Hold  string   `json:"hold"`
 	}
 	if err := r.do(req, &body); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	if body.Files == nil {
-		return nil, errors.New("the answer has no files")
+	if body.Files == nil || hold && body.Hold == "" {
+		return nil, body.Hold, errors.New("the answer has no files, or no hold")
 	}
-	return body.Files, nil
+	return body.Files, body.Hold, nil
 }
 
-// Send posts a mark of live, computed at now, to pb-assets, and records it in
-// the audit log, with the token's jti, which pb-assets logs with the mark:
-// what it did, what it refused, or that it failed, since a mark that fails
-// part way may have changed some assets.
-func (r *Runner) Send(ctx context.Context, live Live, now time.Time, dryRun, force bool) (Report, error) {
+// releaseHost ends pb-host's hold. A release that fails leaves pb-host to end
+// it by its own timeout.
+func (r *Runner) releaseHost(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(r.HostURL, "/")+"/v1/admin/linked-files/release?hold="+url.QueryEscape(id), nil)
+	if err == nil {
+		req.Header.Set("Authorization", "Bearer "+r.HostToken)
+		var body struct{}
+		err = r.do(req, &body)
+	}
+	if err != nil && r.Log != nil {
+		r.Log.Warn("releasing pb-host's deploys failed; its timeout ends the hold", "error", err.Error())
+	}
+}
+
+// Mark computes the live set at now and sends it to pb-assets, then records
+// it in the audit log, with the token's jti, which pb-assets logs with the
+// mark: what it did, what it refused, or that it failed, since a mark that
+// fails part way may have changed some assets. got, when set, is given the
+// live set before it is sent.
+//
+// A mark that is not a dry run takes its last look at the documents and
+// pb-host's deploys, and sends the mark, with pushes held back
+// (store.HoldAssetRefs) and deploys too (pb-host's hold), until pb-assets
+// answers: no reference pb-assets could act on unseen lands meanwhile. A dry
+// run changes nothing, so it holds nothing.
+func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, got func(Live) error) (Report, error) {
+	set, err := r.scan(ctx)
+	if err != nil {
+		return Report{}, err
+	}
 	instance, err := r.Store.Setting(ctx, InstanceKey, store.NewID("inst_"))
 	if err != nil {
 		return Report{}, fmt.Errorf("the instance id: %w", err)
 	}
+	var report Report
+	jti := tokens.NewJTI()
+	var sendErr error
+	send := func(q store.Queries, hold bool) error {
+		release, err := r.lastLook(ctx, q, set, now, hold)
+		defer release()
+		if err != nil {
+			return err
+		}
+		live := set.live()
+		if got != nil {
+			if err := got(live); err != nil {
+				return err
+			}
+		}
+		report, sendErr = r.send(ctx, Mark{Instance: instance, GeneratedAt: now, Live: live, DryRun: dryRun, Force: force}, jti)
+		return nil
+	}
+	if dryRun {
+		err = send(r.Store, false)
+	} else {
+		err = r.Store.HoldAssetRefs(ctx, func(q store.Queries) error { return send(q, true) })
+	}
+	if err != nil && sendErr == nil {
+		// Nothing was sent.
+		return Report{}, err
+	}
+	target := fmt.Sprintf("dry-run %v: %s", dryRun, report)
+	if refusal := (*Refusal)(nil); errors.As(sendErr, &refusal) {
+		target = fmt.Sprintf("dry-run %v: refused, %s", dryRun, refusal.Code)
+	} else if sendErr != nil {
+		sendErr = fmt.Errorf("pb-assets (%s): %w", r.AssetsURL, sendErr)
+		target = fmt.Sprintf("dry-run %v: failed, %.200s", dryRun, sendErr)
+	}
+	target += ", mark " + jti
+	audit := r.Store.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: "assets-gc", Target: target, CreatedAt: now})
+	return report, errors.Join(sendErr, err, audit)
+}
+
+// send posts m to pb-assets with a token issued now, with jti.
+func (r *Runner) send(ctx context.Context, m Mark, jti string) (Report, error) {
 	issued := store.Now()
 	if r.Now != nil {
 		issued = r.Now()
 	}
-	jti := tokens.NewJTI()
 	token, err := r.Signer.Sign(tokens.Claims{
 		Iss: tokens.Issuer, Aud: tokens.AudienceAssets, Sub: tokens.Issuer, Act: []string{tokens.ActGC},
 		Iat: issued.Unix(), Nbf: issued.Unix(), Exp: issued.Add(5 * time.Minute).Unix(), Jti: jti,
@@ -171,7 +273,7 @@ func (r *Runner) Send(ctx context.Context, live Live, now time.Time, dryRun, for
 	}
 	var body bytes.Buffer
 	zw := gzip.NewWriter(&body)
-	err = json.NewEncoder(zw).Encode(Mark{Instance: instance, GeneratedAt: now, Live: live, DryRun: dryRun, Force: force})
+	err = json.NewEncoder(zw).Encode(m)
 	if err = errors.Join(err, zw.Close()); err != nil {
 		return Report{}, err
 	}
@@ -184,25 +286,12 @@ func (r *Runner) Send(ctx context.Context, live Live, now time.Time, dryRun, for
 	req.Header.Set("Content-Encoding", "gzip")
 	var report Report
 	err = r.do(req, &report)
-	target := fmt.Sprintf("dry-run %v: %s", dryRun, report)
-	if refusal := (*Refusal)(nil); errors.As(err, &refusal) {
-		target = fmt.Sprintf("dry-run %v: refused, %s", dryRun, refusal.Code)
-	} else if err != nil {
-		err = fmt.Errorf("pb-assets (%s): %w", r.AssetsURL, err)
-		target = fmt.Sprintf("dry-run %v: failed, %.200s", dryRun, err)
-	}
-	target += ", mark " + jti
-	audit := r.Store.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: "assets-gc", Target: target, CreatedAt: now})
-	return report, errors.Join(err, audit)
+	return report, err
 }
 
 // Run computes the live set and sends it.
 func (r *Runner) Run(ctx context.Context, now time.Time, dryRun bool) (Report, error) {
-	live, err := r.Live(ctx, now)
-	if err != nil {
-		return Report{}, err
-	}
-	return r.Send(ctx, live, now, dryRun, false)
+	return r.Mark(ctx, now, dryRun, false, nil)
 }
 
 // do sends req and decodes a 200's JSON into v; other answers are errors.

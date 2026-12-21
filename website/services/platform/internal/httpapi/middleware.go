@@ -257,11 +257,22 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, rq *request, 
 // write relies on, since access can change in between. sites are other sites
 // the write locks, which CheckTx locks in a fixed order with the project's own.
 func (s *Server) writeTx(r *http.Request, rq *request, fn func(q store.Queries) error, sites ...string) error {
+	return s.checkedTx(r, rq, s.store.Tx, fn, sites...)
+}
+
+// refWriteTx is writeTx for a write that may store a document naming assets:
+// it waits while a garbage collection mark is being sent (store.RefTx).
+func (s *Server) refWriteTx(r *http.Request, rq *request, fn func(q store.Queries) error) error {
+	return s.checkedTx(r, rq, s.store.RefTx, fn)
+}
+
+func (s *Server) checkedTx(r *http.Request, rq *request, tx func(context.Context, func(store.Queries) error) error,
+	fn func(q store.Queries) error, sites ...string) error {
 	if s.beforeWriteTx != nil {
 		s.beforeWriteTx(r)
 	}
 	ctx := r.Context()
-	return s.store.Tx(ctx, func(q store.Queries) error {
+	return tx(ctx, func(q store.Queries) error {
 		res, err := authz.CheckTx(ctx, q, rq.policy, rq.actor, rq.resourceID, rq.now, sites...)
 		if err != nil {
 			return err
