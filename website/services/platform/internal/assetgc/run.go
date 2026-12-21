@@ -190,19 +190,33 @@ func (r *Runner) lastLook(ctx context.Context, q store.Queries, set liveSet, now
 
 // linked is pb-host's answer: the files its deploys link, in all and by site.
 type linked struct {
-	Files []string            `json:"files"`
-	Sites map[string][]string `json:"sites"`
+	Files []string             `json:"files"`
+	Sites map[string]siteLinks `json:"sites"`
 }
 
-// scopeLinked adds pb-host's linked files to set, each site's for its
-// members' assets alone. A site pb-api does not know (deployed with pb-host's
-// legacy token, or deleted since) keeps its files for everyone's: its deploys
-// were not made with a deploy token of any user.
+// siteLinks are the files a site's kept deploys link, the users who made
+// them (their deploy tokens' sub), and those of its deploys with no such user
+// (the legacy token's, or made before pb-host recorded one).
+type siteLinks struct {
+	Files     []string `json:"files"`
+	Deployers []string `json:"deployers"`
+	Unscoped  []string `json:"unscoped"`
+}
+
+// scopeLinked adds pb-host's linked files to set, each site's for the assets
+// of its members and of the users who made its kept deploys alone, so an old
+// deploy keeps its maker's assets after they leave. A deploy with no maker,
+// and a site pb-api does not know (deployed with pb-host's legacy token, or
+// deleted since), keep their files for everyone's: no deploy token of a user
+// made them, or none is on record.
 func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) error {
-	for site, files := range l.Sites {
+	for site, links := range l.Sites {
+		for _, f := range links.Unscoped {
+			set.files[f] = true
+		}
 		s, err := q.GetSiteByName(ctx, site)
 		if errors.Is(err, store.ErrNotFound) {
-			for _, f := range files {
+			for _, f := range links.Files {
 				set.files[f] = true
 			}
 			continue
@@ -214,11 +228,12 @@ func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) er
 		if err != nil {
 			return fmt.Errorf("site %s's members: %w", site, err)
 		}
-		scoped := Scoped{Files: slices.Sorted(slices.Values(files))}
+		scoped := Scoped{Files: slices.Sorted(slices.Values(links.Files)), Users: slices.Clone(links.Deployers)}
 		for _, m := range members {
 			scoped.Users = append(scoped.Users, m.UserID)
 		}
 		slices.Sort(scoped.Users)
+		scoped.Users = slices.Compact(scoped.Users)
 		if len(scoped.Users) > 0 && len(scoped.Files) > 0 {
 			set.scoped[site] = scoped
 		}

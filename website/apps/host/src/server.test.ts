@@ -207,12 +207,23 @@ describe('the linked files', () => {
       await shared.deploy('blog', { 'index.html': '<img srcset="https://assets.example/files/hero-640w.0123456789ab.avif 640w">', 'about/index.html': 'none' }, true);
       await shared.deploy('blog', { 'index.html': '<a href="/files/cube.ba9876543210.glb">', 'feed.xml': 'hero-640w.0123456789ab.avif' });
       await deployTo(shared.store, 'other', { 'app.js': 'load("logo-320w.aaaaaaaaaaaa.png")', 'x.png': 'pic-320w.bbbbbbbbbbbb.png' }, { finish: false });
+      // A deploy token's user is recorded as the deploy's deployer.
+      const byAlice = await shared.deploy('blog', { 'index.html': '<img src="/files/alice-320w.cccccccccccc.webp">' }, false, signer.token({ site: 'blog' }));
+      expect((await shared.store.getDeploy('blog', byAlice.id))?.deployer).toBe('usr_alice');
       const files = (host = 'localhost:8790', token = gc) =>
         shared.request('GET', '/v1/admin/linked-files', { host, headers: { authorization: `Bearer ${token}` } });
-      // In all, and by site: pb-api counts each site's for its members' assets alone.
+      // In all, and by site: pb-api counts each site's for its members' and deployers' assets alone, and those of
+      // deploys without a deployer (here the legacy token's) for everyone's.
       expect((await files()).json()).toEqual({
-        files: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif', 'logo-320w.aaaaaaaaaaaa.png'],
-        sites: { blog: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'], other: ['logo-320w.aaaaaaaaaaaa.png'] },
+        files: ['alice-320w.cccccccccccc.webp', 'cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif', 'logo-320w.aaaaaaaaaaaa.png'],
+        sites: {
+          blog: {
+            files: ['alice-320w.cccccccccccc.webp', 'cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'],
+            deployers: ['usr_alice'],
+            unscoped: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'],
+          },
+          other: { files: ['logo-320w.aaaaaaaaaaaa.png'], deployers: [], unscoped: ['logo-320w.aaaaaaaaaaaa.png'] },
+        },
       });
       expect((await files('pb-host:8790')).status).toBe(200);
       expect((await files('localhost:8790', TOKEN)).status).toBe(401);

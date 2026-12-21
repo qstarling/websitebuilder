@@ -1,8 +1,8 @@
 // Package assetgc tells pb-assets which assets are still in use, so it can
 // collect the rest: every asset id, upload hash and file name in any kept
 // document of any project not yet purged (trashed ones included), and every
-// file pb-host's deploys link, each site's for the assets of its members
-// alone. The set is a deliberate superset; pb-assets applies the grace
+// file pb-host's deploys link, each site's for the assets of its members and
+// its deployers alone. The set is a deliberate superset; pb-assets applies the grace
 // period, the quarantine and the breakers (services/asset-pipeline/internal/gc).
 package assetgc
 
@@ -20,8 +20,8 @@ type Live struct {
 	Hashes []string `json:"hashes"`
 	Files  []string `json:"files"`
 	// Scoped are files that keep an asset only when one of Users holds it in
-	// the ledger: a site's deploys', for its members, so text one site
-	// publishes does not keep another user's asset.
+	// the ledger: a site's deploys', for its members and the users who made
+	// them, so text one site publishes does not keep another user's asset.
 	Scoped []Scoped `json:"scoped,omitempty"`
 }
 

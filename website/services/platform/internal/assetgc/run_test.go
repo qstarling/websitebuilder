@@ -129,9 +129,9 @@ func fakeHostCalls(t *testing.T, e *env, files ...string) (*httptest.Server, *ho
 			}
 			w.Write([]byte(`{}`))
 		case "POST /v1/admin/linked-files/hold":
-			json.NewEncoder(w).Encode(map[string]any{"files": files, "sites": map[string][]string{"legacy": files}, "hold": "hold-1"})
+			json.NewEncoder(w).Encode(map[string]any{"files": files, "sites": map[string]any{"legacy": map[string][]string{"files": files}}, "hold": "hold-1"})
 		default:
-			json.NewEncoder(w).Encode(map[string]any{"files": files, "sites": map[string][]string{"legacy": files}})
+			json.NewEncoder(w).Encode(map[string]any{"files": files, "sites": map[string]any{"legacy": map[string][]string{"files": files}}})
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -201,8 +201,9 @@ func TestLiveSetAndMark(t *testing.T) {
 	}
 }
 
-// A site's linked files count for its members' assets alone; those of a site
-// pb-api does not know, for everyone's.
+// A site's linked files count for the assets of its members and of the users
+// who made its kept deploys alone; those of a deploy with no maker, and of a
+// site pb-api does not know, for everyone's.
 func TestLinkedFilesAreScopedBySite(t *testing.T) {
 	e := newEnv(t)
 	bob := storetest.User(t, e.st, "bob")
@@ -214,8 +215,13 @@ func TestLinkedFilesAreScopedBySite(t *testing.T) {
 	e.push(t, doc("img-00000000000000a1", "kept-640w.aaaaaaaaaaaa.webp"), e.now.Add(-time.Hour))
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"files": []string{"blog-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png"}, "hold": "hold-1",
-			"sites": map[string][]string{"blog": {"blog-1w.bbbbbbbbbbbb.png"}, "gone": {"old-1w.cccccccccccc.png"}},
+			"files": []string{"blog-1w.bbbbbbbbbbbb.png", "legacy-1w.dddddddddddd.png", "old-1w.cccccccccccc.png"}, "hold": "hold-1",
+			"sites": map[string]any{
+				// usr_carol left blog after deploying; bob made a deploy too.
+				"blog": map[string][]string{"files": {"blog-1w.bbbbbbbbbbbb.png", "legacy-1w.dddddddddddd.png"},
+					"deployers": {"usr_carol", bob.ID}, "unscoped": {"legacy-1w.dddddddddddd.png"}},
+				"gone": map[string][]string{"files": {"old-1w.cccccccccccc.png"}},
+			},
 		})
 	}))
 	t.Cleanup(host.Close)
@@ -225,10 +231,10 @@ func TestLinkedFilesAreScopedBySite(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := marks[0].Live
-	users := []string{e.user.ID, bob.ID}
+	users := []string{e.user.ID, bob.ID, "usr_carol"}
 	slices.Sort(users)
-	if !slices.Equal(live.Files, []string{"kept-640w.aaaaaaaaaaaa.webp", "old-1w.cccccccccccc.png"}) || len(live.Scoped) != 1 ||
-		!slices.Equal(live.Scoped[0].Users, users) || !slices.Equal(live.Scoped[0].Files, []string{"blog-1w.bbbbbbbbbbbb.png"}) {
+	if !slices.Equal(live.Files, []string{"kept-640w.aaaaaaaaaaaa.webp", "legacy-1w.dddddddddddd.png", "old-1w.cccccccccccc.png"}) || len(live.Scoped) != 1 ||
+		!slices.Equal(live.Scoped[0].Users, users) || !slices.Equal(live.Scoped[0].Files, []string{"blog-1w.bbbbbbbbbbbb.png", "legacy-1w.dddddddddddd.png"}) {
 		t.Errorf("live %+v", live)
 	}
 }

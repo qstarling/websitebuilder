@@ -30,8 +30,8 @@ export interface TestHost {
   request(method: string, path: string, options?: { host?: string; headers?: Record<string, string>; body?: string | Uint8Array }): Promise<Response>;
   /** An API call from the CLI: token and deploy header included. */
   api(method: string, path: string, body?: unknown): Promise<Response>;
-  /** Deploys `files` (path -> content) through the API and returns the finished deploy. */
-  deploy(site: string, files: Record<string, string>, production?: boolean): Promise<any>;
+  /** Deploys `files` (path -> content) through the API, with `token` (the legacy one by default), and returns the finished deploy. */
+  deploy(site: string, files: Record<string, string>, production?: boolean, token?: string): Promise<any>;
   close(): Promise<void>;
 }
 
@@ -62,26 +62,26 @@ export async function startTestHost(config: Partial<Omit<HostConfig, 'store'>> =
       req.end(options.body);
     });
 
-  const api: TestHost['api'] = (method, path, body) =>
+  const api = (method: string, path: string, body?: unknown, token = TOKEN) =>
     request(method, path, {
-      headers: { authorization: `Bearer ${TOKEN}`, 'x-pb-deploy': '1', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      headers: { authorization: `Bearer ${token}`, 'x-pb-deploy': '1', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
 
-  const deploy: TestHost['deploy'] = async (site, files, production = false) => {
+  const deploy: TestHost['deploy'] = async (site, files, production = false, token = TOKEN) => {
     const list = Object.entries(files).map(([path, content]) => ({ path, sha256: sha256(content), size: Buffer.byteLength(content) }));
-    const started = await api('POST', `/v1/sites/${site}/deploys`, { files: list, production });
+    const started = await api('POST', `/v1/sites/${site}/deploys`, { files: list, production }, token);
     if (started.status !== 201) throw new Error(`start: ${started.status} ${started.text}`);
     const { deploy: record, missing } = started.json();
     for (const hash of missing as string[]) {
       const content = Object.values(files).find((value) => sha256(value) === hash)!;
       const put = await request('PUT', `/v1/sites/${site}/deploys/${record.id}/files/${hash}`, {
-        headers: { authorization: `Bearer ${TOKEN}`, 'x-pb-deploy': '1' },
+        headers: { authorization: `Bearer ${token}`, 'x-pb-deploy': '1' },
         body: content,
       });
       if (put.status !== 204) throw new Error(`put: ${put.status} ${put.text}`);
     }
-    const finished = await api('POST', `/v1/sites/${site}/deploys/${record.id}/finish`, {});
+    const finished = await api('POST', `/v1/sites/${site}/deploys/${record.id}/finish`, {}, token);
     if (finished.status !== 200) throw new Error(`finish: ${finished.status} ${finished.text}`);
     return finished.json().deploy;
   };

@@ -19,8 +19,8 @@ async function* chunks(...parts: string[]) {
 }
 const entry = (path: string, content: string) => ({ path, sha256: sha256(content), size: Buffer.byteLength(content) });
 
-async function deploy(site: string, files: Record<string, string>, production = false) {
-  const { deploy: record, missing } = await store.createDeploy(site, Object.entries(files).map(([p, c]) => entry(p, c)), production);
+async function deploy(site: string, files: Record<string, string>, production = false, deployer?: string) {
+  const { deploy: record, missing } = await store.createDeploy(site, Object.entries(files).map(([p, c]) => entry(p, c)), production, deployer);
   for (const hash of missing) await store.putBlob(site, record.id, hash, chunks(Object.values(files).find((c) => sha256(c) === hash)!));
   clock += 1000;
   return store.finishDeploy(site, record.id);
@@ -100,7 +100,24 @@ describe('HostStore', () => {
     expect(record.linkedFiles).toEqual(['a-320w.0123456789ab.webp']);
     const reopened = await HostStore.open(root);
     expect(await reopened.getDeploy('blog', record.id)).toEqual(record);
-    expect(await reopened.linkedFiles()).toEqual({ files: ['a-320w.0123456789ab.webp'], sites: { blog: ['a-320w.0123456789ab.webp'] } });
+    expect(await reopened.linkedFiles()).toEqual({
+      files: ['a-320w.0123456789ab.webp'],
+      sites: { blog: { files: ['a-320w.0123456789ab.webp'], deployers: [], unscoped: ['a-320w.0123456789ab.webp'] } },
+    });
+  });
+
+  it('records who made each deploy, and lists by site the deployers of those that link files', async () => {
+    const first = await deploy('blog', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp">' }, false, 'usr_alice');
+    // No deployer (the legacy token, or made before the host recorded one): its files count for everyone.
+    await deploy('blog', { 'index.html': '<img src="/files/c-320w.0123456789ab.webp">' });
+    await deploy('docs', { 'index.html': '<img src="/files/b-320w.0123456789ab.webp">' }, false, 'usr_bob');
+    await deploy('docs', { 'index.html': 'no links' }, false, 'usr_carol');
+    const reopened = await HostStore.open(root);
+    expect((await reopened.getDeploy('blog', first.id))?.deployer).toBe('usr_alice');
+    expect((await reopened.linkedFiles()).sites).toEqual({
+      blog: { files: ['a-320w.0123456789ab.webp', 'c-320w.0123456789ab.webp'], deployers: ['usr_alice'], unscoped: ['c-320w.0123456789ab.webp'] },
+      docs: { files: ['b-320w.0123456789ab.webp'], deployers: ['usr_bob'], unscoped: [] },
+    });
   });
 
   it('fails the linked files of a finished deploy whose file is gone, rather than leave its links out', async () => {

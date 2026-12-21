@@ -276,10 +276,12 @@ pb-assets keeps every uploaded image and model until pb-api tells it which are s
 (`-assets-gc-every 24h`, the first a few minutes after start) pb-api sends it a mark: every asset id, upload hash
 and file name in any unpruned document of any project not yet purged, trashed ones included, a second look at the
 revisions pushed while it read, and every file pb-host's deploys link (`GET /v1/admin/linked-files` on
-`-assets-gc-host-url`, with a gc token for pb-host, below). pb-host lists those by site, and each site's count only
-for the assets its members' quota holds (`scoped` in the mark), so text one site publishes cannot keep another
-user's unused asset, or bring it back from the quarantine; a site pb-api does not know (deployed with pb-host's
-legacy token, or deleted since) counts for everyone's. If pb-host is configured but does not answer, nothing is sent.
+`-assets-gc-host-url`, with a gc token for pb-host, below). pb-host lists those by site, with who made each kept
+deploy (its deploy token's user), and each site's count only for the assets the quota of its members, or of the users
+who made its kept deploys, holds (`scoped` in the mark), so text one site publishes cannot keep another user's
+unused asset, or bring it back from the quarantine, and a deploy keeps its maker's assets after they leave the site.
+A deploy with no maker on record (made with pb-host's legacy token, or before pb-host recorded them) and a site
+pb-api does not know (deployed with the legacy token, or deleted since) count for everyone's. If pb-host is configured but does not answer, nothing is sent.
 The mark carries this database's instance id (kept in the `settings` table); pb-assets takes marks from the first
 instance it sees only, so a staging pb-api cannot collect production's assets. Every restore (`pb-api
 restore`, or `pb-api check -after-restore` after PostgreSQL's) forgets the id, and a new database has none, so the
@@ -344,10 +346,12 @@ seconds: run NTP on both. A pb-api that crashes drops its hold on pushes at once
 crash during a mark leaves a short gap before the deadline in which a new use can land unseen.
 
 Known gaps: a site published with linked assets and hosted elsewhere than pb-host is protected only while a kept
-revision uses its assets (the publish dialog says so). A site's deploys keep the assets of its members at the mark:
-an asset only an old deploy uses, whose uploader has left the site (or owns a project in it without being a
-member), and whose documents are pruned, is collected. Documents are not scoped: any kept document, of any user,
-keeps an asset it names. A pruned revision's document is gone, so assets only it used
+revision uses its assets (the publish dialog says so). A site's deploys keep the assets of its members and of the
+users who made its kept deploys: an asset a deploy uses whose uploader is neither (another member deployed it, and
+the uploader has left the site, or owns a project in it without being a member), and whose documents are pruned or
+purged, is collected. Deploys made before pb-host recorded their maker count for everyone's assets, as before
+scoping, until they are pruned (production never is); redeploy a site to scope it. Documents are not scoped: any
+kept document, of any user, keeps an asset it names. A pruned revision's document is gone, so assets only it used
 are collected; pushing it again later from an editor's local history brings back a document whose images may be
 gone, unless `pb-assets gc restore` brings them back first.
 

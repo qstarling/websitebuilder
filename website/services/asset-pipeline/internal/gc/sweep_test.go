@@ -617,6 +617,26 @@ func TestScopedFilesKeepTheirUsersAssetsAlone(t *testing.T) {
 	}
 }
 
+// A file several sites link keeps an asset when any of their users holds
+// it: a site's members, or the user who made one of its kept deploys and has
+// left it since.
+func TestScopedFilesKeepAnyOfTheirSitesUsersAssets(t *testing.T) {
+	e := newEnv(t, lenient())
+	old := e.put("old", true, "old-640w.aaaaaaaaaaaa.webp")
+	e.ledger.holders = map[string][]string{hashOf("old"): {"usr_dave"}}
+	file := old.Variants[0].File
+	live := Live{IDs: []string{"img-keepsetnonempty"}, Scoped: []Scoped{{Users: []string{"usr_alice"}, Files: []string{file}},
+		{Users: []string{"usr_alice", "usr_dave"}, Files: []string{file}}}}
+	for ; !e.now.After(t0.Add(40 * Day)); e.now = e.now.Add(Day) {
+		if r, err := e.mark(Mark{Live: live}); err != nil || len(r.Quarantined) != 0 {
+			t.Fatalf("%+v %v", r, err)
+		}
+	}
+	if _, err := e.st.Get(old.ID); err != nil {
+		t.Fatalf("a deployer's asset: %v", err)
+	}
+}
+
 func TestDryRunCountsWhatItWouldPutBack(t *testing.T) {
 	e := newEnv(t, Options{Grace: Day, MaxGap: 72 * time.Hour, Quarantine: 100 * Day, MaxFraction: 0.1})
 	q := e.put("q", true, "q-640w.aaaaaaaaaaaa.webp")

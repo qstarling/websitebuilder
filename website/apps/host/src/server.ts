@@ -16,7 +16,8 @@
  *       PUT  /v1/sites/{site}/deploys/{id}/files/{sha256}      upload one file the deploy is missing (raw body)
  *       POST /v1/sites/{site}/deploys/{id}/finish              finish it: serve its preview, and go live if asked
  *       POST /v1/sites/{site}/production                       make a finished deploy live: { deploy }
- *       GET  /v1/admin/linked-files                            the asset pipeline files kept deploys link (for pb-api): { files, sites }
+ *       GET  /v1/admin/linked-files                            the asset pipeline files kept deploys link (for pb-api): { files, sites }, each
+ *                                                              site's { files, deployers, unscoped }
  *       POST /v1/admin/linked-files/hold                       the same, and hold deploy finishes: { files, sites, hold, holdMs }
  *       POST /v1/admin/linked-files/release?hold=<id>          end that hold
  *
@@ -472,7 +473,7 @@ export function createHost(config: HostConfig): Host {
         const files = (body as { files?: unknown } | null)?.files;
         const production = (body as { production?: unknown } | null)?.production === true;
         if (production) authorise(auth, site, 'promote');
-        const { deploy, missing } = await store.createDeploy(site, files, production);
+        const { deploy, missing } = await store.createDeploy(site, files, production, auth.via === 'deploy-token' ? auth.claims.sub : undefined);
         log({ msg: 'deploy started', site, deploy: deploy.id, files: deploy.fileCount, missing: missing.length, production, ...who(auth) });
         sendJson(res, 201, { deploy: describeDeploy(deploy, (await store.getSite(site)).production), missing });
         return;

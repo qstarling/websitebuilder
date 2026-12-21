@@ -61,6 +61,8 @@ export interface DeployRecord {
   warnings?: string[];
   /** The asset pipeline's file names the deploy's text files mention (see linkedFiles); set when it is finished. */
   linkedFiles?: string[];
+  /** Who made it: its deploy token's `sub`. None for the legacy token, an open host, or a deploy made before this was recorded. */
+  deployer?: string;
 }
 
 export interface SiteRecord {
@@ -155,16 +157,27 @@ export function pathSegments(path: string): string[] | undefined {
   }
 }
 
+/** The files kept deploys link: all of them, and each site's. */
+export interface LinkedFiles {
+  files: string[];
+  sites: Record<string, SiteLinks>;
+}
+
+/**
+ * The files a site's kept deploys link (`files`), the users who made them (`deployers`, deploy tokens' `sub`), and
+ * those of the deploys that have no deployer (`unscoped`: made with the legacy token, on an open host, or before the
+ * host recorded one), which count for everyone's assets.
+ */
+export interface SiteLinks {
+  files: string[];
+  deployers: string[];
+  unscoped: string[];
+}
+
 /**
  * The asset pipeline's file names, as pb-assets' FilePattern and ModelFilePattern (internal/pipeline/pipeline.go)
  * match them, anywhere in a text: what a page links from an asset server, which its garbage collector must keep.
  */
-/** The files kept deploys link: all of them, and each site's. */
-export interface LinkedFiles {
-  files: string[];
-  sites: Record<string, string[]>;
-}
-
 export const LINKED_FILE = /[a-z0-9][a-z0-9-]{0,47}(?:-[0-9]{1,5}w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)|\.[0-9a-f]{12}\.glb)/g;
 
 /** Text files: those whose links are searched. */
@@ -299,9 +312,9 @@ export class HostStore {
   /**
    * Starts a deploy of `files` and returns it with the hashes the host does not have yet, which the client uploads
    * with `putBlob` before calling `finishDeploy`. The list is checked as a whole first: a bad path, a duplicate, a
-   * malformed hash or a limit exceeded refuses the deploy.
+   * malformed hash or a limit exceeded refuses the deploy. `deployer` is the user making it, from a verified deploy token.
    */
-  async createDeploy(site: string, input: unknown, production: boolean): Promise<{ deploy: DeployRecord; missing: string[] }> {
+  async createDeploy(site: string, input: unknown, production: boolean, deployer?: string): Promise<{ deploy: DeployRecord; missing: string[] }> {
     this.siteDir(site);
     const files = this.checkFiles(input);
     return this.serial(async () => {
@@ -316,6 +329,7 @@ export class HostStore {
         fileCount: Object.keys(files).length,
         bytes,
         files,
+        ...(deployer !== undefined ? { deployer } : {}),
       };
       await mkdir(join(this.siteDir(site), 'deploys'), { recursive: true });
       await writeJsonAtomic(this.deployPath(site, record.id), record);
@@ -481,9 +495,9 @@ export class HostStore {
 
   /**
    * Every asset pipeline file a kept deploy of any site links (production, previews and unfinished ones), in all
-   * (`files`) and by site (`sites`): what pb-api adds to the asset garbage collector's live set, each site's for its
-   * members' assets alone. A deploy finished before the host recorded them is read once and remembered; an unfinished
-   * one is read each time.
+   * (`files`) and by site (`sites`): what pb-api adds to the asset garbage collector's live set, each site's for the
+   * assets of its members and its deployers alone, those of deploys without a deployer for everyone's. A deploy
+   * finished before the host recorded them is read once and remembered; an unfinished one is read each time.
    */
   linkedFiles(): Promise<LinkedFiles> {
     return this.serial(() => this.collectLinkedFiles());
@@ -525,19 +539,27 @@ export class HostStore {
 
   private async collectLinkedFiles(): Promise<LinkedFiles> {
     const names = new Set<string>();
-    const sites: Record<string, string[]> = {};
+    const sites: Record<string, SiteLinks> = {};
+    const sorted = (set: Set<string>) => [...set].sort();
     for (const site of await this.listSites()) {
       const own = new Set<string>();
+      const deployers = new Set<string>();
+      const unscoped = new Set<string>();
       for (const deploy of await this.listDeploys(site)) {
         let linked = deploy.linkedFiles;
         if (linked === undefined) {
           linked = await this.scanLinks(deploy);
           if (deploy.status === 'ready') this.deploys.set(`${site}/${deploy.id}`, { ...deploy, linkedFiles: linked });
         }
-        for (const name of linked) own.add(name);
+        if (linked.length === 0) continue;
+        if (deploy.deployer !== undefined) deployers.add(deploy.deployer);
+        for (const name of linked) {
+          own.add(name);
+          if (deploy.deployer === undefined) unscoped.add(name);
+        }
       }
       for (const name of own) names.add(name);
-      if (own.size > 0) sites[site] = [...own].sort();
+      if (own.size > 0) sites[site] = { files: sorted(own), deployers: sorted(deployers), unscoped: sorted(unscoped) };
     }
     return { files: [...names].sort(), sites };
   }

@@ -266,7 +266,7 @@ those some user's quota holds in the ledger; ones made with `add` or the legacy 
   the state.
 - An asset is in the mark when its id, its upload hash or one of its files is. Files are matched by their content
   hash and extension, ignoring the slug, so a name pb-api's text scan ran on from the text before it still counts.
-  The files pb-host's deploys link come `scoped`, by site with the site's members: they keep an asset only when one
+  The files pb-host's deploys link come `scoped`, by site with the site's members and the users who made its kept deploys: they keep an asset only when one
   of those users holds it in the ledger, so one site's published text cannot keep another user's asset or bring it
   back from the quarantine.
   A file a record stored during the mark names is never moved: uploads wait while the collector moves files.

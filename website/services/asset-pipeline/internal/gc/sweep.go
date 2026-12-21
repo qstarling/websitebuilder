@@ -40,7 +40,8 @@ type Live struct {
 	Hashes []string `json:"hashes"`
 	Files  []string `json:"files"`
 	// Scoped are file names that keep only the assets one of Users holds:
-	// pb-host's deploys of a site, for its members.
+	// pb-host's deploys of a site, for its members and the users who made
+	// its kept deploys.
 	Scoped []Scoped `json:"scoped,omitempty"`
 }
 
