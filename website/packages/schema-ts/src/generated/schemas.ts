@@ -5,7 +5,7 @@
  */
 
 /** Current document format version, taken from `schemaVersion.const` in the site document schema. */
-export const SCHEMA_VERSION = 12 as const;
+export const SCHEMA_VERSION = 13 as const;
 
 export const siteDocumentSchema = {
   "$schema": "http://json-schema.org/draft-07/schema#",
@@ -23,7 +23,7 @@ export const siteDocumentSchema = {
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 12
+      "const": 13
     },
     "tokens": {
       "$ref": "theme-tokens.schema.json"
@@ -224,7 +224,8 @@ export const siteDocumentSchema = {
         "model3d",
         "component",
         "interactive",
-        "nav"
+        "nav",
+        "locked"
       ]
     },
     "LayoutRect": {
@@ -417,6 +418,28 @@ export const siteDocumentSchema = {
           "properties": {
             "properties": {
               "$ref": "#/$defs/Model3DProperties"
+            }
+          }
+        },
+        "else": {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "locked"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "properties"
+            ],
+            "properties": {
+              "properties": {
+                "$ref": "#/$defs/LockedProperties"
+              }
             }
           }
         }
@@ -1290,6 +1313,151 @@ export const siteDocumentSchema = {
           "type": "string",
           "minLength": 1,
           "maxLength": 120
+        }
+      }
+    },
+    "LockedProperties": {
+      "type": "object",
+      "required": [
+        "label",
+        "lock"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "teaser": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "lock": {
+          "$ref": "#/$defs/LockEnvelope"
+        }
+      }
+    },
+    "LockEnvelope": {
+      "type": "object",
+      "required": [
+        "v",
+        "game",
+        "mode",
+        "secret",
+        "kdf",
+        "salt",
+        "plies",
+        "content"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "game": {
+          "enum": [
+            "tictactoe",
+            "checkers",
+            "chess"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "recall",
+            "hidden-start"
+          ]
+        },
+        "start": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "secret": {
+          "enum": [
+            "none",
+            "passphrase"
+          ]
+        },
+        "kdf": {
+          "$ref": "#/$defs/LockKdf"
+        },
+        "salt": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}$"
+        },
+        "plies": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 80
+        },
+        "content": {
+          "type": "object",
+          "required": [
+            "iv",
+            "ct"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "iv": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{16}$"
+            },
+            "ct": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "maxLength": 349547
+            }
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "const": "recall"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "start"
+        ],
+        "properties": {
+          "plies": {
+            "minimum": 1
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "start"
+          ]
+        }
+      }
+    },
+    "LockKdf": {
+      "type": "object",
+      "required": [
+        "alg",
+        "iter"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "alg": {
+          "const": "PBKDF2-SHA256"
+        },
+        "iter": {
+          "type": "integer",
+          "minimum": 100000,
+          "maximum": 5000000
         }
       }
     },

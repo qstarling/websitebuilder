@@ -296,6 +296,17 @@ describe('renderPage: node types', () => {
     expect(missing.html).not.toContain('data-pb-scene');
   });
 
+  it('renders a locked block as its public name only, never its envelope or children', () => {
+    const lock = { v: 1, game: 'tictactoe', mode: 'recall', start: '.........:x', salt: 'SALT-MARKER', content: { iv: 'IV', ct: 'CT-MARKER' } };
+    const result = renderPage(makeDoc([
+      node('l', 'locked', 'home', { properties: { label: 'A <secret>', teaser: 'TEASER-MARKER', lock } }),
+      node('child', 'text', 'l', { properties: { text: 'CHILD-MARKER' } }),
+    ]), 'home');
+    expect(result.html).toContain('<div data-node-id="l" class="pb-node pb-locked" role="group" aria-label="A &lt;secret&gt;" data-nosnippet=""></div>');
+    for (const marker of ['SALT-MARKER', 'CT-MARKER', 'TEASER-MARKER', 'CHILD-MARKER']) expect(result.html).not.toContain(marker);
+    expect(codes(result.warnings)).toEqual(['ignored-children']);
+  });
+
   it('renders a component instance as the component it names, sharing its CSS', () => {
     const result = renderPage(
       makeDoc([

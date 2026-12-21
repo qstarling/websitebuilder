@@ -49,14 +49,14 @@ function siteUrl(raw: unknown, ctx: NodeContext): string | null {
 
 const KNOWN_TYPES = new Set<string>([
   'root', 'frame', 'section', 'container', 'text', 'heading',
-  'image', 'button', 'vector', 'model3d', 'component', 'interactive', 'nav',
+  'image', 'button', 'vector', 'model3d', 'component', 'interactive', 'nav', 'locked',
 ]);
 
 /**
  * Types that render their own content and have no place for children. A `component` node is an
  * instance: its content is the component it names, so children of its own are not rendered.
  */
-export const LEAF_TYPES: ReadonlySet<string> = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d', 'component', 'nav']);
+export const LEAF_TYPES: ReadonlySet<string> = new Set<string>(['text', 'heading', 'image', 'button', 'vector', 'model3d', 'component', 'nav', 'locked']);
 
 /** The kinds an `interactive` node can be. Both work without JavaScript. */
 export const INTERACTIVE_KINDS = ['link', 'disclosure'] as const;
@@ -368,6 +368,10 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
 
     case 'nav':
       return renderNav(node, common, ctx);
+
+    case 'locked':
+      // Only the public name: the encrypted content stays out of the page until a runtime can open it.
+      return tag('div', { ...common, role: 'group', 'aria-label': str(props.label), 'data-nosnippet': '' });
 
     default:
       ctx.warn({ code: 'unknown-node-type', message: `Unknown node type "${String(node.type)}"; rendered as a plain container.`, nodeId: node.id });

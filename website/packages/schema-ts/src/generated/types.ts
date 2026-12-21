@@ -5,7 +5,7 @@
  */
 
 /**
- * Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive). `nav` shows the site's navigation (`site.nav`).
+ * Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive). `nav` shows the site's navigation (`site.nav`). `locked` holds Markdown encrypted under a key derived from a game line the visitor plays (`LockedProperties`).
  *
  * This interface was referenced by `SiteDocument`'s JSON-Schema
  * via the `definition` "NodeType".
@@ -23,7 +23,8 @@ export type NodeType =
   | "model3d"
   | "component"
   | "interactive"
-  | "nav";
+  | "nav"
+  | "locked";
 /**
  * What starts a node's animation: the page loading (`load`), the pointer resting on the node (`hover`, replayed on every hover), the node first scrolling into view (`in-view`, which needs the small motion script the publisher adds; without it the node shows without animating), the node or something inside it having focus (`focus`), the trigger button being pressed (`click`, a toggle that needs the motion script), or scrolling (`scroll`, whose progress follows the scroll position; see `scroll`).
  *
@@ -153,7 +154,7 @@ export interface SiteDocument {
   /**
    * Version of the site document format. Bump on structural changes and add a migration.
    */
-  schemaVersion: 12;
+  schemaVersion: 13;
   tokens: ThemeTokens;
   /**
    * Record of page-level metadata and routing information, keyed by page id.
@@ -1059,4 +1060,75 @@ export interface Model3DProperties {
    */
   label: string;
   [k: string]: unknown;
+}
+/**
+ * The `properties` of a `locked` node: public text shown while it is locked, and the encrypted content. Other keys are allowed, as on every node.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "LockedProperties".
+ */
+export interface LockedProperties {
+  /**
+   * Accessible name of the block.
+   */
+  label: string;
+  /**
+   * The public clue, e.g. "Replay the first moves of our 2019 game".
+   */
+  prompt?: string;
+  /**
+   * Public text shown while the block is locked.
+   */
+  teaser?: string;
+  lock: LockEnvelope;
+  [k: string]: unknown;
+}
+/**
+ * Content encrypted (AES-256-GCM) under a key derived (PBKDF2-SHA256, then HKDF) from the moves of a game line, the node id and an optional passphrase; see packages/puzzle-lock. Every field but `content` is authenticated with it, so changing one makes the content undecryptable. `recall`: the visitor replays a line from the public `start`. `hidden-start`: the visitor first sets up the start position, which is not stored, then plays.
+ *
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "LockEnvelope".
+ */
+export interface LockEnvelope {
+  v: 1;
+  /**
+   * `checkers` is English draughts on 8x8.
+   */
+  game: "tictactoe" | "checkers" | "chess";
+  mode: "recall" | "hidden-start";
+  /**
+   * The canonical start position (`recall` only).
+   */
+  start?: string;
+  /**
+   * Whether a passphrase is part of the key.
+   */
+  secret: "none" | "passphrase";
+  kdf: LockKdf;
+  /**
+   * 16 random bytes, base64url.
+   */
+  salt: string;
+  /**
+   * How many moves, both sides together, the line has.
+   */
+  plies: number;
+  content: {
+    /**
+     * 12 bytes, base64url.
+     */
+    iv: string;
+    /**
+     * Ciphertext and tag, base64url: padded plaintext of at most 256 KiB.
+     */
+    ct: string;
+  };
+}
+/**
+ * This interface was referenced by `SiteDocument`'s JSON-Schema
+ * via the `definition` "LockKdf".
+ */
+export interface LockKdf {
+  alg: "PBKDF2-SHA256";
+  iter: number;
 }
