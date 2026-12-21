@@ -473,3 +473,6 @@ INSERT INTO settings (key, value) VALUES (sqlc.arg(key), sqlc.arg(value)) ON CON
 
 -- name: GetSetting :one
 SELECT value FROM settings WHERE key = sqlc.arg(key);
+
+-- name: DeleteSetting :exec
+DELETE FROM settings WHERE key = sqlc.arg(key);

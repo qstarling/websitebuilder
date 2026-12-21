@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/assetgc"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/storetest"
@@ -31,8 +32,14 @@ func TestAfterRestoreReview(t *testing.T) {
 		must(t, st.UseInvite(ctx, []byte("used"), zed.ID, store.Now()))
 		must(t, st.CreateInvite(ctx, store.Invite{CodeHash: []byte("unused"), ExpiresAt: store.Now().Add(time.Hour)}))
 
+		instance, err := st.Setting(ctx, assetgc.InstanceKey, "inst_before")
+		must(t, err)
 		review, err := AfterRestore(ctx, st, false)
 		must(t, err)
+		// The asset garbage collection's id is new, so pb-assets refuses its marks until the projects are checked.
+		if after, err := st.Setting(ctx, assetgc.InstanceKey, "inst_after"); err != nil || after == instance {
+			t.Errorf("instance %q, then %q: %v", instance, after, err)
+		}
 		if len(review) != 2 || review[0].Username != "zed" || review[1].CodesInvalidated != auth.RecoveryCodeCount {
 			t.Fatalf("review %+v", review)
 		}

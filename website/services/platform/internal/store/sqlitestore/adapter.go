@@ -939,3 +939,7 @@ func (q queries) Setting(ctx context.Context, key, value string) (string, error)
 	}
 	return one(q.q.GetSetting(ctx, key))
 }
+
+func (q queries) DeleteSetting(ctx context.Context, key string) error {
+	return mapErr(q.q.DeleteSetting(ctx, key))
+}

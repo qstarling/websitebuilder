@@ -296,9 +296,16 @@ func TestAssetsGCFlags(t *testing.T) {
 	}
 	for _, bad := range [][]string{
 		{"-assets-gc", "yes"}, {"-assets-gc-every", "1s"}, {"-assets-gc-host-url", "pb-host:8790"}, {"-assets-gc", "on"},
+		// Plain http carries the tokens in the clear: only on the deployment's own network.
+		{"-assets-gc-host-url", "http://host.example.com:8790"}, {"-assets-gc-assets-url", "http://203.0.113.5:8787"},
 	} {
 		if _, err := parse(t, append([]string{"-dev"}, bad...), nil); err == nil {
 			t.Errorf("%v was accepted", bad)
+		}
+	}
+	for _, good := range []string{"http://pb-host:8790", "http://10.0.0.5:8790", "http://127.0.0.1:8790", "http://[::1]:8790", "https://host.example.com"} {
+		if err := CheckServiceURL("-assets-gc-host-url", good); err != nil {
+			t.Errorf("%s: %v", good, err)
 		}
 	}
 }

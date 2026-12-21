@@ -62,6 +62,15 @@ func assetsGC(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	if *hostURL == "none" {
 		*hostURL = ""
 	}
+	for flag, raw := range map[string]string{"-assets-url": *assetsURL, "-host-url": *hostURL} {
+		if raw == "" {
+			continue
+		}
+		if err := config.CheckServiceURL(flag, raw); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
 	st, err := openExisting(ctx, databaseURL(getenv))
 	if err != nil {
 		return fail(stderr, err)

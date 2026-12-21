@@ -149,6 +149,8 @@ So every restore, in one transaction:
 - ends every session, WebAuthn ceremony and CLI login (everyone signs in again);
 - deletes every recovery code, since a code used after the backup comes back unused and nothing tells which;
 - deletes every unused invite, for the same reason (make new ones with `pb-api invite create`);
+- forgets the asset garbage collection's instance id, so pb-assets refuses this database's marks
+  (`foreign-instance`) until you have checked it holds every project (below);
 - records the restore in the audit log, naming all of that.
 
 What it cannot put right by itself, it lists for you to review. A user disabled since the backup is active again,
@@ -276,10 +278,13 @@ and file name in any unpruned document of any project not yet purged, trashed on
 revisions pushed while it read, and every file pb-host's deploys link (`GET /v1/admin/linked-files` on
 `-assets-gc-host-url`, with `PB_API_HOST_TOKEN`). If pb-host is configured but does not answer, nothing is sent.
 The mark carries this database's instance id (kept in the `settings` table); pb-assets takes marks from the first
-instance it sees only, so a staging pb-api cannot collect production's assets. A backup restored with `pb-api
-restore` keeps the id; a new database gets a new one, which pb-assets refuses (`foreign-instance`) until
-`pb-assets gc reset-instance` (its [OPERATIONS.md](../asset-pipeline/OPERATIONS.md#garbage-collection)). Each mark is an audit event
-`assets-gc` with its counts, or why pb-assets refused it.
+instance it sees only, so a staging pb-api cannot collect production's assets. Every restore (`pb-api
+restore`, or `pb-api check -after-restore` after PostgreSQL's) forgets the id, and a new database has none, so the
+next mark carries a new one, which pb-assets refuses (`foreign-instance`): a backup lacks the projects made since it
+was taken, whose assets would otherwise be collected. Check that the database holds every project, then run
+`pb-assets gc reset-instance` (its [OPERATIONS.md](../asset-pipeline/OPERATIONS.md#garbage-collection)). Each mark is
+an audit event `assets-gc` with its counts, why pb-assets refused it, or that it failed (a mark that fails part way may
+have changed some assets), ending `mark <jti>`: pb-assets logs the same jti with the mark.
 
 pb-assets quarantines an uploaded asset no mark has named for 30 days, and deletes it 7 days later (its
 [OPERATIONS.md](../asset-pipeline/OPERATIONS.md#garbage-collection) says how to look and restore). `-assets-gc` is
@@ -298,7 +303,8 @@ pb-api assets gc -force -assets-url http://pb-assets:8787 -host-url http://pb-ho
 A mark that is not a dry run needs `-host-url` (with `$PB_API_HOST_TOKEN`), or `-host-url none` when there is no
 pb-host: without pb-host's linked files, the assets only published sites use would be collected. In compose, pb-api
 reaches both over the internal network in plain http; the gc token is for pb-assets and the `gc` action alone, and
-expires in 5 minutes. Give https addresses when they run on other machines.
+expires in 5 minutes. Plain http is accepted only for a name without a dot (a compose service) or a loopback or
+private address; give https addresses when they run on other machines.
 
 Known gaps: a site published with linked assets and hosted elsewhere than pb-host is protected only while a kept
 revision uses its assets (the publish dialog says so). A pruned revision's document is gone, so assets only it used

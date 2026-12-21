@@ -45,6 +45,9 @@ type Runner struct {
 	// linked-files route takes.
 	HostURL, HostToken string
 	Client             *http.Client
+	// Now is when the mark's token is issued; store.Now when nil. The scan
+	// may take minutes, so the token's time is not the scan's.
+	Now func() time.Time
 }
 
 // Mark is what pb-assets takes: POST /v1/admin/gc.
@@ -145,15 +148,23 @@ func (r *Runner) linkedFiles(ctx context.Context) ([]string, error) {
 	return body.Files, nil
 }
 
-// Send posts a mark of live to pb-assets, and records it in the audit log.
+// Send posts a mark of live, computed at now, to pb-assets, and records it in
+// the audit log, with the token's jti, which pb-assets logs with the mark:
+// what it did, what it refused, or that it failed, since a mark that fails
+// part way may have changed some assets.
 func (r *Runner) Send(ctx context.Context, live Live, now time.Time, dryRun, force bool) (Report, error) {
 	instance, err := r.Store.Setting(ctx, InstanceKey, store.NewID("inst_"))
 	if err != nil {
 		return Report{}, fmt.Errorf("the instance id: %w", err)
 	}
+	issued := store.Now()
+	if r.Now != nil {
+		issued = r.Now()
+	}
+	jti := tokens.NewJTI()
 	token, err := r.Signer.Sign(tokens.Claims{
 		Iss: tokens.Issuer, Aud: tokens.AudienceAssets, Sub: tokens.Issuer, Act: []string{tokens.ActGC},
-		Iat: now.Unix(), Nbf: now.Unix(), Exp: now.Add(5 * time.Minute).Unix(), Jti: tokens.NewJTI(),
+		Iat: issued.Unix(), Nbf: issued.Unix(), Exp: issued.Add(5 * time.Minute).Unix(), Jti: jti,
 	})
 	if err != nil {
 		return Report{}, err
@@ -177,8 +188,10 @@ func (r *Runner) Send(ctx context.Context, live Live, now time.Time, dryRun, for
 	if refusal := (*Refusal)(nil); errors.As(err, &refusal) {
 		target = fmt.Sprintf("dry-run %v: refused, %s", dryRun, refusal.Code)
 	} else if err != nil {
-		return report, fmt.Errorf("pb-assets (%s): %w", r.AssetsURL, err)
+		err = fmt.Errorf("pb-assets (%s): %w", r.AssetsURL, err)
+		target = fmt.Sprintf("dry-run %v: failed, %.200s", dryRun, err)
 	}
+	target += ", mark " + jti
 	audit := r.Store.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: "assets-gc", Target: target, CreatedAt: now})
 	return report, errors.Join(err, audit)
 }

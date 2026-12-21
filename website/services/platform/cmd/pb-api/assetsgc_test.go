@@ -61,6 +61,9 @@ func TestAssetsGC(t *testing.T) {
 	if code, _, stderr := runCmd(t, env, "assets", "gc", "-assets-url", assets.URL); code != 2 || !strings.Contains(stderr, "needs -host-url") {
 		t.Errorf("a collecting mark without pb-host: %d %s", code, stderr)
 	}
+	if code, _, stderr := runCmd(t, env, "assets", "gc", "-dry-run", "-assets-url", "http://assets.example.com"); code != 2 || !strings.Contains(stderr, "use https://") {
+		t.Errorf("plain http to a public name: %d %s", code, stderr)
+	}
 	if code, _, stderr := runCmd(t, env, "assets", "gc", "-assets-url", assets.URL, "-host-url", "none"); code != 1 || !strings.Contains(stderr, "signing key") {
 		t.Errorf("without a key: %d %s", code, stderr)
 	}

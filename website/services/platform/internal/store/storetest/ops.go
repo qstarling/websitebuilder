@@ -241,4 +241,9 @@ func testAssetGCQueries(t *testing.T, s TestStore) {
 	if first != "inst_a" || second != "inst_a" {
 		t.Errorf("settings %q %q", first, second)
 	}
+	must(t, s.DeleteSetting(ctx, "instance"))
+	must(t, s.DeleteSetting(ctx, "instance"))
+	if third, err := s.Setting(ctx, "instance", "inst_c"); err != nil || third != "inst_c" {
+		t.Errorf("after deleting: %q %v", third, err)
+	}
 }

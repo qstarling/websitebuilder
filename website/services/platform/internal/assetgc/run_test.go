@@ -141,7 +141,7 @@ func TestLiveSetAndMark(t *testing.T) {
 	if _, err := r.Run(ctx, e.now.Add(time.Second), false); err != nil || marks[1].Instance != marks[0].Instance || !strings.HasPrefix(marks[0].Instance, "inst_") || marks[1].DryRun {
 		t.Errorf("instances %q %q: %v", marks[0].Instance, marks[1].Instance, err)
 	}
-	if got := e.audit(t); len(got) != 2 || got[0] != "dry-run true: owned 3, live 2, candidates 1, quarantined 0, deleted 0, restored 0" {
+	if got := e.audit(t); len(got) != 2 || !strings.HasPrefix(got[0], "dry-run true: owned 3, live 2, candidates 1, quarantined 0, deleted 0, restored 0, mark ") {
 		t.Errorf("audit %q", got)
 	}
 }
@@ -159,6 +159,20 @@ func TestSecondPass(t *testing.T) {
 	e.push(t, doc("img-00000000000000b2", "new-640w.bbbbbbbbbbbb.webp"), e.now.Add(-time.Minute))
 	live, err := (&Runner{Store: pagesMissed{e.st}}).Live(ctx, e.now)
 	if err != nil || !slices.Equal(live.IDs, []string{"img-00000000000000b2"}) {
+		t.Errorf("%+v %v", live, err)
+	}
+}
+
+func TestEscapedNamesAreLive(t *testing.T) {
+	e := newEnv(t)
+	// Valid JSON that names the asset only through escapes, in a value and in a key.
+	hash := strings.Repeat("e", 64)
+	body := `{"schemaVersion":9,"assets":{"img\u002d00000000000000e5":{"id":"img\u002d00000000000000e5","type":"image",` +
+		`"hash":"sha256\u003a` + hash + `","url":"https://assets.example/files/esc\u002d640w.eeeeeeeeeeee.webp"}}}`
+	e.push(t, []byte(body), e.now.Add(-time.Hour))
+	live, err := (&Runner{Store: e.st}).Live(ctx, e.now)
+	if err != nil || !slices.Equal(live.IDs, []string{"img-00000000000000e5"}) || !slices.Equal(live.Hashes, []string{"sha256:" + hash}) ||
+		!slices.Contains(live.Files, "esc-640w.eeeeeeeeeeee.webp") {
 		t.Errorf("%+v %v", live, err)
 	}
 }
@@ -195,11 +209,33 @@ func TestRefusalIsAudited(t *testing.T) {
 	if !errors.As(err, &refusal) || refusal.Code != "too-many" {
 		t.Fatalf("%v", err)
 	}
-	if got := e.audit(t); len(got) != 1 || got[0] != "dry-run false: refused, too-many" {
+	if got := e.audit(t); len(got) != 1 || !strings.HasPrefix(got[0], "dry-run false: refused, too-many, mark ") {
 		t.Errorf("audit %q", got)
 	}
+	// A mark that failed, or whose answer was lost, may have changed some assets: it is audited too.
 	r.AssetsURL = "http://127.0.0.1:1"
 	if _, err := r.Run(ctx, e.now, false); err == nil || !strings.Contains(err.Error(), "pb-assets") {
 		t.Errorf("pb-assets down: %v", err)
+	}
+	r.AssetsURL = fakeAssets(t, e, http.StatusInternalServerError, &marks).URL
+	if _, err := r.Run(ctx, e.now, false); err == nil || !strings.Contains(err.Error(), "500") {
+		t.Errorf("pb-assets failed: %v", err)
+	}
+	got := strings.Join(e.audit(t), "\n")
+	if strings.Count(got, "dry-run false: failed, pb-assets") != 2 || !strings.Contains(got, "connection refused, mark ") ||
+		!strings.Contains(got, "500 Internal Server Error") {
+		t.Errorf("audit %q", got)
+	}
+}
+
+func TestTokenIssuedWhenSent(t *testing.T) {
+	e := newEnv(t)
+	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now)
+	var marks []Mark
+	// The scan began 10 minutes ago: a token from then would have expired.
+	scan := e.now.Add(-10 * time.Minute)
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL, Now: func() time.Time { return e.now }}
+	if _, err := r.Run(ctx, scan, true); err != nil || len(marks) != 1 || !marks[0].GeneratedAt.Equal(scan) {
+		t.Fatalf("%v %+v", err, marks)
 	}
 }

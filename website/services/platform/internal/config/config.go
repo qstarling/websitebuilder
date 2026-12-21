@@ -586,6 +586,32 @@ func parseOrigin(raw string) (*url.URL, error) {
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
 }
 
+// CheckServiceURL checks the address pb-api reaches another service at, for
+// its garbage collection: https://, or plain http:// only on the deployment's
+// own network (a name without a dot, such as compose's pb-host, or a loopback
+// or private address), since the request carries a bearer token.
+func CheckServiceURL(flag, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s %q must be an http:// or https:// address", flag, raw)
+	}
+	if u.Scheme == "http" && !isInternalHost(u.Hostname()) {
+		return fmt.Errorf("%s %q: plain http only reaches a service on the deployment's own network "+
+			"(a name without a dot, or a loopback or private address); use https://", flag, raw)
+	}
+	return nil
+}
+
+func isInternalHost(host string) bool {
+	if isLoopbackHost(host) {
+		return true
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.IsPrivate()
+	}
+	return host != "" && !strings.Contains(host, ".")
+}
+
 func isLoopbackHost(host string) bool {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
@@ -625,8 +651,10 @@ func (c *Config) setAssetsGC(mode string, every time.Duration, assets, host stri
 	}
 	c.AssetsGC = AssetsGC{Mode: mode, Every: every, AssetsURL: cmp.Or(assets, c.AssetsURL), HostURL: cmp.Or(host, c.HostURL)}
 	for flag, raw := range map[string]string{"-assets-gc-assets-url": assets, "-assets-gc-host-url": host} {
-		if u, err := url.Parse(raw); raw != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
-			return fmt.Errorf("%s %q must be an http:// or https:// address", flag, raw)
+		if raw != "" {
+			if err := CheckServiceURL(flag, raw); err != nil {
+				return err
+			}
 		}
 	}
 	switch {

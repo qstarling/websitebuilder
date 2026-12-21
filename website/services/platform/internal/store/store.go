@@ -545,4 +545,6 @@ type Queries interface {
 	// Setting is the value stored under key, storing value first when there
 	// is none: the first caller's value wins.
 	Setting(ctx context.Context, key, value string) (string, error)
+	// DeleteSetting forgets the value stored under key, if any.
+	DeleteSetting(ctx context.Context, key string) error
 }

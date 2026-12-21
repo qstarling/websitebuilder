@@ -7,6 +7,8 @@
 package assetgc
 
 import (
+	"bytes"
+	"encoding/json"
 	"regexp"
 	"slices"
 )
@@ -38,10 +40,30 @@ func newLiveSet() liveSet {
 	return liveSet{ids: map[string]bool{}, hashes: map[string]bool{}, files: map[string]bool{}}
 }
 
-// scan adds every asset id, hash and file name in a document.
+// scan adds every asset id, hash and file name in a document. A document
+// with a JSON escape (`img\u002d…` is `img-…` to whatever reads it) is also
+// scanned string by string, decoded, keys included.
 func (s liveSet) scan(doc []byte) {
+	s.scanText(doc)
+	if !bytes.Contains(doc, []byte(`\u`)) {
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			// The end, or a document that is not JSON, which the raw scan above covers.
+			return
+		}
+		if text, ok := token.(string); ok {
+			s.scanText([]byte(text))
+		}
+	}
+}
+
+func (s liveSet) scanText(text []byte) {
 	for pattern, set := range map[*regexp.Regexp]map[string]bool{assetID: s.ids, assetHash: s.hashes, linkedFile: s.files} {
-		for _, m := range pattern.FindAll(doc, -1) {
+		for _, m := range pattern.FindAll(text, -1) {
 			set[string(m)] = true
 		}
 	}
