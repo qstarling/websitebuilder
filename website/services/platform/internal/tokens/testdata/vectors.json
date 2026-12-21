@@ -101,6 +101,47 @@
       "want": "not-allowed"
     },
     {
+      "name": "valid gc token at pb-host",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InBiLWFwaSIsImFjdCI6WyJnYyJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwMjAwLCJqdGkiOiJqdGktdmVjdG9yLTMzMzMzMzMzMzMifQ.or6MRCYm-bEERrF-Cnxqs3RmmPaEZBlA4Hj9TcYyJ4PrLVVoIfJWC8vUfxQAuJ_gu1dE1BucRK_p7kBhBGINBA",
+      "audience": "pb-host",
+      "site": "",
+      "action": "gc",
+      "want": "ok",
+      "sub": "pb-api"
+    },
+    {
+      "name": "gc token deploying",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InBiLWFwaSIsImFjdCI6WyJnYyJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwMjAwLCJqdGkiOiJqdGktdmVjdG9yLTMzMzMzMzMzMzMifQ.or6MRCYm-bEERrF-Cnxqs3RmmPaEZBlA4Hj9TcYyJ4PrLVVoIfJWC8vUfxQAuJ_gu1dE1BucRK_p7kBhBGINBA",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "deploy",
+      "want": "wrong-site"
+    },
+    {
+      "name": "gc token for pb-assets at pb-host",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItYXNzZXRzIiwic3ViIjoicGItYXBpIiwiYWN0IjpbImdjIl0sImlhdCI6MTc4OTk5OTkwMCwibmJmIjoxNzg5OTk5OTAwLCJleHAiOjE3OTAwMDAyMDAsImp0aSI6Imp0aS12ZWN0b3ItMjIyMjIyMjIyMiJ9.3qzW00kE0vFg6sEHwkRjugqtz_dDwnWMaPErRPPRSt3gMlfePh3gUrwLjblD_TjrKRrL-qtjoe21wpTsjsNFCw",
+      "audience": "pb-host",
+      "site": "",
+      "action": "gc",
+      "want": "wrong-audience"
+    },
+    {
+      "name": "deploy token collecting",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.kw1J_aXl7BbP1xbou9RSYpihxLO2KhZoX7TOD1KPNCQEQl-olV_-Njt29R4-3MHMMYErTN3Jnjj24_tTvbkbBw",
+      "audience": "pb-host",
+      "site": "",
+      "action": "gc",
+      "want": "wrong-site"
+    },
+    {
+      "name": "deploy token collecting on its site",
+      "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.kw1J_aXl7BbP1xbou9RSYpihxLO2KhZoX7TOD1KPNCQEQl-olV_-Njt29R4-3MHMMYErTN3Jnjj24_tTvbkbBw",
+      "audience": "pb-host",
+      "site": "blog",
+      "action": "gc",
+      "want": "not-allowed"
+    },
+    {
       "name": "wrong site",
       "token": "pbdt1.eyJraWQiOiIwMzk5MzYzMGY5ZWNlOWQxIiwiaXNzIjoicGItYXBpIiwiYXVkIjoicGItaG9zdCIsInN1YiI6InVzcl9hbGljZWFsaWNlYWxpY2VhbGljZWFsaWNlIiwic2l0ZSI6ImJsb2ciLCJhY3QiOlsicmVhZCIsImRlcGxveSJdLCJpYXQiOjE3ODk5OTk5MDAsIm5iZiI6MTc4OTk5OTkwMCwiZXhwIjoxNzkwMDAwODAwLCJqdGkiOiJqdGktdmVjdG9yLTAwMDAwMDAwMDAifQ.kw1J_aXl7BbP1xbou9RSYpihxLO2KhZoX7TOD1KPNCQEQl-olV_-Njt29R4-3MHMMYErTN3Jnjj24_tTvbkbBw",
       "audience": "pb-host",

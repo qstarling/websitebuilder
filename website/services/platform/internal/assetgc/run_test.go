@@ -98,18 +98,24 @@ func (c *hostCalls) list() []string {
 	return slices.Clone(c.routes)
 }
 
-func fakeHost(t *testing.T, files ...string) *httptest.Server {
-	srv, _ := fakeHostCalls(t, files...)
+func fakeHost(t *testing.T, e *env, files ...string) *httptest.Server {
+	srv, _ := fakeHostCalls(t, e, files...)
 	return srv
 }
 
-// fakeHostCalls is pb-host: its linked files, its hold and release.
-func fakeHostCalls(t *testing.T, files ...string) (*httptest.Server, *hostCalls) {
+// fakeHostCalls is pb-host: its linked files, its hold and release, with
+// pb-api's gc token for pb-host.
+func fakeHostCalls(t *testing.T, e *env, files ...string) (*httptest.Server, *hostCalls) {
 	calls := &hostCalls{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		route := r.Method + " " + r.URL.Path
 		ok := map[string]bool{"GET /v1/admin/linked-files": true, "POST /v1/admin/linked-files/hold": true, "POST /v1/admin/linked-files/release": true}[route]
-		if r.Header.Get("Authorization") != "Bearer host-secret" || !ok {
+		v := tokens.Verifier{Keys: map[string]ed25519.PublicKey{e.signer.Kid(): e.public}, Audience: tokens.AudienceHost}
+		c, err := v.Verify(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		if err == nil {
+			err = tokens.Authorize(c, "", tokens.ActGC)
+		}
+		if err != nil || c.Sub != tokens.Issuer || c.Exp-c.Iat != int64(hostTokenLife/time.Second) || !ok {
 			http.Error(w, `{"error":{"code":"unauthorized"}}`, http.StatusUnauthorized)
 			return
 		}
@@ -123,17 +129,26 @@ func fakeHostCalls(t *testing.T, files ...string) (*httptest.Server, *hostCalls)
 			}
 			w.Write([]byte(`{}`))
 		case "POST /v1/admin/linked-files/hold":
-			json.NewEncoder(w).Encode(map[string]any{"files": files, "hold": "hold-1"})
+			json.NewEncoder(w).Encode(map[string]any{"files": files, "sites": map[string][]string{"legacy": files}, "hold": "hold-1"})
 		default:
-			json.NewEncoder(w).Encode(map[string][]string{"files": files})
+			json.NewEncoder(w).Encode(map[string]any{"files": files, "sites": map[string][]string{"legacy": files}})
 		}
 	}))
 	t.Cleanup(srv.Close)
 	return srv, calls
 }
 
+// audit is the marks' outcomes in the audit log; started, their "started" events.
 func (e *env) audit(t *testing.T) []string {
-	rows, err := e.st.DB().QueryContext(ctx, "SELECT target FROM audit_events WHERE kind = 'assets-gc' ORDER BY created_at, id")
+	return e.auditWhere(t, "NOT LIKE")
+}
+
+func (e *env) started(t *testing.T) []string {
+	return e.auditWhere(t, "LIKE")
+}
+
+func (e *env) auditWhere(t *testing.T, like string) []string {
+	rows, err := e.st.DB().QueryContext(ctx, "SELECT target FROM audit_events WHERE kind = 'assets-gc' AND target "+like+" '%: started, mark %' ORDER BY created_at, id")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +181,7 @@ func TestLiveSetAndMark(t *testing.T) {
 
 	var marks []Mark
 	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL,
-		HostURL: fakeHost(t, "deployed-64w.eeeeeeeeeeee.jpg").URL, HostToken: "host-secret"}
+		HostURL: fakeHost(t, e, "deployed-64w.eeeeeeeeeeee.jpg").URL}
 	report, err := r.Run(ctx, e.now, true)
 	if err != nil || !report.DryRun || report.Owned != 3 {
 		t.Fatalf("%+v %v", report, err)
@@ -183,6 +198,38 @@ func TestLiveSetAndMark(t *testing.T) {
 	}
 	if got := e.audit(t); len(got) != 2 || !strings.HasPrefix(got[0], "dry-run true: owned 3, live 2, candidates 1, quarantined 0, deleted 0, restored 0, mark ") {
 		t.Errorf("audit %q", got)
+	}
+}
+
+// A site's linked files count for its members' assets alone; those of a site
+// pb-api does not know, for everyone's.
+func TestLinkedFilesAreScopedBySite(t *testing.T) {
+	e := newEnv(t)
+	bob := storetest.User(t, e.st, "bob")
+	site := store.Site{ID: store.NewID(store.PrefixSite), Name: "blog", CreatedBy: e.user.ID, CreatedAt: e.now}
+	if err := errors.Join(e.st.CreateSite(ctx, site), e.st.PutSiteMember(ctx, site.ID, e.user.ID, store.RoleOwner),
+		e.st.PutSiteMember(ctx, site.ID, bob.ID, store.RoleEditor)); err != nil {
+		t.Fatal(err)
+	}
+	e.push(t, doc("img-00000000000000a1", "kept-640w.aaaaaaaaaaaa.webp"), e.now.Add(-time.Hour))
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"files": []string{"blog-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png"}, "hold": "hold-1",
+			"sites": map[string][]string{"blog": {"blog-1w.bbbbbbbbbbbb.png"}, "gone": {"old-1w.cccccccccccc.png"}},
+		})
+	}))
+	t.Cleanup(host.Close)
+	var marks []Mark
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL, HostURL: host.URL}
+	if _, err := r.Run(ctx, e.now, false); err != nil {
+		t.Fatal(err)
+	}
+	live := marks[0].Live
+	users := []string{e.user.ID, bob.ID}
+	slices.Sort(users)
+	if !slices.Equal(live.Files, []string{"kept-640w.aaaaaaaaaaaa.webp", "old-1w.cccccccccccc.png"}) || len(live.Scoped) != 1 ||
+		!slices.Equal(live.Scoped[0].Users, users) || !slices.Equal(live.Scoped[0].Files, []string{"blog-1w.bbbbbbbbbbbb.png"}) {
+		t.Errorf("live %+v", live)
 	}
 }
 
@@ -225,12 +272,14 @@ func TestPbHostMissingAborts(t *testing.T) {
 	assets := fakeAssets(t, e, http.StatusOK, &marks).URL
 	down := httptest.NewServer(nil)
 	down.Close()
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	stranger := tokens.NewSigner(key)
 	for name, r := range map[string]*Runner{
-		"down":        {HostURL: down.URL, HostToken: "host-secret"},
-		"no token":    {HostURL: fakeHost(t).URL},
-		"wrong token": {HostURL: fakeHost(t).URL, HostToken: "nope"},
+		"down":        {HostURL: down.URL, Signer: e.signer},
+		"no key":      {HostURL: fakeHost(t, e).URL},
+		"another key": {HostURL: fakeHost(t, e).URL, Signer: stranger},
 	} {
-		r.Store, r.Signer, r.AssetsURL = e.st, e.signer, assets
+		r.Store, r.AssetsURL = e.st, assets
 		if _, err := r.Run(ctx, e.now, false); err == nil || !strings.Contains(err.Error(), "pb-host") {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -279,6 +328,45 @@ func (s commitFails) HoldAssetRefs(ctx context.Context, fn func(store.Queries) e
 	return errors.Join(s.Store.HoldAssetRefs(ctx, fn), errCommit)
 }
 
+// auditFails is a store whose audit writes fail.
+type auditFails struct{ store.Store }
+
+func (auditFails) CreateAuditEvent(context.Context, store.AuditEvent) error {
+	return errors.New("audit failed")
+}
+
+// A real mark is audited as started before it is sent, and the outcome after,
+// with the same mark id: one whose outcome is lost still shows. A dry run has
+// its outcome alone.
+func TestRealMarkIsAuditedBeforeItIsSent(t *testing.T) {
+	e := newEnv(t)
+	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now)
+	var marks []Mark
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL}
+	e.onMark = func(Mark) {
+		if started, done := e.started(t), e.audit(t); len(started) != 1 || len(done) != 0 {
+			t.Errorf("as pb-assets takes the mark: started %q, outcomes %q", started, done)
+		}
+	}
+	if _, err := r.Run(ctx, e.now, false); err != nil {
+		t.Fatal(err)
+	}
+	started, done := e.started(t), e.audit(t)
+	if len(started) != 1 || len(done) != 1 || !strings.HasPrefix(started[0], "dry-run false: started, mark ") ||
+		started[0][strings.LastIndex(started[0], " "):] != done[0][strings.LastIndex(done[0], " "):] {
+		t.Errorf("started %q, outcomes %q", started, done)
+	}
+	e.onMark = nil
+	if _, err := r.Run(ctx, e.now, true); err != nil || len(e.started(t)) != 1 || len(e.audit(t)) != 2 {
+		t.Errorf("a dry run: %v, started %q", err, e.started(t))
+	}
+	// A mark that cannot be audited first is not sent.
+	r.Store = auditFails{e.st}
+	if _, err := r.Run(ctx, e.now, false); err == nil || !strings.Contains(err.Error(), "audit failed") || len(marks) != 2 {
+		t.Errorf("%v, %d marks", err, len(marks))
+	}
+}
+
 func TestMarkSentIsAuditedWhenTheHoldFails(t *testing.T) {
 	e := newEnv(t)
 	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now)
@@ -310,8 +398,8 @@ func TestMarkHoldsPushesAndDeploys(t *testing.T) {
 	e := newEnv(t)
 	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now.Add(-time.Hour))
 	var marks []Mark
-	host, calls := fakeHostCalls(t, "deployed-64w.eeeeeeeeeeee.jpg")
-	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL, HostURL: host.URL, HostToken: "host-secret"}
+	host, calls := fakeHostCalls(t, e, "deployed-64w.eeeeeeeeeeee.jpg")
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL, HostURL: host.URL}
 	late := doc("img-00000000000000f6", "late-640w.ffffffffffff.webp")
 	pushed := make(chan error, 1)
 	e.onMark = func(m Mark) {
@@ -381,7 +469,7 @@ func TestHoldsLastUntilTheDeadlineWithoutAnAnswer(t *testing.T) {
 			released = time.Now()
 			mu.Unlock()
 		}
-		json.NewEncoder(w).Encode(map[string]any{"files": []string{}, "hold": "hold-1", "holdMs": 1500})
+		json.NewEncoder(w).Encode(map[string]any{"files": []string{}, "sites": map[string][]string{}, "hold": "hold-1", "holdMs": 1500})
 	}))
 	t.Cleanup(host.Close)
 	start := time.Now()
@@ -402,7 +490,7 @@ func TestHoldsLastUntilTheDeadlineWithoutAnAnswer(t *testing.T) {
 		w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(assets.Close)
-	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: assets.URL, HostURL: host.URL, HostToken: "host-secret",
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: assets.URL, HostURL: host.URL,
 		Client: &http.Client{Timeout: 100 * time.Millisecond}, Margin: 500 * time.Millisecond}
 	if _, err := r.Run(ctx, e.now, false); err == nil || !strings.Contains(err.Error(), "Timeout") {
 		t.Fatalf("%v", err)

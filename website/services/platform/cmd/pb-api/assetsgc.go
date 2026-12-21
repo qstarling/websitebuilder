@@ -50,7 +50,7 @@ func assetsGC(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	force := fs.Bool("force", false, "let this mark quarantine more than pb-assets' -gc-max-fraction")
 	out := fs.String("out", "", "write the live set to this file")
 	assetsURL := fs.String("assets-url", "", "pb-assets' address, to send the mark to")
-	hostURL := fs.String("host-url", "", "pb-host's address, for the files its deploys link (needs $"+config.EnvHostToken+"), or none without a pb-host")
+	hostURL := fs.String("host-url", "", "pb-host's address, for the files its deploys link (read with a token the signing key signs), or none without a pb-host")
 	if !parseFlags(fs, args[1:], usage, stderr, func() bool { return *out != "" || *assetsURL != "" }) {
 		return 2
 	}
@@ -79,7 +79,16 @@ func assetsGC(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 	if err := store.CheckMigrations(ctx, st, false); err != nil {
 		return fail(stderr, err)
 	}
-	r := &assetgc.Runner{Store: st, AssetsURL: *assetsURL, HostURL: *hostURL, HostToken: getenv(config.EnvHostToken)}
+	r := &assetgc.Runner{Store: st, AssetsURL: *assetsURL, HostURL: *hostURL}
+	if *assetsURL != "" || *hostURL != "" {
+		// pb-assets' marks and pb-host's linked files both take a gc token pb-api signs.
+		data, err := os.ReadFile(getenv(config.EnvSigningKeyFile))
+		key, parseErr := tokens.ParsePrivateKey(data)
+		if err = cmp.Or(err, parseErr); err != nil {
+			return fail(stderr, fmt.Errorf("the signing key ($%s): %w", config.EnvSigningKeyFile, err))
+		}
+		r.Signer = tokens.NewSigner(key)
+	}
 	now := store.Now()
 	got := func(live assetgc.Live) error {
 		fmt.Fprintf(stdout, "live: %d ids, %d hashes, %d files\n", len(live.IDs), len(live.Hashes), len(live.Files))
@@ -99,12 +108,6 @@ func assetsGC(ctx context.Context, args []string, stdout, stderr io.Writer, gete
 		}
 		return 0
 	}
-	data, err := os.ReadFile(getenv(config.EnvSigningKeyFile))
-	key, parseErr := tokens.ParsePrivateKey(data)
-	if err = cmp.Or(err, parseErr); err != nil {
-		return fail(stderr, fmt.Errorf("the signing key ($%s): %w", config.EnvSigningKeyFile, err))
-	}
-	r.Signer = tokens.NewSigner(key)
 	report, err := r.Mark(ctx, now, *dry, *force, got)
 	if err != nil {
 		return fail(stderr, err)

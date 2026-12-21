@@ -256,14 +256,19 @@ those some user's quota holds in the ledger; ones made with `add` or the legacy 
   now, before the upload is answered, so its grace period starts again even across a restart; an upload in
   progress, or one that begins during the mark, keeps it where it is too. When marks are more than `-gc-max-gap` (72h) apart, every candidate starts again, so missed
   runs never shorten the grace period.
-- A quarantined asset is deleted `-gc-quarantine` (7d) after its day, and its quota freed. Freeing waits under the
-  ledger's lock for any upload of the same file: while one is under way, the charge stays, and a later mark frees it
-  (`unfreed` in `gc/state.json`, written before the quarantined copy goes and kept, even by `gc reset-instance`, until
-  the quota is given back) unless that upload stored the asset again.
+- A quarantined asset is deleted `-gc-quarantine` (7d) after its day, and its quota freed. The quota is noted as
+  owed (`unfreed` in `gc/state.json`, kept, even by `gc reset-instance`, until it is given back), then the day's
+  folder is removed and synced, and only then is the quota given back: a purge stopped part way leaves no copy to
+  restore whose charge was released, and the next mark gives back what it did not. Freeing waits under the
+  ledger's lock for any upload of the same file: while one is under way, or the asset is quarantined again on a later
+  day, the charge stays, and a later mark frees it unless that upload stored the asset again.
   `pb-assets gc restore <id>` puts it back meanwhile, and so does a mark that names it; `pb-assets gc status` lists
   the state.
 - An asset is in the mark when its id, its upload hash or one of its files is. Files are matched by their content
   hash and extension, ignoring the slug, so a name pb-api's text scan ran on from the text before it still counts.
+  The files pb-host's deploys link come `scoped`, by site with the site's members: they keep an asset only when one
+  of those users holds it in the ledger, so one site's published text cannot keep another user's asset or bring it
+  back from the quarantine.
   A file a record stored during the mark names is never moved: uploads wait while the collector moves files.
 - A mark is refused (`409`) when its live set is empty (`empty-live-set`), when it comes from another pb-api than the
   first one the store saw (`foreign-instance`: the id is kept in `gc/state.json`; `pb-assets gc reset-instance` takes a new one), or when it would quarantine more

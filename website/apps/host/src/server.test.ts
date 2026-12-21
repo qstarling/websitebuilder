@@ -5,7 +5,7 @@ import { parseDomainMap, type DomainMap } from './domain-map.js';
 import { DEFAULT_CSP } from './headers.js';
 import { HostStore } from './store.js';
 import { createHost, hostName, type HostConfig } from './server.js';
-import { TOKEN, deployTo, serveOnce, sha256, startTestHost, tempDir, type TestHost } from './test/helpers.js';
+import { TOKEN, deployTo, serveOnce, sha256, startTestHost, tempDir, testSigner, type TestHost } from './test/helpers.js';
 
 let t: TestHost;
 beforeEach(async () => {
@@ -199,29 +199,42 @@ describe('security headers', () => {
 });
 
 describe('the linked files', () => {
-  it('lists the asset files every kept deploy links, for pb-api with its token, and only at the host\'s own names', async () => {
-    const shared = await startTestHost({ adminToken: 'shared-secret' });
+  it('lists the asset files every kept deploy links, for pb-api with its gc token, and only at the host\'s own names', async () => {
+    const signer = testSigner();
+    const gc = signer.token({ sub: 'pb-api', act: ['gc'] });
+    const shared = await startTestHost({ deployKeys: signer.keys });
     try {
       await shared.deploy('blog', { 'index.html': '<img srcset="https://assets.example/files/hero-640w.0123456789ab.avif 640w">', 'about/index.html': 'none' }, true);
       await shared.deploy('blog', { 'index.html': '<a href="/files/cube.ba9876543210.glb">', 'feed.xml': 'hero-640w.0123456789ab.avif' });
       await deployTo(shared.store, 'other', { 'app.js': 'load("logo-320w.aaaaaaaaaaaa.png")', 'x.png': 'pic-320w.bbbbbbbbbbbb.png' }, { finish: false });
-      const files = (host = 'localhost:8790', token = 'shared-secret') =>
+      const files = (host = 'localhost:8790', token = gc) =>
         shared.request('GET', '/v1/admin/linked-files', { host, headers: { authorization: `Bearer ${token}` } });
-      expect((await files()).json()).toEqual({ files: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif', 'logo-320w.aaaaaaaaaaaa.png'] });
+      // In all, and by site: pb-api counts each site's for its members' assets alone.
+      expect((await files()).json()).toEqual({
+        files: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif', 'logo-320w.aaaaaaaaaaaa.png'],
+        sites: { blog: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'], other: ['logo-320w.aaaaaaaaaaaa.png'] },
+      });
       expect((await files('pb-host:8790')).status).toBe(200);
       expect((await files('localhost:8790', TOKEN)).status).toBe(401);
+      // Only pb-api's own gc token: not a deploy token, not one for a site or with another action, not a user's.
+      for (const claims of [{}, { site: 'blog', act: ['read', 'deploy'] }, { sub: 'pb-api', site: 'blog', act: ['gc'] },
+        { sub: 'pb-api', act: ['gc', 'deploy'] }, { act: ['gc'] }]) {
+        expect((await files('localhost:8790', signer.token(claims))).status).toBe(403);
+      }
+      expect((await files('localhost:8790', signer.token({ sub: 'pb-api', act: ['gc'], aud: 'pb-assets' }))).status).toBe(401);
       expect((await files('blog.localhost')).status).toBe(404);
       // The hold and its release: the same token, and only at the host's own names.
-      const post = (route: string, host = 'localhost:8790', token = 'shared-secret') =>
+      const post = (route: string, host = 'localhost:8790', token = gc) =>
         shared.request('POST', route, { host, headers: { authorization: `Bearer ${token}` } });
       // Sites are read-only.
       expect((await post('/v1/admin/linked-files/hold', 'blog.localhost')).status).toBe(405);
       expect((await post('/v1/admin/linked-files/hold', 'localhost:8790', TOKEN)).status).toBe(401);
       expect((await post('/v1/admin/linked-files/release?hold=x', 'localhost:8790', TOKEN)).status).toBe(401);
+      expect((await post('/v1/admin/linked-files/hold', 'localhost:8790', signer.token({}))).status).toBe(403);
       const held = await post('/v1/admin/linked-files/hold', 'pb-host:8790');
       expect(held.status).toBe(200);
-      const { files: heldFiles, hold } = held.json() as { files: string[]; hold: string };
-      expect(heldFiles).toEqual((await files()).json().files);
+      const { files: heldFiles, sites: heldSites, hold } = held.json() as { files: string[]; sites: object; hold: string };
+      expect({ files: heldFiles, sites: heldSites }).toEqual((await files()).json());
       expect(hold).toMatch(/^[\w-]{8,}$/);
       const finish = deployTo(shared.store, 'other', { 'index.html': 'later' });
       const waited = await Promise.race([finish.then(() => 'finished'), new Promise((resolve) => setTimeout(() => resolve('waiting'), 150))]);
@@ -232,7 +245,7 @@ describe('the linked files', () => {
     } finally {
       await shared.close();
     }
-    // Without the shared token there is no such route.
+    // Without deploy keys there is no such route.
     expect((await t.request('GET', '/v1/admin/linked-files', { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
     expect((await t.request('POST', '/v1/admin/linked-files/hold', { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
   });

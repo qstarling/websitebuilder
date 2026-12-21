@@ -662,8 +662,6 @@ func (c *Config) setAssetsGC(mode string, every time.Duration, assets, host stri
 		c.AssetsGC.Missing = "no -assets-url"
 	case c.SigningKey == nil:
 		c.AssetsGC.Missing = "no signing key ($" + EnvSigningKeyFile + ")"
-	case c.AssetsGC.HostURL != "" && c.HostToken == "":
-		c.AssetsGC.Missing = "-host-url without $" + EnvHostToken + ", which pb-host's linked files need"
 	}
 	if mode == assetgc.ModeOn && c.AssetsGC.Missing != "" {
 		return fmt.Errorf("-assets-gc on: %s", c.AssetsGC.Missing)

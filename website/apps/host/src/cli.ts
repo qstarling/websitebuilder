@@ -60,8 +60,8 @@ Other commands:
 
 With --deploy-keys, deploys need a deploy token from pb-api for their site. The legacy single token, which
 may deploy to every site, is read from $PB_HOST_TOKEN; $PB_HOST_METRICS_TOKEN, when set, also reads /metrics.
-Without a token or keys, the host only listens on a loopback address. $PB_HOST_DOMAINS_TOKEN, when set, also lets
-pb-api read GET /v1/admin/linked-files, the asset files deploys link, for its asset garbage collector.
+Without a token or keys, the host only listens on a loopback address. With --deploy-keys, pb-api's own gc tokens
+also read GET /v1/admin/linked-files, the asset files deploys link, for its asset garbage collector.
 `;
 
 export interface ServeOptions {
@@ -80,8 +80,6 @@ export interface ServeOptions {
   /** The token pb-api's domain map needs, for a URL. */
   domainsToken?: string;
   metricsToken?: string;
-  /** pb-api's host token, which also reads the linked files (`$PB_HOST_DOMAINS_TOKEN`). */
-  adminToken?: string;
   csp?: CspMode;
   hstsMaxAge?: number;
   limits: Partial<StoreLimits>;
@@ -150,8 +148,7 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
     const deployKeys = values['deploy-keys'] ?? (env.PB_HOST_DEPLOY_KEYS?.trim() || undefined);
     const metricsToken = env.PB_HOST_METRICS_TOKEN?.trim() || undefined;
     const domains = values.domains ?? (env.PB_HOST_DOMAINS?.trim() || undefined);
-    const adminToken = env.PB_HOST_DOMAINS_TOKEN?.trim() || undefined;
-    const domainsToken = domains !== undefined && isUrlSource(domains) ? domainsUrlToken(domains, adminToken) : undefined;
+    const domainsToken = domains !== undefined && isUrlSource(domains) ? domainsUrlToken(domains, env.PB_HOST_DOMAINS_TOKEN?.trim() || undefined) : undefined;
     const csp = values.csp;
     if (csp !== undefined && !(CSP_MODES as readonly string[]).includes(csp)) throw new Error(`--csp must be ${CSP_MODES.join(', ')}, not ${JSON.stringify(csp)}.`);
     const hsts = values['hsts-max-age'];
@@ -185,7 +182,6 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
         ...(domains !== undefined ? { domains } : {}),
         ...(domainsToken !== undefined ? { domainsToken } : {}),
         ...(metricsToken !== undefined ? { metricsToken } : {}),
-        ...(adminToken !== undefined ? { adminToken } : {}),
         ...(csp !== undefined ? { csp: csp as CspMode } : {}),
         ...(hsts !== undefined ? { hstsMaxAge: Number(hsts) } : {}),
         limits,
@@ -218,7 +214,6 @@ export async function startHost(options: ServeOptions, io: Io): Promise<{ server
     ...(deployKeys !== undefined ? { deployKeys } : {}),
     ...(domains !== undefined ? { domains } : {}),
     ...(options.metricsToken !== undefined ? { metricsToken: options.metricsToken } : {}),
-    ...(options.adminToken !== undefined ? { adminToken: options.adminToken } : {}),
     ...(options.csp !== undefined ? { csp: options.csp } : {}),
     ...(options.hstsMaxAge !== undefined ? { hstsMaxAge: options.hstsMaxAge } : {}),
     store,

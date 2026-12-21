@@ -67,6 +67,10 @@ func TestAssetsGC(t *testing.T) {
 	if code, _, stderr := runCmd(t, env, "assets", "gc", "-assets-url", assets.URL, "-host-url", "none"); code != 1 || !strings.Contains(stderr, "signing key") {
 		t.Errorf("without a key: %d %s", code, stderr)
 	}
+	// pb-host's linked files take a gc token too, even for a live set alone.
+	if code, _, stderr := runCmd(t, env, "assets", "gc", "-out", out, "-host-url", "http://127.0.0.1:1"); code != 1 || !strings.Contains(stderr, "signing key") {
+		t.Errorf("pb-host without a key: %d %s", code, stderr)
+	}
 	env["PB_API_SIGNING_KEY_FILE"] = key
 	code, stdout, stderr := runCmd(t, env, "assets", "gc", "-dry-run", "-force", "-assets-url", assets.URL)
 	if code != 0 || !strings.Contains(stdout, "owned 4") || !strings.Contains(stdout, "would have quarantined [img-aaaaaaaaaaaaaaaa]") {

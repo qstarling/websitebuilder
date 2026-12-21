@@ -28,6 +28,20 @@ type fakeLedger struct {
 	during func()
 	// failFree, when set, is what Free fails with.
 	failFree error
+	// onFree, when set, runs as Free gives a hash's quota back.
+	onFree func(hash string)
+	// holders are the users holding a hash; an owned one without is held by usr_test.
+	holders map[string][]string
+}
+
+func (l *fakeLedger) Holders(hash string) []string {
+	if users, ok := l.holders[hash]; ok {
+		return users
+	}
+	if l.owned[hash] {
+		return []string{"usr_test"}
+	}
+	return nil
 }
 
 func (l *fakeLedger) Owners() (owned, pending map[string]bool) {
@@ -51,6 +65,9 @@ func (l *fakeLedger) Free(hash string, stored func() bool) (bool, error) {
 	}
 	if l.pending[hash] || stored() {
 		return false, nil
+	}
+	if l.onFree != nil {
+		l.onFree(hash)
 	}
 	l.freed = append(l.freed, hash)
 	delete(l.owned, hash)
@@ -191,6 +208,10 @@ func TestGraceQuarantineAndDelete(t *testing.T) {
 	r, err := mark()
 	if err != nil || !slices.Equal(r.Quarantined, []string{gone.ID}) {
 		t.Fatalf("after 30 days: %+v %v", r, err)
+	}
+	// A release before the collector would misread the store now.
+	if n, err := store.ReadFormat(e.st.Root()); n != store.FormatCollected || err != nil {
+		t.Fatalf("the store's format: %d %v", n, err)
 	}
 	day := filepath.Join("gc", "quarantine", e.now.Format(time.DateOnly))
 	if _, err := e.st.Get(gone.ID); !errors.Is(err, store.ErrNotFound) {
@@ -334,7 +355,7 @@ func TestDryRunChangesNothing(t *testing.T) {
 		t.Fatalf("%+v %v", r, err)
 	}
 	after, _ := os.ReadFile(filepath.Join(e.st.Root(), "gc", "state.json"))
-	if string(before) != string(after) || e.exists("gc", "quarantine") {
+	if string(before) != string(after) || e.exists("gc", "quarantine") || e.exists(store.FormatFile) {
 		t.Fatal("a dry run changed the state or the store")
 	}
 }
@@ -526,6 +547,73 @@ func TestUnfreedIsKeptUntilFreed(t *testing.T) {
 	}
 	if st, _ := readState(e.st.Root()); len(st.Unfreed) != 0 {
 		t.Fatalf("still noted: %+v", st)
+	}
+}
+
+// The quarantined copy goes, durably, before its quota is given back, and the
+// quota is owed meanwhile: a purge stopped between the two leaves no copy to
+// restore without its charge, and the next mark gives the quota back.
+func TestPurgeRemovesTheCopyBeforeFreeing(t *testing.T) {
+	e := newEnv(t, lenient())
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	e.daily(30)
+	day := filepath.Join("gc", "quarantine", e.now.Format(time.DateOnly))
+	e.ledger.onFree = func(string) {
+		if e.exists(day) {
+			t.Error("quota given back while the quarantined copy is there")
+		}
+		if st, _ := readState(e.st.Root()); st.Unfreed[a.ID] != hashOf("a") {
+			t.Errorf("quota given back that was not noted as owed: %+v", st)
+		}
+	}
+	// Stopped as it gives the quota back: the copy is gone, the quota owed.
+	e.ledger.failFree = errors.New("stopped")
+	e.now = e.now.Add(8 * Day)
+	if _, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); !errors.Is(err, e.ledger.failFree) || e.exists(day) {
+		t.Fatalf("%v, the copy is there: %v", err, e.exists(day))
+	}
+	if err := Restore(e.st.Root(), a.ID, e.now); err == nil {
+		t.Fatal("restored an asset whose quota is being given back")
+	}
+	e.ledger.failFree = nil
+	e.now = e.now.Add(Day)
+	if _, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); err != nil || !slices.Equal(e.ledger.freed, []string{hashOf("a")}) {
+		t.Fatalf("freed %v: %v", e.ledger.freed, err)
+	}
+	if st, _ := readState(e.st.Root()); len(st.Unfreed) != 0 {
+		t.Fatalf("still owed: %+v", st)
+	}
+}
+
+// A site's linked files keep only its members' assets: text another site
+// publishes neither keeps an asset nor brings it back from the quarantine.
+func TestScopedFilesKeepTheirUsersAssetsAlone(t *testing.T) {
+	e := newEnv(t, lenient())
+	mine := e.put("mine", true, "mine-640w.aaaaaaaaaaaa.webp")
+	theirs := e.put("theirs", true, "theirs-640w.bbbbbbbbbbbb.webp")
+	e.ledger.holders = map[string][]string{hashOf("mine"): {"usr_bob", "usr_alice"}, hashOf("theirs"): {"usr_carol"}}
+	live := Live{IDs: []string{"img-keepsetnonempty"}, Scoped: []Scoped{{Users: []string{"usr_alice"},
+		Files: []string{"x2f" + mine.Variants[0].File, theirs.Variants[0].File}}}}
+	for ; !e.now.After(t0.Add(30 * Day)); e.now = e.now.Add(Day) {
+		if _, err := e.mark(Mark{Live: live}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.now = e.now.Add(-Day)
+	if _, err := e.st.Get(mine.ID); err != nil {
+		t.Fatalf("a member's asset: %v", err)
+	}
+	if _, err := e.st.Get(theirs.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("another user's asset was kept: %v", err)
+	}
+	e.now = e.now.Add(Day)
+	if r, err := e.mark(Mark{Live: live}); err != nil || len(r.Restored) != 0 {
+		t.Fatalf("restored by another site's text: %+v %v", r, err)
+	}
+	// Its holder's site names it: it comes back.
+	live.Scoped = append(live.Scoped, Scoped{Users: []string{"usr_carol"}, Files: []string{theirs.Variants[0].File}})
+	if r, err := e.mark(Mark{Live: live}); err != nil || !slices.Equal(r.Restored, []string{theirs.ID}) {
+		t.Fatalf("%+v %v", r, err)
 	}
 }
 

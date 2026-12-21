@@ -34,10 +34,15 @@ func (r *Report) problem(format string, args ...any) {
 
 // Check reads the store at root, changing nothing: every record parses and is
 // named by its id, and every file it names is there with the size it records
-// (with verify, also the SHA-256 its name and record carry). Temporary files
-// older than StaleTemp are warnings; files no record names are a note.
+// (with verify, also the SHA-256 its name and record carry). So is every record
+// in the garbage collector's quarantine (gc/quarantine/<day>/assets), whose
+// files are in the store's files or any day's: what restoring it needs.
+// Temporary files older than StaleTemp are warnings; files no record names are a note.
 func Check(root string, verify bool, now time.Time) (*Report, error) {
 	r := &Report{Hashes: map[string]bool{}}
+	if err := CheckFormat(root); err != nil {
+		r.problem("%v", err)
+	}
 	records, err := os.ReadDir(filepath.Join(root, "assets"))
 	if err != nil {
 		return nil, err
@@ -53,8 +58,11 @@ func Check(root string, verify bool, now time.Time) (*Report, error) {
 			r.Notes = append(r.Notes, "assets/"+name+" is not an asset record")
 		default:
 			r.Assets++
-			checkRecord(r, root, id, verify, named)
+			checkRecord(r, filepath.Join(root, "assets"), "asset "+id, id, []string{filepath.Join(root, "files")}, verify, named)
 		}
+	}
+	if err := checkQuarantine(r, root, verify, named); err != nil {
+		return nil, err
 	}
 	files, err := os.ReadDir(filepath.Join(root, "files"))
 	if err != nil {
@@ -84,38 +92,78 @@ func staleTemp(r *Report, name string, entry fs.DirEntry, now time.Time) {
 	}
 }
 
-// checkRecord checks one asset record and the files it names, adding them to named.
-func checkRecord(r *Report, root, id string, verify bool, named map[string]bool) {
-	data, err := os.ReadFile(filepath.Join(root, "assets", id+".json"))
+// checkQuarantine checks the quarantined records, as checkRecord: their files
+// are in the store's files, or any day's of the quarantine.
+func checkQuarantine(r *Report, root string, verify bool, named map[string]bool) error {
+	quarantine := filepath.Join(root, "gc", "quarantine")
+	days, err := os.ReadDir(quarantine)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	dirs := []string{filepath.Join(root, "files")}
+	for _, day := range days {
+		if day.IsDir() {
+			dirs = append(dirs, filepath.Join(quarantine, day.Name(), "files"))
+		}
+	}
+	count := 0
+	for _, day := range days {
+		records, err := os.ReadDir(filepath.Join(quarantine, day.Name(), "assets"))
+		if errors.Is(err, fs.ErrNotExist) || !day.IsDir() {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range records {
+			if id, ok := strings.CutSuffix(entry.Name(), ".json"); ok && pipeline.IDPattern.MatchString(id) {
+				count++
+				checkRecord(r, filepath.Join(quarantine, day.Name(), "assets"), "quarantined asset "+id+" ("+day.Name()+")", id, dirs, verify, named)
+			}
+		}
+	}
+	if count > 0 {
+		r.Notes = append(r.Notes, fmt.Sprintf("%d quarantined assets checked, with the files restoring them needs", count))
+	}
+	return nil
+}
+
+// checkRecord checks one asset record, id in records, and the files it names,
+// each in the first of dirs that has it, adding them to named. Problems name it as label.
+func checkRecord(r *Report, records, label, id string, dirs []string, verify bool, named map[string]bool) {
+	data, err := os.ReadFile(filepath.Join(records, id+".json"))
 	var asset pipeline.Asset
 	if err == nil {
 		err = json.Unmarshal(data, &asset)
 	}
 	if err != nil {
-		r.problem("asset %s: %v", id, err)
+		r.problem("%s: %v", label, err)
 		return
 	}
 	if asset.ID != id {
-		r.problem("asset %s: the record is of %q", id, asset.ID)
+		r.problem("%s: the record is of %q", label, asset.ID)
 	}
 	if hash, ok := strings.CutPrefix(asset.Hash, "sha256:"); ok {
 		r.Hashes[hash] = true
 	}
 	files := recordedFiles(asset)
 	if len(files) == 0 {
-		r.problem("asset %s names no files", id)
+		r.problem("%s names no files", label)
 	}
 	defaultNamed := asset.Type == pipeline.TypeModel
 	for _, f := range files {
 		named[f.name] = true
 		defaultNamed = defaultNamed || f.name == asset.File
-		if err := checkFile(root, f, verify); err != nil {
-			r.problem("asset %s: %s: %v", id, f.name, err)
+		if err := checkFile(dirs, f, verify); err != nil {
+			r.problem("%s: %s: %v", label, f.name, err)
 		}
 	}
 	// An image's default URL (Asset.Ref) is its file, which must be one of its variants.
 	if len(files) > 0 && !defaultNamed {
-		r.problem("asset %s: its default file %q is not one of its variants", id, asset.File)
+		r.problem("%s: its default file %q is not one of its variants", label, asset.File)
 	}
 }
 
@@ -140,12 +188,19 @@ func recordedFiles(asset pipeline.Asset) []recordedFile {
 	return files
 }
 
-func checkFile(root string, f recordedFile, verify bool) error {
+func checkFile(dirs []string, f recordedFile, verify bool) error {
 	if !pipeline.IsFileName(f.name) {
 		return errors.New("not a file name the pipeline makes")
 	}
-	p := filepath.Join(root, "files", f.name)
-	info, err := os.Lstat(p)
+	var p string
+	var info fs.FileInfo
+	var err error
+	for _, dir := range dirs {
+		p = filepath.Join(dir, f.name)
+		if info, err = os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return errors.New("missing")

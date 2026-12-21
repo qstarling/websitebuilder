@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +39,9 @@ const SecondPass = 10 * time.Minute
 
 const blobPage = 100
 
+// AuditKind is the kind of a mark's audit events.
+const AuditKind = "assets-gc"
+
 // MarkWindow is the longest a real mark may hold pushes back, and its token's
 // life. DeadlineMargin is how long before the first of its holds ends (this
 // window, or pb-host's) pb-assets must stop: room for the clocks of pb-api's
@@ -51,16 +55,20 @@ const (
 // hostHold is how long pb-host holds deploys back, when its answer does not say.
 const hostHold = 5 * time.Minute
 
+// hostTokenLife is how long the token pb-host's linked files are read, held
+// and released with lasts: one run's last look, mark and release.
+const hostTokenLife = MarkWindow + time.Minute
+
 // Runner computes the live set and sends it to pb-assets.
 type Runner struct {
 	Store  store.Store
 	Signer *tokens.Signer
 	// AssetsURL is pb-assets' origin as pb-api reaches it.
 	AssetsURL string
-	// HostURL is pb-host's, or "" without one; HostToken is the secret its
-	// linked-files route takes.
-	HostURL, HostToken string
-	Client             *http.Client
+	// HostURL is pb-host's, or "" without one. Its linked-files routes take a
+	// gc token Signer signs for pb-host, one per run.
+	HostURL string
+	Client  *http.Client
 	// Log, when set, is told of a pb-host hold that could not be released.
 	Log *slog.Logger
 	// Now is when the mark's token is issued; store.Now when nil. The scan
@@ -161,63 +169,114 @@ func (r *Runner) lastLook(ctx context.Context, q store.Queries, set liveSet, now
 	if r.HostURL != "" {
 		// pb-host's hold begins once it has the request, so it ends after this.
 		asked := r.clock()
-		files, holdID, holdFor, err := r.linkedFiles(ctx, hold)
+		token, err := r.hostToken(asked)
+		if err != nil {
+			return release, until, err
+		}
+		linked, holdID, holdFor, err := r.linkedFiles(ctx, token, hold)
 		if holdID != "" {
-			release = func() { r.releaseHost(holdID) }
+			release = func() { r.releaseHost(token, holdID) }
 			until = asked.Add(holdFor)
 		}
 		if err != nil {
 			return release, until, fmt.Errorf("pb-host's linked files (%s): %w", r.HostURL, err)
 		}
-		for _, f := range files {
-			set.files[f] = true
+		if err := scopeLinked(ctx, q, set, linked); err != nil {
+			return release, until, err
 		}
 	}
 	return release, until, nil
 }
 
-// linkedFiles fetches pb-host's linked files; with hold, it has pb-host hold
-// deploys back meanwhile, and returns the hold's id and longest length.
-func (r *Runner) linkedFiles(ctx context.Context, hold bool) ([]string, string, time.Duration, error) {
-	if r.HostToken == "" {
-		return nil, "", 0, errors.New("$PB_API_HOST_TOKEN is not set")
+// linked is pb-host's answer: the files its deploys link, in all and by site.
+type linked struct {
+	Files []string            `json:"files"`
+	Sites map[string][]string `json:"sites"`
+}
+
+// scopeLinked adds pb-host's linked files to set, each site's for its
+// members' assets alone. A site pb-api does not know (deployed with pb-host's
+// legacy token, or deleted since) keeps its files for everyone's: its deploys
+// were not made with a deploy token of any user.
+func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) error {
+	for site, files := range l.Sites {
+		s, err := q.GetSiteByName(ctx, site)
+		if errors.Is(err, store.ErrNotFound) {
+			for _, f := range files {
+				set.files[f] = true
+			}
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("site %s: %w", site, err)
+		}
+		members, err := q.ListSiteMembers(ctx, s.ID)
+		if err != nil {
+			return fmt.Errorf("site %s's members: %w", site, err)
+		}
+		scoped := Scoped{Files: slices.Sorted(slices.Values(files))}
+		for _, m := range members {
+			scoped.Users = append(scoped.Users, m.UserID)
+		}
+		slices.Sort(scoped.Users)
+		if len(scoped.Users) > 0 && len(scoped.Files) > 0 {
+			set.scoped[site] = scoped
+		}
 	}
+	return nil
+}
+
+// hostToken is a gc token for pb-host, issued at issued: pb-api's own, for no
+// site, so no deploy token and no other secret reads or holds the linked files.
+func (r *Runner) hostToken(issued time.Time) (string, error) {
+	if r.Signer == nil {
+		return "", errors.New("pb-host's linked files need pb-api's signing key")
+	}
+	return r.Signer.Sign(tokens.Claims{
+		Iss: tokens.Issuer, Aud: tokens.AudienceHost, Sub: tokens.Issuer, Act: []string{tokens.ActGC},
+		Iat: issued.Unix(), Nbf: issued.Unix(), Exp: issued.Add(hostTokenLife).Unix(), Jti: tokens.NewJTI(),
+	})
+}
+
+// linkedFiles fetches pb-host's linked files with token; with hold, it has
+// pb-host hold deploys back meanwhile, and returns the hold's id and longest length.
+func (r *Runner) linkedFiles(ctx context.Context, token string, hold bool) (linked, string, time.Duration, error) {
 	method, path := http.MethodGet, "/v1/admin/linked-files"
 	if hold {
 		method, path = http.MethodPost, "/v1/admin/linked-files/hold"
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(r.HostURL, "/")+path, nil)
 	if err != nil {
-		return nil, "", 0, err
+		return linked{}, "", 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+r.HostToken)
+	req.Header.Set("Authorization", "Bearer "+token)
 	var body struct {
-		Files []string `json:"files"`
-		Hold  string   `json:"hold"`
+		linked
+		Hold string `json:"hold"`
 		// HoldMs is the hold's longest length; a pb-host before it was in the answer held for hostHold.
 		HoldMs int64 `json:"holdMs"`
 	}
 	if err := r.do(req, &body); err != nil {
-		return nil, "", 0, err
+		return linked{}, "", 0, err
 	}
 	holdFor := hostHold
 	if body.HoldMs > 0 {
 		holdFor = time.Duration(body.HoldMs) * time.Millisecond
 	}
-	if body.Files == nil || hold && body.Hold == "" {
-		return nil, body.Hold, holdFor, errors.New("the answer has no files, or no hold")
+	if body.Files == nil || body.Sites == nil || hold && body.Hold == "" {
+		return linked{}, body.Hold, holdFor, errors.New("the answer has no files by site, or no hold")
 	}
-	return body.Files, body.Hold, holdFor, nil
+	return body.linked, body.Hold, holdFor, nil
 }
 
 // releaseHost ends pb-host's hold. A release that fails leaves pb-host to end
 // it by its own timeout.
-func (r *Runner) releaseHost(id string) {
+func (r *Runner) releaseHost(token, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(r.HostURL, "/")+"/v1/admin/linked-files/release?hold="+url.QueryEscape(id), nil)
 	if err == nil {
-		req.Header.Set("Authorization", "Bearer "+r.HostToken)
+		req.Header.Set("Authorization", "Bearer "+token)
 		var body struct{}
 		err = r.do(req, &body)
 	}
@@ -231,6 +290,12 @@ func (r *Runner) releaseHost(id string) {
 // mark: what it did, what it refused, or that it failed, since a mark that
 // fails part way may have changed some assets. got, when set, is given the
 // live set before it is sent.
+//
+// The audit log is append-only, so a real mark has two events of its own, with
+// the same jti: "started", written before the mark is sent (and the mark is
+// not sent when it cannot be), and its outcome. A started mark without an
+// outcome is one pb-api lost track of (it crashed, or the second write
+// failed): pb-assets' log of that jti says what it did.
 //
 // A mark that is not a dry run takes its last look at the documents and
 // pb-host's deploys, and sends the mark, with pushes held back
@@ -282,6 +347,12 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 		if hold && !r.clock().Before(deadline) {
 			return errors.New("the holds ran out before the mark was sent")
 		}
+		if hold {
+			started := store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: "dry-run false: started, mark " + jti, CreatedAt: r.clock()}
+			if err := r.Store.CreateAuditEvent(context.WithoutCancel(ctx), started); err != nil {
+				return fmt.Errorf("audit the mark before sending it: %w", err)
+			}
+		}
 		sent = true
 		report, sendErr = r.send(ctx, Mark{Instance: instance, GeneratedAt: now, Live: live, DryRun: dryRun, Force: force}, jti, deadline)
 		if hold && errors.As(sendErr, new(noAnswer)) {
@@ -306,7 +377,7 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 		target = fmt.Sprintf("dry-run %v: failed, %.200s", dryRun, sendErr)
 	}
 	target += ", mark " + jti
-	audit := r.Store.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: "assets-gc", Target: target, CreatedAt: now})
+	audit := r.Store.CreateAuditEvent(context.WithoutCancel(ctx), store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: target, CreatedAt: r.clock()})
 	return report, errors.Join(sendErr, err, audit)
 }
 

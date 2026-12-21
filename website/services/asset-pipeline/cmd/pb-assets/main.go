@@ -488,6 +488,10 @@ func gcCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, gcUsage)
 		return 2
 	}
+	if err := store.CheckFormat(*root); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	switch args[0] {
 	case "restore":
 		if err := gc.Restore(*root, fs.Arg(0), time.Now()); err != nil {

@@ -18,6 +18,10 @@ export const SKEW_SECONDS = 60;
 export const MAX_TOKEN_LENGTH = 4096;
 export const HOST_AUDIENCE = 'pb-host';
 const ISSUER = 'pb-api';
+/** pb-api's own garbage collection: the action of the token it reads and holds the linked files with. */
+export const GC_ACTION = 'gc';
+/** The sub of a gc token: pb-api itself, never a user. */
+export const GC_SUBJECT = ISSUER;
 
 export type DeployAction = 'read' | 'deploy' | 'promote';
 

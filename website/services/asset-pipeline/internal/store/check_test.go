@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,5 +92,46 @@ func TestCheck(t *testing.T) {
 	}
 	if _, err := Check(filepath.Join(s.Root(), "nothing"), false, now); err == nil {
 		t.Error("a store that is not there")
+	}
+}
+
+// A quarantined record is checked as a stored one, with its files in the
+// store's files or any day's of the quarantine: what restoring it needs.
+func TestCheckQuarantine(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	quarantine := func(day, id, data string, fileIn string) pipeline.Asset {
+		a, files := asset(id, data)
+		if err := s.Put(a, files); err != nil {
+			t.Fatal(err)
+		}
+		for _, sub := range []string{"assets", "files"} {
+			_ = os.MkdirAll(filepath.Join(s.Root(), "gc", "quarantine", day, sub), 0o755)
+		}
+		_ = os.Rename(filepath.Join(s.Root(), "assets", id+".json"), filepath.Join(s.Root(), "gc", "quarantine", day, "assets", id+".json"))
+		if fileIn != "store" {
+			_ = os.Rename(filepath.Join(s.Root(), "files", a.File), filepath.Join(s.Root(), "gc", "quarantine", fileIn, "files", a.File))
+		}
+		return a
+	}
+	quarantine("2026-03-01", "img-0000000000000001", "in its day", "2026-03-01")
+	quarantine("2026-03-02", "img-0000000000000002", "in the store", "store")
+	quarantine("2026-03-02", "img-0000000000000003", "in another day", "2026-03-01")
+	gone := quarantine("2026-03-02", "img-0000000000000004", "gone", "2026-03-02")
+	changed := quarantine("2026-03-02", "img-0000000000000005", "changed", "2026-03-02")
+	r, err := Check(s.Root(), false, time.Now())
+	if err != nil || len(r.Problems) != 0 || r.Assets != 0 || !slices.Contains(r.Notes, "5 quarantined assets checked, with the files restoring them needs") {
+		t.Fatalf("a sound quarantine: %+v %v", r, err)
+	}
+	day := filepath.Join(s.Root(), "gc", "quarantine", "2026-03-02", "files")
+	_ = os.Remove(filepath.Join(day, gone.File))
+	_ = os.WriteFile(filepath.Join(day, changed.File), []byte("CHANGED"), 0o644)
+	if r, _ := Check(s.Root(), false, time.Now()); len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "quarantined asset "+gone.ID+" (2026-03-02): "+gone.File+": missing") {
+		t.Errorf("a file gone: %v", r.Problems)
+	}
+	if r, _ := Check(s.Root(), true, time.Now()); len(r.Problems) != 2 || !strings.Contains(r.Problems[1], changed.ID) || !strings.Contains(r.Problems[1], "SHA-256") {
+		t.Errorf("with -verify: %v", r.Problems)
 	}
 }

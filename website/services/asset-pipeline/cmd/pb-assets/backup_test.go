@@ -224,6 +224,7 @@ func TestGCCommandsAndBackup(t *testing.T) {
 	_ = os.Rename(filepath.Join(root, "files", asset.File), filepath.Join(day, "files", asset.File))
 	_ = os.WriteFile(filepath.Join(root, "gc", "state.json"), []byte(`{"instance":"inst_a","lastMarkAt":"2026-03-01T12:00:00Z","candidates":{"img-0000000000000001":"2026-02-01T12:00:00Z"}}`), 0o644)
 	_ = os.WriteFile(filepath.Join(root, "gc", "events.jsonl"), []byte("{\"event\":\"quarantine\"}\n{\"ev"), 0o644)
+	_ = store.RaiseFormat(root, store.FormatCollected)
 
 	out := filepath.Join(dir, "b")
 	if code, _, stderr := runIn(t, "backup", "-store", root, "-out", out); code != 0 {
@@ -231,6 +232,9 @@ func TestGCCommandsAndBackup(t *testing.T) {
 	}
 	if events, _ := os.ReadFile(filepath.Join(out, "gc", "events.jsonl")); string(events) != "{\"event\":\"quarantine\"}\n" {
 		t.Errorf("events %q", events)
+	}
+	if n, err := store.ReadFormat(out); n != store.FormatCollected || err != nil {
+		t.Errorf("the backup's format: %d %v", n, err)
 	}
 	code, stdout, _ := runIn(t, "gc", "status", "-store", out)
 	if code != 0 || !strings.Contains(stdout, "pb-api instance inst_a") || !strings.Contains(stdout, "1 candidates") || !strings.Contains(stdout, "quarantined 2026-03-01: "+asset.ID) {
@@ -250,6 +254,17 @@ func TestGCCommandsAndBackup(t *testing.T) {
 	}
 	if code, stdout, _ := runIn(t, "gc", "status", "-store", out); code != 0 || stdout != "no mark yet\n0 candidates\n" {
 		t.Errorf("status after reset-instance: %d %q", code, stdout)
+	}
+	// A store a newer release wrote: every command refuses it.
+	_ = os.WriteFile(filepath.Join(out, store.FormatFile), []byte("99\n"), 0o644)
+	for _, args := range [][]string{{"gc", "status", "-store", out}, {"gc", "restore", "-store", out, asset.ID},
+		{"backup", "-store", out, "-out", filepath.Join(dir, "c")}, {"serve", "-store", out, "-addr", "127.0.0.1:0"}} {
+		if code, _, stderr := runIn(t, args...); code != 1 || !strings.Contains(stderr, "format 99") {
+			t.Errorf("%v: %d %s", args, code, stderr)
+		}
+	}
+	if code, stdout, _ := runIn(t, "check", "-store", out); code != 1 || !strings.Contains(stdout, "format 99") {
+		t.Errorf("check: %d %s", code, stdout)
 	}
 }
 

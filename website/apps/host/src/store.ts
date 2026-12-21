@@ -159,6 +159,12 @@ export function pathSegments(path: string): string[] | undefined {
  * The asset pipeline's file names, as pb-assets' FilePattern and ModelFilePattern (internal/pipeline/pipeline.go)
  * match them, anywhere in a text: what a page links from an asset server, which its garbage collector must keep.
  */
+/** The files kept deploys link: all of them, and each site's. */
+export interface LinkedFiles {
+  files: string[];
+  sites: Record<string, string[]>;
+}
+
 export const LINKED_FILE = /[a-z0-9][a-z0-9-]{0,47}(?:-[0-9]{1,5}w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)|\.[0-9a-f]{12}\.glb)/g;
 
 /** Text files: those whose links are searched. */
@@ -474,11 +480,12 @@ export class HostStore {
   }
 
   /**
-   * Every asset pipeline file a kept deploy of any site links (production, previews and unfinished ones): what
-   * pb-api adds to the asset garbage collector's live set. A deploy finished before the host recorded them is
-   * read once and remembered; an unfinished one is read each time.
+   * Every asset pipeline file a kept deploy of any site links (production, previews and unfinished ones), in all
+   * (`files`) and by site (`sites`): what pb-api adds to the asset garbage collector's live set, each site's for its
+   * members' assets alone. A deploy finished before the host recorded them is read once and remembered; an unfinished
+   * one is read each time.
    */
-  linkedFiles(): Promise<string[]> {
+  linkedFiles(): Promise<LinkedFiles> {
     return this.serial(() => this.collectLinkedFiles());
   }
 
@@ -488,15 +495,15 @@ export class HostStore {
    * id, or `holdMs`, so a pb-api that never releases it cannot stop deploys for long. A new hold replaces one in place.
    * The answer has `holdMs` too: pb-api's mark must be over before then.
    */
-  holdLinkedFiles(): Promise<{ files: string[]; hold: string; holdMs: number }> {
+  holdLinkedFiles(): Promise<LinkedFiles & { hold: string; holdMs: number }> {
     return this.serial(async () => {
-      const files = await this.collectLinkedFiles();
+      const linked = await this.collectLinkedFiles();
       const hold = randomBytes(9).toString('base64url');
       this.endHold();
       const timer = setTimeout(() => this.endHold(), this.limits.holdMs);
       timer.unref();
       this.hold = { id: hold, timer };
-      return { files, hold, holdMs: this.limits.holdMs };
+      return { ...linked, hold, holdMs: this.limits.holdMs };
     });
   }
 
@@ -516,19 +523,23 @@ export class HostStore {
     for (const waiter of waiters) waiter();
   }
 
-  private async collectLinkedFiles(): Promise<string[]> {
+  private async collectLinkedFiles(): Promise<LinkedFiles> {
     const names = new Set<string>();
+    const sites: Record<string, string[]> = {};
     for (const site of await this.listSites()) {
+      const own = new Set<string>();
       for (const deploy of await this.listDeploys(site)) {
         let linked = deploy.linkedFiles;
         if (linked === undefined) {
           linked = await this.scanLinks(deploy);
           if (deploy.status === 'ready') this.deploys.set(`${site}/${deploy.id}`, { ...deploy, linkedFiles: linked });
         }
-        for (const name of linked) names.add(name);
+        for (const name of linked) own.add(name);
       }
+      for (const name of own) names.add(name);
+      if (own.size > 0) sites[site] = [...own].sort();
     }
-    return [...names].sort();
+    return { files: [...names].sort(), sites };
   }
 
   /** Makes a finished deploy live: promoting a preview, or rolling back to an earlier deploy. */

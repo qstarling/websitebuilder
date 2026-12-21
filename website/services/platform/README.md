@@ -73,7 +73,7 @@ Secrets come only from the environment, so they never show in a process listing:
 | `PB_API_DATABASE_URL` | `sqlite:./pb-api.db` (default), or `postgres://user:password@host/db`. |
 | `PB_API_SECRET` or `PB_API_SECRET_FILE` | 32 random bytes as hex or base64: the key of the CSRF tokens. |
 | `PB_API_METRICS_TOKEN` | The bearer token `GET /metrics` needs. Unset, `/metrics` answers 404. |
-| `PB_API_HOST_TOKEN` | The bearer token pb-host reads the custom-domain map with (`GET /api/v1/host/domains`), and pb-api reads pb-host's linked files with (pb-host's `PB_HOST_DOMAINS_TOKEN`). Unset, the map answers 404. |
+| `PB_API_HOST_TOKEN` | The bearer token pb-host reads the custom-domain map with (`GET /api/v1/host/domains`; pb-host's `PB_HOST_DOMAINS_TOKEN`). Unset, the map answers 404. |
 | `PB_API_SIGNING_KEY_FILE` | The Ed25519 key (PKCS #8 PEM) that signs deploy and upload tokens, from `pb-api keys generate`, which writes it with mode 0600 and prints the public key list for pb-host and pb-assets. Unset, no such tokens are issued. |
 
 ## The API

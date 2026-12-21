@@ -234,7 +234,7 @@ reach the API.
 | `GET /healthz` | `ok` |
 | `GET /metrics` | Prometheus metrics (below) |
 | `GET /tls/ask?domain=<host>` | `ok`, or `404` for a name the host does not serve at a fixed address ([above](#certificates-on-demand-tlsask)); needs no token |
-| `GET /v1/admin/linked-files` with `$PB_HOST_DOMAINS_TOKEN` | `{ files }`: the asset pipeline's file names that any kept deploy's pages, feeds and scripts mention, for pb-api's asset garbage collector; `404` when the token is not set. Also at the host's internal names, never at a site's address |
+| `GET /v1/admin/linked-files` with pb-api's gc token | `{ files, sites }`: the asset pipeline's file names that any kept deploy's pages, feeds and scripts mention, in all and by site, for pb-api's asset garbage collector (each site's keep only its members' assets); `404` without `--deploy-keys`. The token is pb-api's own (`sub` pb-api, no site, `act` `["gc"]`, signed per run): no deploy token reaches it. Also at the host's internal names, never at a site's address |
 
 A deploy lists its files by content hash first, and only the files the host does not have are uploaded, so an
 unchanged image is never sent twice. Each upload must have exactly the size and SHA-256 the deploy listed, and only

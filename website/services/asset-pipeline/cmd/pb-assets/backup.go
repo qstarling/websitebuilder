@@ -15,6 +15,7 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/gc"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
 )
 
 // backup copies a store to a new folder with the same layout, while the
@@ -61,6 +62,9 @@ func copyStore(root, dest string, warn io.Writer) (copied, error) {
 	if _, err := os.Stat(filepath.Join(root, "assets")); err != nil {
 		return n, fmt.Errorf("no asset store at %s: %w", root, err)
 	}
+	if err := store.CheckFormat(root); err != nil {
+		return n, err
+	}
 	if err := os.Mkdir(dest, 0o755); err != nil {
 		return n, err
 	}
@@ -105,6 +109,10 @@ func copyInto(root, out string, warn io.Writer, n *copied) error {
 		return err
 	}
 	if err := copyQuarantineFiles(root, out, n, have); err != nil {
+		return err
+	}
+	// Under the lock too: a mark raises the format before it changes anything.
+	if err := copyFile(filepath.Join(root, store.FormatFile), filepath.Join(out, store.FormatFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	ledger, err := readLedger(root)

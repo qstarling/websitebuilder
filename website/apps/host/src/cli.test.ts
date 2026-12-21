@@ -81,9 +81,9 @@ describe('pb-host serve options', () => {
     const file = parse(['serve', '--domains', '/etc/pb/domains.json'], { PB_HOST_DOMAINS_TOKEN: 't' });
     expect(file.ok && file.options.domains).toBe('/etc/pb/domains.json');
     expect(file.ok && file.options.domainsToken).toBeUndefined();
-    // The same token reads the linked files, with or without a domain map.
-    expect(file.ok && file.options.adminToken).toBe('t');
-    expect(parse(['serve'], { PB_HOST_DOMAINS_TOKEN: 't' })).toMatchObject({ ok: true, options: { adminToken: 't' } });
+    // The domain map's token reads nothing else: pb-api reads the linked files with its gc tokens.
+    const bare = parse(['serve'], { PB_HOST_DOMAINS_TOKEN: 't' });
+    expect(bare.ok && JSON.stringify(bare.options)).not.toContain('"t"');
     expect(message(['serve', '--domains', url])).toContain('$PB_HOST_DOMAINS_TOKEN');
     expect(message(['serve', '--domains-token', 'x'])).toContain("Unknown option '--domains-token'");
   });

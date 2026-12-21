@@ -188,6 +188,19 @@ func (l *Ledger) Owners() (owned, pending map[string]bool) {
 	return owned, pending
 }
 
+// Holders are the users whose quota holds the upload hash.
+func (l *Ledger) Holders(hash string) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var subs []string
+	for sub, hashes := range l.used {
+		if _, have := hashes[hash]; have {
+			subs = append(subs, sub)
+		}
+	}
+	return subs
+}
+
 // Free gives every user who holds the upload hash its bytes back, with a freed
 // line each: the garbage collector deleted its asset. It leaves them, and
 // reports false, while any upload of the hash is under way or stored reports

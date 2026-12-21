@@ -99,11 +99,13 @@ func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]pip
 // uploaded again meanwhile keeps its quota: only the quarantined copy goes. A
 // dry run leaves out the assets live names, which a real mark has put back.
 //
-// next.Unfreed holds, by asset id, the upload hashes whose quota an earlier
-// purge left because an upload of them was under way: purge gives each back
-// once that upload has ended without storing the asset, and adds those it
-// leaves now, committing next before it deletes their quarantined records.
-// A dry run's next is nil.
+// next.Unfreed holds, by asset id, the upload hashes whose quota is still to
+// give back: purge gives each back once no upload of it is under way and its
+// quarantined copy is gone. A day's assets are added to it, and next
+// committed, before the day's folder is removed, and their quota is given
+// back only after: an interrupted purge leaves no restorable copy whose quota
+// was given back, and the next mark gives back what it did not. A dry run's
+// next is nil.
 //
 // A real purge returns stop's error, if any, before each day it deletes.
 func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state, stop func() error) ([]string, error) {
@@ -112,7 +114,12 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state,
 		if err := stop(); err != nil {
 			return []string{}, err
 		}
+		inQuarantine := quarantinedSet(root)
 		for id, hash := range maps.Clone(next.Unfreed) {
+			// Its copy goes first, with its day, below.
+			if inQuarantine[id] {
+				continue
+			}
 			if err := c.free(id, hash, next.Unfreed); err != nil {
 				return []string{}, err
 			}
@@ -135,6 +142,7 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state,
 			return deleted, err
 		}
 		folder := filepath.Join(dir(root), "quarantine", day)
+		hashes := map[string]string{}
 		for _, id := range ids {
 			asset, err := readRecord(filepath.Join(folder, "assets", id+".json"))
 			if err != nil {
@@ -146,24 +154,40 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state,
 				}
 				continue
 			}
+			hashes[id], _ = strings.CutPrefix(asset.Hash, "sha256:")
+			next.Unfreed[id] = hashes[id]
+		}
+		if dryRun {
+			continue
+		}
+		// The quota is owed before the copies go, and given back after.
+		if err := c.commit(*next); err != nil {
+			return deleted, err
+		}
+		if err := os.RemoveAll(folder); err != nil {
+			return deleted, err
+		}
+		if err := store.SyncDir(filepath.Dir(folder)); err != nil {
+			return deleted, err
+		}
+		inQuarantine := quarantinedSet(root)
+		for _, id := range ids {
 			deleted = append(deleted, id)
-			hash, _ := strings.CutPrefix(asset.Hash, "sha256:")
-			if err := c.free(id, hash, next.Unfreed); err != nil {
-				return deleted, err
-			}
 			c.deletedTotal.Add(1)
 			c.log.Info("asset deleted", "id", id)
 			if err := logEvent(root, Event{At: now, Event: "delete", ID: id}); err != nil {
 				return deleted, err
 			}
+			// Quarantined again since, on a later day: given back once that copy goes.
+			if inQuarantine[id] {
+				continue
+			}
+			if err := c.free(id, hashes[id], next.Unfreed); err != nil {
+				return deleted, err
+			}
 		}
-		if !dryRun {
-			if err := c.commit(*next); err != nil {
-				return deleted, err
-			}
-			if err := os.RemoveAll(folder); err != nil {
-				return deleted, err
-			}
+		if err := c.commit(*next); err != nil {
+			return deleted, err
 		}
 	}
 	return deleted, err
@@ -221,6 +245,15 @@ func quarantinedIDs(root, day string) ([]string, error) {
 		}
 	}
 	return ids, err
+}
+
+// quarantinedSet is the ids of the quarantined records quarantined reads.
+func quarantinedSet(root string) map[string]bool {
+	ids := map[string]bool{}
+	for _, a := range quarantined(root) {
+		ids[a.ID] = true
+	}
+	return ids
 }
 
 // quarantined reads every quarantined record, skipping those it cannot.

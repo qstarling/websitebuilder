@@ -61,7 +61,9 @@ again.
 
 `pb-assets check -store <dir>` reads a store, or a backup, and changes nothing. It checks that every asset record
 parses and is named for its id, and that every file it names exists with the hash prefix in its name (`-verify` also
-reads each and compares its full SHA-256); that the ledger parses (a torn last line, from a crash mid-write, is a
+reads each and compares its full SHA-256); the same of every record in the garbage collector's quarantine, whose
+files may be in the store's `files/` or any day's of the quarantine, so a backup that checks clean can restore every
+quarantined asset; that the ledger parses (a torn last line, from a crash mid-write, is a
 warning: the server drops it when it starts); and it warns of temporary files older than an hour. Files no record
 names and ledger lines with no asset are notes. It exits 1 on any problem.
 
@@ -99,7 +101,7 @@ within a few seconds (run NTP). Dry runs ignore the deadline.
 
 pb-api reaches pb-assets and pb-host over compose's internal network, in plain http (`-assets-gc-assets-url
 http://pb-assets:8787`, `-assets-gc-host-url http://pb-host:8790`). The mark's token is signed for pb-assets alone,
-for the `gc` action alone, and expires in 5 minutes; pb-host's token is the shared secret pb-api already holds. Only
+for the `gc` action alone, and expires in 5 minutes; pb-host's is another such token, for pb-host. Only
 the containers on that network can see them. When the services run on different machines, give pb-api their https
 addresses instead: it takes plain http only for a name without a dot, or a loopback or private address.
 
@@ -110,6 +112,14 @@ editor shows the error, and the user uploads the file again once the server is b
 verifiers accept the old and the new form. The marks' deadline needs both upgraded: a pb-assets before it checks the
 token's expiry only when a mark arrives, and a pb-api before it lets its holds go as its request ends; neither breaks
 the other, so upgrade pb-assets first.
+
+**No way back past the first real collection.** Before a real mark first quarantines an asset, pb-assets writes the
+store's format, `1`, to `<store>/store-format` (backups copy it). From this release on, pb-assets refuses to start,
+back up, check or run a `gc` command on a store of a newer format than it reads, naming the format. Releases before
+this one do not look: they would start on such a store, read the ledger's quota releases as new charges (every
+deleted asset's quota would be charged again) and fail to find quarantined assets. So once `store-format` exists,
+going back to a release before this one means restoring a backup taken before the upgrade (and losing the uploads
+since), not just replacing the binary. Until then (dry-run marks only, the default) the binary can be swapped back.
 
 ## Monitor
 

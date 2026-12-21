@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -271,9 +272,15 @@ func TestLedgerFreedLines(t *testing.T) {
 	if len(owned) != 2 || !owned[hashOf("a")] || !pending[hashOf("c")] {
 		t.Fatalf("owners %v, pending %v", owned, pending)
 	}
+	if holders := l.Holders(hashOf("a")); !slices.Equal(slices.Sorted(slices.Values(holders)), []string{"usr_alice", "usr_bob"}) || l.Holders(hashOf("c")) != nil {
+		t.Fatalf("holders %v", holders)
+	}
 	record(false)
 	if freed, err := l.Free(hashOf("a"), func() bool { return false }); err != nil || !freed {
 		t.Fatal(freed, err)
+	}
+	if holders := l.Holders(hashOf("a")); holders != nil {
+		t.Fatalf("holders after freeing %v", holders)
 	}
 	if l.Used("usr_alice") != 5 || l.Used("usr_bob") != 0 {
 		t.Fatalf("after freeing: %d %d", l.Used("usr_alice"), l.Used("usr_bob"))

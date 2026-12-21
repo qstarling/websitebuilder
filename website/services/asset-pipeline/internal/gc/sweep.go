@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,15 +27,27 @@ type Ledger interface {
 	// of it is under way or stored reports its asset is in the store: it
 	// reports whether it did. No upload of the hash begins while stored runs.
 	Free(hash string, stored func() bool) (bool, error)
+	// Holders are the users (subs) whose quota holds an upload hash.
+	Holders(hash string) []string
 }
 
 // Live is a mark's live set: asset ids, upload hashes (`sha256:<hex>`, as in
 // AssetRef.hash) and file names. An asset is live when any of its id, its hash
-// or its files is in it.
+// or its files is in it, or one of its files is in Scoped's for one of its
+// holders.
 type Live struct {
 	IDs    []string `json:"ids"`
 	Hashes []string `json:"hashes"`
 	Files  []string `json:"files"`
+	// Scoped are file names that keep only the assets one of Users holds:
+	// pb-host's deploys of a site, for its members.
+	Scoped []Scoped `json:"scoped,omitempty"`
+}
+
+// Scoped are file names that count for some users' assets alone.
+type Scoped struct {
+	Users []string `json:"users"`
+	Files []string `json:"files"`
 }
 
 // Mark is what pb-api sends: POST /v1/admin/gc.
@@ -187,7 +200,7 @@ func (c *Collector) Mark(ctx context.Context, m Mark, notAfter time.Time) (Repor
 	now := c.now()
 	next := state{Instance: m.Instance, LastMarkAt: now, Candidates: map[string]time.Time{}, Unfreed: maps.Clone(prev.Unfreed)}
 	gap := !prev.LastMarkAt.IsZero() && now.Sub(prev.LastMarkAt) > c.opts.MaxGap
-	live := newLiveSet(m.Live)
+	live := newLiveSet(m.Live, c.ledger.Holders)
 	// Before the records are listed, so that an upload stored meanwhile is noted.
 	defer c.store.TrackWrites()()
 	// Before the records are listed too, so that the files of an asset put back
@@ -249,6 +262,13 @@ func (c *Collector) Mark(ctx context.Context, m Mark, notAfter time.Time) (Repor
 		}
 		report.Deleted, err = c.purge(now, live, true, nil, stop)
 		return report, err
+	}
+	// Before the first change a real mark makes: a release before the
+	// collector would read its quarantine and ledger releases wrongly.
+	if days, _ := quarantineDays(root); len(due) > 0 || len(days) > 0 || len(next.Unfreed) > 0 {
+		if err := store.RaiseFormat(root, store.FormatCollected); err != nil {
+			return report, err
+		}
 	}
 	day := filepath.Join(dir(root), "quarantine", now.UTC().Format(time.DateOnly))
 	for _, r := range due {
@@ -345,10 +365,15 @@ func (c *Collector) records() ([]record, map[string]int, error) {
 
 // liveSet is a Live, for lookups. Files are known by their content hash and
 // extension (fileKey), so a name pb-api's text scan ran on from the text
-// before it still counts.
-type liveSet struct{ ids, hashes, files map[string]bool }
+// before it still counts. scoped are the users each scoped file counts for,
+// and holders the users who hold an upload hash.
+type liveSet struct {
+	ids, hashes, files map[string]bool
+	scoped             map[string]map[string]bool
+	holders            func(hash string) []string
+}
 
-func newLiveSet(l Live) liveSet {
+func newLiveSet(l Live, holders func(hash string) []string) liveSet {
 	set := func(values []string, normal func(string) string) map[string]bool {
 		m := make(map[string]bool, len(values))
 		for _, v := range values {
@@ -358,7 +383,19 @@ func newLiveSet(l Live) liveSet {
 	}
 	same := func(s string) string { return s }
 	hex := func(s string) string { h, _ := strings.CutPrefix(strings.ToLower(s), "sha256:"); return h }
-	return liveSet{set(l.IDs, same), set(l.Hashes, hex), set(l.Files, fileKey)}
+	scoped := map[string]map[string]bool{}
+	for _, s := range l.Scoped {
+		for _, name := range s.Files {
+			key := fileKey(name)
+			if scoped[key] == nil {
+				scoped[key] = map[string]bool{}
+			}
+			for _, user := range s.Users {
+				scoped[key][user] = true
+			}
+		}
+	}
+	return liveSet{set(l.IDs, same), set(l.Hashes, hex), set(l.Files, fileKey), scoped, holders}
 }
 
 // fileKey is a file name without its slug: `<12 hex>.<ext>` of
@@ -375,6 +412,9 @@ func (l liveSet) has(a pipeline.Asset) bool {
 	}
 	for _, name := range a.Files() {
 		if l.files[fileKey(name)] {
+			return true
+		}
+		if users := l.scoped[fileKey(name)]; users != nil && slices.ContainsFunc(l.holders(hash), func(u string) bool { return users[u] }) {
 			return true
 		}
 	}

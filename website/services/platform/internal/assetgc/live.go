@@ -1,14 +1,15 @@
 // Package assetgc tells pb-assets which assets are still in use, so it can
 // collect the rest: every asset id, upload hash and file name in any kept
 // document of any project not yet purged (trashed ones included), and every
-// file pb-host's deploys link. The set is a deliberate superset; pb-assets
-// applies the grace period, the quarantine and the breakers
-// (services/asset-pipeline/internal/gc).
+// file pb-host's deploys link, each site's for the assets of its members
+// alone. The set is a deliberate superset; pb-assets applies the grace
+// period, the quarantine and the breakers (services/asset-pipeline/internal/gc).
 package assetgc
 
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 )
@@ -18,6 +19,16 @@ type Live struct {
 	IDs    []string `json:"ids"`
 	Hashes []string `json:"hashes"`
 	Files  []string `json:"files"`
+	// Scoped are files that keep an asset only when one of Users holds it in
+	// the ledger: a site's deploys', for its members, so text one site
+	// publishes does not keep another user's asset.
+	Scoped []Scoped `json:"scoped,omitempty"`
+}
+
+// Scoped are files that count for some users' assets alone.
+type Scoped struct {
+	Users []string `json:"users"`
+	Files []string `json:"files"`
 }
 
 // What a document can name an asset by. Documents are scanned as text, not
@@ -33,11 +44,14 @@ var (
 	linkedFile = regexp.MustCompile(`[a-z0-9][a-z0-9-]{0,47}(?:-[0-9]{1,5}w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)|\.[0-9a-f]{12}\.glb)`)
 )
 
-// liveSet collects a Live without repeats.
-type liveSet struct{ ids, hashes, files map[string]bool }
+// liveSet collects a Live without repeats; scoped are the sites' files, by site.
+type liveSet struct {
+	ids, hashes, files map[string]bool
+	scoped             map[string]Scoped
+}
 
 func newLiveSet() liveSet {
-	return liveSet{ids: map[string]bool{}, hashes: map[string]bool{}, files: map[string]bool{}}
+	return liveSet{ids: map[string]bool{}, hashes: map[string]bool{}, files: map[string]bool{}, scoped: map[string]Scoped{}}
 }
 
 // scan adds every asset id, hash and file name in a document. A document
@@ -80,5 +94,9 @@ func (s liveSet) live() Live {
 		slices.Sort(list)
 		return list
 	}
-	return Live{IDs: sorted(s.ids), Hashes: sorted(s.hashes), Files: sorted(s.files)}
+	var scoped []Scoped
+	for _, site := range slices.Sorted(maps.Keys(s.scoped)) {
+		scoped = append(scoped, s.scoped[site])
+	}
+	return Live{IDs: sorted(s.ids), Hashes: sorted(s.hashes), Files: sorted(s.files), Scoped: scoped}
 }

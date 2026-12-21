@@ -69,6 +69,9 @@ func MakeVectors() Vectors {
 	}
 	collect := Claims{Iss: Issuer, Aud: AudienceAssets, Sub: Issuer, Act: []string{ActGC},
 		Iat: now - 100, Nbf: now - 100, Exp: now - 100 + 300, Jti: "jti-vector-2222222222"}
+	// hostCollect is the token pb-api reads and holds pb-host's linked files with.
+	hostCollect := collect
+	hostCollect.Aud, hostCollect.Jti = AudienceHost, "jti-vector-3333333333"
 	sign := func(s *Signer, c Claims) string {
 		t, err := s.Sign(c)
 		if err != nil {
@@ -142,6 +145,11 @@ func MakeVectors() Vectors {
 		{Name: "valid gc token", Token: sign(signer, collect), Audience: AudienceAssets, Action: ActGC, Want: "ok", Sub: Issuer},
 		{Name: "gc token uploading", Token: sign(signer, collect), Audience: AudienceAssets, Action: ActUpload, Want: ReasonNotAllowed},
 		{Name: "upload token collecting", Token: sign(signer, upload()), Audience: AudienceAssets, Action: ActGC, Want: ReasonNotAllowed},
+		{Name: "valid gc token at pb-host", Token: sign(signer, hostCollect), Audience: AudienceHost, Action: ActGC, Want: "ok", Sub: Issuer},
+		host("gc token deploying", sign(signer, hostCollect), "blog", ActDeploy, ReasonWrongSite),
+		{Name: "gc token for pb-assets at pb-host", Token: sign(signer, collect), Audience: AudienceHost, Action: ActGC, Want: ReasonWrongAud},
+		{Name: "deploy token collecting", Token: good, Audience: AudienceHost, Action: ActGC, Want: ReasonWrongSite},
+		host("deploy token collecting on its site", good, "blog", ActGC, ReasonNotAllowed),
 		host("wrong site", good, "other-site", ActDeploy, ReasonWrongSite),
 		{Name: "upload token at pb-host", Token: sign(signer, upload()), Audience: AudienceHost, Site: "blog", Action: ActDeploy,
 			Want: ReasonWrongAud},

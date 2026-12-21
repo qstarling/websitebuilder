@@ -4,6 +4,7 @@
 //
 //	files/<file>           encoded images and models, named by their content hash, never rewritten
 //	assets/<id>.json       what each asset is made of (pipeline.Asset)
+//	store-format           the store's format (FormatFile), once the garbage collector has changed it
 //
 // Files are immutable: a name always means the same bytes, so they can
 // be served with a year-long cache lifetime and copied into a published site.
@@ -44,7 +45,11 @@ type keyLock struct {
 }
 
 // Open opens (creating it if needed) the store at root.
+// It refuses a store of a newer format than this release reads.
 func Open(root string) (*Store, error) {
+	if err := CheckFormat(root); err != nil {
+		return nil, err
+	}
 	for _, dir := range []string{"files", "assets"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 			return nil, fmt.Errorf("opening asset store: %w", err)
@@ -268,3 +273,6 @@ var syncDir = func(dir string) error {
 	defer f.Close()
 	return f.Sync()
 }
+
+// SyncDir makes a rename or removal in dir durable.
+func SyncDir(dir string) error { return syncDir(dir) }

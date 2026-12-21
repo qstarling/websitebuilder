@@ -16,8 +16,8 @@
  *       PUT  /v1/sites/{site}/deploys/{id}/files/{sha256}      upload one file the deploy is missing (raw body)
  *       POST /v1/sites/{site}/deploys/{id}/finish              finish it: serve its preview, and go live if asked
  *       POST /v1/sites/{site}/production                       make a finished deploy live: { deploy }
- *       GET  /v1/admin/linked-files                            the asset pipeline files kept deploys link (for pb-api)
- *       POST /v1/admin/linked-files/hold                       the same, and hold deploy finishes: { files, hold, holdMs }
+ *       GET  /v1/admin/linked-files                            the asset pipeline files kept deploys link (for pb-api): { files, sites }
+ *       POST /v1/admin/linked-files/hold                       the same, and hold deploy finishes: { files, sites, hold, holdMs }
  *       POST /v1/admin/linked-files/release?hold=<id>          end that hold
  *
  * Every API request needs a deploy token from pb-api (`Authorization: Bearer pbdt1.…`, checked with `deployKeys`) for
@@ -32,8 +32,8 @@
  *     POST finish                deploy, and promote when the deploy is for production
  *     POST production            promote
  *
- * The `/v1/admin/linked-files` routes need the token pb-api and the host share (`adminToken`), and answer 404 without
- * one. pb-api holds deploy finishes while its image garbage collection marks what is in use, so no deploy goes live
+ * The `/v1/admin/linked-files` routes need a gc token pb-api signs for itself (`sub` pb-api, no site, `act` `["gc"]`),
+ * checked with `deployKeys`, and answer 404 without them; no deploy token and no shared secret reaches them. pb-api holds deploy finishes while its image garbage collection marks what is in use, so no deploy goes live
  * linking an image the mark left out: finishes wait for the release, which comes within seconds, or for the hold to run
  * out (`holdMs`, 5 minutes), and a finish that waits longer than `holdWaitMs` (2 minutes) is refused with a 503
  * `deploy-held`, to try again.
@@ -46,7 +46,7 @@
  */
 
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { HOST_AUDIENCE, TOKEN_PREFIX, TokenError, authorizeClaims, verifyToken, type DeployAction, type TokenClaims } from './deploy-tokens.js';
+import { GC_ACTION, GC_SUBJECT, HOST_AUDIENCE, TOKEN_PREFIX, TokenError, authorizeClaims, verifyToken, type DeployAction, type TokenClaims } from './deploy-tokens.js';
 import type { KeySource } from './key-file.js';
 import type { DomainMap, DomainSource } from './domain-map.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -84,8 +84,6 @@ export interface HostConfig {
   deployKeys?: KeySource;
   /** A token for `GET /metrics` alone, for a host with deploy keys and no legacy token. */
   metricsToken?: string;
-  /** The token pb-api reads `GET /v1/admin/linked-files` with (the domain map's, PB_API_HOST_TOKEN); unset turns it off. */
-  adminToken?: string;
   /** Where pages' Content-Security-Policy comes from (default `manifest`: the deploy's `_headers`, else DEFAULT_CSP). */
   csp?: CspMode;
   /** HSTS's max-age in seconds, sent only when `sitesUrl` is https; 0 sends none. Default one year. */
@@ -272,7 +270,6 @@ export function createHost(config: HostConfig): Host {
   const now = config.now ?? Date.now;
   const legacyToken = config.token || undefined;
   const metricsToken = config.metricsToken || undefined;
-  const adminToken = config.adminToken || undefined;
   const cspMode = config.csp ?? 'manifest';
   const https = sites.protocol === 'https:';
   const hstsMaxAge = config.hstsMaxAge ?? 31_536_000;
@@ -374,6 +371,25 @@ export function createHost(config: HostConfig): Host {
       if (!(error instanceof TokenError)) throw error;
       if (error.reason === 'wrong-site') refuse('wrong-site', 403, 'wrong-site', `This deploy token is not for the site ${site}.`);
       refuse(error.reason, 403, 'not-allowed', `This deploy token does not allow ${action === 'promote' ? 'changing production' : action === 'deploy' ? 'deploying' : 'reading'} on ${site}.`);
+    }
+  }
+
+  /**
+   * Checks that the request carries pb-api's gc token: its own (`sub` pb-api), for no site, allowing only `gc`. The
+   * linked-file routes are off (404) without deploy keys.
+   */
+  function authoriseGC(req: IncomingMessage): void {
+    if (keys === undefined) throw new HostError(404, 'not-found', 'There is nothing here.');
+    const given = bearer(req);
+    if (!given.startsWith(TOKEN_PREFIX)) refuse(given === '' ? 'missing' : 'wrong-token', 401, 'unauthorized', 'The linked files need pb-api\'s gc token.');
+    try {
+      const claims = verifyToken(given, keys.current(), HOST_AUDIENCE, Math.floor(now() / 1000));
+      authorizeClaims(claims, undefined, GC_ACTION);
+      if (claims.sub !== GC_SUBJECT || claims.act.length !== 1) throw new TokenError('not-allowed');
+    } catch (error) {
+      if (!(error instanceof TokenError)) throw error;
+      const status = error.reason === 'wrong-site' || error.reason === 'not-allowed' ? 403 : 401;
+      refuse(error.reason, status, status === 403 ? 'not-allowed' : 'token-invalid', 'The linked files need pb-api\'s gc token.');
     }
   }
 
@@ -531,15 +547,13 @@ export function createHost(config: HostConfig): Host {
     }
     if (path === '/v1/admin/linked-files' && req.method === 'GET') {
       info.route = 'GET /v1/admin/linked-files';
-      if (adminToken === undefined) throw new HostError(404, 'not-found', 'There is nothing here.');
-      if (!sameToken(bearer(req), adminToken)) refuse('wrong-token', 401, 'unauthorized', 'The linked files need the token pb-api and the host share.');
-      sendJson(res, 200, { files: await store.linkedFiles() });
+      authoriseGC(req);
+      sendJson(res, 200, await store.linkedFiles());
       return true;
     }
     if ((path === '/v1/admin/linked-files/hold' || path === '/v1/admin/linked-files/release') && req.method === 'POST') {
       info.route = `POST ${path}`;
-      if (adminToken === undefined) throw new HostError(404, 'not-found', 'There is nothing here.');
-      if (!sameToken(bearer(req), adminToken)) refuse('wrong-token', 401, 'unauthorized', 'The linked files need the token pb-api and the host share.');
+      authoriseGC(req);
       if (path.endsWith('/hold')) {
         sendJson(res, 200, await store.holdLinkedFiles());
       } else {

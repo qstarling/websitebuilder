@@ -282,10 +282,6 @@ func TestAssetsGCFlags(t *testing.T) {
 	}
 	vars := map[string]string{EnvSecret: testSecret, EnvSigningKeyFile: key}
 	args := []string{"-dev", "-assets-url", "http://localhost:8787", "-host-url", "http://localhost:8790", "-assets-gc", "on"}
-	if _, err := parse(t, args, vars); err == nil || !strings.Contains(err.Error(), EnvHostToken) {
-		t.Errorf("on without the host token: %v", err)
-	}
-	vars[EnvHostToken] = "secret"
 	c, err = parse(t, append(args, "-assets-gc-every", "6h", "-assets-gc-assets-url", "http://pb-assets:8787"), vars)
 	if err != nil {
 		t.Fatal(err)

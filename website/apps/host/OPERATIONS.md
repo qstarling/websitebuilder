@@ -19,9 +19,10 @@ One `pb-host` process owns a store. Run it as its own user, owning `--root`, beh
 
 Sites are sent with security headers, each page's Content-Security-Policy from its deploy's `_headers`
 ([README](README.md#security-headers)). If the proxy in front sets a policy of its own, start pb-host with
-`--csp off` so the browser does not enforce both. Set `$PB_HOST_DOMAINS_TOKEN` to pb-api's `$PB_API_HOST_TOKEN` even
-without a domain map: pb-api's asset garbage collector reads the files deploys link with it, and stops if pb-host is
-configured there but cannot be read.
+`--csp off` so the browser does not enforce both. pb-api's asset garbage collector reads the files deploys link with
+a gc token it signs for itself, which pb-host checks with `--deploy-keys`: without the keys the route is off, and the
+collector stops if pb-host is configured there but cannot be read. `$PB_HOST_DOMAINS_TOKEN` reads the domain map
+only.
 
 ## Back up
 
@@ -65,8 +66,8 @@ Run it after a restore, after an upgrade, and now and then with `--verify` to ca
 Back up, read the release notes, then replace the package or image and restart. Deploys in progress fail and are
 retried by the editor or `pb deploy`. When a release changes the deploy tokens or the key list, upgrade pb-host before
 pb-api: verifiers accept the old and the new form. pb-api's image garbage collection needs a pb-host that takes its
-hold on deploy finishes (`POST /v1/admin/linked-files/hold`); until pb-host has it, pb-api's real marks fail and
-send nothing.
+hold on deploy finishes (`POST /v1/admin/linked-files/hold`), with its gc token, checked with `--deploy-keys`;
+upgrade pb-host first. Until pb-host has it, pb-api's real marks fail and send nothing.
 
 Once a day, for a few seconds, pb-api holds deploy finishes while it marks the images in use (pb-api's
 [OPERATIONS.md](../../services/platform/OPERATIONS.md#asset-garbage-collection)): a finish waits for the release,

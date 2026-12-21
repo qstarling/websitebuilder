@@ -100,7 +100,7 @@ describe('HostStore', () => {
     expect(record.linkedFiles).toEqual(['a-320w.0123456789ab.webp']);
     const reopened = await HostStore.open(root);
     expect(await reopened.getDeploy('blog', record.id)).toEqual(record);
-    expect(await reopened.linkedFiles()).toEqual(['a-320w.0123456789ab.webp']);
+    expect(await reopened.linkedFiles()).toEqual({ files: ['a-320w.0123456789ab.webp'], sites: { blog: ['a-320w.0123456789ab.webp'] } });
   });
 
   it('fails the linked files of a finished deploy whose file is gone, rather than leave its links out', async () => {
@@ -116,7 +116,7 @@ describe('HostStore', () => {
     const { deploy: pending } = await reopened.createDeploy('blog', [entry('index.html', '<img src="/files/b-320w.0123456789ab.webp">')], false);
     expect(pending.status).toBe('pending');
     await rm(path);
-    expect(await reopened.linkedFiles()).toEqual([]);
+    expect(await reopened.linkedFiles()).toEqual({ files: [], sites: {} });
   });
 
   describe('the hold on deploy finishes', () => {
@@ -143,7 +143,7 @@ describe('HostStore', () => {
       expect(store.releaseHold(hold)).toBe(true);
       expect((await finish).status).toBe('ready');
       expect((await store.getSite('blog')).production).toBe(id);
-      expect(await store.linkedFiles()).toEqual(['held-320w.0123456789ab.webp']);
+      expect((await store.linkedFiles()).files).toEqual(['held-320w.0123456789ab.webp']);
       expect(store.releaseHold(hold)).toBe(false);
     });
 
@@ -168,7 +168,7 @@ describe('HostStore', () => {
 
     it('does not hold back a plain list, or a deploy already finished', async () => {
       const done = await deploy('blog', { 'index.html': 'v1' });
-      expect(await store.linkedFiles()).toEqual([]);
+      expect((await store.linkedFiles()).files).toEqual([]);
       const id = await upload(store, { 'index.html': img });
       expect((await store.finishDeploy('blog', id)).status).toBe('ready');
       const { hold } = await store.holdLinkedFiles();
