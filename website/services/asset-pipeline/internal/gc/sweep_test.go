@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -25,6 +26,8 @@ type fakeLedger struct {
 	freed          []string
 	// during runs once, when a mark asks for the owners: after it listed the records.
 	during func()
+	// failFree, when set, is what Free fails with.
+	failFree error
 }
 
 func (l *fakeLedger) Owners() (owned, pending map[string]bool) {
@@ -43,6 +46,9 @@ func (l *fakeLedger) Owners() (owned, pending map[string]bool) {
 }
 
 func (l *fakeLedger) Free(hash string, stored func() bool) (bool, error) {
+	if l.failFree != nil {
+		return false, l.failFree
+	}
 	if l.pending[hash] || stored() {
 		return false, nil
 	}
@@ -327,7 +333,7 @@ func TestTouchesLastOneMark(t *testing.T) {
 	// An upload that begins during the mark keeps the asset, in a dry run as in a real mark.
 	for _, dry := range []bool{true, false} {
 		e.ledger.during = func() { e.c.Touch(hashOf("a")) }
-		if r, err := e.mark(Mark{DryRun: dry, Live: Live{IDs: []string{"x"}}}); err != nil || len(r.Quarantined) != 0 && !dry {
+		if r, err := e.mark(Mark{DryRun: dry, Live: Live{IDs: []string{"x"}}}); err != nil || len(r.Quarantined) != 0 {
 			t.Fatalf("dry run %v: %+v %v", dry, r, err)
 		}
 		if e.c.wasTouched(hashOf("a")) {
@@ -455,6 +461,77 @@ func TestQuotaOfAnUploadUnderWayIsFreedLater(t *testing.T) {
 	e.daily(79)
 	if st, _ := readState(e.st.Root()); len(st.Unfreed) != 0 || slices.Contains(e.ledger.freed, hashOf("b")) {
 		t.Fatalf("%+v %v", st, e.ledger.freed)
+	}
+}
+
+func TestUnfreedIsKeptUntilFreed(t *testing.T) {
+	e := newEnv(t, lenient())
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	e.daily(30)
+	day := filepath.Join("gc", "quarantine", e.now.Format(time.DateOnly))
+	e.ledger.pending[hashOf("a")] = true
+	e.now = e.now.Add(8 * Day)
+	// The note cannot be written: the quarantined record stays.
+	state := filepath.Join(e.st.Root(), "gc", "state.json")
+	e.ledger.during = func() {
+		if err := errors.Join(os.Remove(state), os.Mkdir(state, 0o755)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); err == nil || !e.exists(day, "assets", a.ID+".json") {
+		t.Fatalf("the record went without its note: %v", err)
+	}
+	if err := os.Remove(state); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); err != nil || !slices.Equal(r.Deleted, []string{a.ID}) || e.exists(day) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	// Resetting the instance keeps the note, and so does a release that fails.
+	if err := ResetInstance(e.st.Root(), e.now); err != nil {
+		t.Fatal(err)
+	}
+	delete(e.ledger.pending, hashOf("a"))
+	e.ledger.failFree = errors.New("the ledger is full")
+	e.now = e.now.Add(Day)
+	if _, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); !errors.Is(err, e.ledger.failFree) {
+		t.Fatalf("the release did not fail: %v", err)
+	}
+	if st, _ := readState(e.st.Root()); st.Unfreed[a.ID] != hashOf("a") {
+		t.Fatalf("not noted: %+v", st)
+	}
+	e.ledger.failFree = nil
+	e.now = e.now.Add(Day)
+	if _, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); err != nil || !slices.Equal(e.ledger.freed, []string{hashOf("a")}) {
+		t.Fatalf("freed %v: %v", e.ledger.freed, err)
+	}
+	if st, _ := readState(e.st.Root()); len(st.Unfreed) != 0 {
+		t.Fatalf("still noted: %+v", st)
+	}
+}
+
+func TestDryRunCountsWhatItWouldPutBack(t *testing.T) {
+	e := newEnv(t, Options{Grace: Day, MaxGap: 72 * time.Hour, Quarantine: 100 * Day, MaxFraction: 0.1})
+	q := e.put("q", true, "q-640w.aaaaaaaaaaaa.webp")
+	e.daily(0)
+	e.now = e.now.Add(Day)
+	if r, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}, Force: true}); err != nil || !slices.Equal(r.Quarantined, []string{q.ID}) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	// 9 owned assets in the store, 1 of them due, and 1 in the quarantine that the mark puts back: 10 owned, at most 1 may go.
+	live := []string{q.ID}
+	for i := range 8 {
+		live = append(live, e.put(fmt.Sprint("live", i), true).ID)
+	}
+	d := e.put("d", true, "d-640w.bbbbbbbbbbbb.webp")
+	e.now = e.now.Add(Day)
+	e.mark(Mark{Live: Live{IDs: live[1:]}})
+	e.now = e.now.Add(Day)
+	for _, dry := range []bool{true, false} {
+		r, err := e.mark(Mark{DryRun: dry, Live: Live{IDs: live}})
+		if err != nil || r.Owned != 10 || r.Live != 9 || !slices.Equal(r.Quarantined, []string{d.ID}) || !slices.Equal(r.Restored, []string{q.ID}) {
+			t.Fatalf("dry run %v: %+v %v", dry, r, err)
+		}
 	}
 }
 

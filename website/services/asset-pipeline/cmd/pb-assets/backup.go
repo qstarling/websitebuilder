@@ -20,7 +20,8 @@ import (
 // backup copies a store to a new folder with the same layout, while the
 // server may be running: records first, then the files they name, then, with
 // the garbage collector's lock held (gc.LockStore), the records stored or put
-// back meanwhile, the collector's state and quarantine, and the ledger up to
+// back meanwhile, the collector's state and quarantine with the store's files
+// its records name, and the ledger up to
 // its last whole line (or M3's ledger.json, converted). Files never change
 // once written, and a record is copied only with every file it names; while
 // the lock is held no mark moves an asset between the store and the
@@ -101,6 +102,9 @@ func copyInto(root, out string, warn io.Writer, n *copied) error {
 		return err
 	}
 	if err := copyGC(filepath.Join(root, "gc"), filepath.Join(out, "gc")); err != nil {
+		return err
+	}
+	if err := copyQuarantineFiles(root, out, n, have); err != nil {
 		return err
 	}
 	ledger, err := readLedger(root)
@@ -209,6 +213,39 @@ func copyGC(from, to string) error {
 		return nil
 	}
 	return err
+}
+
+// copyQuarantineFiles copies the files the quarantined records in out name
+// that are in the store's files, not the quarantine: another record named
+// them when the asset was quarantined, and may have stopped since.
+func copyQuarantineFiles(root, out string, n *copied, have map[string]bool) error {
+	paths, err := filepath.Glob(filepath.Join(out, "gc", "quarantine", "*", "assets", "*.json"))
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		var asset pipeline.Asset
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &asset) != nil {
+			// As the collector, which skips a record it cannot read.
+			continue
+		}
+		for _, name := range asset.Files() {
+			if have[name] || !pipeline.IsFileName(name) {
+				continue
+			}
+			err := copyFile(filepath.Join(root, "files", name), filepath.Join(out, "files", name))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // in the quarantine
+			}
+			if err != nil {
+				return err
+			}
+			have[name] = true
+			n.files++
+		}
+	}
+	return nil
 }
 
 // wholeLines is an append-only JSON lines file up to its last whole line: a

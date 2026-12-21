@@ -31,7 +31,8 @@ pb-assets backup -store /var/lib/pb-assets -out /var/backups/pb-assets/$(date +%
 
 It is safe while the server runs. It copies the asset records and the files they name, then takes the garbage
 collector's lock (`<store>/.gc-lock`; a mark waits for it meanwhile) and copies the records stored or put back since,
-the collector's state and quarantine (`gc/`), and the quota ledger (`ledger.jsonl`, or an older release's
+the collector's state and quarantine (`gc/`, with the store's files its records name: those another record named when
+the asset was quarantined), and the quota ledger (`ledger.jsonl`, or an older release's
 `ledger.json`, converted) up to its last whole line. So every asset is in the backup's store or its quarantine,
 never in neither; one quarantined during the first part may be in both, and the store's copy wins. The ledger goes last, so
 a restored store mostly counts an upload stored meanwhile without holding it, which overcharges its user a little.
@@ -82,7 +83,7 @@ After any restore of pb-api's database (`pb-api restore`, or `pb-api check -afte
 database, pb-api's marks carry a new instance id and are refused as `foreign-instance`. Check that it holds every
 project (a backup older than the asset store lacks the projects made since, whose assets would then be collected),
 then run `pb-assets gc reset-instance -store <dir>`, which is safe while the server runs: the next mark's pb-api is
-pinned, and every grace period starts again.
+pinned, and every grace period starts again. The quota still to give back for deleted assets (`unfreed`) is kept.
 
 While a real mark is under way (from pb-api's second look at recent revisions until pb-assets answers, a few seconds
 a day), pb-api holds back revision pushes and new projects, and pb-host holds back deploy finishes, so nothing starts

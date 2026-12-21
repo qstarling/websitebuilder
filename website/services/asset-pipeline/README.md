@@ -258,7 +258,8 @@ those some user's quota holds in the ledger; ones made with `add` or the legacy 
   runs never shorten the grace period.
 - A quarantined asset is deleted `-gc-quarantine` (7d) after its day, and its quota freed. Freeing waits under the
   ledger's lock for any upload of the same file: while one is under way, the charge stays, and a later mark frees it
-  (`unfreed` in `gc/state.json`) unless that upload stored the asset again.
+  (`unfreed` in `gc/state.json`, written before the quarantined copy goes and kept, even by `gc reset-instance`, until
+  the quota is given back) unless that upload stored the asset again.
   `pb-assets gc restore <id>` puts it back meanwhile, and so does a mark that names it; `pb-assets gc status` lists
   the state.
 - An asset is in the mark when its id, its upload hash or one of its files is. Files are matched by their content

@@ -166,12 +166,22 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 	defer c.store.TrackWrites()()
 	// Before the records are listed too, so that the files of an asset put back
 	// count as named, and a due asset sharing one leaves it.
-	if report.Restored, err = c.restoreLive(live, now, m.DryRun); err != nil {
+	restored, err := c.restoreLive(live, now, m.DryRun)
+	for _, a := range restored {
+		report.Restored = append(report.Restored, a.ID)
+	}
+	if err != nil {
 		return report, err
 	}
 	records, named, err := c.records()
 	if err != nil {
 		return report, err
+	}
+	if m.DryRun {
+		// As a real mark counts them, put back.
+		for _, a := range restored {
+			records = append(records, newRecord(a, now))
+		}
 	}
 	owned, pending := c.ledger.Owners()
 	var due []record
@@ -228,7 +238,7 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 	if next.Unfreed == nil {
 		next.Unfreed = map[string]string{}
 	}
-	report.Deleted, err = c.purge(now, live, false, next.Unfreed)
+	report.Deleted, err = c.purge(now, live, false, &next)
 	return report, errors.Join(err, c.commit(next))
 }
 
@@ -244,6 +254,11 @@ func (c *Collector) commit(next state) error {
 	}
 	c.candidates.Store(int64(len(next.Candidates)))
 	return nil
+}
+
+func newRecord(asset pipeline.Asset, mod time.Time) record {
+	hash, _ := strings.CutPrefix(asset.Hash, "sha256:")
+	return record{asset: asset, hash: hash, mod: mod}
 }
 
 // records reads every asset record, with how many records name each file.
@@ -271,8 +286,7 @@ func (c *Collector) records() ([]record, map[string]int, error) {
 		for _, name := range asset.Files() {
 			named[name]++
 		}
-		hash, _ := strings.CutPrefix(asset.Hash, "sha256:")
-		records = append(records, record{asset: asset, hash: hash, mod: info.ModTime()})
+		records = append(records, newRecord(asset, info.ModTime()))
 	}
 	return records, named, nil
 }

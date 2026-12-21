@@ -67,11 +67,11 @@ func (c *Collector) quarantine(r record, day string, named map[string]int) (bool
 // restoreLive puts back every quarantined asset the live set names, or with
 // dryRun only lists them: a site uses it again, say a version pushed again
 // from an editor's history.
-func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]string, error) {
+func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]pipeline.Asset, error) {
 	root := c.store.Root()
-	restored := []string{}
+	var restored []pipeline.Asset
 	for _, asset := range quarantined(root) {
-		if !live.has(asset) || slices.Contains(restored, asset.ID) {
+		if !live.has(asset) || slices.ContainsFunc(restored, func(a pipeline.Asset) bool { return a.ID == asset.ID }) {
 			continue
 		}
 		unlock := c.store.Lock(asset.ID)
@@ -79,10 +79,10 @@ func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]str
 		switch {
 		case err == nil: // uploaded again: the quarantined copy goes in time
 		case dryRun:
-			restored = append(restored, asset.ID)
+			restored = append(restored, asset)
 		default:
 			if err = restore(root, asset.ID, now); err == nil {
-				restored = append(restored, asset.ID)
+				restored = append(restored, asset)
 				c.log.Info("asset restored: a site uses it again", "id", asset.ID)
 			}
 		}
@@ -99,15 +99,16 @@ func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]str
 // uploaded again meanwhile keeps its quota: only the quarantined copy goes. A
 // dry run leaves out the assets live names, which a real mark has put back.
 //
-// unfreed holds, by asset id, the upload hashes whose quota an earlier purge
-// left because an upload of them was under way: purge gives each back once
-// that upload has ended without storing the asset, and adds those it leaves
-// now.
-func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, unfreed map[string]string) ([]string, error) {
+// next.Unfreed holds, by asset id, the upload hashes whose quota an earlier
+// purge left because an upload of them was under way: purge gives each back
+// once that upload has ended without storing the asset, and adds those it
+// leaves now, committing next before it deletes their quarantined records.
+// A dry run's next is nil.
+func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state) ([]string, error) {
 	root := c.store.Root()
 	if !dryRun {
-		for id, hash := range maps.Clone(unfreed) {
-			if err := c.free(id, hash, unfreed); err != nil {
+		for id, hash := range maps.Clone(next.Unfreed) {
+			if err := c.free(id, hash, next.Unfreed); err != nil {
 				return []string{}, err
 			}
 		}
@@ -137,7 +138,7 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, unfreed map[
 			}
 			deleted = append(deleted, id)
 			hash, _ := strings.CutPrefix(asset.Hash, "sha256:")
-			if err := c.free(id, hash, unfreed); err != nil {
+			if err := c.free(id, hash, next.Unfreed); err != nil {
 				return deleted, err
 			}
 			c.deletedTotal.Add(1)
@@ -147,6 +148,9 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, unfreed map[
 			}
 		}
 		if !dryRun {
+			if err := c.commit(*next); err != nil {
+				return deleted, err
+			}
 			if err := os.RemoveAll(folder); err != nil {
 				return deleted, err
 			}
@@ -157,24 +161,23 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, unfreed map[
 
 // free gives back the quota of the deleted asset id, with upload hash, unless
 // the asset is in the store again; while an upload of it is under way, it
-// notes it in unfreed for a later mark.
+// notes it in unfreed for a later mark, and keeps a note there until it is
+// done.
 func (c *Collector) free(id, hash string, unfreed map[string]string) error {
-	delete(unfreed, id)
-	if hash == "" {
-		return nil
-	}
 	stored := func() bool {
 		_, err := c.store.Get(id)
 		return !errors.Is(err, store.ErrNotFound)
 	}
-	freed := false
-	if !c.wasTouched(hash) {
+	freed := hash == ""
+	if !freed && !c.wasTouched(hash) {
 		var err error
 		if freed, err = c.ledger.Free(hash, stored); err != nil {
 			return err
 		}
 	}
-	if !freed && !stored() {
+	if freed || stored() {
+		delete(unfreed, id)
+	} else {
 		unfreed[id] = hash
 	}
 	return nil
@@ -249,14 +252,19 @@ func Restore(root, id string, now time.Time) error {
 
 // ResetInstance forgets the pb-api instance the store took its first mark
 // from, and every candidate: the next mark's pb-api is the store's, and every
-// grace period starts again. It is for a pb-api whose database was restored.
+// grace period starts again. The quota still to give back stays noted. It is
+// for a pb-api whose database was restored.
 func ResetInstance(root string, now time.Time) error {
 	unlock, err := LockStore(root)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if err := os.Remove(filepath.Join(dir(root), "state.json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	st, err := readState(root)
+	if err != nil {
+		return err
+	}
+	if err := (state{Candidates: map[string]time.Time{}, Unfreed: st.Unfreed}).write(root); err != nil {
 		return err
 	}
 	return logEvent(root, Event{At: now, Event: "reset-instance"})
