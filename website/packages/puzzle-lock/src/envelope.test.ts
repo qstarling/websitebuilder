@@ -51,7 +51,9 @@ describe('test vectors', () => {
     const sealed = await sealWith(key, vector.markdown, bytes(vector.iv));
     expect(sealed.content).toEqual({ iv: vector.expected.iv, ct: vector.expected.ct });
     expect(fromBase64Url(sealed.content.ct).length).toBe(vector.expected.plaintextLength + 16);
-    expect(await unlock(sealed, attempt(vector))).toBe(vector.markdown);
+    // The vectors at 1000 iterations are below what a lock may use, so only the one at the default opens.
+    if (vector.iterations < ITERATIONS.min) await refuses(unlock(sealed, attempt(vector)), 'invalid-input');
+    else expect(await unlock(sealed, attempt(vector))).toBe(vector.markdown);
   });
 
   it('makes the same lock through createLock at the default iteration count', async () => {
@@ -157,7 +159,7 @@ describe('locks', () => {
     ['the plies', (e) => ({ ...e, plies: e.plies + 1 })],
     ['the secret', (e) => ({ ...e, secret: 'none' })],
     ['the start', (e) => ({ ...e, start: e.start!.replace(' 0 1', ' 0 2') })],
-    ['the mode', (e) => ({ ...e, mode: 'hidden-start' })],
+    ['the mode', (e) => ({ ...e, mode: 'hidden-start', start: undefined })],
     ['the ciphertext', (e) => ({ ...e, content: { ...e.content, ct: `${e.content.ct[0] === 'A' ? 'B' : 'A'}${e.content.ct.slice(1)}` } })],
     ['the IV', (e) => ({ ...e, content: { ...e.content, iv: `${e.content.iv[0] === 'A' ? 'B' : 'A'}${e.content.iv.slice(1)}` } })],
   ])('fails to open once %s is changed', async (_field, tamper) => {
@@ -170,6 +172,45 @@ describe('locks', () => {
     const envelope = await sealContent(await createLock(recall()), 'x');
     await refuses(unlock({ ...envelope, v: 2 as 1 }, { blockId: 'b1', moves: recall().moves }), 'unsupported');
     await refuses(unlock({ ...envelope, kdf: { alg: 'Argon2id' as 'PBKDF2-SHA256', iter: 1 } }, { blockId: 'b1', moves: recall().moves }), 'unsupported');
+  });
+
+  it.each<[string, (envelope: LockEnvelope) => unknown, string]>([
+    ['an iteration count over the bound', (e) => ({ ...e, kdf: { ...e.kdf, iter: 1e12 } }), 'invalid-input'],
+    ['an iteration count of zero', (e) => ({ ...e, kdf: { ...e.kdf, iter: 0 } }), 'invalid-input'],
+    ['a fractional iteration count', (e) => ({ ...e, kdf: { ...e.kdf, iter: 100_000.5 } }), 'invalid-input'],
+    ['an iteration count as text', (e) => ({ ...e, kdf: { ...e.kdf, iter: '100000' } }), 'invalid-input'],
+    ['no kdf', (e) => ({ ...e, kdf: undefined }), 'unsupported'],
+    ['an unknown game', (e) => ({ ...e, game: 'go' }), 'unsupported'],
+    ['an inherited game name', (e) => ({ ...e, game: 'toString' }), 'unsupported'],
+    ['an unknown mode', (e) => ({ ...e, mode: 'puzzle' }), 'unsupported'],
+    ['an unknown secret', (e) => ({ ...e, secret: 'server' }), 'unsupported'],
+    ['too many plies', (e) => ({ ...e, plies: 81 }), 'wrong-length'],
+    ['fractional plies', (e) => ({ ...e, plies: 2.5 }), 'wrong-length'],
+    ['a short salt', (e) => ({ ...e, salt: 'AAAA' }), 'invalid-input'],
+    ['a long start', (e) => ({ ...e, start: 'x'.repeat(121) }), 'invalid-input'],
+    ['a recall lock without its start', (e) => ({ ...e, start: undefined }), 'invalid-input'],
+  ])('refuses an envelope with %s before deriving anything', async (_what, change, code) => {
+    const envelope = change(await sealContent(await createLock(recall()), 'x')) as LockEnvelope;
+    await refuses(unlock(envelope, { blockId: 'b1', moves: recall().moves }), code);
+  });
+
+  it.each<[string, (content: LockEnvelope['content']) => unknown]>([
+    ['a short IV', (c) => ({ ...c, iv: c.iv.slice(4) })],
+    ['an IV that is not base64url', (c) => ({ ...c, iv: `${c.iv.slice(1)}+` })],
+    ['a ciphertext over 256 KiB', (c) => ({ ...c, ct: 'A'.repeat(349_548) })],
+    ['no ciphertext', (c) => ({ iv: c.iv })],
+    ['no content', () => undefined],
+  ])('refuses content with %s before decrypting', async (_what, change) => {
+    const lock = await createLock(recall());
+    const envelope = await sealContent(lock, 'x');
+    await refuses(openContent({ ...envelope, content: change(envelope.content) as LockEnvelope['content'] }, lock), 'invalid-input');
+  });
+
+  it('refuses a line longer than an envelope may record', async () => {
+    const moves = Array.from({ length: 81 }, (_, i) => (i % 4 === 0 ? '32-27' : i % 4 === 1 ? '1-6' : i % 4 === 2 ? '27-32' : '6-1'));
+    await refuses(createLock({ game: 'checkers', mode: 'recall', blockId: 'n', start: 'W:WK32:BK1', moves, iterations: FAST }), 'wrong-length');
+    const lock = await createLock({ game: 'checkers', mode: 'recall', blockId: 'n', start: 'W:WK32:BK1', moves: moves.slice(0, 80), iterations: FAST });
+    expect(validator.validateDef(await sealContent(lock, 'x'), 'SiteDocument', 'LockEnvelope')).toBe(true);
   });
 
   it('re-seals under the same salt and key with a fresh IV', async () => {
@@ -207,11 +248,12 @@ describe('locks', () => {
   });
 
   it('refuses decrypted content in a format it does not know', async () => {
-    const [vector] = vectors;
+    const vector = vectors.find((v) => v.iterations === ITERATIONS.default)!;
     const key = await crypto.subtle.importKey('raw', bytes(vector.expected.contentKey), 'AES-GCM', false, ['encrypt', 'decrypt']);
     const iv = bytes(vector.iv);
-    for (const plaintext of ['{"v":2,"markdown":"x"}', '{"v":1}', 'null']) {
-      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(vector.expected.additionalData) }, key, new TextEncoder().encode(plaintext));
+    const utf8 = (text: string) => new TextEncoder().encode(text);
+    for (const plaintext of [utf8('{"v":2,"markdown":"x"}'), utf8('{"v":1}'), utf8('null'), utf8('{"v":1,'), new Uint8Array([0x7b, 0xff, 0x7d])]) {
+      const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: bytes(vector.expected.additionalData) }, key, plaintext);
       const envelope = { ...header(vector), content: { iv: vector.expected.iv, ct: toBase64Url(new Uint8Array(ct)) } };
       await refuses(openContent(envelope, { header: header(vector), blockId: vector.blockId, key }), 'unsupported');
     }

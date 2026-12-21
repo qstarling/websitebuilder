@@ -90,12 +90,15 @@ describe(`locks in ${engine}`, () => {
         };
         const sealed = await lock.sealWith({ header, blockId: vector.blockId, key: await lock.contentKey(seed) }, vector.markdown, bytes(vector.iv));
         const attempt = { blockId: vector.blockId, moves: vector.moves, passphrase: vector.passphrase, start: vector.mode === 'recall' ? undefined : vector.start };
-        out.push({ seed: hex(seed), ct: sealed.content.ct, opened: await lock.unlock(sealed, attempt) });
+        const opened = await lock.unlock(sealed, attempt).catch((error: { code: string }) => error.code);
+        out.push({ seed: hex(seed), ct: sealed.content.ct, opened });
       }
       return out;
     }, vectorsJson);
-    const { vectors } = JSON.parse(vectorsJson) as { vectors: { markdown: string; expected: { seed: string; ct: string } }[] };
-    expect(results).toEqual(vectors.map((vector) => ({ seed: vector.expected.seed, ct: vector.expected.ct, opened: vector.markdown })));
+    const { vectors } = JSON.parse(vectorsJson) as { vectors: { iterations: number; markdown: string; expected: { seed: string; ct: string } }[] };
+    // Below the lowest iteration count a lock may use, the page refuses to derive.
+    const opened = (vector: (typeof vectors)[number]) => (vector.iterations < 100_000 ? 'invalid-input' : vector.markdown);
+    expect(results).toEqual(vectors.map((vector) => ({ seed: vector.expected.seed, ct: vector.expected.ct, opened: opened(vector) })));
   });
 
   it('refuses a wrong line in the page too', async () => {

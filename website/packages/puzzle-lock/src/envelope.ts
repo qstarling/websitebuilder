@@ -13,7 +13,7 @@ import type { LockEnvelope } from '@portfolio-blog/schema-ts';
 import { concat, fromBase64Url, lengthPrefixed, toBase64Url, utf8 } from './bytes.js';
 import { LockError } from './errors.js';
 import { contentKey, deriveSeed, kdfInput } from './kdf.js';
-import { loadRules, type Game, type Mode } from './rules/index.js';
+import { GAMES, loadRules, type Game, type Mode } from './rules/index.js';
 
 export type { LockEnvelope };
 export type LockHeader = Omit<LockEnvelope, 'content'>;
@@ -21,9 +21,15 @@ export type LockHeader = Omit<LockEnvelope, 'content'>;
 /** PBKDF2 iteration counts: the default, the stronger choice, and the bounds the schema allows. */
 export const ITERATIONS = { default: 300_000, strong: 1_000_000, min: 100_000, max: 5_000_000 } as const;
 
-/** The largest padded plaintext, 256 KiB. */
+/** The largest padded plaintext, 256 KiB, and its ciphertext and tag in base64url. */
 const MAX_PLAINTEXT = 256 * 1024;
+const MAX_CT = Math.ceil(((MAX_PLAINTEXT + 16) * 4) / 3);
 const MIN_BUCKET = 1024;
+/** The schema's bounds on the other fields: a page or editor may be handed an envelope no schema has checked. */
+const MAX_PLIES = 80;
+const MAX_START = 120;
+const SALT = /^[A-Za-z0-9_-]{22}$/;
+const IV = /^[A-Za-z0-9_-]{16}$/;
 
 /** A derived content key and what it is bound to. The key cannot be exported. */
 export interface LockKey {
@@ -63,10 +69,30 @@ async function replay(game: Game, start: string, moves: readonly string[]): Prom
 const headerOf = ({ v, game, mode, start, secret, kdf, salt, plies }: LockHeader): LockHeader =>
   ({ v, game, mode, ...(start === undefined ? {} : { start }), secret, kdf: { alg: kdf.alg, iter: kdf.iter }, salt, plies });
 
+/**
+ * Refuses a header outside the format before anything is derived from it, so an envelope that no schema checked
+ * cannot ask for an unbounded key derivation.
+ */
+function checkHeader(header: LockHeader): void {
+  const { v, game, mode, start, secret, kdf, salt, plies } = header as Partial<Record<keyof LockHeader, unknown>> & { kdf?: { alg?: unknown; iter?: unknown } };
+  if (v !== 1 || kdf?.alg !== 'PBKDF2-SHA256' || !GAMES.includes(game as Game) || (mode !== 'recall' && mode !== 'hidden-start') || (secret !== 'none' && secret !== 'passphrase')) {
+    throw new LockError('unsupported', 'This lock was made by a newer version.');
+  }
+  const iter = kdf.iter;
+  if (typeof iter !== 'number' || !Number.isInteger(iter) || iter < ITERATIONS.min || iter > ITERATIONS.max) {
+    throw new LockError('invalid-input', `The iteration count must be a whole number from ${ITERATIONS.min} to ${ITERATIONS.max}.`);
+  }
+  if (typeof plies !== 'number' || !Number.isInteger(plies) || plies < (mode === 'recall' ? 1 : 0) || plies > MAX_PLIES) {
+    throw new LockError('wrong-length', `A line has ${mode === 'recall' ? 1 : 0} to ${MAX_PLIES} moves.`);
+  }
+  const startOk = mode === 'recall' ? typeof start === 'string' && start.length > 0 && start.length <= MAX_START : start === undefined;
+  if (!startOk || typeof salt !== 'string' || !SALT.test(salt)) throw new LockError('invalid-input', 'The lock is not in the format this version knows.');
+}
+
 /** The key for an existing lock's header (or envelope), from a visitor's attempt or the owner's replay. */
 export async function unlockKey(lockHeader: LockHeader, attempt: Attempt): Promise<LockKey> {
+  checkHeader(lockHeader);
   const header = headerOf(lockHeader);
-  if (header.v !== 1 || header.kdf.alg !== 'PBKDF2-SHA256') throw new LockError('unsupported', 'This lock was made by a newer version.');
   if (attempt.blockId === '') throw new LockError('invalid-input', 'A lock needs its block id.');
   const start = header.mode === 'recall' ? header.start : attempt.start;
   if (start === undefined || (header.mode === 'recall' && attempt.start !== undefined)) {
@@ -85,10 +111,6 @@ export async function unlockKey(lockHeader: LockHeader, attempt: Attempt): Promi
 /** A new lock with `salt`; `createLock` draws a fresh one. */
 export async function lockWith(spec: LockSpec, salt: Uint8Array): Promise<LockKey> {
   const { game, mode, iterations = ITERATIONS.default, ...attempt } = spec;
-  if (!Number.isInteger(iterations) || iterations < ITERATIONS.min || iterations > ITERATIONS.max) {
-    throw new LockError('invalid-input', `The iteration count must be a whole number from ${ITERATIONS.min} to ${ITERATIONS.max}.`);
-  }
-  if (mode === 'recall' && attempt.moves.length === 0) throw new LockError('wrong-length', 'A recall lock needs at least one move.');
   const start = await replay(game, attempt.start, attempt.moves);
   const header: LockHeader = {
     v: 1,
@@ -130,14 +152,21 @@ export const sealContent = (lock: LockKey, markdown: string): Promise<LockEnvelo
 /** The Markdown in `envelope`, or a `LockError` ('wrong-solution') if `lock` does not open it. */
 export async function openContent(envelope: LockEnvelope, lock: LockKey): Promise<string> {
   const { content, ...header } = envelope;
+  checkHeader(header);
+  const { iv, ct } = (content ?? {}) as Partial<LockEnvelope['content']>;
+  if (typeof iv !== 'string' || !IV.test(iv) || typeof ct !== 'string' || ct.length > MAX_CT) throw new LockError('invalid-input', 'The locked content is not in the format this version knows.');
   let plaintext: ArrayBuffer;
   try {
-    const iv = fromBase64Url(content.iv);
-    plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: additionalData(header, lock.blockId) }, lock.key, fromBase64Url(content.ct));
+    plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromBase64Url(iv), additionalData: additionalData(header, lock.blockId) }, lock.key, fromBase64Url(ct));
   } catch {
     throw new LockError('wrong-solution', 'That did not unlock it.');
   }
-  const body: unknown = JSON.parse(new TextDecoder().decode(plaintext));
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(plaintext));
+  } catch {
+    // Not UTF-8 JSON: refused below.
+  }
   if (typeof body !== 'object' || body === null || (body as { v?: unknown }).v !== 1 || typeof (body as { markdown?: unknown }).markdown !== 'string') {
     throw new LockError('unsupported', 'The locked content has a format this version does not know.');
   }
