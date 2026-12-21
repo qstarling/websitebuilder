@@ -8,7 +8,8 @@
 //
 // Layout under <store>/gc:
 //
-//	state.json                          the pinned pb-api instance, the last mark, each candidate's first sighting
+//	state.json                          the pinned pb-api instance, the last mark, each candidate's first sighting,
+//	                                    and the deleted assets whose quota is still to give back
 //	events.jsonl                        one line per quarantine, delete, restore and reset
 //	quarantine/<date>/assets/<id>.json  a quarantined record, no longer served
 //	quarantine/<date>/files/<file>      its files that no other record names
@@ -59,11 +60,14 @@ type state struct {
 	// Candidates are the owned assets not live at the last mark, by id, with
 	// when that was first seen.
 	Candidates map[string]time.Time `json:"candidates"`
+	// Unfreed are deleted assets whose quota is still held, because an upload
+	// of them was under way: by id, their upload hash (hex).
+	Unfreed map[string]string `json:"unfreed,omitempty"`
 }
 
 func dir(root string) string { return filepath.Join(root, "gc") }
 
-// lockFile, in the store's folder, is what lockStore locks.
+// lockFile, in the store's folder, is what LockStore locks.
 const lockFile = ".gc-lock"
 
 func readState(root string) (state, error) {

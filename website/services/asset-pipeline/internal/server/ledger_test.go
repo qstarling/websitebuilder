@@ -272,8 +272,8 @@ func TestLedgerFreedLines(t *testing.T) {
 		t.Fatalf("owners %v, pending %v", owned, pending)
 	}
 	record(false)
-	if err := l.Free(hashOf("a")); err != nil {
-		t.Fatal(err)
+	if freed, err := l.Free(hashOf("a"), func() bool { return false }); err != nil || !freed {
+		t.Fatal(freed, err)
 	}
 	if l.Used("usr_alice") != 5 || l.Used("usr_bob") != 0 {
 		t.Fatalf("after freeing: %d %d", l.Used("usr_alice"), l.Used("usr_bob"))
@@ -295,5 +295,46 @@ func TestLedgerFreedLines(t *testing.T) {
 	l.file.Close()
 	if l = openTestLedger(t, path); l.Used("usr_alice") != 5 {
 		t.Fatalf("an unheld freed line counted: %d", l.Used("usr_alice"))
+	}
+}
+
+func TestLedgerFreeLeavesUploadsAndStoredAssets(t *testing.T) {
+	l := openTestLedger(t, filepath.Join(t.TempDir(), "ledger.jsonl"))
+	storeFile(t, l, "usr_alice", "a", 10)
+	gone := func() bool { return false }
+	// Alice uploads it again: her charge is held, so it is not freed under the upload.
+	record, err := l.Reserve("usr_alice", hashOf("a"), 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, pending := l.Owners(); !pending[hashOf("a")] {
+		t.Fatal("the upload is not pending")
+	}
+	if freed, err := l.Free(hashOf("a"), gone); freed || err != nil {
+		t.Fatalf("freed during an upload: %v", err)
+	}
+	if err := record(true); err != nil || l.Used("usr_alice") != 10 {
+		t.Fatalf("stored: %d %v", l.Used("usr_alice"), err)
+	}
+	// Bob uploads it: the same.
+	record, err = l.Reserve("usr_bob", hashOf("a"), 10, 1<<40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed, _ := l.Free(hashOf("a"), gone); freed {
+		t.Fatal("freed during another user's upload")
+	}
+	record(false)
+	// The asset is in the store: its charge stays.
+	if freed, _ := l.Free(hashOf("a"), func() bool { return true }); freed || l.Used("usr_alice") != 10 {
+		t.Fatal("freed a stored asset's charge")
+	}
+	if freed, _ := l.Free(hashOf("a"), gone); !freed || l.Used("usr_alice") != 0 {
+		t.Fatal("not freed")
+	}
+	// Uploaded once more, it costs again.
+	storeFile(t, l, "usr_alice", "a", 10)
+	if l.Used("usr_alice") != 10 {
+		t.Fatalf("used %d", l.Used("usr_alice"))
 	}
 }

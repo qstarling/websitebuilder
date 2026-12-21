@@ -15,7 +15,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/gc"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
@@ -248,6 +250,60 @@ func TestGCCommandsAndBackup(t *testing.T) {
 	}
 	if code, stdout, _ := runIn(t, "gc", "status", "-store", out); code != 0 || stdout != "no mark yet\n0 candidates\n" {
 		t.Errorf("status after reset-instance: %d %q", code, stdout)
+	}
+}
+
+// A mark that puts an asset back from the quarantine while a backup runs: the
+// backup waits for it, and has the asset in the store or the quarantine.
+func TestBackupWaitsForAMark(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "store")
+	st, _ := store.Open(root)
+	ingest(t, st, 1)
+	asset := ingest(t, st, 2)
+	day := filepath.Join(root, "gc", "quarantine", "2026-03-01")
+	for _, sub := range []string{"assets", "files"} {
+		_ = os.MkdirAll(filepath.Join(day, sub), 0o755)
+	}
+	moves := [][2]string{
+		{filepath.Join(root, "assets", asset.ID+".json"), filepath.Join(day, "assets", asset.ID+".json")},
+		{filepath.Join(root, "files", asset.File), filepath.Join(day, "files", asset.File)},
+	}
+	for _, m := range moves {
+		if err := os.Rename(m[0], m[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock, err := gc.LockStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "b")
+	done := make(chan int)
+	go func() {
+		code, _, _ := runIn(t, "backup", "-store", root, "-out", out)
+		done <- code
+	}()
+	select {
+	case <-done:
+		t.Fatal("the backup copied the quarantine during a mark")
+	case <-time.After(100 * time.Millisecond):
+	}
+	// The mark puts it back, after the backup listed the store's records.
+	for _, m := range moves {
+		if err := os.Rename(m[1], m[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock()
+	if code := <-done; code != 0 {
+		t.Fatalf("backup: %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(out, "assets", asset.ID+".json")); err != nil {
+		t.Fatalf("the backup lacks the asset: %v", err)
+	}
+	if code, stdout, _ := runIn(t, "check", "-store", out, "-verify"); code != 0 || !strings.Contains(stdout, "checked 2 assets") {
+		t.Errorf("check: %d %s", code, stdout)
 	}
 }
 

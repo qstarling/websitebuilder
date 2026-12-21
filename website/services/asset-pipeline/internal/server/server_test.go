@@ -12,8 +12,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/imaging"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/model"
@@ -283,6 +286,27 @@ func TestIngestReprocessesWhenOptionsChange(t *testing.T) {
 	second, created, err := Ingest(st, data, "a.jpg", opts)
 	if err != nil || !created || len(second.Variants) != 4 {
 		t.Fatalf("new options: %v %v %d", err, created, len(second.Variants))
+	}
+}
+
+func TestIngestOfAStoredAssetRenewsIt(t *testing.T) {
+	st, _ := store.Open(t.TempDir())
+	data := testJPEG(t, 100, 100)
+	first, _, err := Ingest(st, data, "a.jpg", pipeline.DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := filepath.Join(st.Root(), "assets", first.ID+".json")
+	old := time.Now().AddDate(-1, 0, 0)
+	if err := os.Chtimes(record, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, err := Ingest(st, data, "a.jpg", pipeline.DefaultOptions()); err != nil || created {
+		t.Fatalf("%v %v", created, err)
+	}
+	// The garbage collector's grace period starts again: on disk, so a restart keeps it.
+	if info, err := os.Stat(record); err != nil || time.Since(info.ModTime()) > time.Hour {
+		t.Fatalf("the record was not renewed: %v", err)
 	}
 }
 

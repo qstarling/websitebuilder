@@ -12,19 +12,23 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/gc"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
 )
 
 // backup copies a store to a new folder with the same layout, while the
-// server may be running: records first, then the files they name, then the
-// garbage collector's state and quarantine, then the ledger up to its last
-// whole line (or M3's ledger.json, converted). Files never change once
-// written, and a record is copied only with every file it names. Copying the
-// ledger last means an upload stored meanwhile is mostly counted without its
-// record, which overcharges its user's quota. The server appends an upload's
-// ledger line just after storing its record, though, so a backup that ends in
-// that moment can hold the record without the charge: the restored store then
+// server may be running: records first, then the files they name, then, with
+// the garbage collector's lock held (gc.LockStore), the records stored or put
+// back meanwhile, the collector's state and quarantine, and the ledger up to
+// its last whole line (or M3's ledger.json, converted). Files never change
+// once written, and a record is copied only with every file it names; while
+// the lock is held no mark moves an asset between the store and the
+// quarantine, so every asset is in one or the other. Copying the ledger last
+// means an upload stored meanwhile is mostly counted without its record,
+// which overcharges its user's quota. The server appends an upload's ledger
+// line just after storing its record, though, so a backup that ends in that
+// moment can hold the record without the charge: the restored store then
 // undercounts that user by that one upload. An asset quarantined meanwhile may
 // be copied twice, in the store and in the quarantine; the collector then
 // keeps the store's copy.
@@ -78,12 +82,47 @@ func copyInto(root, out string, warn io.Writer, n *copied) error {
 			return err
 		}
 	}
+	// Most of the copying is done without the lock, so a mark waits only for
+	// what changed meanwhile and the quarantine.
+	done, have := map[string]bool{}, map[string]bool{}
+	if err := copyRecords(root, out, warn, n, done, have, false); err != nil {
+		return err
+	}
+	unlock, err := gc.LockStore(root)
+	if err != nil {
+		if _, statErr := os.Stat(filepath.Join(root, "gc")); !errors.Is(statErr, fs.ErrNotExist) {
+			return fmt.Errorf("the garbage collector's lock: %w", err)
+		}
+		// No collector has run on this store, so there is nothing for one to move.
+		unlock = func() {}
+	}
+	defer unlock()
+	if err := copyRecords(root, out, warn, n, done, have, true); err != nil {
+		return err
+	}
+	if err := copyGC(filepath.Join(root, "gc"), filepath.Join(out, "gc")); err != nil {
+		return err
+	}
+	ledger, err := readLedger(root)
+	if err != nil || ledger == nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(out, "ledger.jsonl"), wholeLines(ledger), 0o600)
+}
+
+// copyRecords copies the records not in done, with the files they name, and
+// adds them to done; have are the files copied already. A record with a file
+// gone is skipped: without the lock, the collector may have just moved it into
+// the quarantine; with it (locked), it is gone, and a warning says so.
+func copyRecords(root, out string, warn io.Writer, n *copied, done, have map[string]bool, locked bool) error {
 	records, err := readRecords(root)
 	if err != nil {
 		return err
 	}
-	have := map[string]bool{}
 	for _, rec := range records {
+		if done[rec.asset.ID] {
+			continue
+		}
 		ok := true
 		for _, name := range rec.asset.Files() {
 			if !pipeline.IsFileName(name) {
@@ -94,7 +133,9 @@ func copyInto(root, out string, warn io.Writer, n *copied) error {
 			}
 			err := copyFile(filepath.Join(root, "files", name), filepath.Join(out, "files", name))
 			if errors.Is(err, fs.ErrNotExist) {
-				fmt.Fprintf(warn, "skipped asset %s: its file %s is gone\n", rec.asset.ID, name)
+				if locked {
+					fmt.Fprintf(warn, "skipped asset %s: its file %s is gone\n", rec.asset.ID, name)
+				}
 				ok = false
 				break
 			}
@@ -108,17 +149,11 @@ func copyInto(root, out string, warn io.Writer, n *copied) error {
 			if err := os.WriteFile(filepath.Join(out, "assets", rec.asset.ID+".json"), rec.data, 0o644); err != nil {
 				return err
 			}
+			done[rec.asset.ID] = true
 			n.assets++
 		}
 	}
-	if err := copyGC(filepath.Join(root, "gc"), filepath.Join(out, "gc")); err != nil {
-		return err
-	}
-	ledger, err := readLedger(root)
-	if err != nil || ledger == nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(out, "ledger.jsonl"), wholeLines(ledger), 0o600)
+	return nil
 }
 
 // readLedger reads the store's ledger.jsonl or, in a store the server has not

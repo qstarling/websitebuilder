@@ -29,9 +29,11 @@ install -d -m 0700 /var/backups/pb-assets   # once
 pb-assets backup -store /var/lib/pb-assets -out /var/backups/pb-assets/$(date +%F)
 ```
 
-It is safe while the server runs. It copies the asset records, then the files they name (skipping a record whose
-files vanished meanwhile), then the garbage collector's state and quarantine (`gc/`), then the quota ledger
-(`ledger.jsonl`, or an older release's `ledger.json`, converted) up to its last whole line. The ledger goes last, so
+It is safe while the server runs. It copies the asset records and the files they name, then takes the garbage
+collector's lock (`<store>/.gc-lock`; a mark waits for it meanwhile) and copies the records stored or put back since,
+the collector's state and quarantine (`gc/`), and the quota ledger (`ledger.jsonl`, or an older release's
+`ledger.json`, converted) up to its last whole line. So every asset is in the backup's store or its quarantine,
+never in neither; one quarantined during the first part may be in both, and the store's copy wins. The ledger goes last, so
 a restored store mostly counts an upload stored meanwhile without holding it, which overcharges its user a little.
 The server records an upload in the ledger just after storing it, though, so a backup that finishes in that instant
 can hold the upload without its charge: that user's quota then undercounts by that one upload. Files are named by
@@ -76,16 +78,17 @@ progress (`<store>/.gc-lock`). Watch `pb_assets_gc_quarantined_total` and `pb_as
 pb-api's dry-run marks (its default) change nothing here, so the 30 days start only once pb-api sends real marks
 (`-assets-gc on`); until then the reports count candidates and never list anything to quarantine.
 
-After restoring pb-api's backup into a new database, the new pb-api has a new instance id and its marks are refused
-as `foreign-instance`. Check that it holds every project (a backup older than the asset store lacks the projects
-made since, whose assets would then be collected), then run `pb-assets gc reset-instance -store <dir>`, which is
-safe while the server runs: the next mark's pb-api is pinned, and every grace period starts again.
+After any restore of pb-api's database (`pb-api restore`, or `pb-api check -after-restore`), or with a new
+database, pb-api's marks carry a new instance id and are refused as `foreign-instance`. Check that it holds every
+project (a backup older than the asset store lacks the projects made since, whose assets would then be collected),
+then run `pb-assets gc reset-instance -store <dir>`, which is safe while the server runs: the next mark's pb-api is
+pinned, and every grace period starts again.
 
 pb-api reaches pb-assets and pb-host over compose's internal network, in plain http (`-assets-gc-assets-url
 http://pb-assets:8787`, `-assets-gc-host-url http://pb-host:8790`). The mark's token is signed for pb-assets alone,
 for the `gc` action alone, and expires in 5 minutes; pb-host's token is the shared secret pb-api already holds. Only
 the containers on that network can see them. When the services run on different machines, give pb-api their https
-addresses instead.
+addresses instead: it takes plain http only for a name without a dot, or a loopback or private address.
 
 ## Upgrade
 

@@ -18,18 +18,19 @@ import (
 
 // quarantine moves an asset's record, and the files no other record names,
 // into day: it is no longer served. It holds the asset's lock, so an upload of
-// it waits, and leaves an asset uploaded again since the mark began, or
-// changed, where it is. It moves files while no upload is storing any
+// it waits, and leaves an asset uploaded again since the mark began (touched,
+// or its record's time moved), or changed, where it is. It moves files while no upload is storing any
 // (store.Exclusive), and keeps those a record stored since the mark began
 // names: the counts in named are from before.
 func (c *Collector) quarantine(r record, day string, named map[string]int) (bool, error) {
 	unlock := c.store.Lock(r.asset.ID)
 	defer unlock()
+	root := c.store.Root()
 	current, err := c.store.Get(r.asset.ID)
-	if err != nil || current.Fingerprint != r.asset.Fingerprint || c.wasTouched(r.hash) {
+	info, statErr := os.Stat(filepath.Join(root, "assets", r.asset.ID+".json"))
+	if err != nil || statErr != nil || current.Fingerprint != r.asset.Fingerprint || !info.ModTime().Equal(r.mod) || c.wasTouched(r.hash) {
 		return false, nil
 	}
-	root := c.store.Root()
 	for _, sub := range []string{"assets", "files"} {
 		if err := os.MkdirAll(filepath.Join(day, sub), 0o755); err != nil {
 			return false, err
@@ -97,8 +98,20 @@ func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]str
 // period, and gives their quota back, or with dryRun only lists them. An asset
 // uploaded again meanwhile keeps its quota: only the quarantined copy goes. A
 // dry run leaves out the assets live names, which a real mark has put back.
-func (c *Collector) purge(now time.Time, live liveSet, dryRun bool) ([]string, error) {
+//
+// unfreed holds, by asset id, the upload hashes whose quota an earlier purge
+// left because an upload of them was under way: purge gives each back once
+// that upload has ended without storing the asset, and adds those it leaves
+// now.
+func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, unfreed map[string]string) ([]string, error) {
 	root := c.store.Root()
+	if !dryRun {
+		for id, hash := range maps.Clone(unfreed) {
+			if err := c.free(id, hash, unfreed); err != nil {
+				return []string{}, err
+			}
+		}
+	}
 	days, err := quarantineDays(root)
 	deleted := []string{}
 	for _, day := range days {
@@ -124,10 +137,8 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool) ([]string, e
 			}
 			deleted = append(deleted, id)
 			hash, _ := strings.CutPrefix(asset.Hash, "sha256:")
-			if _, err := c.store.Get(id); errors.Is(err, store.ErrNotFound) && !c.wasTouched(hash) {
-				if err := c.ledger.Free(hash); err != nil {
-					return deleted, err
-				}
+			if err := c.free(id, hash, unfreed); err != nil {
+				return deleted, err
 			}
 			c.deletedTotal.Add(1)
 			c.log.Info("asset deleted", "id", id)
@@ -142,6 +153,31 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool) ([]string, e
 		}
 	}
 	return deleted, err
+}
+
+// free gives back the quota of the deleted asset id, with upload hash, unless
+// the asset is in the store again; while an upload of it is under way, it
+// notes it in unfreed for a later mark.
+func (c *Collector) free(id, hash string, unfreed map[string]string) error {
+	delete(unfreed, id)
+	if hash == "" {
+		return nil
+	}
+	stored := func() bool {
+		_, err := c.store.Get(id)
+		return !errors.Is(err, store.ErrNotFound)
+	}
+	freed := false
+	if !c.wasTouched(hash) {
+		var err error
+		if freed, err = c.ledger.Free(hash, stored); err != nil {
+			return err
+		}
+	}
+	if !freed && !stored() {
+		unfreed[id] = hash
+	}
+	return nil
 }
 
 // quarantineDays lists the quarantine's days, oldest first.
@@ -203,7 +239,7 @@ func readRecord(path string) (pipeline.Asset, error) {
 // holds it. It counts as uploaded now, so a whole grace period passes before
 // it can be quarantined again. It waits for a mark the server is running.
 func Restore(root, id string, now time.Time) error {
-	unlock, err := lockStore(root)
+	unlock, err := LockStore(root)
 	if err != nil {
 		return err
 	}
@@ -213,9 +249,9 @@ func Restore(root, id string, now time.Time) error {
 
 // ResetInstance forgets the pb-api instance the store took its first mark
 // from, and every candidate: the next mark's pb-api is the store's, and every
-// grace period starts again. It is for a pb-api restored into a new database.
+// grace period starts again. It is for a pb-api whose database was restored.
 func ResetInstance(root string, now time.Time) error {
-	unlock, err := lockStore(root)
+	unlock, err := LockStore(root)
 	if err != nil {
 		return err
 	}

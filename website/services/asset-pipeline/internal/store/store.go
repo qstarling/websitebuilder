@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 )
@@ -196,6 +197,17 @@ func (s *Store) Exclusive(f func(written func(name string) bool) error) error {
 		defer s.mu.Unlock()
 		return s.written[name]
 	})
+}
+
+// Renew sets an asset record's time to now, as if it had just been stored:
+// the garbage collector counts an asset's grace period from it, so an upload
+// of an asset the store has already renews it.
+func (s *Store) Renew(id string) error {
+	if !pipeline.IDPattern.MatchString(id) {
+		return ErrNotFound
+	}
+	now := time.Now()
+	return os.Chtimes(filepath.Join(s.root, "assets", id+".json"), now, now)
 }
 
 // FilePath is where a variant file is on disk. Names that are not variant file

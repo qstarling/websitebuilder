@@ -412,7 +412,8 @@ func (s *Server) collect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report, err := s.gc.Mark(mark)
-	log := s.logger(r).With("dryRun", report.DryRun, "owned", report.Owned, "live", report.Live,
+	// pb-api's audit event for the mark names its jti too.
+	log := s.logger(r).With("jti", c.Jti, "dryRun", report.DryRun, "owned", report.Owned, "live", report.Live,
 		"candidates", report.Candidates, "quarantined", len(report.Quarantined), "deleted", len(report.Deleted), "restored", len(report.Restored))
 	for code, refusal := range map[string]error{"empty-live-set": gc.ErrEmpty, "foreign-instance": gc.ErrInstance, "too-many": gc.ErrTooMany} {
 		if errors.Is(err, refusal) {
@@ -542,7 +543,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
 	if s.gc != nil {
-		// An upload of an asset the collector is waiting to quarantine shows it is still used.
+		// A mark under way leaves this upload's asset where it is; once stored, ingest renews its record.
 		s.gc.Touch(hash)
 	}
 	if claims != nil {
@@ -679,11 +680,16 @@ func IngestModel(ctx context.Context, st *store.Store, models *model.Processor, 
 
 // ingest returns the stored asset id when it was made with the same
 // fingerprint and all its files are there, or else processes it and stores it.
+// Either way the record's time is now, before the upload is answered: the
+// garbage collector's grace period starts again from it.
 func ingest(st *store.Store, id, fingerprint string, process func() (pipeline.Asset, []pipeline.File, error)) (
 	pipeline.Asset, bool, error) {
 	unlock := st.Lock(id)
 	defer unlock()
 	if existing, err := st.Get(id); err == nil && existing.Fingerprint == fingerprint && st.Complete(existing) {
+		if err := st.Renew(id); err != nil {
+			return pipeline.Asset{}, false, err
+		}
 		return existing, false, nil
 	}
 	asset, files, err := process()

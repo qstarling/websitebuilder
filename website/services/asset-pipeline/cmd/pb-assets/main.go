@@ -55,7 +55,7 @@ const usage = `Usage:
   pb-assets gc restore [-store dir] <id>
                                    Put a quarantined asset back in the store
   pb-assets gc reset-instance [-store dir]
-                                   Take marks from a new pb-api (one restored into a new database), and
+                                   Take marks from a new pb-api (one whose database was restored), and
                                    start every grace period again
   pb-assets version [-json]        Print the build's version, commit, date and Go version
   pb-assets health [-addr host:port]

@@ -252,10 +252,13 @@ those some user's quota holds in the ledger; ones made with `add` or the legacy 
 
 - An owned asset that is not in the mark, and was uploaded or restored more than `-gc-grace` (30d) ago, becomes a
   candidate. One still a candidate `-gc-grace` later is quarantined: its record, and the files no other record
-  names, move to `gc/quarantine/<date>/`, and it is no longer served. Uploading it again, or an upload in progress,
-  takes it off the list. When marks are more than `-gc-max-gap` (72h) apart, every candidate starts again, so missed
+  names, move to `gc/quarantine/<date>/`, and it is no longer served. Uploading it again sets its record's time to
+  now, before the upload is answered, so its grace period starts again even across a restart; an upload in
+  progress, or one that begins during the mark, keeps it where it is too. When marks are more than `-gc-max-gap` (72h) apart, every candidate starts again, so missed
   runs never shorten the grace period.
-- A quarantined asset is deleted `-gc-quarantine` (7d) after its day, and its quota freed.
+- A quarantined asset is deleted `-gc-quarantine` (7d) after its day, and its quota freed. Freeing waits under the
+  ledger's lock for any upload of the same file: while one is under way, the charge stays, and a later mark frees it
+  (`unfreed` in `gc/state.json`) unless that upload stored the asset again.
   `pb-assets gc restore <id>` puts it back meanwhile, and so does a mark that names it; `pb-assets gc status` lists
   the state.
 - An asset is in the mark when its id, its upload hash or one of its files is. Files are matched by their content
@@ -263,10 +266,11 @@ those some user's quota holds in the ledger; ones made with `add` or the legacy 
   A file a record stored during the mark names is never moved: uploads wait while the collector moves files.
 - A mark is refused (`409`) when its live set is empty (`empty-live-set`), when it comes from another pb-api than the
   first one the store saw (`foreign-instance`: the id is kept in `gc/state.json`; `pb-assets gc reset-instance` takes a new one), or when it would quarantine more
-  than `-gc-max-fraction` (10%) of owned assets (`too-many`) unless pb-api forces it. A dry-run mark changes nothing
+  than `-gc-max-fraction` (10%) of owned assets, rounded down (`too-many`), unless pb-api forces it: a store with
+  fewer than 10 owned assets quarantines only with a forced mark. A dry-run mark changes nothing
   and reports what it would do.
 - Files no record names (an earlier version of an asset) are never deleted. `gc/events.jsonl` logs each quarantine,
-  delete, restore and reset. A mark holds `<store>/.gc-lock`, which `gc restore` and `gc reset-instance` wait for,
+  delete, restore and reset. A mark holds `<store>/.gc-lock`, which `gc restore`, `gc reset-instance` and `backup` wait for,
   so they are safe while the server runs.
 
 `$PB_ASSETS_TOKEN`, the legacy single token, still works beside the keys, with no quota; the server warns about it at

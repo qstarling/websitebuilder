@@ -2,6 +2,6 @@
 
 package gc
 
-// lockStore does not lock across processes on this system: stop the server
-// before `pb-assets gc restore` or `gc reset-instance`.
-func lockStore(string) (func(), error) { return func() {}, nil }
+// LockStore does not lock across processes on this system: stop the server
+// before `pb-assets gc restore`, `gc reset-instance` or `backup`.
+func LockStore(string) (func(), error) { return func() {}, nil }

@@ -42,10 +42,13 @@ func (l *fakeLedger) Owners() (owned, pending map[string]bool) {
 	return o, p
 }
 
-func (l *fakeLedger) Free(hash string) error {
+func (l *fakeLedger) Free(hash string, stored func() bool) (bool, error) {
+	if l.pending[hash] || stored() {
+		return false, nil
+	}
 	l.freed = append(l.freed, hash)
 	delete(l.owned, hash)
-	return nil
+	return true, nil
 }
 
 type env struct {
@@ -74,6 +77,14 @@ func (e *env) open(opts Options) *Collector {
 		e.t.Fatal(err)
 	}
 	return c
+}
+
+// lenient is DefaultOptions without the share breaker, which stops any mark of
+// fewer than 10 owned assets: the tests of the rest use a few.
+func lenient() Options {
+	opts := DefaultOptions()
+	opts.MaxFraction = 1
+	return opts
 }
 
 func hashOf(name string) string {
@@ -132,7 +143,7 @@ func (e *env) exists(parts ...string) bool {
 }
 
 func TestGraceQuarantineAndDelete(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	gone := e.put("gone", true, "gone-640w.aaaaaaaaaaaa.webp", "shared-640w.bbbbbbbbbbbb.webp")
 	kept := e.put("kept", true, "shared-640w.bbbbbbbbbbbb.webp")
 	byHash := e.put("byhash", true, "byhash-640w.cccccccccccc.webp")
@@ -197,7 +208,7 @@ func TestGraceQuarantineAndDelete(t *testing.T) {
 }
 
 func TestMaxGapStartsTheGraceAgain(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
 	e.daily(0)
 	e.now = t0.Add(4 * Day) // more than 72 hours later
@@ -211,21 +222,29 @@ func TestMaxGapStartsTheGraceAgain(t *testing.T) {
 }
 
 func TestUploadedAgainIsNoCandidate(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
 	e.daily(29)
-	e.c.Touch(hashOf("a"))
+	// An upload of an asset the store has renews its record, which outlasts a restart.
+	if err := e.st.Renew(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.c = e.open(lenient())
 	e.now = e.now.Add(Day)
 	if r := e.daily(30); len(r.Quarantined) != 0 || r.Candidates != 0 {
 		t.Fatalf("a touched asset was collected: %+v", r)
 	}
-	// Its grace period starts again.
+	// As for a new upload, it is a candidate 30 days after it (on day 30 of the test clock), and due 30 days later.
+	renewed := t0.AddDate(0, 0, 30)
+	if err := os.Chtimes(filepath.Join(e.st.Root(), "assets", a.ID+".json"), renewed, renewed); err != nil {
+		t.Fatal(err)
+	}
 	e.now = e.now.Add(Day)
-	if r := e.daily(60); len(r.Quarantined) != 0 {
+	if r := e.daily(89); len(r.Quarantined) != 0 {
 		t.Fatalf("%+v", r)
 	}
 	e.now = e.now.Add(Day)
-	if r := e.daily(61); !slices.Equal(r.Quarantined, []string{a.ID}) {
+	if r := e.daily(90); !slices.Equal(r.Quarantined, []string{a.ID}) {
 		t.Fatalf("%+v", r)
 	}
 
@@ -233,14 +252,14 @@ func TestUploadedAgainIsNoCandidate(t *testing.T) {
 	e.put("b", true, "b-640w.bbbbbbbbbbbb.webp")
 	e.ledger.pending[hashOf("b")] = true
 	e.now = e.now.Add(Day)
-	if r := e.daily(62); r.Candidates != 0 {
+	if r := e.daily(91); r.Candidates != 0 {
 		t.Fatalf("a pending upload is a candidate: %+v", r)
 	}
 	delete(e.ledger.pending, hashOf("b"))
 	recent := e.now.Add(-Day)
 	os.Chtimes(filepath.Join(e.st.Root(), "assets", "img-"+hashOf("b")[:16]+".json"), recent, recent)
 	e.now = e.now.Add(Day)
-	if r := e.daily(63); r.Candidates != 0 {
+	if r := e.daily(92); r.Candidates != 0 {
 		t.Fatalf("a recent upload is a candidate: %+v", r)
 	}
 }
@@ -260,8 +279,8 @@ func TestBreakers(t *testing.T) {
 	e.now = e.now.Add(Day)
 	e.daily(29)
 	e.now = e.now.Add(Day)
-	// All 3 are due; at most ceil(10% of 3) = 1 may go.
-	if _, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); !errors.Is(err, ErrTooMany) {
+	// All 3 are due; at most 10% of 3, rounded down, may go: none.
+	if _, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); !errors.Is(err, ErrTooMany) || !strings.Contains(err.Error(), "at most 0") {
 		t.Fatalf("too many: %v", err)
 	}
 	if e.exists("gc", "quarantine") {
@@ -277,27 +296,170 @@ func TestBreakers(t *testing.T) {
 }
 
 func TestDryRunChangesNothing(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
 	if _, err := e.mark(Mark{DryRun: true, Live: Live{IDs: []string{"x"}}}); err != nil || e.exists("gc") {
 		t.Fatalf("a dry run wrote state: %v", err)
 	}
 	e.daily(29)
 	e.now = e.now.Add(Day)
-	e.c.Touch(hashOf("other"))
 	before, _ := os.ReadFile(filepath.Join(e.st.Root(), "gc", "state.json"))
 	r, err := e.mark(Mark{DryRun: true, Live: Live{IDs: []string{"x"}}})
 	if err != nil || !r.DryRun || !slices.Equal(r.Quarantined, []string{a.ID}) {
 		t.Fatalf("%+v %v", r, err)
 	}
 	after, _ := os.ReadFile(filepath.Join(e.st.Root(), "gc", "state.json"))
-	if string(before) != string(after) || e.exists("gc", "quarantine") || !e.c.wasTouched(hashOf("other")) {
-		t.Fatal("a dry run changed the state, the store or the touches")
+	if string(before) != string(after) || e.exists("gc", "quarantine") {
+		t.Fatal("a dry run changed the state or the store")
+	}
+}
+
+func TestTouchesLastOneMark(t *testing.T) {
+	e := newEnv(t, lenient())
+	// Between marks, nothing is kept: an upload stored then renews its record instead.
+	e.c.Touch(hashOf("a"))
+	if e.c.wasTouched(hashOf("a")) {
+		t.Fatal("a touch between marks was kept")
+	}
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	e.daily(29)
+	e.now = e.now.Add(Day)
+	// An upload that begins during the mark keeps the asset, in a dry run as in a real mark.
+	for _, dry := range []bool{true, false} {
+		e.ledger.during = func() { e.c.Touch(hashOf("a")) }
+		if r, err := e.mark(Mark{DryRun: dry, Live: Live{IDs: []string{"x"}}}); err != nil || len(r.Quarantined) != 0 && !dry {
+			t.Fatalf("dry run %v: %+v %v", dry, r, err)
+		}
+		if e.c.wasTouched(hashOf("a")) {
+			t.Fatal("a touch outlasted its mark")
+		}
+	}
+	if _, err := e.st.Get(a.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRenewedDuringTheMarkStays(t *testing.T) {
+	e := newEnv(t, lenient())
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	e.daily(29)
+	e.now = e.now.Add(Day)
+	// Uploaded again after the mark listed the records, by an upload that began before the mark.
+	e.ledger.during = func() {
+		if err := e.st.Renew(a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := e.mark(Mark{Live: Live{IDs: []string{"x"}}}); err != nil || len(r.Quarantined) != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if _, err := e.st.Get(a.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMaxFractionRoundsDown(t *testing.T) {
+	e := newEnv(t, DefaultOptions())
+	var names []string
+	for i := range 11 {
+		names = append(names, string(rune('a'+i)))
+		e.put(names[i], true, names[i]+"-640w.aaaaaaaaaaaa.webp")
+	}
+	// Two of 11 are unused: 18%, past the 10%, though ceil(1.1) would be 2.
+	live := func() []string {
+		var ids []string
+		for _, n := range names[2:] {
+			ids = append(ids, "img-"+hashOf(n)[:16])
+		}
+		return ids
+	}()
+	for ; !e.now.After(t0.AddDate(0, 0, 29)); e.now = e.now.Add(Day) {
+		if _, err := e.mark(Mark{Live: Live{IDs: live}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := e.mark(Mark{Live: Live{IDs: live}}); !errors.Is(err, ErrTooMany) || !strings.Contains(err.Error(), "2 of 11 owned assets, at most 1") {
+		t.Fatalf("%v", err)
+	}
+	// One of 11 is within it.
+	if r, err := e.mark(Mark{Live: Live{IDs: append(live, "img-"+hashOf("a")[:16])}}); err != nil || len(r.Quarantined) != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestRestoredAssetKeepsItsSharedFiles(t *testing.T) {
+	opts := lenient()
+	opts.Quarantine = 90 * Day
+	e := newEnv(t, opts)
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp", "shared-640w.bbbbbbbbbbbb.webp")
+	e.daily(30)
+	if _, err := e.st.Get(a.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("not quarantined")
+	}
+	// b, uploaded with a's file, becomes due on the day a mark names a again.
+	e.put("b", true, "shared-640w.bbbbbbbbbbbb.webp")
+	e.now = e.now.Add(Day)
+	e.daily(60)
+	e.now = e.now.Add(Day)
+	e.daily(61, a.ID)
+	if got, err := e.st.Get(a.ID); err != nil || !e.st.Complete(got) {
+		t.Fatalf("a was put back without its shared file: %v", err)
+	}
+	if _, err := e.st.Get("img-" + hashOf("b")[:16]); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("b was not quarantined")
+	}
+}
+
+func TestQuotaOfAnUploadUnderWayIsFreedLater(t *testing.T) {
+	e := newEnv(t, lenient())
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	e.daily(30)
+	// An upload of it is under way when its quarantine ends: its quota stays.
+	e.ledger.pending[hashOf("a")] = true
+	e.now = e.now.Add(8 * Day)
+	if r := e.daily(38); !slices.Equal(r.Deleted, []string{a.ID}) || len(e.ledger.freed) != 0 {
+		t.Fatalf("%+v %v", r, e.ledger.freed)
+	}
+	if st, _ := readState(e.st.Root()); st.Unfreed[a.ID] != hashOf("a") {
+		t.Fatalf("not noted: %+v", st)
+	}
+	// The upload failed: a later mark, after a restart, gives the quota back.
+	delete(e.ledger.pending, hashOf("a"))
+	e.c = e.open(lenient())
+	e.now = e.now.Add(Day)
+	e.daily(39)
+	if !slices.Equal(e.ledger.freed, []string{hashOf("a")}) {
+		t.Fatalf("freed %v", e.ledger.freed)
+	}
+	if st, _ := readState(e.st.Root()); len(st.Unfreed) != 0 {
+		t.Fatalf("still noted: %+v", st)
+	}
+
+	// One that stored the asset keeps its quota, and is forgotten.
+	b := e.put("b", true, "b-640w.bbbbbbbbbbbb.webp")
+	e.now = e.now.Add(Day)
+	if r := e.daily(70); !slices.Equal(r.Quarantined, []string{b.ID}) {
+		t.Fatalf("%+v", r)
+	}
+	e.ledger.pending[hashOf("b")] = true
+	e.now = e.now.Add(8 * Day)
+	if r := e.daily(78); !slices.Equal(r.Deleted, []string{b.ID}) {
+		t.Fatalf("%+v", r)
+	}
+	if st, _ := readState(e.st.Root()); st.Unfreed[b.ID] != hashOf("b") {
+		t.Fatalf("not noted: %+v", st)
+	}
+	delete(e.ledger.pending, hashOf("b"))
+	e.put("b", true, "b-640w.bbbbbbbbbbbb.webp")
+	e.now = e.now.Add(Day)
+	e.daily(79)
+	if st, _ := readState(e.st.Root()); len(st.Unfreed) != 0 || slices.Contains(e.ledger.freed, hashOf("b")) {
+		t.Fatalf("%+v %v", st, e.ledger.freed)
 	}
 }
 
 func TestRestoreNeedsEveryFile(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp", "a-320w.aaaaaaaaaaab.webp")
 	e.daily(30)
 	st, err := ReadStatus(e.st.Root())
@@ -325,7 +487,7 @@ func TestRestoreNeedsEveryFile(t *testing.T) {
 }
 
 func TestRestoreBringsBack(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
 	e.daily(30)
 	if err := Restore(e.st.Root(), a.ID, e.now); err != nil {
@@ -348,7 +510,7 @@ func TestRestoreBringsBack(t *testing.T) {
 }
 
 func TestUploadDuringTheMarkKeepsItsFiles(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	gone := e.put("gone", true, "gone-640w.aaaaaaaaaaaa.webp", "same-640w.bbbbbbbbbbbb.webp")
 	e.daily(29)
 	e.now = e.now.Add(Day)
@@ -363,7 +525,7 @@ func TestUploadDuringTheMarkKeepsItsFiles(t *testing.T) {
 }
 
 func TestALiveQuarantinedAssetComesBack(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
 	e.daily(30)
 	if _, err := e.st.Get(a.ID); !errors.Is(err, store.ErrNotFound) {
@@ -384,13 +546,13 @@ func TestALiveQuarantinedAssetComesBack(t *testing.T) {
 }
 
 func TestResetInstanceAndTheLock(t *testing.T) {
-	e := newEnv(t, DefaultOptions())
+	e := newEnv(t, lenient())
 	e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
 	e.daily(5)
 	if _, err := e.mark(Mark{Instance: "inst_b", Live: Live{IDs: []string{"x"}}}); !errors.Is(err, ErrInstance) || !strings.Contains(err.Error(), "pb-assets gc reset-instance") {
 		t.Fatalf("another pb-api: %v", err)
 	}
-	unlock, err := lockStore(e.st.Root())
+	unlock, err := LockStore(e.st.Root())
 	if err != nil {
 		t.Fatal(err)
 	}

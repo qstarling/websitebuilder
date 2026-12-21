@@ -21,8 +21,10 @@ import (
 type Ledger interface {
 	// Owners reports the upload hashes some user's quota holds, and those being uploaded now.
 	Owners() (owned, pending map[string]bool)
-	// Free gives back every user's quota for an upload hash.
-	Free(hash string) error
+	// Free gives back every user's quota for an upload hash, unless an upload
+	// of it is under way or stored reports its asset is in the store: it
+	// reports whether it did. No upload of the hash begins while stored runs.
+	Free(hash string, stored func() bool) (bool, error)
 }
 
 // Live is a mark's live set: asset ids, upload hashes (`sha256:<hex>`, as in
@@ -42,7 +44,7 @@ type Mark struct {
 	Live        Live      `json:"live"`
 	// DryRun reports what the mark would do, and changes nothing.
 	DryRun bool `json:"dryRun"`
-	// Force lets the mark quarantine more than Options.MaxFraction.
+	// Force lets the mark quarantine more than Options.MaxFraction of the owned assets.
 	Force bool `json:"force,omitempty"`
 }
 
@@ -66,12 +68,12 @@ type Report struct {
 var (
 	ErrEmpty    = errors.New("the live set is empty")
 	ErrInstance = errors.New("the mark comes from another pb-api than the one this store took its first mark from " +
-		"(after restoring pb-api into a new database, check it holds every project, then run pb-assets gc reset-instance)")
+		"(after restoring pb-api's database, or with a new one, check it holds every project, then run pb-assets gc reset-instance)")
 	ErrTooMany = errors.New("the mark would quarantine more assets than -gc-max-fraction allows")
 )
 
 // Collector runs marks against a store. One mark runs at a time, and holds
-// the store's lock (lockStore) throughout; its state is read from disk at
+// the store's lock (LockStore) throughout; its state is read from disk at
 // each mark, so `pb-assets gc restore` and `gc reset-instance` may run beside
 // the server.
 type Collector struct {
@@ -84,7 +86,9 @@ type Collector struct {
 	mu sync.Mutex // held through a mark
 
 	touchMu sync.Mutex
-	// touched are the upload hashes uploaded again since the last mark began.
+	// touched are the upload hashes uploads began on since the mark under way
+	// began; nil between marks. An upload stored before then is known by its
+	// record's time, which ingest sets even when the asset was there already.
 	touched map[string]bool
 
 	candidates, quarantinedTotal, deletedTotal atomic.Int64
@@ -96,16 +100,18 @@ func Open(st *store.Store, ledger Ledger, opts Options, now func() time.Time, lo
 	if err != nil {
 		return nil, err
 	}
-	c := &Collector{store: st, ledger: ledger, opts: opts, now: now, log: log, touched: map[string]bool{}}
+	c := &Collector{store: st, ledger: ledger, opts: opts, now: now, log: log}
 	c.candidates.Store(int64(len(s.Candidates)))
 	return c, nil
 }
 
-// Touch notes an upload of the file with SHA-256 hash (hex): its asset is
-// used, so it stops being a candidate.
+// Touch notes an upload of the file with SHA-256 hash (hex) while a mark
+// runs: the mark leaves its asset where it is, and its quota held.
 func (c *Collector) Touch(hash string) {
 	c.touchMu.Lock()
-	c.touched[hash] = true
+	if c.touched != nil {
+		c.touched[hash] = true
+	}
 	c.touchMu.Unlock()
 }
 
@@ -137,7 +143,7 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	root := c.store.Root()
-	unlock, err := lockStore(root)
+	unlock, err := LockStore(root)
 	if err != nil {
 		return report, err
 	}
@@ -149,20 +155,20 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 	if prev.Instance != "" && prev.Instance != m.Instance {
 		return report, ErrInstance
 	}
-	// A dry run leaves the touches for the next mark.
-	c.touchMu.Lock()
-	touched := maps.Clone(c.touched)
-	if !m.DryRun {
-		c.touched = map[string]bool{}
-	}
-	c.touchMu.Unlock()
+	c.setTouches(map[string]bool{})
+	defer c.setTouches(nil)
 
 	now := c.now()
-	next := state{Instance: m.Instance, LastMarkAt: now, Candidates: map[string]time.Time{}}
+	next := state{Instance: m.Instance, LastMarkAt: now, Candidates: map[string]time.Time{}, Unfreed: maps.Clone(prev.Unfreed)}
 	gap := !prev.LastMarkAt.IsZero() && now.Sub(prev.LastMarkAt) > c.opts.MaxGap
 	live := newLiveSet(m.Live)
 	// Before the records are listed, so that an upload stored meanwhile is noted.
 	defer c.store.TrackWrites()()
+	// Before the records are listed too, so that the files of an asset put back
+	// count as named, and a due asset sharing one leaves it.
+	if report.Restored, err = c.restoreLive(live, now, m.DryRun); err != nil {
+		return report, err
+	}
 	records, named, err := c.records()
 	if err != nil {
 		return report, err
@@ -178,7 +184,7 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 			report.Live++
 			continue
 		}
-		if pending[r.hash] || touched[r.hash] || now.Sub(r.mod) < c.opts.Grace {
+		if pending[r.hash] || c.wasTouched(r.hash) || now.Sub(r.mod) < c.opts.Grace {
 			continue
 		}
 		since, ok := prev.Candidates[r.asset.ID]
@@ -192,10 +198,9 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 			report.Candidates++
 		}
 	}
-	if report.Restored, err = c.restoreLive(live, now, m.DryRun); err != nil {
-		return report, err
-	}
-	if limit := int(math.Ceil(c.opts.MaxFraction * float64(report.Owned))); len(due) > limit && !m.Force {
+	// Rounded down: the share is a most, so a store of fewer than 1/MaxFraction
+	// owned assets quarantines only with Force.
+	if limit := int(math.Floor(c.opts.MaxFraction * float64(report.Owned))); len(due) > limit && !m.Force {
 		if !m.DryRun {
 			// The sightings still count: the grace period goes on.
 			err = c.commit(next)
@@ -206,7 +211,7 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 		for _, r := range due {
 			report.Quarantined = append(report.Quarantined, r.asset.ID)
 		}
-		report.Deleted, err = c.purge(now, live, true)
+		report.Deleted, err = c.purge(now, live, true, nil)
 		return report, err
 	}
 	day := filepath.Join(dir(root), "quarantine", now.UTC().Format(time.DateOnly))
@@ -220,8 +225,17 @@ func (c *Collector) Mark(m Mark) (Report, error) {
 			report.Quarantined = append(report.Quarantined, r.asset.ID)
 		}
 	}
-	report.Deleted, err = c.purge(now, live, false)
+	if next.Unfreed == nil {
+		next.Unfreed = map[string]string{}
+	}
+	report.Deleted, err = c.purge(now, live, false, next.Unfreed)
 	return report, errors.Join(err, c.commit(next))
+}
+
+func (c *Collector) setTouches(touched map[string]bool) {
+	c.touchMu.Lock()
+	c.touched = touched
+	c.touchMu.Unlock()
 }
 
 func (c *Collector) commit(next state) error {
