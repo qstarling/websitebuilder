@@ -169,6 +169,12 @@ describe('chess', () => {
     expect(chess.parse('r3k3/8/8/8/8/8/8/4K2R w KQkq - 3 9')).toBe('r3k3/8/8/8/8/8/8/4K2R w Kq - 3 9');
   });
 
+  it('sets a hidden start up from the placement and the side to move only', () => {
+    const set = 'r3k3/8/8/8/3pP3/8/8/4K2R b Kq - 0 1';
+    for (const given of ['r3k3/8/8/8/3pP3/8/8/4K2R b - e3 7 30', 'r3k3/8/8/8/3pP3/8/8/4K2R b', ' r3k3/8/8/8/3pP3/8/8/4K2R  b KQkq - 0 1']) expect(chess.setup(given)).toBe(set);
+    refuses(() => chess.setup('r3k3/8/8/8/8/8/8/4K2R'), 'invalid-position');
+  });
+
   it.each([
     ['', 'empty'],
     ['8/8/8/8/8/8/8/4K3 w - - 0 1', 'no black king'],

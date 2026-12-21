@@ -1,7 +1,8 @@
 /**
  * Standard chess, on chess.js (BSD-2-Clause). A position is FEN, normalised so one position has one spelling:
  * castling rights only where the king and that rook stand on their squares, the en-passant square only when an
- * en-passant capture is legal, and the halfmove and fullmove counters as given. A move is lowercase UCI: `e2e4`, a
+ * en-passant capture is legal, and the halfmove and fullmove counters as given. A hidden-start lock's position is set
+ * up from the placement and the side to move only (`setup`). A move is lowercase UCI: `e2e4`, a
  * promotion with its piece, `e7e8q`, and castling as the king's two-square move, `e1g1`.
  */
 import { Chess, type Color, type Square } from 'chess.js';
@@ -53,6 +54,12 @@ function parse(start: string): Position {
   return canonical(chess);
 }
 
+/** Only the placement and the side to move of `start`, with every castling right its kings and rooks allow. */
+function setup(start: string): Position {
+  const [placement = '', turn = ''] = start.trim().split(/\s+/);
+  return parse(`${placement} ${turn} KQkq - 0 1`);
+}
+
 const legalMoves = (position: Position): string[] => new Chess(position).moves({ verbose: true }).map((move) => move.lan).sort();
 
 function play(position: Position, move: string): Position {
@@ -67,6 +74,7 @@ export const rules: GameRules<Position> = {
   initial: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
   parse,
   format: (position) => position,
+  setup,
   legalMoves,
   play,
 };

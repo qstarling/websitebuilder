@@ -44,6 +44,7 @@ export const rules: GameRules<Position> = {
   initial: '.........:x',
   parse,
   format: ({ cells, turn }) => `${cells}:${turn}`,
+  setup: parse,
   legalMoves,
   play,
 };

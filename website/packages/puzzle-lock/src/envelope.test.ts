@@ -127,6 +127,15 @@ describe('locks', () => {
     await refuses(unlock(envelope, { blockId: 'n', moves: [], start: 'B:W1:B2' }), 'invalid-position');
   });
 
+  it('keys a hidden-start chess lock on the placement and side to move, whatever counters, castling or en passant', async () => {
+    const lock = await createLock({ game: 'chess', mode: 'hidden-start', blockId: 'n', start: 'r3k2r/8/8/8/8/8/8/R3K2R w - - 5 20', moves: ['e1g1'], iterations: FAST });
+    const envelope = await sealContent(lock, 'Castled.');
+    expect(await unlock(envelope, { blockId: 'n', moves: ['e1g1'], start: 'r3k2r/8/8/8/8/8/8/R3K2R w' })).toBe('Castled.');
+    await refuses(unlock(envelope, { blockId: 'n', moves: ['e1g1'], start: 'r3k2r/8/8/8/8/8/8/R3K2R b' }), 'illegal-move');
+    // No en-passant square is set up, so the capture it would allow is not a move.
+    await refuses(createLock({ game: 'chess', mode: 'hidden-start', blockId: 'n', start: '4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2', moves: ['e5d6'], iterations: FAST }), 'illegal-move');
+  });
+
   it('needs the passphrase, after NFKC, and only where there is one', async () => {
     const lock = await createLock(recall({ passphrase: 'ﬁsh' }));
     const envelope = await sealContent(lock, 'x');

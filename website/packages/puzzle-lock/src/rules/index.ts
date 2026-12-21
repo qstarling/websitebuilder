@@ -16,6 +16,12 @@ export interface GameRules<P = unknown> {
   parse(start: string): P;
   /** The canonical text of a position: `format(parse(x))` is the same for every spelling of one position. */
   format(position: P): string;
+  /**
+   * The position a hidden-start lock starts from, given the one a visitor set up: only what setting up asks for
+   * counts. In chess that is the placement and the side to move; castling rights follow from where the kings and
+   * rooks stand, there is no en-passant square, and the counters are `0 1`. Elsewhere it is `parse`.
+   */
+  setup(start: string): P;
   /** Every legal move, canonically spelled, in code-unit order. Empty once the game is over. */
   legalMoves(position: P): string[];
   /** The position after `move`, or a `LockError` ('illegal-move') unless `move` is one of `legalMoves`. */

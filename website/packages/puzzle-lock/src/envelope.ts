@@ -42,7 +42,10 @@ export interface LockKey {
 export interface Attempt {
   /** The node id of the locked block. */
   readonly blockId: string;
-  /** The position set up before the first move: required in hidden-start mode, left out in recall mode. */
+  /**
+   * The position set up before the first move: required in hidden-start mode, left out in recall mode. In chess only
+   * its placement and side to move count (see `GameRules.setup`).
+   */
   readonly start?: string;
   readonly moves: readonly string[];
   readonly passphrase?: string;
@@ -57,10 +60,13 @@ export interface LockSpec extends Attempt {
   readonly iterations?: number;
 }
 
-/** Replays `moves` from `start`, returning the canonical start; throws unless every move is legal. */
-async function replay(game: Game, start: string, moves: readonly string[]): Promise<string> {
+/**
+ * Replays `moves` from `start` (in hidden-start mode, the position set up: see `GameRules.setup`), returning the
+ * canonical start; throws unless every move is legal.
+ */
+async function replay(game: Game, mode: Mode, start: string, moves: readonly string[]): Promise<string> {
   const rules = await loadRules(game);
-  const position = rules.parse(start);
+  const position = mode === 'hidden-start' ? rules.setup(start) : rules.parse(start);
   moves.reduce((current, move) => rules.play(current, move), position);
   return rules.format(position);
 }
@@ -102,7 +108,7 @@ export async function unlockKey(lockHeader: LockHeader, attempt: Attempt): Promi
   if ((header.secret === 'passphrase') !== (attempt.passphrase !== undefined) || attempt.passphrase === '') {
     throw new LockError('passphrase', header.secret === 'passphrase' ? 'This lock needs its passphrase.' : 'This lock has no passphrase.');
   }
-  const canonicalStart = await replay(header.game, start, attempt.moves);
+  const canonicalStart = await replay(header.game, header.mode, start, attempt.moves);
   const input = kdfInput({ game: header.game, mode: header.mode, start: canonicalStart, blockId: attempt.blockId, moves: attempt.moves, passphrase: attempt.passphrase });
   const seed = await deriveSeed(input, fromBase64Url(header.salt), header.kdf.iter);
   return { header, blockId: attempt.blockId, key: await contentKey(seed) };
@@ -111,7 +117,7 @@ export async function unlockKey(lockHeader: LockHeader, attempt: Attempt): Promi
 /** A new lock with `salt`; `createLock` draws a fresh one. */
 export async function lockWith(spec: LockSpec, salt: Uint8Array): Promise<LockKey> {
   const { game, mode, iterations = ITERATIONS.default, ...attempt } = spec;
-  const start = await replay(game, attempt.start, attempt.moves);
+  const start = await replay(game, mode, attempt.start, attempt.moves);
   const header: LockHeader = {
     v: 1,
     game,
