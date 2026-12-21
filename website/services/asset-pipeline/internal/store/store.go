@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -225,7 +226,9 @@ func (s *Store) FilePath(name string) (string, error) {
 }
 
 // WriteAtomic writes data to target through a synced temporary file beside
-// it, so a reader sees the old content or the new, never part of it.
+// it, so a reader sees the old content or the new, never part of it. It
+// syncs the folder after the rename, so the new content survives a power
+// loss once it returns, and nothing done after it can outlast it.
 func WriteAtomic(target string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-*")
 	if err != nil {
@@ -246,5 +249,22 @@ func WriteAtomic(target string, data []byte) error {
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), target)
+	if err := os.Rename(tmp.Name(), target); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(target))
+}
+
+// syncDir makes a rename in dir durable. Windows cannot sync a folder; its
+// file system journals the rename instead.
+var syncDir = func(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }

@@ -11,8 +11,15 @@ import (
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store/sqlitestore"
 )
 
-// A database opened by another name, through a symbolic link, shares its asset references lock.
+// A database opened by another name, through a symbolic link, shares its
+// asset references lock, also when the link is the name that created it.
 func TestAnotherNameSharesTheLock(t *testing.T) {
+	for _, names := range [][]string{{"real.db", "alias.db"}, {"alias.db", "real.db"}} {
+		t.Run(names[0]+" first", func(t *testing.T) { testSharedLock(t, names) })
+	}
+}
+
+func testSharedLock(t *testing.T, names []string) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	target := filepath.Join(dir, "real.db")
@@ -20,7 +27,7 @@ func TestAnotherNameSharesTheLock(t *testing.T) {
 		t.Skip(err)
 	}
 	stores := make([]*sqlitestore.Store, 2)
-	for i, name := range []string{"real.db", "alias.db"} {
+	for i, name := range names {
 		s, err := sqlitestore.Open(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)

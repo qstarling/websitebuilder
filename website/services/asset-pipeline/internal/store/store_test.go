@@ -205,3 +205,21 @@ func TestGetFillsMissingHashes(t *testing.T) {
 		t.Errorf("stored hash replaced with %q", got.Variants[1].SHA256)
 	}
 }
+
+// WriteAtomic syncs the folder once the new content is in place, so a later
+// step (the collector removing a quarantine folder) cannot outlast it.
+func TestWriteAtomicSyncsTheFolderAfterTheRename(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "state.json")
+	var synced []string
+	defer func(old func(string) error) { syncDir = old }(syncDir)
+	syncDir = func(dir string) error {
+		if data, err := os.ReadFile(target); err != nil || string(data) != "new" {
+			t.Errorf("synced before the rename: %q %v", data, err)
+		}
+		synced = append(synced, dir)
+		return errors.New("sync failed")
+	}
+	if err := WriteAtomic(target, []byte("new")); err == nil || len(synced) != 1 || synced[0] != filepath.Dir(target) {
+		t.Fatalf("err %v, synced %v", err, synced)
+	}
+}

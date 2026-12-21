@@ -254,7 +254,8 @@ func TestGCCommandsAndBackup(t *testing.T) {
 }
 
 // A quarantined record whose file stayed in the store, because another record
-// named it then: the backup has the file, so the asset can be put back.
+// named it then: the backup has the file, so the asset can be put back, even
+// to a destination whose name is not a valid pattern.
 func TestBackupHasTheStoreFilesOfQuarantinedRecords(t *testing.T) {
 	dir := t.TempDir()
 	root := filepath.Join(dir, "store")
@@ -264,7 +265,7 @@ func TestBackupHasTheStoreFilesOfQuarantinedRecords(t *testing.T) {
 	if err := errors.Join(os.MkdirAll(day, 0o755), os.Rename(filepath.Join(root, "assets", asset.ID+".json"), filepath.Join(day, asset.ID+".json"))); err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(dir, "b")
+	out := filepath.Join(dir, "b[")
 	if code, stdout, stderr := runIn(t, "backup", "-store", root, "-out", out); code != 0 || !strings.Contains(stdout, "0 assets and 1 files") {
 		t.Fatalf("backup: %d %s %s", code, stdout, stderr)
 	}

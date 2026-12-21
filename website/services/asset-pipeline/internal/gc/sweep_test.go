@@ -554,6 +554,17 @@ func TestDryRunCountsWhatItWouldPutBack(t *testing.T) {
 	}
 }
 
+// An asset a dry run would put back, but that an upload stored again before
+// the records were listed, counts once.
+func TestDryRunCountsAnUploadedRestorationOnce(t *testing.T) {
+	a := pipeline.Asset{ID: "img-a", Hash: "sha256:" + hashOf("a")}
+	b := pipeline.Asset{ID: "img-b", Hash: "sha256:" + hashOf("b")}
+	got := withRestored([]record{newRecord(a, t0)}, []pipeline.Asset{a, b}, t0)
+	if len(got) != 2 || got[0].asset.ID != a.ID || got[1].asset.ID != b.ID {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestRestoreNeedsEveryFile(t *testing.T) {
 	e := newEnv(t, lenient())
 	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp", "a-320w.aaaaaaaaaaab.webp")

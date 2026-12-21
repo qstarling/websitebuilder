@@ -87,7 +87,8 @@ func Open(path string) (*Store, error) {
 		conn.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	return &Store{queries: queries{db.New(conn)}, db: conn, refsLock: path + "-asset-refs.lock"}, nil
+	// Again, now the file is there: a dangling link resolves only now.
+	return &Store{queries: queries{db.New(conn)}, db: conn, refsLock: canonical(path) + "-asset-refs.lock"}, nil
 }
 
 // canonical is path with its symbolic links resolved, or its folder's before

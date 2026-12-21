@@ -205,9 +205,7 @@ func (c *Collector) Mark(ctx context.Context, m Mark, notAfter time.Time) (Repor
 	}
 	if m.DryRun {
 		// As a real mark counts them, put back.
-		for _, a := range restored {
-			records = append(records, newRecord(a, now))
-		}
+		records = withRestored(records, restored, now)
 	}
 	owned, pending := c.ledger.Owners()
 	var due []record
@@ -293,6 +291,21 @@ func (c *Collector) commit(next state) error {
 	}
 	c.candidates.Store(int64(len(next.Candidates)))
 	return nil
+}
+
+// withRestored adds to records the assets a dry run would have put back,
+// except those an upload stored again since, which records has already.
+func withRestored(records []record, restored []pipeline.Asset, now time.Time) []record {
+	listed := make(map[string]bool, len(records))
+	for _, r := range records {
+		listed[r.asset.ID] = true
+	}
+	for _, a := range restored {
+		if !listed[a.ID] {
+			records = append(records, newRecord(a, now))
+		}
+	}
+	return records
 }
 
 func newRecord(asset pipeline.Asset, mod time.Time) record {

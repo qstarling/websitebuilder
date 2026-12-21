@@ -219,13 +219,15 @@ func copyGC(from, to string) error {
 // that are in the store's files, not the quarantine: another record named
 // them when the asset was quarantined, and may have stopped since.
 func copyQuarantineFiles(root, out string, n *copied, have map[string]bool) error {
-	paths, err := filepath.Glob(filepath.Join(out, "gc", "quarantine", "*", "assets", "*.json"))
+	// out is the operator's literal path, so only the part under it is a pattern.
+	quarantine := filepath.Join(out, "gc", "quarantine")
+	paths, err := fs.Glob(os.DirFS(quarantine), "*/assets/*.json")
 	if err != nil {
 		return err
 	}
 	for _, path := range paths {
 		var asset pipeline.Asset
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(filepath.Join(quarantine, filepath.FromSlash(path)))
 		if err != nil || json.Unmarshal(data, &asset) != nil {
 			// As the collector, which skips a record it cannot read.
 			continue
