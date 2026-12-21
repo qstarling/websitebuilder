@@ -7,6 +7,7 @@ import { DEFAULT_FLOW, flowDeclarations, flowItemDeclarations, resolveFlow } fro
 import { buildBreakpoints, containmentHeights, rectDeclarations, resolveRects, type ResolvedRect } from './layout.js';
 import { LEAF_TYPES, renderElement, type NodeContext } from './nodes.js';
 import { Stylesheet } from './stylesheet.js';
+import { lockCss } from './locked.js';
 import { sceneCss } from './scene.js';
 import { chromeCss, renderChrome, type Chrome, type ChromeMode, type Region } from './chrome.js';
 import type { Current } from './site-nav.js';
@@ -412,18 +413,22 @@ export function renderRun(doc: SiteDocument, pageId: string, options: RenderOpti
   const shared = { sheet: run.sheet, styledComponents: run.styledComponents, pageNavs: run.navs!.found };
   const chrome = siteChrome(doc, { ...base, ...shared, chrome: options.chrome ?? 'on', layout: page.layout });
   const main = tag('main', { 'data-page-id': pageId, class: 'pb-page' }, body.html);
-  const scenes = run.scenes!.found || chrome.scenes;
+  const runtime = runtimeParts(setup.root, { scenes: run.scenes!.found || chrome.scenes, locks: run.locks!.found || chrome.locks });
   // With a header or footer, the page's plays are kept to <main>: the copies of a component there do not play.
   const motionCss = motion?.toCss(chrome.before === '' && chrome.after === '' ? undefined : `main${selector}`);
-  const css = [baseCss(setup.root, tokens, setup.mode), chrome.css, scenes ? sceneCss(`:where(${setup.root})`) : '', run.sheet.toCss(setup.mode), motionCss]
-    .filter(Boolean)
-    .join('\n');
+  const css = [baseCss(setup.root, tokens, setup.mode), chrome.css, runtime.css, run.sheet.toCss(setup.mode), motionCss].filter(Boolean).join('\n');
+  return { html: aroundMain(chrome, main), css, warnings, ...(motion?.needsScript ? { motionScript: true as const } : {}), ...runtime.flags };
+}
+
+/**
+ * The CSS and result flags of what needs a runtime on the page: 3D scenes (the scene runtime) and locked blocks (the
+ * puzzle runtime).
+ */
+export function runtimeParts(root: string, found: { scenes: boolean; locks: boolean }): { css: string; flags: Pick<RenderResult, 'scenes' | 'locks'> } {
+  const scope = `:where(${root})`;
   return {
-    html: aroundMain(chrome, main),
-    css,
-    warnings,
-    ...(motion?.needsScript ? { motionScript: true as const } : {}),
-    ...(scenes ? { scenes: true as const } : {}),
+    css: [found.scenes ? sceneCss(scope) : '', found.locks ? lockCss(scope) : ''].filter(Boolean).join('\n'),
+    flags: { ...(found.scenes ? { scenes: true as const } : {}), ...(found.locks ? { locks: true as const } : {}) },
   };
 }
 
@@ -454,6 +459,7 @@ function newRun(doc: SiteDocument, setup: RunSetup, motion: MotionSheet | null):
     ...(motion ? { inViewNodes: motion.inView, toggleNodes: motion.toggles } : {}),
     ...(setup.sceneWasm === undefined ? {} : { sceneWasm: setup.sceneWasm }),
     scenes: { found: false },
+    locks: { found: false },
     navs: { found: false },
     current: setup.current,
     visited: new Set(),
@@ -499,7 +505,7 @@ function hasPlays(doc: SiteDocument, children: Map<string, Node[]>, component: N
  * own and no motion, their warnings marked `site`. `css` holds the header's, footer's and navigation's rules, and the
  * components' rules unless they go into the page's `sheet`.
  */
-export function siteChrome(doc: SiteDocument, chromeSetup: ChromeSetup): Chrome & { css: string; scenes: boolean } {
+export function siteChrome(doc: SiteDocument, chromeSetup: ChromeSetup): Chrome & { css: string; scenes: boolean; locks: boolean } {
   // Whatever the header and footer warn about is the same on every page.
   const setup = { ...chromeSetup, warn: (warning: RenderWarning) => chromeSetup.warn({ ...warning, site: true }) };
   const run = newRun(doc, setup, null);
@@ -514,7 +520,7 @@ export function siteChrome(doc: SiteDocument, chromeSetup: ChromeSetup): Chrome 
   const chrome = renderChrome({ ...setup, doc, component }, setup.layout);
   const styled = chrome.before !== '' || chrome.after !== '' || run.navs!.found || setup.pageNavs === true;
   const css = [styled ? chromeCss(setup.root) : '', setup.sheet ? '' : run.sheet.toCss(setup.mode)].filter(Boolean).join('\n');
-  return { ...chrome, css, scenes: run.scenes!.found };
+  return { ...chrome, css, scenes: run.scenes!.found, locks: run.locks!.found };
 }
 
 /** A feed a page advertises in its head, so browsers and feed readers can find it. */
@@ -542,6 +548,11 @@ export interface HtmlDocumentOptions extends RenderOptions {
    */
   sceneBootScript?: string;
   /**
+   * Where the host serves the puzzle runtime's boot script (`assets/puzzle-boot.<h>.js`), used as given. Pages with a
+   * locked block load it as a module script; other pages do not.
+   */
+  lockBootScript?: string;
+  /**
    * The site's absolute address: its origin and base path, without a trailing slash, e.g. `https://example.com/blog`.
    * With `canonical`, pages get a canonical link, Open Graph and a Twitter card, whose addresses must be absolute.
    */
@@ -549,6 +560,12 @@ export interface HtmlDocumentOptions extends RenderOptions {
   /** This page's absolute address, as in the sitemap, e.g. `https://example.com/blog/about`. */
   canonical?: string;
 }
+
+/** The runtimes' boot scripts a rendered page needs, from where `options` says they are served. */
+export const moduleScripts = (result: RenderResult, options: HtmlDocumentOptions): (string | undefined)[] => [
+  result.scenes ? options.sceneBootScript : undefined,
+  result.locks ? options.lockBootScript : undefined,
+];
 
 /** Puts a rendered fragment and its CSS into a complete HTML document with a title and meta description. */
 export function wrapHtmlDocument(
@@ -559,7 +576,8 @@ export function wrapHtmlDocument(
     description?: string | null;
     feed?: FeedLink | undefined;
     script?: string | undefined;
-    moduleScript?: string | undefined;
+    /** Module scripts to load (deferred); those left undefined are not. */
+    moduleScripts?: readonly (string | undefined)[];
     /** Lines to add after the description, each starting with a newline (see `head.ts`). Not escaped here. */
     head?: string;
   },
@@ -573,9 +591,9 @@ export function wrapHtmlDocument(
     : '';
   // Same-origin and external, so it runs under a `script-src 'self'` policy. Not deferred: see `MOTION_SCRIPT`.
   const scriptUrl = meta.script === undefined ? null : sanitizeUrl(meta.script);
-  const moduleUrl = meta.moduleScript === undefined ? null : sanitizeUrl(meta.moduleScript);
+  const moduleUrls = (meta.moduleScripts ?? []).map((url) => (url === undefined ? null : sanitizeUrl(url))).filter((url) => url !== null);
   const script = (scriptUrl === null ? '' : `\n<script src="${escapeHtml(scriptUrl)}"></script>`)
-    + (moduleUrl === null ? '' : `\n<script type="module" src="${escapeHtml(moduleUrl)}"></script>`);
+    + moduleUrls.map((url) => `\n<script type="module" src="${escapeHtml(url)}"></script>`).join('');
   const html =
     `<!doctype html>\n<html lang="${escapeHtml(meta.lang)}">\n<head>\n<meta charset="utf-8">\n` +
     `<meta name="viewport" content="width=device-width, initial-scale=1">\n` +

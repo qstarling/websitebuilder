@@ -39,6 +39,13 @@ export interface PublishOptions {
    * only when `needsSceneRuntime(doc)` says so.
    */
   sceneRuntime?: readonly PublishedFile[];
+  /**
+   * The puzzle runtime's files (`puzzleRuntimeFiles()` from `@portfolio-blog/puzzle-runtime/files`): a boot script,
+   * the board and unlocking code, and each game's rules, named by their content. Required when a published page has a
+   * locked block, which otherwise fails with `missing-puzzle-runtime`; written only then. Callers import it only when
+   * `needsPuzzleRuntime(doc)` says so.
+   */
+  puzzleRuntime?: readonly PublishedFile[];
 }
 
 /** An asset pipeline file the site needs at `path`, when publishing with `bundleAssets`. */
@@ -106,6 +113,7 @@ export type PublishIssueCode =
   | 'no-robots-txt'
   | 'no-home-page'
   | 'missing-scene-runtime'
+  | 'missing-puzzle-runtime'
   | 'model-not-bundled'
   | 'needs-wasm-csp'
   | 'local-asset'

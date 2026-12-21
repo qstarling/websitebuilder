@@ -34,6 +34,11 @@
     "branches": 96,
     "functions": 99
   },
+  "packages/puzzle-runtime": {
+    "lines": 15,
+    "branches": 13,
+    "functions": 29
+  },
   "packages/renderer": {
     "lines": 97,
     "branches": 90,

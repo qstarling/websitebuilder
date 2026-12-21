@@ -20,7 +20,8 @@ export type RenderWarningCode =
   | 'invalid-animation'
   | 'missing-scene'
   | 'missing-asset'
-  | 'missing-alt';
+  | 'missing-alt'
+  | 'invalid-lock';
 
 /** Something in the document that was skipped or degraded instead of rendered as written. */
 export interface RenderWarning {
@@ -113,4 +114,9 @@ export interface RenderResult {
    * boot script (see `HtmlDocumentOptions.sceneBootScript`); without it the scene shows its poster and hotspot list.
    */
   scenes?: true;
+  /**
+   * Set when the page has a locked block. Its board only appears when the page loads the puzzle runtime's boot script
+   * (see `HtmlDocumentOptions.lockBootScript`); without it the block shows its public text.
+   */
+  locks?: true;
 }

@@ -51,6 +51,7 @@ export type { MarkdownContext } from './markdown.js';
 export type { FeedLink, HtmlDocumentOptions } from './render.js';
 export { ASSET_FILE_PATTERN, assetFiles, imageVariants, pictureSources } from './assets.js';
 export { DEFAULT_SCENE_CONTROLS, MODEL_FILE_PATTERN, sceneLighting } from './scene.js';
+export { LOCK_NOTE, type LockData } from './locked.js';
 export type { ImageVariant, PictureSources } from './assets.js';
 export { DEFAULT_BREAKPOINTS } from './layout.js';
 export { styleValueProblem, tokenValueProblem } from './style.js';

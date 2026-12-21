@@ -1,12 +1,15 @@
 /**
- * The scene runtime's files for publishing (`PublishOptions.sceneRuntime`), imported only when the document shows a 3D
- * scene: they embed three.js and the Wasm, so they are a chunk of their own that other sites never download.
+ * The runtimes' files for publishing (`PublishOptions.sceneRuntime` and `puzzleRuntime`), each imported only when the
+ * document needs it: the scene runtime embeds three.js and the Wasm, the puzzle runtime the games' rules, so each is a
+ * chunk of its own that other sites never download.
  */
 import type { SiteDocument } from '@portfolio-blog/document';
-import { needsSceneRuntime, type PublishOptions } from '@portfolio-blog/publisher';
+import { needsPuzzleRuntime, needsSceneRuntime, type PublishOptions } from '@portfolio-blog/publisher';
 
-export async function sceneRuntimeOptions(doc: SiteDocument): Promise<Pick<PublishOptions, 'sceneRuntime'>> {
-  if (!needsSceneRuntime(doc)) return {};
-  const { sceneRuntimeFiles } = await import('@portfolio-blog/scene-runtime/files');
-  return { sceneRuntime: sceneRuntimeFiles() };
+export async function runtimeOptions(doc: SiteDocument): Promise<Pick<PublishOptions, 'sceneRuntime' | 'puzzleRuntime'>> {
+  const [scene, puzzle] = await Promise.all([
+    needsSceneRuntime(doc) ? import('@portfolio-blog/scene-runtime/files') : undefined,
+    needsPuzzleRuntime(doc) ? import('@portfolio-blog/puzzle-runtime/files') : undefined,
+  ]);
+  return { ...(scene ? { sceneRuntime: scene.sceneRuntimeFiles() } : {}), ...(puzzle ? { puzzleRuntime: puzzle.puzzleRuntimeFiles() } : {}) };
 }

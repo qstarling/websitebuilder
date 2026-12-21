@@ -172,6 +172,9 @@ use. Pages keep their CSS inline, in a `<style>` element, and load scripts only 
   WebAssembly, and three.js's meshopt decoder is WebAssembly too. Under plain `'self'` the scenes show their poster
   and the list of hotspots (with one console warning), as they do without JavaScript. Publishing says so with a
   `needs-wasm-csp` warning.
+- Pages with locked content need nothing more than `script-src 'self'`: the puzzle runtime uses no inline script, no
+  eval and no WebAssembly. It derives keys with WebCrypto, which browsers only offer over HTTPS (or on localhost), so
+  over plain HTTP a locked block says it cannot be unlocked there.
 - Models with embedded textures load them through `blob:` URLs, so `img-src` and `connect-src`, if you set them,
   need `blob:`. No workers are started, so `worker-src` needs nothing.
 - `style-src`, if you set it, needs `'unsafe-inline'` for the inline CSS.

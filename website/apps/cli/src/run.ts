@@ -11,6 +11,7 @@ import {
   isSiteName,
   listDeploys,
   loadAssets,
+  needsPuzzleRuntime,
   needsSceneRuntime,
   normalizeHostUrl,
   publishSite,
@@ -302,9 +303,10 @@ async function buildSite(
     return null;
   }
 
-  // The scene runtime embeds three.js and the Wasm: only a site with a 3D scene loads it.
+  // The scene runtime embeds three.js and the Wasm, the puzzle runtime the games' rules: only a site that needs one loads it.
   const sceneRuntime = needsSceneRuntime(doc) ? (await import('@portfolio-blog/scene-runtime/files')).sceneRuntimeFiles() : undefined;
-  const result = publishSite(doc, sceneRuntime === undefined ? options : { ...options, sceneRuntime });
+  const puzzleRuntime = needsPuzzleRuntime(doc) ? (await import('@portfolio-blog/puzzle-runtime/files')).puzzleRuntimeFiles() : undefined;
+  const result = publishSite(doc, { ...options, ...(sceneRuntime && { sceneRuntime }), ...(puzzleRuntime && { puzzleRuntime }) });
   for (const warning of result.warnings) io.stderr(issueLine('warning', warning));
   if (!result.ok) {
     for (const error of result.errors) io.stderr(issueLine('error', error));

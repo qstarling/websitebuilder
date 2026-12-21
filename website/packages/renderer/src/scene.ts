@@ -7,7 +7,7 @@
 
 import type { AssetRef, Hotspot, Node, Scene3D, SceneControls } from '@portfolio-blog/schema-ts';
 import { pictureSources } from './assets.js';
-import { escapeHtml, sanitizeUrl, withBasePath } from './escape.js';
+import { escapeHtml, sanitizeUrl, scriptJson, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
 import { isRecord, own } from '@portfolio-blog/document/helpers';
 import { tag } from './escape.js';
@@ -113,11 +113,6 @@ function hotspotData(hotspot: Hotspot): SceneHotspotData {
   return { id, position, ...(normal && { normal }), ...(view && { view }), ...(action && { action }) };
 }
 
-/** The scene's JSON, safe inside a `<script>`: `<` (and the line separators JSON allows but scripts once did not) escaped. */
-function sceneJson(data: SceneData): string {
-  return JSON.stringify(data).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-}
-
 /** The scene's lights for the viewer, or `null` for none set (an empty object too), which keeps its defaults. */
 export function sceneLighting(lighting: Scene3D['lighting']): SceneLighting | null {
   if (!isRecord(lighting) || Object.keys(lighting).length === 0) return null;
@@ -174,7 +169,7 @@ export function renderScene(node: Node, ctx: NodeContext, rects: readonly Resolv
   const inner = [
     tag('div', { class: 'pb-scene-stage' }, poster(scene, node, ctx, rects)),
     hotspots === '' ? '' : tag('ol', { class: 'pb-scene-hotspots' }, hotspots),
-    live ? `<script type="application/json" class="pb-scene-data">${sceneJson(sceneData(scene, model, ctx))}</script>` : '',
+    live ? `<script type="application/json" class="pb-scene-data">${scriptJson(sceneData(scene, model, ctx))}</script>` : '',
     scene?.description ? tag('figcaption', { class: 'pb-scene-caption' }, escapeHtml(scene.description)) : '',
   ].join('');
   return tag('figure', {

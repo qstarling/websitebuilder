@@ -1,0 +1,13 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "outputs": ["dist/**", "src/generated/runtime-files.ts"]
+    },
+    "test": {
+      "dependsOn": ["^build", "build"],
+      "passThroughEnv": ["CI", "PB_BROWSER", "PLAYWRIGHT_BROWSERS_PATH"]
+    }
+  }
+}

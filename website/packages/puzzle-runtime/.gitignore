@@ -1,0 +1,3 @@
+# Written by scripts/build.mjs. The .d.ts stand-in is committed so lint works without a build.
+src/generated/*
+!src/generated/runtime-files.d.ts

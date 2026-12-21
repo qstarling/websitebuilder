@@ -28,6 +28,8 @@ export interface MarkdownContext {
   resolveAsset?: (id: string) => PictureSources | 'missing' | 'not-image';
   /** Told the destination of each image, as written, whether it is shown or left out. */
   image?: (url: string) => void;
+  /** Leaves every image out, as locked content does: it is text only. */
+  textOnly?: boolean;
 }
 
 /** What one render of a body shares: the context, and how many images it has met, to name them in warnings. */
@@ -465,6 +467,7 @@ function urlImage(url: string, alt: string, title: string | null, ctx: BodyConte
 function image(url: string, alt: string, title: string | null, ctx: BodyContext): { html: string; missingAlt?: RenderWarning } {
   ctx.images += 1;
   ctx.image?.(url);
+  if (ctx.textOnly) return { html: '' };
   const trimmed = url.trim();
   // Only space after the id is let go: `< asset:x>` is not an asset image, as document's `markdownAssetIds` agrees,
   // which decides what is bundled and what an editor keeps.
