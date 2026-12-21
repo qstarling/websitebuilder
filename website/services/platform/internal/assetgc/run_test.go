@@ -205,9 +205,10 @@ func TestSecondPass(t *testing.T) {
 
 func TestEscapedNamesAreLive(t *testing.T) {
 	e := newEnv(t)
-	// Valid JSON that names the asset only through escapes, in a value and in a key.
+	// Valid JSON that names the asset only through escapes, in a value and in a
+	// key, after a number too large for a float64.
 	hash := strings.Repeat("e", 64)
-	body := `{"schemaVersion":9,"assets":{"img\u002d00000000000000e5":{"id":"img\u002d00000000000000e5","type":"image",` +
+	body := `{"schemaVersion":9,"big":1e400,"assets":{"img\u002d00000000000000e5":{"id":"img\u002d00000000000000e5","type":"image",` +
 		`"hash":"sha256\u003a` + hash + `","url":"https://assets.example/files/esc\u002d640w.eeeeeeeeeeee.webp"}}}`
 	e.push(t, []byte(body), e.now.Add(-time.Hour))
 	live, err := (&Runner{Store: e.st}).Live(ctx, e.now)
@@ -264,6 +265,29 @@ func TestRefusalIsAudited(t *testing.T) {
 	got := strings.Join(e.audit(t), "\n")
 	if strings.Count(got, "dry-run false: failed, pb-assets") != 2 || !strings.Contains(got, "connection refused, mark ") ||
 		!strings.Contains(got, "500 Internal Server Error") {
+		t.Errorf("audit %q", got)
+	}
+}
+
+// commitFails is a store whose HoldAssetRefs fails once fn has run, as a
+// PostgreSQL commit can.
+type commitFails struct{ store.Store }
+
+var errCommit = errors.New("commit failed")
+
+func (s commitFails) HoldAssetRefs(ctx context.Context, fn func(store.Queries) error) error {
+	return errors.Join(s.Store.HoldAssetRefs(ctx, fn), errCommit)
+}
+
+func TestMarkSentIsAuditedWhenTheHoldFails(t *testing.T) {
+	e := newEnv(t)
+	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now)
+	var marks []Mark
+	r := &Runner{Store: commitFails{e.st}, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL}
+	if _, err := r.Run(ctx, e.now, false); !errors.Is(err, errCommit) {
+		t.Fatalf("%v", err)
+	}
+	if got := e.audit(t); len(marks) != 1 || len(got) != 1 || !strings.HasPrefix(got[0], "dry-run false: owned") {
 		t.Errorf("audit %q", got)
 	}
 }

@@ -1,20 +1,11 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package sqlitestore
 
-import "sync"
+import "errors"
 
-// lockFiles are the locks of lockFile, by path, within this process only:
-// elsewhere, `pb-api assets gc` does not wait for the server's pushes.
-var lockFiles sync.Map
-
-func lockFile(path string, exclusive bool) (func(), error) {
-	v, _ := lockFiles.LoadOrStore(path, &sync.RWMutex{})
-	mu := v.(*sync.RWMutex)
-	if exclusive {
-		mu.Lock()
-		return mu.Unlock, nil
-	}
-	mu.RLock()
-	return mu.RUnlock, nil
+// lockFile has no lock across processes on this system, so it refuses:
+// `pb-api assets gc` could not wait for the server's pushes.
+func lockFile(string, bool) (func(), error) {
+	return nil, errors.New("the asset references lock: not supported on this system")
 }

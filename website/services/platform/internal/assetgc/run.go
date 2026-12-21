@@ -222,6 +222,7 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 	var report Report
 	jti := tokens.NewJTI()
 	var sendErr error
+	sent := false
 	send := func(q store.Queries, hold bool) error {
 		release, err := r.lastLook(ctx, q, set, now, hold)
 		defer release()
@@ -234,6 +235,7 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 				return err
 			}
 		}
+		sent = true
 		report, sendErr = r.send(ctx, Mark{Instance: instance, GeneratedAt: now, Live: live, DryRun: dryRun, Force: force}, jti)
 		return nil
 	}
@@ -242,8 +244,7 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 	} else {
 		err = r.Store.HoldAssetRefs(ctx, func(q store.Queries) error { return send(q, true) })
 	}
-	if err != nil && sendErr == nil {
-		// Nothing was sent.
+	if !sent {
 		return Report{}, err
 	}
 	target := fmt.Sprintf("dry-run %v: %s", dryRun, report)

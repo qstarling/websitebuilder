@@ -49,6 +49,8 @@ func (s liveSet) scan(doc []byte) {
 		return
 	}
 	dec := json.NewDecoder(bytes.NewReader(doc))
+	// A number too large for a float64 would end the scan there.
+	dec.UseNumber()
 	for {
 		token, err := dec.Token()
 		if err != nil {
