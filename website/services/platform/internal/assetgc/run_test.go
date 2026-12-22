@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -242,24 +243,39 @@ func TestLinkedFilesAreScopedBySite(t *testing.T) {
 	}
 }
 
-// A site name deleted and taken again keeps its deploys on pb-host: those of
-// a user made before this site count for everyone's, and give that user no
-// say over the site's other files.
+// A site name deleted and taken again keeps its deploys on pb-host: those
+// made before this site count for everyone's, and give their makers no say
+// over the site's other files unless they have deployed to it since. Deploys
+// in a shape pb-api does not know count all the site's files for everyone's.
 func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
 	e := newEnv(t)
 	site := store.Site{ID: store.NewID(store.PrefixSite), Name: "blog", CreatedBy: e.user.ID, CreatedAt: e.now.Add(-time.Hour)}
-	if err := errors.Join(e.st.CreateSite(ctx, site), e.st.PutSiteMember(ctx, site.ID, e.user.ID, store.RoleOwner)); err != nil {
+	wiki := store.Site{ID: store.NewID(store.PrefixSite), Name: "wiki", CreatedBy: e.user.ID, CreatedAt: e.now.Add(-time.Hour)}
+	if err := errors.Join(e.st.CreateSite(ctx, site), e.st.PutSiteMember(ctx, site.ID, e.user.ID, store.RoleOwner),
+		e.st.CreateSite(ctx, wiki), e.st.PutSiteMember(ctx, wiki.ID, e.user.ID, store.RoleOwner)); err != nil {
 		t.Fatal(err)
 	}
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"files": []string{"new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png"}, "hold": "hold-1",
-			"sites": map[string]any{"blog": map[string]any{
-				"files": []string{"new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png"}, "deployers": []string{"usr_bob", "usr_carol"}, "unscoped": []string{},
-				"byDeployer": map[string]any{
-					"usr_carol": map[string]any{"since": e.now.Add(-48 * time.Hour), "files": []string{"old-1w.cccccccccccc.png"}},
-					"usr_bob":   map[string]any{"since": e.now.Add(-time.Minute), "files": []string{"new-1w.bbbbbbbbbbbb.png"}},
-				}}},
+			"files": []string{"carol-1w.dddddddddddd.png", "new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png", "older-1w.eeeeeeeeeeee.png", "wiki-1w.ffffffffffff.png"}, "hold": "hold-1",
+			"sites": map[string]any{
+				"blog": map[string]any{
+					"files":     []string{"carol-1w.dddddddddddd.png", "new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png", "older-1w.eeeeeeeeeeee.png"},
+					"deployers": []string{"usr_bob", "usr_carol", "usr_dave"}, "unscoped": []string{},
+					"byDeployer": map[string]any{
+						"usr_carol": []map[string]any{
+							{"at": e.now.Add(-48 * time.Hour), "files": []string{"old-1w.cccccccccccc.png"}},
+							{"at": e.now.Add(-time.Minute), "files": []string{"carol-1w.dddddddddddd.png"}},
+						},
+						"usr_bob":  []map[string]any{{"at": e.now.Add(-time.Minute), "files": []string{"new-1w.bbbbbbbbbbbb.png"}}},
+						"usr_dave": []map[string]any{{"at": e.now.Add(-72 * time.Hour), "files": []string{"older-1w.eeeeeeeeeeee.png"}}},
+					}},
+				// A pb-host's shape before deploys were listed one by one.
+				"wiki": map[string]any{
+					"files": []string{"wiki-1w.ffffffffffff.png"}, "deployers": []string{"usr_bob"}, "unscoped": []string{},
+					"byDeployer": map[string]any{"usr_bob": map[string]any{"since": e.now.Add(-time.Minute), "files": []string{"wiki-1w.ffffffffffff.png"}}},
+				},
+			},
 		})
 	}))
 	t.Cleanup(host.Close)
@@ -269,9 +285,10 @@ func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	live := marks[0].Live
-	users := []string{e.user.ID, "usr_bob"}
+	users := []string{e.user.ID, "usr_bob", "usr_carol"}
 	slices.Sort(users)
-	if !slices.Equal(live.Files, []string{"old-1w.cccccccccccc.png"}) || len(live.Scoped) != 1 || !slices.Equal(live.Scoped[0].Users, users) {
+	if !slices.Equal(live.Files, []string{"old-1w.cccccccccccc.png", "older-1w.eeeeeeeeeeee.png", "wiki-1w.ffffffffffff.png"}) ||
+		len(live.Scoped) != 2 || !slices.Equal(live.Scoped[0].Users, users) || !slices.Equal(live.Scoped[1].Users, []string{e.user.ID}) {
 		t.Errorf("live %+v", live)
 	}
 }
@@ -435,6 +452,35 @@ func TestRealMarkWithOneConnection(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the mark waits for the connection the hold has")
+	}
+}
+
+// A real mark with a started event and no outcome (pb-api crashed during it)
+// holds pushes when pb-api starts again, until MarkWindow after that event,
+// and is then audited abandoned; a mark with its outcome holds nothing.
+func TestLostMarkHoldsPushesAtStart(t *testing.T) {
+	e := newEnv(t)
+	started := time.Now().Add(-MarkWindow + 300*time.Millisecond)
+	for _, target := range []string{auditStarted + ", mark lost", auditStarted + ", mark done", "dry-run false: owned 0, mark done"} {
+		if err := e.st.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: target, CreatedAt: started}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ended, err := HoldLostMarks(ctx, e.st, time.Now, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed := make(chan time.Time, 1)
+	go func() {
+		e.st.RefTx(ctx, func(store.Queries) error { return nil })
+		pushed <- time.Now()
+	}()
+	if at := <-pushed; at.Before(started.Add(MarkWindow)) {
+		t.Errorf("pushed %v before the lost mark's deadline", started.Add(MarkWindow).Sub(at))
+	}
+	<-ended
+	if done := e.audit(t); !slices.Contains(done, auditAbandoned+", mark lost") || slices.Contains(done, auditAbandoned+", mark done") {
+		t.Errorf("outcomes %q", done)
 	}
 }
 

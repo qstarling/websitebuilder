@@ -168,15 +168,15 @@ export interface LinkedFiles {
  * The files a site's kept deploys link (`files`), the users who made those that link any (`deployers`, deploy tokens'
  * `sub`: a deploy that links nothing gives its maker no say), and those of the deploys that have no deployer
  * (`unscoped`: made with the legacy token, on an open host, or before the host recorded one), which count for
- * everyone's assets. `byDeployer` has each deployer's files and when they made
- * their earliest kept deploy that links any (`since`): a site name deleted and taken again keeps its deploys, and
- * pb-api counts those made before the site it knows for everyone's.
+ * everyone's assets. `byDeployer` has each deployer's kept deploys that link any, oldest first, each with when it was
+ * made (`at`) and the files it links that none of theirs before it does: a site name deleted and taken again keeps its
+ * deploys, and pb-api counts the files of those made before the site it knows for everyone's.
  */
 export interface SiteLinks {
   files: string[];
   deployers: string[];
   unscoped: string[];
-  byDeployer: Record<string, { since: string; files: string[] }>;
+  byDeployer: Record<string, { at: string; files: string[] }[]>;
 }
 
 /**
@@ -571,7 +571,7 @@ export class HostStore {
       const own = new Set<string>();
       const deployers = new Set<string>();
       const unscoped = new Set<string>();
-      const byDeployer = new Map<string, { since: string; files: Set<string> }>();
+      const byDeployer = new Map<string, { at: string; files: string[] }[]>();
       for (const deploy of await this.listDeploys(site)) {
         let linked = deploy.linkedFiles;
         if (linked === undefined) {
@@ -581,9 +581,8 @@ export class HostStore {
         if (linked.length === 0) continue;
         if (deploy.deployer !== undefined) {
           deployers.add(deploy.deployer);
-          const theirs = byDeployer.get(deploy.deployer) ?? { since: deploy.createdAt, files: new Set<string>() };
-          if (deploy.createdAt < theirs.since) theirs.since = deploy.createdAt;
-          for (const name of linked) theirs.files.add(name);
+          const theirs = byDeployer.get(deploy.deployer) ?? [];
+          theirs.push({ at: deploy.createdAt, files: linked });
           byDeployer.set(deploy.deployer, theirs);
         }
         for (const name of linked) {
@@ -594,7 +593,18 @@ export class HostStore {
       for (const name of own) names.add(name);
       if (own.size === 0) continue;
       const each = [...byDeployer].sort(([a], [b]) => a.localeCompare(b));
-      const byDeployerOut = Object.fromEntries(each.map(([sub, d]) => [sub, { since: d.since, files: sorted(d.files) }]));
+      const byDeployerOut = Object.fromEntries(
+        each.map(([sub, deploys]) => {
+          const seen = new Set<string>();
+          deploys.sort((a, b) => a.at.localeCompare(b.at));
+          const eras = deploys.map(({ at, files }) => {
+            const fresh = sorted(new Set(files.filter((name) => !seen.has(name))));
+            for (const name of fresh) seen.add(name);
+            return { at, files: fresh };
+          });
+          return [sub, eras];
+        }),
+      );
       sites[site] = { files: sorted(own), deployers: sorted(deployers), unscoped: sorted(unscoped), byDeployer: byDeployerOut };
     }
     return { files: [...names].sort(), sites };

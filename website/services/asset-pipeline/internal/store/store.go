@@ -165,15 +165,23 @@ func (s *Store) Put(asset pipeline.Asset, files []pipeline.File) error {
 	if err != nil {
 		return err
 	}
-	// Noted first: a record whose folder sync fails is there all the same.
+	// Noted before, since a record whose folder sync fails is there all the
+	// same, and after, in case TrackWrites started while it was written.
+	s.note(asset)
+	err = WriteAtomic(filepath.Join(s.root, "assets", asset.ID+".json"), append(record, '\n'))
+	s.note(asset)
+	return err
+}
+
+// note marks the files the asset names as written, when TrackWrites is on.
+func (s *Store) note(asset pipeline.Asset) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.written != nil {
 		for _, name := range asset.Files() {
 			s.written[name] = true
 		}
 	}
-	s.mu.Unlock()
-	return WriteAtomic(filepath.Join(s.root, "assets", asset.ID+".json"), append(record, '\n'))
 }
 
 // TrackWrites starts noting the files every record Put from now on names, for

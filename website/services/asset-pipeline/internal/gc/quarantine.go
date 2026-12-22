@@ -114,7 +114,8 @@ func (c *Collector) restoreLive(live liveSet, now time.Time, dryRun bool) ([]pip
 // was given back, and the next mark gives back what it did not. A dry run's
 // next is nil.
 //
-// A real purge returns stop's error, if any, before each day it deletes.
+// A real purge returns stop's error, if any, before each day it deletes, and
+// again before its copies go.
 func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state, stop func() error) ([]string, error) {
 	root := c.store.Root()
 	if !dryRun {
@@ -169,6 +170,10 @@ func (c *Collector) purge(now time.Time, live liveSet, dryRun bool, next *state,
 		}
 		// The quota is owed before the copies go, and given back after.
 		if err := c.commit(*next); err != nil {
+			return deleted, err
+		}
+		// The commit may have waited on the disk: the copies go only before the deadline.
+		if err := stop(); err != nil {
 			return deleted, err
 		}
 		if err := os.RemoveAll(folder); err != nil {

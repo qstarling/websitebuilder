@@ -197,17 +197,19 @@ type linked struct {
 // siteLinks are the files a site's kept deploys link, the users who made
 // those that link any (their deploy tokens' sub), and those of its deploys with no such user
 // (the legacy token's, or made before pb-host recorded one). ByDeployer has
-// each user's files and their earliest kept deploy linking any; a pb-host
-// before it sends none.
+// each user's kept deploys linking any (deployLinks); a pb-host before it
+// sends none.
 type siteLinks struct {
-	Files      []string                 `json:"files"`
-	Deployers  []string                 `json:"deployers"`
-	Unscoped   []string                 `json:"unscoped"`
-	ByDeployer map[string]deployerLinks `json:"byDeployer"`
+	Files      []string                   `json:"files"`
+	Deployers  []string                   `json:"deployers"`
+	Unscoped   []string                   `json:"unscoped"`
+	ByDeployer map[string]json.RawMessage `json:"byDeployer"`
 }
 
-type deployerLinks struct {
-	Since time.Time `json:"since"`
+// deployLinks is a kept deploy: when it was made, and the files it links that
+// none of its deployer's before it does.
+type deployLinks struct {
+	At    time.Time `json:"at"`
 	Files []string  `json:"files"`
 }
 
@@ -216,10 +218,10 @@ type deployerLinks struct {
 // deploy keeps its maker's assets after they leave. A deploy with no maker,
 // and a site pb-api does not know (deployed with pb-host's legacy token, or
 // deleted since), keep their files for everyone's: no deploy token of a user
-// made them, or none is on record. So do the deploys of a user who deployed
-// to the site's name before this site was made (pb-host keeps the deploys of
-// a name deleted and taken again): they were for another site, and keep that
-// user no say over this one's.
+// made them, or none is on record. So do the deploys made to the site's name
+// before this site was made (pb-host keeps the deploys of a name deleted and
+// taken again): they were for another site, and give their makers no say over
+// this one's unless they have deployed to it since.
 func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) error {
 	for site, links := range l.Sites {
 		for _, f := range links.Unscoped {
@@ -253,19 +255,33 @@ func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) er
 }
 
 // deployersOf are the users who made a site's kept deploys since it was made;
-// the files of those who made one before are added to set for everyone's.
+// the files of the deploys made before are added to set for everyone's. A
+// user's deploys in a shape this does not know add all the site's files.
 func deployersOf(s store.Site, links siteLinks, set liveSet) []string {
 	if links.ByDeployer == nil {
 		return slices.Clone(links.Deployers)
 	}
 	var users []string
-	for user, d := range links.ByDeployer {
-		if !d.Since.Before(s.CreatedAt) {
-			users = append(users, user)
+	for user, raw := range links.ByDeployer {
+		var deploys []deployLinks
+		if err := json.Unmarshal(raw, &deploys); err != nil || deploys == nil {
+			for _, f := range links.Files {
+				set.files[f] = true
+			}
 			continue
 		}
-		for _, f := range d.Files {
-			set.files[f] = true
+		since := false
+		for _, d := range deploys {
+			if !d.At.Before(s.CreatedAt) {
+				since = true
+				continue
+			}
+			for _, f := range d.Files {
+				set.files[f] = true
+			}
+		}
+		if since {
+			users = append(users, user)
 		}
 	}
 	return users
@@ -349,7 +365,7 @@ func (r *Runner) releaseHost(token, id string) {
 // answers: no reference pb-assets could act on unseen lands meanwhile. A dry
 // run changes nothing, so it holds nothing.
 //
-// The holds have a deadline: MarkWindow from when pushes are held, or pb-host's
+// The holds have a deadline: MarkWindow from the started event, or pb-host's
 // hold, whichever ends first, less the margin. It is the token's expiry, and
 // pb-assets stops a real mark there; when pb-assets does not answer (the
 // request failed, timed out or was cancelled) the holds stay until it has
@@ -368,10 +384,13 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 	jti := tokens.NewJTI()
 	var sendErr error
 	sent := false
+	// started is no later than the started event: pb-api, started again after
+	// a crash, holds pushes until that event's time plus MarkWindow.
+	var started time.Time
 	send := func(q store.Queries, hold bool) error {
 		var deadline time.Time
 		if hold {
-			deadline = r.clock().Add(MarkWindow)
+			deadline = started.Add(MarkWindow)
 		}
 		release, until, err := r.lastLook(ctx, q, set, now, hold)
 		defer release()
@@ -408,7 +427,8 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 		err = send(r.Store, false)
 	} else {
 		// Committed before the hold, which may have the pool's only connection.
-		if err := audit("dry-run false: started"); err != nil {
+		started = r.clock()
+		if err := audit(auditStarted); err != nil {
 			return Report{}, fmt.Errorf("audit the mark before sending it: %w", err)
 		}
 		err = r.Store.HoldAssetRefs(context.WithoutCancel(ctx), func(q store.Queries) error { return send(q, true) })
@@ -473,6 +493,74 @@ func (r *Runner) margin() time.Duration {
 		return r.Margin
 	}
 	return DeadlineMargin
+}
+
+const (
+	auditStarted   = "dry-run false: started"
+	auditAbandoned = "dry-run false: abandoned"
+)
+
+// HoldLostMarks holds asset references (store.HoldAssetRefs) while a real
+// mark that pb-api lost track of, one with a started event and no other
+// (pb-api crashed during it), may still be under way at pb-assets: until
+// MarkWindow after its started event, past its deadline. Then it audits each
+// such mark abandoned, so that it is not waited for again. It returns once
+// references are held, or at once when no mark is lost; ended is closed when
+// the hold has ended.
+func HoldLostMarks(ctx context.Context, st store.Store, now func() time.Time, log *slog.Logger) (ended <-chan struct{}, err error) {
+	done := make(chan struct{})
+	events, err := st.ListAuditEventsOfKindSince(ctx, AuditKind, now().Add(-MarkWindow))
+	if err != nil {
+		close(done)
+		return done, fmt.Errorf("the asset garbage collection's audit events: %w", err)
+	}
+	jti := func(e store.AuditEvent) string {
+		_, id, _ := strings.Cut(e.Target, ", mark ")
+		return id
+	}
+	count := map[string]int{}
+	for _, e := range events {
+		count[jti(e)]++
+	}
+	var lost []string
+	var until time.Time
+	for _, e := range events {
+		if strings.HasPrefix(e.Target, auditStarted+",") && count[jti(e)] == 1 {
+			lost = append(lost, jti(e))
+			until = e.CreatedAt.Add(MarkWindow)
+		}
+	}
+	if len(lost) == 0 {
+		close(done)
+		return done, nil
+	}
+	held, failed := make(chan struct{}), make(chan error, 1)
+	go func() {
+		defer close(done)
+		err := st.HoldAssetRefs(context.WithoutCancel(ctx), func(store.Queries) error {
+			close(held)
+			time.Sleep(until.Sub(now()))
+			return nil
+		})
+		if err != nil {
+			failed <- err
+			return
+		}
+		for _, id := range lost {
+			err = errors.Join(err, st.CreateAuditEvent(context.WithoutCancel(ctx), store.AuditEvent{ID: store.NewID(store.PrefixAudit),
+				Kind: AuditKind, Target: auditAbandoned + ", mark " + id, CreatedAt: now()}))
+		}
+		if err != nil {
+			log.Warn("auditing lost asset garbage collection marks failed", "error", err.Error())
+		}
+	}()
+	log.Info("holding pushes until the deadline of an asset garbage collection mark pb-api lost track of", "until", until, "marks", lost)
+	select {
+	case <-held:
+		return done, nil
+	case err := <-failed:
+		return done, err
+	}
 }
 
 // noAnswer is a request sent that got no answer: the other side may still act on it.

@@ -685,6 +685,14 @@ func (q queries) CreateAuditEvent(ctx context.Context, e store.AuditEvent) error
 	}))
 }
 
+func (q queries) ListAuditEventsOfKindSince(ctx context.Context, kind string, since time.Time) ([]store.AuditEvent, error) {
+	rows, err := q.q.ListAuditEventsOfKindSince(ctx, db.ListAuditEventsOfKindSinceParams{Kind: kind, Since: toTime(since)})
+	return mapRows(rows, err, func(e db.AuditEvent) store.AuditEvent {
+		return store.AuditEvent{ID: e.ID, UserID: e.UserID.String, Kind: e.Kind, Target: e.Target, IPPrefix: e.IpPrefix,
+			RequestID: e.RequestID, CreatedAt: fromTime(e.CreatedAt)}
+	})
+}
+
 // API tokens
 
 // splitList reads a comma-separated column; "" is no items.

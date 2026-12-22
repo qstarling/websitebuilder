@@ -112,9 +112,9 @@ describe('HostStore', () => {
     await deploy('blog', { 'index.html': '<img src="/files/c-320w.0123456789ab.webp">' });
     await deploy('docs', { 'index.html': '<img src="/files/b-320w.0123456789ab.webp">' }, false, 'usr_bob');
     await deploy('docs', { 'index.html': 'no links' }, false, 'usr_carol');
-    // A later deploy adds its files; the earliest kept one says since when.
+    // Each kept deploy, oldest first, with when it was made and the files it adds to the deployer's earlier ones.
     await deploy('wiki', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp">' }, false, 'usr_alice');
-    await deploy('wiki', { 'index.html': '<img src="/files/d-320w.0123456789ab.webp">' }, false, 'usr_alice');
+    await deploy('wiki', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp"><img src="/files/d-320w.0123456789ab.webp">' }, false, 'usr_alice');
     const reopened = await HostStore.open(root);
     expect((await reopened.getDeploy('blog', first.id))?.deployer).toBe('usr_alice');
     const a = 'a-320w.0123456789ab.webp';
@@ -123,14 +123,19 @@ describe('HostStore', () => {
         files: [a, 'c-320w.0123456789ab.webp'],
         deployers: ['usr_alice'],
         unscoped: ['c-320w.0123456789ab.webp'],
-        byDeployer: { usr_alice: { since: '2026-01-01T00:00:00.000Z', files: [a] } },
+        byDeployer: { usr_alice: [{ at: '2026-01-01T00:00:00.000Z', files: [a] }] },
       },
-      docs: { files: ['b-320w.0123456789ab.webp'], deployers: ['usr_bob'], unscoped: [], byDeployer: { usr_bob: { since: '2026-01-01T00:00:02.000Z', files: ['b-320w.0123456789ab.webp'] } } },
+      docs: { files: ['b-320w.0123456789ab.webp'], deployers: ['usr_bob'], unscoped: [], byDeployer: { usr_bob: [{ at: '2026-01-01T00:00:02.000Z', files: ['b-320w.0123456789ab.webp'] }] } },
       wiki: {
         files: [a, 'd-320w.0123456789ab.webp'],
         deployers: ['usr_alice'],
         unscoped: [],
-        byDeployer: { usr_alice: { since: '2026-01-01T00:00:04.000Z', files: [a, 'd-320w.0123456789ab.webp'] } },
+        byDeployer: {
+          usr_alice: [
+            { at: '2026-01-01T00:00:04.000Z', files: [a] },
+            { at: '2026-01-01T00:00:05.000Z', files: ['d-320w.0123456789ab.webp'] },
+          ],
+        },
       },
     });
   });

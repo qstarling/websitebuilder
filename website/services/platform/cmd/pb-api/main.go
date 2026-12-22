@@ -211,6 +211,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 		log.Info("metrics are off: set " + config.EnvMetricsToken + " to serve /metrics")
 	}
 	logSigningKeys(log, cfg)
+	// Before any push is served: a mark this pb-api lost in a crash may still
+	// be under way at pb-assets, and its hold on pushes died with it.
+	lostHeld, err := assetgc.HoldLostMarks(ctx, st, store.Now, log)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer func() { <-lostHeld }()
 	log.Info("pb-api listening", "version", buildinfo.Get().String(), "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
 	go sweep(ctx, st, &retention.Sweeper{Store: st, Policy: cfg.Retention}, srv, log)
 	// Waited for before the store closes: a real mark pb-assets did not answer

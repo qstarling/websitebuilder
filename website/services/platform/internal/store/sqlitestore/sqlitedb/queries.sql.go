@@ -1517,6 +1517,46 @@ func (q *Queries) ListAPITokens(ctx context.Context, userID string) ([]ApiToken,
 	return items, nil
 }
 
+const listAuditEventsOfKindSince = `-- name: ListAuditEventsOfKindSince :many
+SELECT id, user_id, kind, target, ip_prefix, request_id, created_at FROM audit_events WHERE kind = ?1 AND created_at >= ?2 ORDER BY created_at, id
+`
+
+type ListAuditEventsOfKindSinceParams struct {
+	Kind  string
+	Since int64
+}
+
+func (q *Queries) ListAuditEventsOfKindSince(ctx context.Context, arg ListAuditEventsOfKindSinceParams) ([]AuditEvent, error) {
+	rows, err := q.db.QueryContext(ctx, listAuditEventsOfKindSince, arg.Kind, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AuditEvent
+	for rows.Next() {
+		var i AuditEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Kind,
+			&i.Target,
+			&i.IpPrefix,
+			&i.RequestID,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBlobsPage = `-- name: ListBlobsPage :many
 SELECT project_id, sha256, bytes, size, pruned_at FROM document_blobs
 WHERE project_id > ?1

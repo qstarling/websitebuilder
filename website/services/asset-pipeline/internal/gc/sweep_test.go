@@ -672,6 +672,35 @@ func TestQuarantineStopsAfterEachWait(t *testing.T) {
 	}
 }
 
+// The deadline may pass while a day of the quarantine is read, or its state
+// committed: its copies stay then.
+func TestPurgeStopsBeforeEachDayGoes(t *testing.T) {
+	e := newEnv(t, lenient())
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	records, named, err := e.c.records()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("%+v %v", records, err)
+	}
+	day := filepath.Join("gc", "quarantine", t0.Format(time.DateOnly))
+	if moved, err := e.c.quarantine(records[0], filepath.Join(e.st.Root(), day), named, func() error { return nil }); !moved || err != nil {
+		t.Fatalf("%v %v", moved, err)
+	}
+	for _, after := range []int{1, 2} {
+		calls := 0
+		stop := func() error {
+			if calls++; calls > after {
+				return ErrLate
+			}
+			return nil
+		}
+		next := state{Unfreed: map[string]string{}}
+		deleted, err := e.c.purge(t0.Add(100*Day), newLiveSet(Live{}, e.ledger.Holders), false, &next, stop)
+		if len(deleted) != 0 || !errors.Is(err, ErrLate) || !e.exists(day, "assets", a.ID+".json") {
+			t.Fatalf("stopped after %d checks: %v %v", after, deleted, err)
+		}
+	}
+}
+
 func TestDryRunCountsWhatItWouldPutBack(t *testing.T) {
 	e := newEnv(t, Options{Grace: Day, MaxGap: 72 * time.Hour, Quarantine: 100 * Day, MaxFraction: 0.1})
 	q := e.put("q", true, "q-640w.aaaaaaaaaaaa.webp")

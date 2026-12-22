@@ -121,19 +121,21 @@ func TestConcurrentOwnerDemotions(t *testing.T) {
 	})
 }
 
-// TestMembersWaitForAMark: a new site, or a new member, changes whose assets
-// the site's deploys keep, so it waits while a garbage collection mark holds
+// TestMembersWaitForAMark: a new site, a new member, or a deleted site changes
+// whose assets the site's deploys keep, so it waits while a garbage collection mark holds
 // asset references (store.HoldAssetRefs), as a push does.
 func TestMembersWaitForAMark(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		alice := h.signUp("alice")
 		h.signUp("bob")
 		alice.site("blog")
+		alice.site("old")
 		for name, write := range map[string]func() response{
 			"member": func() response {
 				return alice.do("PUT", api+"/sites/blog/members/bob", map[string]any{"role": "editor"})
 			},
-			"site": func() response { return alice.do("POST", api+"/sites", map[string]any{"name": "news"}) },
+			"site":   func() response { return alice.do("POST", api+"/sites", map[string]any{"name": "news"}) },
+			"delete": func() response { return alice.do("DELETE", api+"/sites/old", nil) },
 		} {
 			held, release := make(chan struct{}), make(chan struct{})
 			go h.store.HoldAssetRefs(ctxT, func(store.Queries) error {
@@ -150,7 +152,7 @@ func TestMembersWaitForAMark(t *testing.T) {
 			case <-time.After(200 * time.Millisecond):
 			}
 			close(release)
-			if r := <-done; r.status != http.StatusOK && r.status != http.StatusCreated {
+			if r := <-done; r.status != http.StatusOK && r.status != http.StatusCreated && r.status != http.StatusNoContent {
 				t.Errorf("%s: %d %s", name, r.status, r.body)
 			}
 		}

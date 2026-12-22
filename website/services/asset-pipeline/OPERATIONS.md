@@ -94,7 +94,8 @@ after 5 minutes at most, and keeps it across a restart until then. Dry-run marks
 
 A real mark's token expires at the holds' deadline (pb-api's OPERATIONS.md has how it is set), and pb-assets keeps
 to it: it refuses a mark at or past it with a 409 `too-late`, and stops one under way there (waiting for the store's
-lock behind a backup, say), before its next quarantine, day of the quarantine to delete, or write of `state.json`,
+lock behind a backup, say), before its next quarantine, day of the quarantine to delete (and again before that day's
+copies go, once `state.json` is written for it), or write of `state.json`,
 answering `too-late` with how many it quarantined and deleted. It stops too when pb-api gives up on the request. A
 mark stopped before it deletes anything leaves `state.json` as it was; the next mark makes its sightings again. One
 stopped part way through its deletions keeps what those steps wrote: `state.json` is written before each day of the

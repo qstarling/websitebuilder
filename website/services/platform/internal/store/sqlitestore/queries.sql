@@ -269,6 +269,9 @@ DELETE FROM configurations WHERE id = ?;
 -- name: CreateAuditEvent :exec
 INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?);
 
+-- name: ListAuditEventsOfKindSince :many
+SELECT * FROM audit_events WHERE kind = sqlc.arg(kind) AND created_at >= sqlc.arg(since) ORDER BY created_at, id;
+
 -- name: CreateAPIToken :exec
 INSERT INTO api_tokens (id, user_id, name, secret_hash, scopes, all_sites, created_at, expires_at, last_used_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);

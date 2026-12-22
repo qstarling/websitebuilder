@@ -98,7 +98,10 @@ func (s *Server) getSite(w http.ResponseWriter, r *http.Request, rq *request) {
 
 func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request, rq *request) {
 	ctx := r.Context()
-	err := s.writeTx(r, rq, func(q store.Queries) error { return q.DeleteSite(ctx, rq.res.Site.ID) })
+	// refWriteTx: a deleted site's deploys keep their assets for everyone, not
+	// only its members, so it waits while a garbage collection mark is being
+	// sent (store.RefTx).
+	err := s.refWriteTx(r, rq, func(q store.Queries) error { return q.DeleteSite(ctx, rq.res.Site.ID) })
 	if err != nil {
 		s.fail(w, r, err)
 		return

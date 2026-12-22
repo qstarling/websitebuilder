@@ -221,7 +221,7 @@ describe('the linked files', () => {
             files: ['alice-320w.cccccccccccc.webp', 'cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'],
             deployers: ['usr_alice'],
             unscoped: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'],
-            byDeployer: { usr_alice: { since: byAlice.createdAt, files: ['alice-320w.cccccccccccc.webp'] } },
+            byDeployer: { usr_alice: [{ at: byAlice.createdAt, files: ['alice-320w.cccccccccccc.webp'] }] },
           },
           other: { files: ['logo-320w.aaaaaaaaaaaa.png'], deployers: [], unscoped: ['logo-320w.aaaaaaaaaaaa.png'], byDeployer: {} },
         },

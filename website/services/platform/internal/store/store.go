@@ -492,6 +492,9 @@ type Queries interface {
 	DeleteConfiguration(ctx context.Context, id string) error
 
 	CreateAuditEvent(ctx context.Context, e AuditEvent) error
+	// ListAuditEventsOfKindSince lists the events of kind created at or after
+	// since, oldest first.
+	ListAuditEventsOfKindSince(ctx context.Context, kind string, since time.Time) ([]AuditEvent, error)
 
 	// CreateAPIToken stores a token and its sites (t.Sites' IDs).
 	CreateAPIToken(ctx context.Context, t APIToken) error

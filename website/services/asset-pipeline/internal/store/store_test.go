@@ -253,3 +253,31 @@ func TestPutNotesFilesWhenTheRecordSyncFails(t *testing.T) {
 		return nil
 	})
 }
+
+// A Put whose record is being written when the collector starts tracking is
+// noted all the same: the collector's list of records may not have it.
+func TestPutNotesFilesWhenTrackingStartsDuringIt(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset, files := sample()
+	var stop func()
+	defer func(old func(string) error) { syncDir = old }(syncDir)
+	syncDir = func(dir string) error {
+		if filepath.Base(dir) == "assets" && stop == nil {
+			stop = s.TrackWrites()
+		}
+		return nil
+	}
+	if err := s.Put(asset, files); err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	s.Exclusive(func(written func(string) bool) error {
+		if !written(asset.File) {
+			t.Error("the record's file was not noted")
+		}
+		return nil
+	})
+}

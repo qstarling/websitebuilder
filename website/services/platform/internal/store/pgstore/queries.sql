@@ -268,6 +268,9 @@ DELETE FROM configurations WHERE id = $1;
 -- name: CreateAuditEvent :exec
 INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7);
 
+-- name: ListAuditEventsOfKindSince :many
+SELECT * FROM audit_events WHERE kind = sqlc.arg(kind) AND created_at >= sqlc.arg(since) ORDER BY created_at, id;
+
 -- name: LockKey :exec
 -- Held until the transaction ends: transactions that lock the same key run
 -- one at a time. The key is hashed to the lock's 64-bit number.
