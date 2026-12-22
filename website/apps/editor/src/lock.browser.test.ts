@@ -275,14 +275,97 @@ describe('locked content in the editor', () => {
     await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Lock');
     expect(await dialog.getByLabel('Locked content').inputValue()).toBe('SECRET-MARKER');
 
-    // Escape while it derives closes the dialog, and the key that comes after adds nothing.
+    // Escape while it derives asks first, as nothing is locked yet; discarded, the key that comes after adds nothing.
     await dialog.getByRole('button', { name: 'Lock', exact: true }).click();
     await dialog.getByRole('progressbar').waitFor();
     await page.keyboard.press('Escape');
+    await dialog.getByRole('alert').getByRole('button', { name: 'Discard and close' }).click();
     await dialog.waitFor({ state: 'detached' });
     await page.waitForTimeout(2500);
     expect(await canvas().locator('.pb-locked').count()).toBe(0);
     expect(await page.evaluate(() => document.body.innerHTML)).not.toContain('SECRET-MARKER');
+  });
+
+  it('asks before closing with changes not yet locked, and only then', async () => {
+    const focused = () => page.evaluate(() => document.activeElement?.getAttribute('name') ?? document.activeElement?.textContent);
+    // Nothing changed: Escape closes it.
+    await page.getByRole('button', { name: '+ locked content' }).click();
+    await adding().getByRole('button', { name: 'Start playing' }).waitFor();
+    await page.keyboard.press('Escape');
+    await adding().waitFor({ state: 'detached' });
+
+    await page.getByRole('button', { name: '+ locked content' }).click();
+    const dialog = adding();
+    const content = dialog.getByLabel('Locked content');
+    // Spellcheck is off, so a browser's enhanced spellcheck does not send the content away.
+    expect(await content.getAttribute('spellcheck')).toBe('false');
+    await content.fill('SECRET-MARKER');
+    await page.keyboard.press('Escape');
+    const ask = dialog.getByRole('alert');
+    await expect.poll(focused).toBe('Keep editing');
+    // Escape again, which the browser may not let be cancelled, leaves it asking.
+    await page.keyboard.press('Escape');
+    await expect.poll(focused).toBe('Keep editing');
+    expect(await ask.textContent()).toContain('Close without locking?');
+    await ask.getByRole('button', { name: 'Keep editing' }).click();
+    await ask.waitFor({ state: 'detached' });
+    expect(await focused()).toBe('lock-content');
+    expect(await content.inputValue()).toBe('SECRET-MARKER');
+    // Taken out again, there is nothing to lose.
+    await content.fill('');
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await dialog.waitFor({ state: 'detached' });
+
+    // A line played asks too; discarded, nothing is added.
+    await page.getByRole('button', { name: '+ locked content' }).click();
+    await adding().getByRole('button', { name: 'Start playing' }).click();
+    await play(adding(), ['e2e4']);
+    await adding().getByRole('button', { name: 'Close' }).click();
+    await adding().getByRole('alert').getByRole('button', { name: 'Discard and close' }).click();
+    await adding().waitFor({ state: 'detached' });
+    expect(await canvas().locator('.pb-locked').count()).toBe(0);
+
+    // An opened lock asks only once something in it changes: here its passphrase.
+    await addRecallLock('# Pancakes\n\nSECRET-MARKER');
+    for (const change of [false, true]) {
+      await page.getByRole('button', { name: 'Unlock to edit' }).click();
+      await play(editing(), ['4', '0', '8']);
+      await editing().getByRole('button', { name: 'Unlock', exact: true }).click();
+      await editing().getByLabel(/^Passphrase/).waitFor();
+      if (change) await editing().getByLabel(/^Passphrase/).fill('violet lantern harbour');
+      await page.keyboard.press('Escape');
+      if (change) await editing().getByRole('alert').getByRole('button', { name: 'Discard and close' }).click();
+      await editing().waitFor({ state: 'detached' });
+    }
+  });
+
+  it('says when the board does not load, with Retry, which loads it', async () => {
+    const rules = (game: string) => `**/puzzle-lock/dist/rules/${game}.js*`;
+    await page.route(rules('chess'), (route) => route.abort());
+    await page.getByRole('button', { name: '+ locked content' }).click();
+    const failed = adding().getByRole('alert');
+    await expect.poll(() => failed.locator('p').textContent()).toBe('The board could not load. Check the connection, then retry.');
+    await failed.getByRole('button', { name: 'Retry' }).click();
+    // Failing again, focus stays on Retry; loaded, it moves to the board.
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Retry');
+    await page.unroute(rules('chess'));
+    await failed.getByRole('button', { name: 'Retry' }).click();
+    await adding().getByRole('button', { name: 'Start playing' }).waitFor();
+    expect(await failed.count()).toBe(0);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[role="grid"]') !== null)).toBe(true);
+    await adding().getByRole('button', { name: 'Close' }).click();
+
+    // Unlocking to edit after a reload, whose page has not loaded the game's rules yet.
+    await addRecallLock('# Pancakes\n\nSECRET-MARKER');
+    await page.reload();
+    await page.route(rules('tictactoe'), (route) => route.abort());
+    await canvas().locator('.pb-locked').click();
+    await page.getByRole('button', { name: 'Unlock to edit' }).click();
+    await editing().getByRole('alert').getByRole('button', { name: 'Retry' }).waitFor();
+    expect(await editing().getByLabel('Solution backup file').isDisabled()).toBe(true);
+    await page.unroute(rules('tictactoe'));
+    await editing().getByRole('alert').getByRole('button', { name: 'Retry' }).click();
+    await play(editing(), ['4', '0', '8']);
   });
 
   it('turns Duplicate and Detach off for a locked block, saying why', async () => {

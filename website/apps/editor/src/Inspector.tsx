@@ -195,8 +195,8 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
   const isEditedComponent = () => node().id === api.editingComponent();
   // A locked block's copy could never be opened (its key is bound to its id), so what would copy one is off, saying why.
   const noCopy = createUniqueId();
-  const copiesLocked = () => holdsLockedBlock(api.document(), node().id);
-  const targetLocked = (target: string) => holdsLockedBlock(api.document(), target);
+  const holdsLock = (id: string) => holdsLockedBlock(api.document(), id);
+  const copiesLocked = () => holdsLock(node().id);
   return (
     <>
       <div class="selected-summary">
@@ -224,8 +224,8 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
             <Show when={isComponent(api.document().nodes[target()])} fallback={<p class="layout-note">The component it shows was deleted, so it is empty.</p>}>
               <p class="layout-note">Shows <strong>{componentName(api.document().nodes[target()])}</strong>. Edit the component to change every instance, or detach this one to edit it on its own.</p>
               <button class="button small" onClick={() => api.editComponent(target())}>Edit component</button>{' '}
-              <button class="button small ghost" disabled={targetLocked(target())} aria-describedby={targetLocked(target()) ? `${noCopy}-detach` : undefined} onClick={api.detachSelected}>Detach</button>
-              <Show when={targetLocked(target())}><p id={`${noCopy}-detach`} class="layout-note">Detach is off: the component contains {LOCKED_COPY}</p></Show>
+              <button class="button small ghost" disabled={holdsLock(target())} aria-describedby={holdsLock(target()) ? `${noCopy}-detach` : undefined} onClick={api.detachSelected}>Detach</button>
+              <Show when={holdsLock(target())}><p id={`${noCopy}-detach`} class="layout-note">Detach is off: the component contains {LOCKED_COPY}</p></Show>
             </Show>
           </div>
         )}

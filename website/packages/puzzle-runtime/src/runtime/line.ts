@@ -63,8 +63,8 @@ export class LinePlayer {
   private positions: unknown[] = [];
   private played: string[] = [];
   private path: string[] = [];
-  private list?: HTMLOListElement;
-  private choice?: HTMLElement;
+  private list!: HTMLOListElement;
+  private choice!: HTMLElement;
 
   /** Shows the setup or the board; throws if `start` is not a position the rules accept. */
   constructor(private readonly options: LineOptions) {
@@ -102,10 +102,6 @@ export class LinePlayer {
 
   private say(message: string): void {
     this.options.say(message);
-  }
-
-  private get plies(): string {
-    return this.options.plies === undefined ? '' : ` of ${this.options.plies}`;
   }
 
   // ---- Setting up ----
@@ -201,7 +197,7 @@ export class LinePlayer {
   private draw(): void {
     const targets = new Set(this.path.length === 0 ? [] : this.candidates(this.path).map((move) => this.view.path(move)[this.path.length]!));
     this.board.show(this.view.read(this.options.rules.format(this.current)), { selected: new Set(this.path), targets });
-    this.list!.replaceChildren(...this.played.map((move) => el('li', {}, move)));
+    this.list.replaceChildren(...this.played.map((move) => el('li', {}, move)));
   }
 
   private sayFull(): void {
@@ -221,7 +217,7 @@ export class LinePlayer {
 
   /** Selects the cells of `path`, playing the move once it is the only one they lead to, or asking which if several. */
   private select(path: string[]): void {
-    this.choice!.hidden = true;
+    this.choice.hidden = true;
     const candidates = this.candidates(path);
     if (path.length > 0 && candidates.every((move) => this.view.path(move).length === path.length)) {
       if (candidates.length === 1) return this.move(candidates[0]!);
@@ -233,7 +229,7 @@ export class LinePlayer {
 
   /** Asks which of `moves`, which go through the same cells, to play: a promotion's piece. */
   private choose(moves: readonly string[]): void {
-    const choice = this.choice!;
+    const { choice } = this;
     choice.replaceChildren(...moves.map((move) => button(capitalise(promotion(move)), () => this.move(move))), button('Cancel', () => {
       this.select([]);
       this.focusBoard();
@@ -245,15 +241,16 @@ export class LinePlayer {
 
   private move(move: string): void {
     const { rules, plies, text } = this.options;
-    const refocus = this.choice!.contains(document.activeElement);
+    const refocus = this.choice.contains(document.activeElement);
     this.positions.push(rules.play(this.current, move));
     this.played.push(move);
     this.select([]);
     if (refocus) this.focusBoard();
     const last = plies !== undefined && this.full;
+    const of = plies === undefined ? '' : ` of ${plies}`;
     const done = last ? ` All ${countMoves(plies)} played. ${text.next}` : '';
     const over = !this.full && rules.legalMoves(this.current).length === 0 ? ` The game is over${plies === undefined ? '' : ' before the line ends: undo or start over'}.` : '';
-    this.say(`Move ${this.played.length}${this.plies}: ${move}.${done}${over}`);
+    this.say(`Move ${this.played.length}${of}: ${move}.${done}${over}`);
     this.options.changed?.();
     if (last) this.options.done?.();
   }

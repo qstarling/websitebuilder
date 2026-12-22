@@ -65,12 +65,9 @@ export class Puzzle {
     this.status.textContent = message;
   }
 
-  private unlock(): Promise<void> {
+  private async unlock(): Promise<void> {
     const { lock, blockId } = this.options;
-    if (!this.line.full) {
-      this.say(`Play all ${countMoves(lock.plies)} first: ${this.line.moves.length} so far.`);
-      return Promise.resolve();
-    }
+    if (!this.line.full) return this.say(`Play all ${countMoves(lock.plies)} first: ${this.line.moves.length} so far.`);
     // A copy: the player can still undo while the key is derived.
     const passphrase = this.passphrase ? { passphrase: this.passphrase.value } : {};
     return this.submit({ blockId, moves: [...this.line.moves], ...(lock.mode === 'hidden-start' ? { start: this.line.start } : {}), ...passphrase });

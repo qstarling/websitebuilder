@@ -140,6 +140,11 @@ describe('accessibility (axe)', () => {
     await adding.getByRole('button', { name: 'Start playing' }).waitFor();
     await expectAccessible(page, 'dialog[open]');
     await adding.getByLabel(/^Label/).fill('Locked');
+    // Closing with that typed asks first.
+    await page.keyboard.press('Escape');
+    await adding.getByRole('alert').waitFor();
+    await expectAccessible(page, 'dialog[open]');
+    await adding.getByRole('button', { name: 'Keep editing' }).click();
     await adding.getByRole('button', { name: 'Start playing' }).click();
     await adding.getByRole('grid').getByRole('button', { name: /^e2,/ }).click();
     await expectAccessible(page, 'dialog[open]');

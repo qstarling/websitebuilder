@@ -45,8 +45,12 @@ export async function sealLock(blockId: string, solution: Solution, markdown: st
 export async function openLock(lock: LockEnvelope, attempt: Attempt): Promise<{ markdown: string; solution: Solution }> {
   const markdown = await unlock(lock, attempt);
   const start = lock.mode === 'recall' ? lock.start! : attempt.start!;
-  const passphrase = attempt.passphrase === undefined ? {} : { passphrase: attempt.passphrase };
-  return { markdown, solution: { game: lock.game, mode: lock.mode, start, moves: [...attempt.moves], ...passphrase } };
+  return { markdown, solution: withPassphrase({ game: lock.game, mode: lock.mode, start, moves: [...attempt.moves] }, attempt.passphrase) };
+}
+
+/** `value` with `passphrase` added, unless there is none ('' is none: a lock never has an empty one). */
+export function withPassphrase<T extends object>(value: T, passphrase: string | undefined): T & { passphrase?: string } {
+  return passphrase ? { ...value, passphrase } : value;
 }
 
 /** Why the content cannot be locked as it is, or null. */
