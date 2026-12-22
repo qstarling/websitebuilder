@@ -267,8 +267,8 @@ func normalize(obj map[string]any) map[string]any {
 	return out
 }
 
-// collectIssues is the schema's errors, then the key/id and duplicate-id
-// checks. A missing required property already reported is left out.
+// collectIssues is the schema's errors, then the key/id, duplicate-id and
+// locked-parent checks. A missing required property already reported is left out.
 func (v *Validator) collectIssues(doc map[string]any, reported map[string]bool) []Issue {
 	var issues []Issue
 	if err := v.schema.Validate(doc); err != nil {
@@ -279,7 +279,8 @@ func (v *Validator) collectIssues(doc map[string]any, reported map[string]bool) 
 		issues = v.leafIssues(ve, reported, issues)
 	}
 	issues = append(issues, keyIDMismatches(doc)...)
-	return append(issues, duplicateContentIDs(doc)...)
+	issues = append(issues, duplicateContentIDs(doc)...)
+	return append(issues, childrenOfLocked(doc)...)
 }
 
 func (v *Validator) leafIssues(e *jsonschema.ValidationError, reported map[string]bool, issues []Issue) []Issue {
@@ -344,6 +345,31 @@ func duplicateContentIDs(doc map[string]any) []Issue {
 				issues = append(issues, Issue{Path: pointer("content", kind, strconv.Itoa(i), "id"), Message: `id "` + id + `" is used by another item`})
 			}
 			seen[id] = true
+		}
+	}
+	return issues
+}
+
+// childrenOfLocked are nodes whose parent is a locked block. A locked block is
+// a leaf: nothing under it is rendered or published, so a child there could
+// only carry assets, styles or scenes the page never shows.
+func childrenOfLocked(doc map[string]any) []Issue {
+	nodes, ok := doc["nodes"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	var issues []Issue
+	for _, kv := range entries(nodes) {
+		entry, _ := kv.value.(map[string]any)
+		parentID, ok := entry["parentId"].(string)
+		if !ok {
+			continue
+		}
+		if parent, _ := nodes[parentID].(map[string]any); parent["type"] == "locked" {
+			issues = append(issues, Issue{
+				Path:    pointer("nodes", kv.key, "parentId"),
+				Message: `parent "` + parentID + `" is a locked block`,
+			})
 		}
 	}
 	return issues

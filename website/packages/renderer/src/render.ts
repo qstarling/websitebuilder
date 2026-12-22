@@ -208,8 +208,9 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
   const flow = isLeaf ? [] : resolveFlow(node.flow, run.breakpoints, node.id, run.warn);
   const isFlow = flow.length > 0;
   const childRun = isLinkBlock(node) ? { ...run, insideLink: true } : run;
-  const rendered = renderChildren(node.id, depth + 1, childRun, isFlow);
-  if (isLeaf && rendered.html !== '') {
+  // A leaf's children are not rendered at all, so they spend no budget and add no CSS, scenes or warnings.
+  const rendered: Rendered = isLeaf ? { html: '', laidOut: [] } : renderChildren(node.id, depth + 1, childRun, isFlow);
+  if (isLeaf && (run.children.get(node.id)?.length ?? 0) > 0) {
     run.warn({ code: 'ignored-children', message: `A "${node.type}" node cannot contain children; they were not rendered.`, nodeId: node.id });
   }
 
@@ -259,7 +260,8 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
 }
 
 /**
- * Walks the nodes `renderPage` renders for `pageId`, as `renderChildren` and `renderInstance` do, and returns how many
+ * Walks the nodes `renderPage` renders for `pageId`, as `renderChildren` and `renderInstance` do (not the children of a
+ * leaf), and returns how many
  * it entered, stopping once the count passes `limit`. `visit` sees each node within the limit after its children and
  * before the content of a component it shows: the order the renderer finishes them in.
  */
@@ -276,7 +278,8 @@ export function walkPage(doc: SiteDocument, children: Map<string, Node[]>, pageI
   const walkNode = (node: Node, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
     count += 1;
     const within = count <= limit;
-    walk(node.id, depth + 1, visited, expanding);
+    // A leaf's children are not rendered (see `renderNode`), so they are not walked either.
+    if (!LEAF_TYPES.has(node.type)) walk(node.id, depth + 1, visited, expanding);
     if (within) visit?.(node);
     if (node.type !== 'component' || count > limit) return;
     const { id, component } = componentOf(doc, node);

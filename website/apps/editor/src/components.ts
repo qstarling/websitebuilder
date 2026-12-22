@@ -7,7 +7,7 @@
 import { addNodeToParent, createUniqueId, removeNodeWithDescendants, withoutSiteComponent, type Node, type SiteDocument } from '@portfolio-blog/document';
 import { MAX_RENDERED_NODES, pagesOverNodeBudget, renderedNodeCount } from '@portfolio-blog/renderer';
 import { idInUse } from './editor-state';
-import { cloneSubtree, insertChild, siblingIndex, subtree, withNodes } from './tree-editing';
+import { cloneSubtree, holdsLockedBlock, insertChild, siblingIndex, subtree, withNodes } from './tree-editing';
 
 /** The id of the made-up page the canvas shows while a component is being edited. Not a valid generated id, so it never clashes. */
 export const COMPONENT_VIEW_PAGE = '__component-view__';
@@ -119,12 +119,14 @@ export function insertInstance(doc: SiteDocument, componentId: string, parentId:
 
 /**
  * Replaces an instance with a copy of its component's content that can be edited on its own. The
- * copy takes the instance's place and rects. Null when the component is missing.
+ * copy takes the instance's place and rects. Null when the component is missing, or its content
+ * holds a locked block (see `holdsLockedBlock`).
  */
 export function detachInstance(doc: SiteDocument, instanceId: string): { document: SiteDocument; id: string } | null {
   const instance = doc.nodes[instanceId];
   const target = instanceTarget(instance);
   if (!instance || typeof instance.parentId !== 'string' || target === null || !isComponent(doc.nodes[target])) return null;
+  if (holdsLockedBlock(doc, target)) return null;
   const copy = cloneSubtree(doc, target);
   const root = copy.nodes[0]!;
   // The copy keeps the component's name as its layer name, and takes the instance's place.

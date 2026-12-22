@@ -266,5 +266,12 @@
   "locked-recall-without-start.json": {
     "code": "invalid-document",
     "paths": []
+  },
+  "locked-with-children.json": {
+    "code": "invalid-document",
+    "paths": [
+      "/nodes/hidden-image/parentId",
+      "/nodes/hidden-text/parentId"
+    ]
   }
 }
