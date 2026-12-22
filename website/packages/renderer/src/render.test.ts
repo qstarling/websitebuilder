@@ -296,6 +296,33 @@ describe('renderPage: node types', () => {
     expect(missing.html).not.toContain('data-pb-scene');
   });
 
+  it('renders a locked block as its public name only, never its envelope or children', () => {
+    const lock = { v: 1, game: 'tictactoe', mode: 'recall', start: '.........:x', salt: 'SALT-MARKER', content: { iv: 'IV', ct: 'CT-MARKER' } };
+    const result = renderPage(makeDoc([
+      node('l', 'locked', 'home', { properties: { label: 'A <secret>', teaser: 'TEASER-MARKER', lock } }),
+      node('child', 'text', 'l', { properties: { text: 'CHILD-MARKER' } }),
+    ]), 'home');
+    expect(result.html).toContain('<div data-node-id="l" class="pb-node pb-locked" role="group" aria-label="A &lt;secret&gt;" data-nosnippet=""></div>');
+    for (const marker of ['SALT-MARKER', 'CT-MARKER', 'TEASER-MARKER', 'CHILD-MARKER']) expect(result.html).not.toContain(marker);
+    expect(codes(result.warnings)).toEqual(['ignored-children']);
+  });
+
+  it('does not render the children of a leaf at all: no CSS, scene or budget from them, and the walk agrees', () => {
+    const doc = makeDoc([
+      node('l', 'locked', 'home', { properties: { label: 'Locked' } }),
+      node('styled', 'container', 'l', { style: { content: '"CHILD-MARKER"' } }),
+      node('model', 'model3d', 'l', { properties: { sceneId: 's', label: 'Hidden' } }),
+      node('deep', 'text', 'styled', { properties: { text: 'x' } }),
+      node('after', 'text', 'home', { order: 1, properties: { text: 'After' } }),
+    ], { scenes: { s: { id: 's', modelAssetId: 'm', camera: { type: 'perspective' } } } });
+    const result = renderPage(doc, 'home');
+    expect(result.css).not.toContain('CHILD-MARKER');
+    expect(result.scenes).toBeFalsy();
+    expect(codes(result.warnings)).toEqual(['ignored-children']);
+    expect(renderedNodeCount(doc, 'home')).toBe(2);
+    expect(renderedNodeCount(doc, 'home')).toBe(count(result.html, 'data-node-id='));
+  });
+
   it('renders a component instance as the component it names, sharing its CSS', () => {
     const result = renderPage(
       makeDoc([

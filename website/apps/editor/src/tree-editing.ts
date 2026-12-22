@@ -71,11 +71,25 @@ export function subtree(doc: SiteDocument, rootId: string): Node[] {
   return result;
 }
 
+/** Why a subtree {@link holdsLockedBlock} is not copied, to end a refusal such as "Not duplicated: it contains...". */
+export const LOCKED_COPY = 'a locked block, which cannot be copied yet.';
+
+/**
+ * Whether `rootId` or a node under it is a locked block. Its content is encrypted under a key bound
+ * to its id, so a copy with a fresh id could never be opened; until the editor can re-encrypt a
+ * copy, such a subtree is not copied at all.
+ */
+export function holdsLockedBlock(doc: SiteDocument, rootId: string): boolean {
+  return subtree(doc, rootId).some((node) => node.type === 'locked');
+}
+
 /**
  * Copies of `rootId` and its descendants with fresh ids (children keep their order and point at
- * the copied parents). The copied root keeps its old `parentId`; the caller places it.
+ * the copied parents). The copied root keeps its old `parentId`; the caller places it. Throws for a
+ * subtree that {@link holdsLockedBlock}: callers check it first.
  */
 export function cloneSubtree(doc: SiteDocument, rootId: string): { nodes: Node[]; rootId: string } {
+  if (holdsLockedBlock(doc, rootId)) throw new Error(LOCKED_COPY);
   const originals = subtree(doc, rootId);
   const fresh = new Set<string>();
   const ids = new Map<string, string>();
@@ -107,10 +121,10 @@ export function withNodes(doc: SiteDocument, nodes: readonly Node[]): SiteDocume
   return { ...doc, nodes: next };
 }
 
-/** A copy of a node and everything in it, placed right after the original. */
+/** A copy of a node and everything in it, placed right after the original. Null when it {@link holdsLockedBlock}. */
 export function duplicateNode(doc: SiteDocument, id: string): { document: SiteDocument; id: string } | null {
   const node = doc.nodes[id];
-  if (!node || typeof node.parentId !== 'string') return null;
+  if (!node || typeof node.parentId !== 'string' || holdsLockedBlock(doc, id)) return null;
   const copy = cloneSubtree(doc, id);
   const withCopy = withNodes(doc, copy.nodes);
   const { index } = siblingIndex(doc, id);

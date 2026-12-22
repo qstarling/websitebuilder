@@ -208,8 +208,9 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
   const flow = isLeaf ? [] : resolveFlow(node.flow, run.breakpoints, node.id, run.warn);
   const isFlow = flow.length > 0;
   const childRun = isLinkBlock(node) ? { ...run, insideLink: true } : run;
-  const rendered = renderChildren(node.id, depth + 1, childRun, isFlow);
-  if (isLeaf && rendered.html !== '') {
+  // A leaf's children are not rendered at all, so they spend no budget and add no CSS, scenes or warnings.
+  const rendered: Rendered = isLeaf ? { html: '', laidOut: [] } : renderChildren(node.id, depth + 1, childRun, isFlow);
+  if (isLeaf && (run.children.get(node.id)?.length ?? 0) > 0) {
     run.warn({ code: 'ignored-children', message: `A "${node.type}" node cannot contain children; they were not rendered.`, nodeId: node.id });
   }
 
@@ -259,11 +260,12 @@ function renderNode(node: Node, depth: number, run: Run, inFlow: boolean): { htm
 }
 
 /**
- * Walks the nodes `renderPage` renders for `pageId`, as `renderChildren` and `renderInstance` do, and returns how many
- * it entered, stopping once the count passes `limit`. `visit` sees each node within the limit after its children and
+ * Walks the nodes `renderPage` renders for `pageId`, as `renderChildren` and `renderInstance` do (not the children of a
+ * leaf), and returns how many it entered, stopping once the count passes `limit`. With `root`, `pageId` is that
+ * component's root, walked as `renderInstanceOf` renders it: the root too, and none of its children if it is a leaf. `visit` sees each node within the limit after its children and
  * before the content of a component it shows: the order the renderer finishes them in.
  */
-export function walkPage(doc: SiteDocument, children: Map<string, Node[]>, pageId: string, limit: number, visit?: (node: Node) => void): number {
+export function walkPage(doc: SiteDocument, children: Map<string, Node[]>, pageId: string, limit: number, visit?: (node: Node) => void, root?: Node): number {
   let count = 0;
   const walk = (parentId: string, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
     for (const child of children.get(parentId) ?? []) {
@@ -276,14 +278,17 @@ export function walkPage(doc: SiteDocument, children: Map<string, Node[]>, pageI
   const walkNode = (node: Node, depth: number, visited: Set<string>, expanding: readonly string[]): void => {
     count += 1;
     const within = count <= limit;
-    walk(node.id, depth + 1, visited, expanding);
+    // A leaf's children are not rendered (see `renderNode`), so they are not walked either.
+    if (!LEAF_TYPES.has(node.type)) walk(node.id, depth + 1, visited, expanding);
     if (within) visit?.(node);
     if (node.type !== 'component' || count > limit) return;
     const { id, component } = componentOf(doc, node);
     if (!component || expanding.includes(id)) return;
     walkNode(component, depth + 1, new Set([id]), [...expanding, id]);
   };
-  walk(pageId, 0, new Set([pageId]), []);
+  const seen = new Set([pageId]);
+  if (root) walkNode(root, 0, seen, [pageId]);
+  else walk(pageId, 0, seen, []);
   return count;
 }
 
@@ -489,8 +494,8 @@ export interface ChromeSetup extends RunSetup {
 /** Whether `component` or a node in it has plays, which the header and footer do not play. */
 function hasPlays(doc: SiteDocument, children: Map<string, Node[]>, component: Node): boolean {
   const animated = (node: Node) => Array.isArray(node.animations) && node.animations.length > 0;
-  let found = animated(component);
-  walkPage(doc, children, component.id, MAX_RENDERED_NODES, (node) => (found ||= animated(node)));
+  let found = false;
+  walkPage(doc, children, component.id, MAX_RENDERED_NODES, (node) => (found ||= animated(node)), component);
   return found;
 }
 

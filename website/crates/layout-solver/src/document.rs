@@ -21,8 +21,9 @@ const UNORDERED: f64 = 9_007_199_254_740_991.0;
 /// Node types that render their own content and cannot hold children. Must match
 /// `LEAF_TYPES` in `packages/renderer/src/nodes.ts` (a test below checks). A `component` node
 /// is an instance whose content is the component it names, which the solver cannot see, so it is
-/// sized from the canvas like text; so is a `nav` node, whose links are the site's navigation.
-pub const LEAF_TYPES: [&str; 8] = [
+/// sized from the canvas like text; so is a `nav` node, whose links are the site's navigation, and a
+/// `locked` node, whose content is encrypted.
+pub const LEAF_TYPES: [&str; 9] = [
     "text",
     "heading",
     "image",
@@ -31,6 +32,7 @@ pub const LEAF_TYPES: [&str; 8] = [
     "model3d",
     "component",
     "nav",
+    "locked",
 ];
 
 pub const DEFAULT_BREAKPOINTS: [(&str, f64); 5] = [

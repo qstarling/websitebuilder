@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "schemaVersion": {
-      "const": 12,
+      "const": 13,
       "description": "Version of the site document format. Bump on structural changes and add a migration."
     },
     "tokens": { "$ref": "theme-tokens.schema.json" },
@@ -106,7 +106,7 @@
     },
 
     "NodeType": {
-      "description": "Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive). `nav` shows the site's navigation (`site.nav`).",
+      "description": "Supported node kinds. Content types (heading, text, image) coexist with structural types (root, frame, section, container, component) and the interaction-heavy types used by the vector editor (vector) and 3D layer (model3d, button, interactive). `nav` shows the site's navigation (`site.nav`). `locked` holds Markdown encrypted under a key derived from a game line the visitor plays (`LockedProperties`).",
       "enum": [
         "root",
         "frame",
@@ -120,7 +120,8 @@
         "model3d",
         "component",
         "interactive",
-        "nav"
+        "nav",
+        "locked"
       ]
     },
     "LayoutRect": {
@@ -210,7 +211,11 @@
       "then": { "properties": { "properties": { "$ref": "#/$defs/VectorProperties" } } },
       "else": {
         "if": { "required": ["type"], "properties": { "type": { "const": "model3d" } } },
-        "then": { "required": ["properties"], "properties": { "properties": { "$ref": "#/$defs/Model3DProperties" } } }
+        "then": { "required": ["properties"], "properties": { "properties": { "$ref": "#/$defs/Model3DProperties" } } },
+        "else": {
+          "if": { "required": ["type"], "properties": { "type": { "const": "locked" } } },
+          "then": { "required": ["properties"], "properties": { "properties": { "$ref": "#/$defs/LockedProperties" } } }
+        }
       }
     },
     "AnimationTrigger": {
@@ -573,6 +578,56 @@
       "properties": {
         "sceneId": { "type": "string", "description": "Key of the scene in the document's `scenes`. Left out until one is chosen; the node then shows only its label." },
         "label": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Accessible name of the scene (`aria-label`)." }
+      }
+    },
+
+    "LockedProperties": {
+      "type": "object",
+      "description": "The `properties` of a `locked` node: public text shown while it is locked, and the encrypted content. Other keys are allowed, as on every node.",
+      "required": ["label", "lock"],
+      "additionalProperties": true,
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 120, "description": "Accessible name of the block." },
+        "prompt": { "type": "string", "maxLength": 300, "description": "The public clue, e.g. \"Replay the first moves of our 2019 game\"." },
+        "teaser": { "type": "string", "maxLength": 1000, "description": "Public text shown while the block is locked." },
+        "lock": { "$ref": "#/$defs/LockEnvelope" }
+      }
+    },
+    "LockEnvelope": {
+      "type": "object",
+      "description": "Content encrypted (AES-256-GCM) under a key derived (PBKDF2-SHA256, then HKDF) from the moves of a game line, the node id and an optional passphrase; see packages/puzzle-lock. Every field but `content` is authenticated with it, so changing one makes the content undecryptable. `recall`: the visitor replays a line from the public `start`. `hidden-start`: the visitor first sets up the start position, which is not stored, then plays.",
+      "required": ["v", "game", "mode", "secret", "kdf", "salt", "plies", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "const": 1 },
+        "game": { "enum": ["tictactoe", "checkers", "chess"], "description": "`checkers` is English draughts on 8x8." },
+        "mode": { "enum": ["recall", "hidden-start"] },
+        "start": { "type": "string", "minLength": 1, "maxLength": 120, "description": "The canonical start position (`recall` only)." },
+        "secret": { "enum": ["none", "passphrase"], "description": "Whether a passphrase is part of the key." },
+        "kdf": { "$ref": "#/$defs/LockKdf" },
+        "salt": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$", "description": "16 random bytes, base64url." },
+        "plies": { "type": "integer", "minimum": 0, "maximum": 80, "description": "How many moves, both sides together, the line has." },
+        "content": {
+          "type": "object",
+          "required": ["iv", "ct"],
+          "additionalProperties": false,
+          "properties": {
+            "iv": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16}$", "description": "12 bytes, base64url." },
+            "ct": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$", "maxLength": 349547, "description": "Ciphertext and tag, base64url: padded plaintext of at most 256 KiB." }
+          }
+        }
+      },
+      "if": { "required": ["mode"], "properties": { "mode": { "const": "recall" } } },
+      "then": { "required": ["start"], "properties": { "plies": { "minimum": 1 } } },
+      "else": { "not": { "required": ["start"] } }
+    },
+    "LockKdf": {
+      "type": "object",
+      "required": ["alg", "iter"],
+      "additionalProperties": false,
+      "properties": {
+        "alg": { "const": "PBKDF2-SHA256" },
+        "iter": { "type": "integer", "minimum": 100000, "maximum": 5000000 }
       }
     },
 

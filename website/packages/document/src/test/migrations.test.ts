@@ -299,7 +299,7 @@ describe('version 11 to 12', () => {
       },
     };
     const { schemaVersion: _version, ...rest } = doc;
-    expect(migrateDocument(doc)).toEqual({ ...rest, schemaVersion: 12 });
+    expect(migrateDocument(doc)).toEqual({ ...rest, schemaVersion: SCHEMA_VERSION });
   });
 
   it('drops a page image, an extra field nothing read at version 11, whatever it holds', () => {
@@ -314,11 +314,19 @@ describe('version 11 to 12', () => {
     expect(runMigrations({ schemaVersion: 11, pages: 'none' }, 12)).toEqual({ schemaVersion: 12, pages: 'none' });
   });
 
-  it('runs a version 3 document through the whole chain to 12', () => {
-    expect(migrateDocument(v11({ home: { layout: 'wide', image: 'x' } }, 3))).toEqual(v11({ home: {} }, 12));
+  it('runs a version 3 document through the whole chain', () => {
+    expect(migrateDocument(v11({ home: { layout: 'wide', image: 'x' } }, 3))).toEqual(v11({ home: {} }, SCHEMA_VERSION));
   });
 
-  it('refuses version 13', () => {
-    expect(migrateDocument(v11({}, 13))).toBeNull();
+  it('refuses a version newer than the current one', () => {
+    expect(migrateDocument(v11({}, SCHEMA_VERSION + 1))).toBeNull();
+  });
+});
+
+describe('version 12 to 13', () => {
+  it('keeps a version 12 document as it is, but for the version', () => {
+    const doc = { ...createEmptyDocument(), schemaVersion: 12, nodes: { t: { id: 't', type: 'text', parentId: null, properties: { text: 'Hi' } } } };
+    const { schemaVersion: _version, ...rest } = doc;
+    expect(migrateDocument(doc)).toEqual({ ...rest, schemaVersion: SCHEMA_VERSION });
   });
 });

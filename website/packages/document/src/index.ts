@@ -351,13 +351,33 @@ function duplicateContentIds(doc: Record<string, unknown>): ValidationIssue[] {
   return issues;
 }
 
+/**
+ * Nodes whose parent is a locked block. A locked block is a leaf: nothing under it is rendered or
+ * published, so a child there could only carry assets, styles or scenes the page never shows.
+ */
+function childrenOfLocked(doc: Record<string, unknown>): ValidationIssue[] {
+  const nodes = doc.nodes;
+  if (!nodes || typeof nodes !== 'object') return [];
+  const map = nodes as Record<string, unknown>;
+  const issues: ValidationIssue[] = [];
+  for (const [key, entry] of Object.entries(map)) {
+    const parentId = entry && typeof entry === 'object' ? (entry as { parentId?: unknown }).parentId : undefined;
+    if (typeof parentId !== 'string' || !Object.hasOwn(map, parentId)) continue;
+    const parent = map[parentId];
+    if (parent && typeof parent === 'object' && (parent as { type?: unknown }).type === 'locked') {
+      issues.push({ path: pointer('nodes', key, 'parentId'), message: `parent "${parentId}" is a locked block` });
+    }
+  }
+  return issues;
+}
+
 /** Schema errors plus key/id mismatches, without filling in any defaults. */
 function collectIssues(doc: unknown): ValidationIssue[] {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) {
     return [{ path: '', message: 'must be an object' }];
   }
   const record = doc as Record<string, unknown>;
-  return [...fromSchemaErrors(getSchemaErrors(doc)), ...keyIdMismatches(record), ...duplicateContentIds(record)];
+  return [...fromSchemaErrors(getSchemaErrors(doc)), ...keyIdMismatches(record), ...duplicateContentIds(record), ...childrenOfLocked(record)];
 }
 
 /** Normalizes raw data the way `createAndValidateDocument` does, and checks it. */

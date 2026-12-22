@@ -2,6 +2,7 @@ import type { ContentItem, NavItem, Node, Site, SiteDocument, Timeline } from '@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_RENDERED_NODES,
+  animationWarnings,
   renderContentItem,
   renderContentItemDocument,
   renderContentListing,
@@ -207,6 +208,17 @@ describe('a component as the header or footer', () => {
     ]);
     expect(result.css).not.toContain('@keyframes');
     expect(result.html).not.toContain('data-pb-in-view');
+  });
+
+  it('looks for animations as it renders: not under a leaf root, and through a root that is an instance', () => {
+    const playing = node('mark', 'heading', 'logo', { animations: [{ timelineId: 'nope', trigger: 'load' }] });
+    const locked = siteDoc({ header: { component: 'logo' } }, [logo({ type: 'locked' }), playing]);
+    expect(codes(renderPage(locked, 'home'))).not.toContain('invalid-animation');
+    expect(animationWarnings(locked, 'logo', 'mark')).toEqual([]);
+    const brand = node('brand', 'component', null, { properties: { component: 'logo' } });
+    expect(renderPage(siteDoc({ header: { component: 'brand' } }, [logo(), playing, brand]), 'home').warnings.map((warning) => warning.message)).toEqual([
+      'Animations in the site header and footer do not play yet (the header has some).',
+    ]);
   });
 
   it('keeps the page\'s animations to main, so its copy of a component the page animates is not held still', () => {

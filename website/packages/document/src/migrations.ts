@@ -159,6 +159,16 @@ function v11ToV12(doc: RawDocument): RawDocument {
   return { ...doc, pages: migrated };
 }
 
+/**
+ * Version 13 adds the `locked` node type: Markdown encrypted under a key derived from a game line (`LockedProperties`).
+ * No version 12 document has one, so it is already valid; the bump makes an older editor refuse a document with a
+ * locked block, which it would otherwise render as an unknown container and let be duplicated or edited without
+ * re-encrypting.
+ */
+function v12ToV13(doc: RawDocument): RawDocument {
+  return { ...doc };
+}
+
 /** Migrations for released formats, keyed by the version they upgrade from. Version 3 is the oldest supported. */
 export const MIGRATIONS: MigrationRegistry = {
   3: v3ToV4,
@@ -170,6 +180,7 @@ export const MIGRATIONS: MigrationRegistry = {
   9: v9ToV10,
   10: v10ToV11,
   11: v11ToV12,
+  12: v12ToV13,
 };
 
 /**

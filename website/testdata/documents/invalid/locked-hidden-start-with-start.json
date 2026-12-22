@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 13,
+  "tokens": {
+    "colors": {
+      "primary": "#3b82f6",
+      "secondary": "#8b5cf6",
+      "background": "transparent",
+      "surface": "#ffffff"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, Cambria, serif",
+        "mono": "JetBrains Mono, SF Mono, monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    },
+    "radii": {
+      "sm": 4,
+      "md": 8,
+      "lg": 16,
+      "full": 9999
+    },
+    "shadows": {
+      "sm": "0 1px 2px rgba(0, 0, 0, 0.08)",
+      "md": "0 4px 12px rgba(0, 0, 0, 0.12)",
+      "lg": "0 12px 32px rgba(0, 0, 0, 0.16)"
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Home"
+    }
+  },
+  "nodes": {
+    "root": {
+      "id": "root",
+      "type": "root",
+      "parentId": "home"
+    },
+    "setup": {
+      "id": "setup",
+      "type": "locked",
+      "parentId": "root",
+      "order": 0,
+      "properties": {
+        "label": "L",
+        "lock": {
+          "v": 1,
+          "game": "checkers",
+          "mode": "hidden-start",
+          "secret": "none",
+          "kdf": {
+            "alg": "PBKDF2-SHA256",
+            "iter": 100000
+          },
+          "salt": "ZW6UKdWYKX1KTW45bgxTxw",
+          "plies": 0,
+          "content": {
+            "iv": "tnYl0aFgleLhtxeg",
+            "ct": "gWBjL_W9lu_fh3eLhetKztaEpk_LjfHosqDMCaHB9WdQAkYYdrqFTaXw46ORfebO5GM3qkOxN8fY0E-RoSYiVPry_rrZAfgWXfX4ijTQC6sypzTi-uGelYOee2oto_w3QdfgTVcuKqNzw_E1IW_dVpk2ASqKh7musRbHHmz5ijzg_8ddcdY4jjTSNAd6uwWTjb_WHvo6Vz76J8RbM4gQfMrudp6XO_rKTvbdDEFLCypyPeMW1LB5Ys6WW2Ed5Byvde8Q9gXTKYTL0jyqsRCJepX6-EMrJbF94EpB49zCoiHOsx7jHvaVtPV1R3FaVylu0hzVvHe6ViNs3ynaEgzcqIvrynqPL7kznpdxjyAi8jfn5-dAb9TcG5pjM8oNt0zevfaoW5vci65Qvsk-EgsM0qC5aH42otzPGX4Az4UlmqrrqfBrRueyGcgz4Hvcnqy0EfEnj4tm52Ya3o3dYMpKCAuJGYdt_lNuhAP69A3YCvdwszvMCeqPOGVwjJleevY-w5AGprx_GSO6urc2bfZBkP2pHZJbN8HPNBGt9Uk7CePdRhA8fzR5tc8kLGaZMeVktneIwCD5yC6zWENVB36o6iEQ3lNIckNF-jWEMzzRG1yKHGFQBobpUhXY-iz7rJ5e75Sxe_rffRghGOvWRYJhFcZBC7JZCEKTHCjCw4sLboLfpjJs8ghbDaPTED8pTJZLhBuBKLX8AvZS-GRksMXM0R1g23MVc1mcET7DRO02iRZcjpf2WA6Q4OYRpHkabkyfC_MJyb9-MV7-llt2Kcc117sKtMrTaSAjVJkYzsmLw7b31aR_g6alUYKQzQvHdydCcdlx4iBFWEAynLIHayBr7ZP6GliUgwq6nUSSQFs3iFYgx0QOE65Ll_wT9BtEnaMspwRAvKPxQxTW_H8A3ix8_MsIFZE7g0yerOtdeM4MiPAoNXNiAyfHvmoCR0EPpqJaepSUcy750er3-a7IWan7p24mhPyhYuTp9Bfq_tHWWA3L6PwvvC8Fq8JWD76Tt7nzRcXcgHWwpAQe5AHOTuWI1gc49hdrA4OppnhDyS2VglpclEZ94kVax9DwDfwCcUtveCyeJK5FQKxNK2wBv7s_0DviDwkBr0NH_BpCRMJLvp20s2lmXuSTlYM2N5daIL8c_Z-gIMzbHYcLEeH8i2G-iPJgoidLO-UbmSXHkt_isyfMXK8G-2grWh5XFXgi-9nrbORU3ZAqrqA0gmgyVaSrhhOt49HnwlumRw0rDm5UjG6XnbkdPvbLMfjL6j_KpGUirrns4OFmRa7fXeFhgEiN2lKOex2ag4RZG0GKX5EYU3nbJywRXUPVeUzYWXo6dwVv-4gNXw4gzW_BNhjD4YX6dcS6J80l_ilOg8P0iCTDo3U"
+          },
+          "start": "B:W6:BK18"
+        }
+      }
+    }
+  },
+  "animations": {},
+  "scenes": {},
+  "assets": {}
+}

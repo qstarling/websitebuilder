@@ -66,6 +66,31 @@ describe('publishing with bundled assets', () => {
     expect(new Set(result.assets.map((a) => a.assetId))).toEqual(new Set(['img-hero']));
   });
 
+  it('does not bundle what the children of a leaf show, since they are not rendered', () => {
+    const base = makeDoc({ home: '/' }, [
+      node('lock', 'locked', 'home', { properties: { label: 'Locked' } }),
+      node('hidden', 'image', 'lock', { properties: { assetId: 'img-logo', alt: '' } }),
+      node('inst', 'component', 'home', { properties: { component: 'card' } }),
+      node('instKid', 'image', 'inst', { properties: { assetId: 'img-unused', alt: '' } }),
+      node('card', 'text', null, { properties: { text: 'Card' } }),
+      node('cardKid', 'image', 'card', { properties: { assetId: 'img-hero', alt: '' } }),
+    ]);
+    const doc = { ...base, assets: { 'img-hero': hero.ref, 'img-logo': logo.ref, 'img-unused': unused.ref } };
+    const result = publishSite(doc, { bundleAssets: true });
+    expect(result.ok).toBe(true);
+    expect(result.assets).toEqual([]);
+  });
+
+  it('bundles what a page shows when its id is also a detached leaf node', () => {
+    const base = makeDoc({ home: '/' }, [
+      node('home', 'text', null, { properties: { text: 'Same id as the page' } }),
+      node('pic', 'image', 'home', { properties: { assetId: 'img-hero', alt: '' } }),
+    ]);
+    const result = publishSite({ ...base, assets: { 'img-hero': hero.ref } }, { bundleAssets: true });
+    expect(result.ok).toBe(true);
+    expect(new Set(result.assets.map((a) => a.assetId))).toEqual(new Set(['img-hero']));
+  });
+
   it('puts the base path in front of bundled files', () => {
     const result = publishSite(docWith([hero.ref], ['img-hero']), { bundleAssets: true, basePath: '/site' });
     expect(result.files[0]!.content).toContain('src="/site/assets/hero-640w.');

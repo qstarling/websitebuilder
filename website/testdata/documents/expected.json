@@ -250,5 +250,28 @@
     "paths": [
       "/pages/home/image"
     ]
+  },
+  "locked-hidden-start-with-start.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "locked-iterations-too-few.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "locked-no-lock.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "locked-recall-without-start.json": {
+    "code": "invalid-document",
+    "paths": []
+  },
+  "locked-with-children.json": {
+    "code": "invalid-document",
+    "paths": [
+      "/nodes/hidden-image/parentId",
+      "/nodes/hidden-text/parentId"
+    ]
   }
 }
