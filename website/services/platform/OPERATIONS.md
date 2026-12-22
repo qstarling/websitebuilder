@@ -342,7 +342,10 @@ Alerts worth having:
    saves paused. `pb` is installed apart from the editor: CLI users and automation upgrade it to a release of the
    same version before they push again. Once saves resume, users reload any editor tab left open and look for "Not
    synced": an old tab's save gets a 422 it does not retry, but keeps its work on the device and syncs after the
-   reload. Once a node has stored a revision in the new version, the old editor (and old `pb`) cannot open it, even
+   reload. A tab that says its changes are kept in this tab only (the browser's storage is full or unavailable) holds
+   its latest edits in memory: export the project before reloading it. A save that committed just before the cutover
+   but whose answer was lost comes back after the reload as a conflict rather than being acknowledged; the work is
+   kept, and the next pull offers both versions. Once a node has stored a revision in the new version, the old editor (and old `pb`) cannot open it, even
    one with no locked block, so rolling back the binaries is not enough. The only ways back are rolling forward, which
    keeps those revisions, or restoring the backup from step 1, which loses everything saved since.
 5. `pb-api check` afterwards, and watch the 5xx rate (and the 422 rate after a document-version bump).
