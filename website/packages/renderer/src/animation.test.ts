@@ -574,6 +574,9 @@ describe('animations: every trigger together', () => {
     expect(animationWarnings(broken, 'home', 'a')).toHaveLength(1);
     expect(animationWarnings(broken, 'home', 'b')).toEqual([]);
     expect(animationWarnings(broken, 'nowhere', 'title')).toEqual([]);
+    // A page whose id is also a detached leaf's is still the page.
+    broken.nodes.home = node('home', 'text', null, { properties: { text: 'Same id' } });
+    expect(animationWarnings(broken, 'home', 'title')).toHaveLength(2);
   });
 });
 

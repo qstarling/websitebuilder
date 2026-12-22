@@ -339,8 +339,12 @@ Alerts worth having:
    A release that bumps the document's `schemaVersion` (13 adds locked blocks) is the exception: each pb-api accepts
    only its own version, so while old and new nodes both serve, a save that reaches the other kind is refused with a
    422, which the 5xx rate does not show. Cut every pb-api node and the editor over together, in one window with
-   saves paused. Once a node has stored a revision in the new version, the old editor cannot open it, even one with
-   no locked block, so rolling back the binaries is not enough: restore the backup from step 1 or roll forward.
+   saves paused. `pb` is installed apart from the editor: CLI users and automation upgrade it to a release of the
+   same version before they push again. Once saves resume, users reload any editor tab left open and look for "Not
+   synced": an old tab's save gets a 422 it does not retry, but keeps its work on the device and syncs after the
+   reload. Once a node has stored a revision in the new version, the old editor (and old `pb`) cannot open it, even
+   one with no locked block, so rolling back the binaries is not enough. The only ways back are rolling forward, which
+   keeps those revisions, or restoring the backup from step 1, which loses everything saved since.
 5. `pb-api check` afterwards, and watch the 5xx rate (and the 422 rate after a document-version bump).
 
 ## Capacity
