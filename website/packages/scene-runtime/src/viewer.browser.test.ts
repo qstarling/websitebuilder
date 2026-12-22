@@ -159,6 +159,12 @@ interface Opened {
   warnings: string[];
 }
 
+/**
+ * The notice a browser raises when a ResizeObserver callback resizes what it observes: the spec
+ * delivers the rest next frame, so it is not a failure (WebKit reports it as an uncaught error).
+ */
+const RESIZE_LOOP = /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)\.?$/;
+
 /** Opens the home page in a fresh context, collecting uncaught errors and console warnings. */
 async function open(options: BrowserContextOptions = {}, query = ''): Promise<Opened> {
   const context = await browser!.newContext({ viewport: { width: 800, height: 600 }, ...options });
@@ -167,6 +173,7 @@ async function open(options: BrowserContextOptions = {}, query = ''): Promise<Op
   const uncaught: string[] = [];
   const warnings: string[] = [];
   page.on('pageerror', (error) => {
+    if (RESIZE_LOOP.test(error.message)) return;
     errors.push(error.message);
     uncaught.push(error.message);
   });
@@ -475,7 +482,9 @@ describe('published 3D scenes', () => {
     });
     const page = await context.newPage();
     const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('pageerror', (error) => {
+      if (!RESIZE_LOOP.test(error.message)) errors.push(error.message);
+    });
     await page.goto(`${origin}/`);
     await figure(page).scrollIntoViewIfNeeded();
     await expect.poll(() => status(page)).toBe('poster');
