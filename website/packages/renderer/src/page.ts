@@ -18,8 +18,7 @@ import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
  */
 function collect(doc: SiteDocument, rootId: string, tokens: TokenIndex, children: Map<string, Node[]>, component?: Node): MotionSheet {
   const nodes: Node[] = [];
-  walkPage(doc, children, rootId, MAX_RENDERED_NODES, (node) => nodes.push(node));
-  if (component) nodes.push(component);
+  walkPage(doc, children, rootId, MAX_RENDERED_NODES, (node) => nodes.push(node), component);
   const sources = component ? Object.keys(doc.nodes) : nodes.map((node) => node.id);
   const motion = new MotionSheet(doc, tokens, children, new Set(sources));
   for (const node of nodes) motion.add(node);
@@ -38,8 +37,10 @@ function componentRoot(doc: SiteDocument, id: string): Node | undefined {
  * warnings any page showing the component would give.
  */
 export function animationWarnings(doc: SiteDocument, rootId: string, nodeId: string): RenderWarning[] {
-  const component = componentRoot(doc, rootId);
-  if (!component && !(isRecord(doc.pages) && Object.hasOwn(doc.pages, rootId))) return [];
+  // A page whose id is also a detached node's is the page: its own children render, whatever that node is.
+  const page = isRecord(doc.pages) && Object.hasOwn(doc.pages, rootId);
+  const component = page ? undefined : componentRoot(doc, rootId);
+  if (!page && !component) return [];
   const ignore = () => {};
   return collect(doc, rootId, buildTokenIndex(doc.tokens, ignore), indexChildren(doc, ignore), component).takeWarnings(nodeId);
 }

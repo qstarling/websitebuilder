@@ -81,6 +81,16 @@ describe('publishing with bundled assets', () => {
     expect(result.assets).toEqual([]);
   });
 
+  it('bundles what a page shows when its id is also a detached leaf node', () => {
+    const base = makeDoc({ home: '/' }, [
+      node('home', 'text', null, { properties: { text: 'Same id as the page' } }),
+      node('pic', 'image', 'home', { properties: { assetId: 'img-hero', alt: '' } }),
+    ]);
+    const result = publishSite({ ...base, assets: { 'img-hero': hero.ref } }, { bundleAssets: true });
+    expect(result.ok).toBe(true);
+    expect(new Set(result.assets.map((a) => a.assetId))).toEqual(new Set(['img-hero']));
+  });
+
   it('puts the base path in front of bundled files', () => {
     const result = publishSite(docWith([hero.ref], ['img-hero']), { bundleAssets: true, basePath: '/site' });
     expect(result.files[0]!.content).toContain('src="/site/assets/hero-640w.');

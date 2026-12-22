@@ -112,7 +112,8 @@ function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: r
   const children = childrenByParent(nodes);
   const ids = new Set<string>();
   const seen = new Set<string>();
-  const queue = [...pageIds];
+  // Each entry says whether it is a page: a page's id may also be a detached node's, which is no root of the page's.
+  const queue: [string, boolean][] = pageIds.map((id) => [id, true]);
   const visit = (node: Record<string, unknown>) => {
     const props = isRecord(node.properties) ? node.properties : {};
     if (node.type === 'image' && typeof props.assetId === 'string' && Object.hasOwn(assets, props.assetId)) ids.add(props.assetId);
@@ -123,23 +124,23 @@ function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: r
     const component = typeof id === 'string' && Object.hasOwn(nodes, id) ? nodes[id] : undefined;
     if (!isRecord(component) || component.parentId !== null) return;
     visit(component);
-    queue.push(id as string);
+    queue.push([id as string, false]);
   };
   components.forEach(enterComponent);
   for (const id of more) if (Object.hasOwn(assets, id)) ids.add(id);
   while (queue.length > 0) {
-    const parent = queue.pop()!;
-    if (seen.has(parent)) continue;
-    seen.add(parent);
+    const [parent, page] = queue.pop()!;
+    if (seen.has(`${page}:${parent}`)) continue;
+    seen.add(`${page}:${parent}`);
     // A component whose root is itself an instance (the header showing `brand`, an alias of `logo`) shows that one.
-    const root = Object.hasOwn(nodes, parent) ? nodes[parent] : undefined;
+    const root = !page && Object.hasOwn(nodes, parent) ? nodes[parent] : undefined;
     if (isRecord(root) && root.parentId === null && root.type === 'component' && isRecord(root.properties)) enterComponent(root.properties.component);
     // Nor are a leaf's children rendered when the leaf is a component's root.
     if (isRecord(root) && root.parentId === null && typeof root.type === 'string' && LEAF_TYPES.has(root.type)) continue;
     for (const node of children.get(parent) ?? []) {
       if (typeof node.id !== 'string') continue;
       // A leaf's children are not rendered, so what they show is not published.
-      if (typeof node.type !== 'string' || !LEAF_TYPES.has(node.type)) queue.push(node.id);
+      if (typeof node.type !== 'string' || !LEAF_TYPES.has(node.type)) queue.push([node.id, false]);
       visit(node);
       if (node.type === 'component' && isRecord(node.properties)) enterComponent(node.properties.component);
     }
