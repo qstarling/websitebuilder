@@ -336,7 +336,12 @@ Alerts worth having:
    new binary, then replace the nodes one at a time. Nodes already running keep serving during the rollout, since
    migrations so far only add tables, columns and indexes; a release that needs more says so. A node does not start
    while a migration is pending.
-5. `pb-api check` afterwards, and watch the 5xx rate.
+   A release that bumps the document's `schemaVersion` (13 adds locked blocks) is the exception: each pb-api accepts
+   only its own version, so while old and new nodes both serve, a save that reaches the other kind is refused with a
+   422, which the 5xx rate does not show. Cut every pb-api node and the editor over together, in one window with
+   saves paused. Once a node has stored a revision in the new version, the old editor cannot open it, even one with
+   no locked block, so rolling back the binaries is not enough: restore the backup from step 1 or roll forward.
+5. `pb-api check` afterwards, and watch the 5xx rate (and the 422 rate after a document-version bump).
 
 ## Capacity
 

@@ -23,6 +23,7 @@ import {
   deleteComponent,
   detachInstance,
   insertInstance,
+  instanceTarget,
   instancesOf,
   listComponents,
   makeComponent,
@@ -33,7 +34,7 @@ import type { ContentSelection } from './ContentEditor';
 import { idInUse } from './editor-state';
 import { layerName } from './inspector-state';
 import type { Selection } from './selection';
-import { duplicateNode, insertChild, insertionPoint, moveAmongSiblings } from './tree-editing';
+import { LOCKED_COPY, duplicateNode, holdsLockedBlock, insertChild, insertionPoint, moveAmongSiblings } from './tree-editing';
 
 /** What the Add buttons create, in toolbar order. Components are added from the Components list. */
 export const ADDABLE: { type: NodeType; label: string; properties: Record<string, unknown> }[] = [
@@ -132,6 +133,10 @@ export function createEditorActions(deps: EditorActionDeps) {
 
     duplicateSelected() {
       const id = sel.removableSelection();
+      if (id && holdsLockedBlock(document(), id)) {
+        deps.setStatus(`Not duplicated: it contains ${LOCKED_COPY}`);
+        return;
+      }
       const copy = id ? duplicateNode(document(), id) : null;
       if (copy && commitWithinBudget(copy.document, 'Not duplicated')) select(copy.id);
     },
@@ -165,6 +170,11 @@ export function createEditorActions(deps: EditorActionDeps) {
 
     detachSelected() {
       const id = sel.selectedNodeId();
+      const target = id ? instanceTarget(document().nodes[id]) : null;
+      if (target !== null && holdsLockedBlock(document(), target)) {
+        deps.setStatus(`Not detached: the component contains ${LOCKED_COPY}`);
+        return;
+      }
       const detached = id ? detachInstance(document(), id) : null;
       if (detached && commit(detached.document)) select(detached.id);
     },

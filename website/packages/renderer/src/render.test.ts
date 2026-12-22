@@ -296,6 +296,23 @@ describe('renderPage: node types', () => {
     expect(missing.html).not.toContain('data-pb-scene');
   });
 
+  it('does not render the children of a leaf at all: no CSS, scene or budget from them, and the walk agrees', () => {
+    const doc = makeDoc([
+      node('l', 'locked', 'home', { properties: { label: 'Locked' } }),
+      node('styled', 'container', 'l', { style: { content: '"CHILD-MARKER"' } }),
+      node('model', 'model3d', 'l', { properties: { sceneId: 's', label: 'Hidden' } }),
+      node('deep', 'text', 'styled', { properties: { text: 'x' } }),
+      node('after', 'text', 'home', { order: 1, properties: { text: 'After' } }),
+    ], { scenes: { s: { id: 's', modelAssetId: 'm', camera: { type: 'perspective' } } } });
+    const result = renderPage(doc, 'home');
+    expect(result.css).not.toContain('CHILD-MARKER');
+    expect(result.scenes).toBeFalsy();
+    // Its children's warning and its own (it has no lock); nothing from inside them.
+    expect(codes(result.warnings)).toEqual(['ignored-children', 'invalid-lock']);
+    expect(renderedNodeCount(doc, 'home')).toBe(2);
+    expect(renderedNodeCount(doc, 'home')).toBe(count(result.html, 'data-node-id='));
+  });
+
   it('renders a component instance as the component it names, sharing its CSS', () => {
     const result = renderPage(
       makeDoc([

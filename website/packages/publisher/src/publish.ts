@@ -1,6 +1,7 @@
 import { isLocalUrl, isPublished, isRecord, own, pageAssetIds, siteAssetIds } from '@portfolio-blog/document/helpers';
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import {
+  LEAF_TYPES,
   MOTION_SCRIPT,
   assetFiles,
   collectTags,
@@ -133,9 +134,12 @@ function usedAssets(doc: SiteDocument, pageIds: readonly string[], components: r
     // A component whose root is itself an instance (the header showing `brand`, an alias of `logo`) shows that one.
     const root = Object.hasOwn(nodes, parent) ? nodes[parent] : undefined;
     if (isRecord(root) && root.parentId === null && root.type === 'component' && isRecord(root.properties)) enterComponent(root.properties.component);
+    // Nor are a leaf's children rendered when the leaf is a component's root.
+    if (isRecord(root) && root.parentId === null && typeof root.type === 'string' && LEAF_TYPES.has(root.type)) continue;
     for (const node of children.get(parent) ?? []) {
       if (typeof node.id !== 'string') continue;
-      queue.push(node.id);
+      // A leaf's children are not rendered, so what they show is not published.
+      if (typeof node.type !== 'string' || !LEAF_TYPES.has(node.type)) queue.push(node.id);
       visit(node);
       if (node.type === 'component' && isRecord(node.properties)) enterComponent(node.properties.component);
     }

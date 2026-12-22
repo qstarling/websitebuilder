@@ -98,6 +98,15 @@ describe('publishing 3D scenes', () => {
     expect(codes(result.errors)).toEqual(['path-conflict']);
   });
 
+  it('neither needs the runtime for nor bundles a scene shown only under a leaf, which is not rendered', () => {
+    const doc = sceneDoc();
+    doc.nodes = { lock: node('lock', 'locked', 'home', { properties: { label: 'Locked' } }), m: { ...doc.nodes.m!, parentId: 'lock' } };
+    const result = publishSite(doc, { bundleAssets: true });
+    expect(result.ok).toBe(true);
+    expect(result.assets).toEqual([]);
+    expect(text(result, 'index.html')).not.toContain('data-pb-scene');
+  });
+
   it('bundles the model and its poster, checked against their hashes', async () => {
     const result = publishSite(sceneDoc(), { sceneRuntime: runtime, bundleAssets: true });
     expect(result.assets.map(({ path, sha256, mimeType }) => ({ path, sha256, mimeType }))).toEqual([

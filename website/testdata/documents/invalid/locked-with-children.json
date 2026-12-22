@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 13,
+  "tokens": {
+    "colors": {
+      "primary": "#3b82f6",
+      "secondary": "#8b5cf6",
+      "background": "transparent",
+      "surface": "#ffffff"
+    },
+    "spacing": {
+      "xs": 4,
+      "sm": 8,
+      "md": 16,
+      "lg": 24,
+      "xl": 32,
+      "xxl": 48
+    },
+    "typography": {
+      "fontFamily": {
+        "sans": "Inter, system-ui, sans-serif",
+        "serif": "Georgia, Cambria, serif",
+        "mono": "JetBrains Mono, SF Mono, monospace"
+      },
+      "fontSize": {
+        "xs": 12,
+        "sm": 14,
+        "md": 16,
+        "lg": 18,
+        "xl": 20
+      },
+      "fontWeight": {
+        "regular": 400,
+        "medium": 500,
+        "bold": 700
+      },
+      "lineHeight": {
+        "tight": 1.25,
+        "normal": 1.5,
+        "relaxed": 1.75
+      }
+    },
+    "radii": {
+      "sm": 4,
+      "md": 8,
+      "lg": 16,
+      "full": 9999
+    },
+    "shadows": {
+      "sm": "0 1px 2px rgba(0, 0, 0, 0.08)",
+      "md": "0 4px 12px rgba(0, 0, 0, 0.12)",
+      "lg": "0 12px 32px rgba(0, 0, 0, 0.16)"
+    }
+  },
+  "pages": {
+    "home": {
+      "id": "home",
+      "route": "/",
+      "title": "Home"
+    }
+  },
+  "nodes": {
+    "root": {
+      "id": "root",
+      "type": "root",
+      "parentId": "home"
+    },
+    "opera": {
+      "id": "opera",
+      "type": "locked",
+      "parentId": "root",
+      "order": 0,
+      "properties": {
+        "label": "Our first game",
+        "prompt": "Replay the first three moves of the Opera Game.",
+        "teaser": "Paul Morphy, 1858.",
+        "lock": {
+          "v": 1,
+          "game": "chess",
+          "mode": "recall",
+          "start": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+          "secret": "passphrase",
+          "kdf": {
+            "alg": "PBKDF2-SHA256",
+            "iter": 300000
+          },
+          "salt": "yJxYh63RwgQw7FVTNILOkg",
+          "plies": 3,
+          "content": {
+            "iv": "_nEseP1Rk7y4glVD",
+            "ct": "m6-3GAaFYfldxChfKl8F1svy-fuXbwXyv3gACeue9MOCWiiMhaAeeFkyeXeCQbwpRNtzMve6oAsAHMtMzE9oKzv83HVWQC-dMlG4IC367zVG3Vo5h9NKcn16svAMAA7bDgUP0n7R0le_r4ZQ1k2m1iBy2bj3OXn3JbOD6MqP9MVv65PiCljfR-RkCetQefUBFPlmlzXPG0wukKWYz19NLBZ3lp63cOWjMfXt2RYRlr3YPSfKeYooHQckfBqJlrdBK1qshJgrhqHKJadsG1Qi_Xqu-BckhQ-Ch9CLN9lfI4I3CiHdlcGEVTHqt3qLe-_j1CtPWm0ZH__AQpBkYYnHRv72vI8mQcoTuj68eN4PiI109JXknPCsWX_5MyM_XEO5SfGAe8hDhrxU4q7w-hf4RiHeFaWAeoCBlfVcGlhwKuY6_gthYPqn360DdH-f8pe9YGyEzrEQ7AtxNLi28FyaDeZL52D8sNlGw91GvKRPHf0K6Nss3w35doKDCBCwalF3C1vkgHDBpFJhnKAqF_02ju07nhC2Km4SSTYEnpNZyAq4hQYNaUkLPAEdkoZ4miyekZsYFUzBj_x_yirBZK7keaciEzBvwY_w-qXWz2hBjWXi_NHOzRyRbSwa5PV54mmEz1IQlbRe7avBddJ64u5dJrnNsFqfMsu5QpHSAlOZY-_c_YNzVmNZQfclb-u3ZAk5PdePdOUl3J_ne4yED8kA7UghERYl7DXaHWpYNUPxexP0vYntIlKyQ8FXcGafT4cEBM2mmWjfEbfBeiPNUuWQVtlVBxg96C-CgVhzHbR4BOw2BxN0rTAyuth8Wedw4FXeZVf_c8gUBmEKV_38jYuN8SZYJwtTOmjKLNWemp4ZZG_0kN40J0hx_y_iZBKEnSfJkEOCcQ4mpKfb1n97Azb_vBg29lxnSZVCL0XQdTRn6Kd8xly3m1nC_TPuibXjAjUucwd4fyILcMNZ9PUC88ymI10DPqh71d1qOSRgSssL8dBM1DkxG3j8786um1ZCdhUd-agYAKoDDio_cyrkgETMuEY9XcL_ZzrjETDxTdz0DYhdyHD-mM7JrLftLwJV1_mTPfTT3mHPXF8l-jyRQhNRmhx_5v316obx2EpHj-gLiRSVHzJDFmxvkRJhgthy56Oyc8GGRF_CjVzG8MVe1qFlHUmK9c86gd1lhXbIKVs9h-F31YaWX41X6tAX041gl8rMuIPhVsoE-klTEjz46lc2da7fPQAtqbOZLWgx8uOQRyZcheiKyPRc6bxFIM6bdnCkE9z7JSWgvzgy6CK0oJdQKsEqL6mivdnJhTZpuRKbZaTw1f4EVLdB7mm4DLBZt9WPkyMwRZrGaLc5LJeWsef_Nkk69PPg6DB4OZd1ZF_Yw_0"
+          }
+        }
+      }
+    },
+    "setup": {
+      "id": "setup",
+      "type": "locked",
+      "parentId": "root",
+      "order": 0,
+      "properties": {
+        "label": "Set up the box",
+        "lock": {
+          "v": 1,
+          "game": "checkers",
+          "mode": "hidden-start",
+          "secret": "none",
+          "kdf": {
+            "alg": "PBKDF2-SHA256",
+            "iter": 100000
+          },
+          "salt": "ZW6UKdWYKX1KTW45bgxTxw",
+          "plies": 0,
+          "content": {
+            "iv": "tnYl0aFgleLhtxeg",
+            "ct": "gWBjL_W9lu_fh3eLhetKztaEpk_LjfHosqDMCaHB9WdQAkYYdrqFTaXw46ORfebO5GM3qkOxN8fY0E-RoSYiVPry_rrZAfgWXfX4ijTQC6sypzTi-uGelYOee2oto_w3QdfgTVcuKqNzw_E1IW_dVpk2ASqKh7musRbHHmz5ijzg_8ddcdY4jjTSNAd6uwWTjb_WHvo6Vz76J8RbM4gQfMrudp6XO_rKTvbdDEFLCypyPeMW1LB5Ys6WW2Ed5Byvde8Q9gXTKYTL0jyqsRCJepX6-EMrJbF94EpB49zCoiHOsx7jHvaVtPV1R3FaVylu0hzVvHe6ViNs3ynaEgzcqIvrynqPL7kznpdxjyAi8jfn5-dAb9TcG5pjM8oNt0zevfaoW5vci65Qvsk-EgsM0qC5aH42otzPGX4Az4UlmqrrqfBrRueyGcgz4Hvcnqy0EfEnj4tm52Ya3o3dYMpKCAuJGYdt_lNuhAP69A3YCvdwszvMCeqPOGVwjJleevY-w5AGprx_GSO6urc2bfZBkP2pHZJbN8HPNBGt9Uk7CePdRhA8fzR5tc8kLGaZMeVktneIwCD5yC6zWENVB36o6iEQ3lNIckNF-jWEMzzRG1yKHGFQBobpUhXY-iz7rJ5e75Sxe_rffRghGOvWRYJhFcZBC7JZCEKTHCjCw4sLboLfpjJs8ghbDaPTED8pTJZLhBuBKLX8AvZS-GRksMXM0R1g23MVc1mcET7DRO02iRZcjpf2WA6Q4OYRpHkabkyfC_MJyb9-MV7-llt2Kcc117sKtMrTaSAjVJkYzsmLw7b31aR_g6alUYKQzQvHdydCcdlx4iBFWEAynLIHayBr7ZP6GliUgwq6nUSSQFs3iFYgx0QOE65Ll_wT9BtEnaMspwRAvKPxQxTW_H8A3ix8_MsIFZE7g0yerOtdeM4MiPAoNXNiAyfHvmoCR0EPpqJaepSUcy750er3-a7IWan7p24mhPyhYuTp9Bfq_tHWWA3L6PwvvC8Fq8JWD76Tt7nzRcXcgHWwpAQe5AHOTuWI1gc49hdrA4OppnhDyS2VglpclEZ94kVax9DwDfwCcUtveCyeJK5FQKxNK2wBv7s_0DviDwkBr0NH_BpCRMJLvp20s2lmXuSTlYM2N5daIL8c_Z-gIMzbHYcLEeH8i2G-iPJgoidLO-UbmSXHkt_isyfMXK8G-2grWh5XFXgi-9nrbORU3ZAqrqA0gmgyVaSrhhOt49HnwlumRw0rDm5UjG6XnbkdPvbLMfjL6j_KpGUirrns4OFmRa7fXeFhgEiN2lKOex2ag4RZG0GKX5EYU3nbJywRXUPVeUzYWXo6dwVv-4gNXw4gzW_BNhjD4YX6dcS6J80l_ilOg8P0iCTDo3U"
+          }
+        }
+      }
+    },
+    "hidden-image": {
+      "id": "hidden-image",
+      "type": "image",
+      "parentId": "opera",
+      "order": 0,
+      "properties": {
+        "src": "https://example.com/hidden.png",
+        "alt": "Hidden"
+      }
+    },
+    "hidden-text": {
+      "id": "hidden-text",
+      "type": "text",
+      "parentId": "setup",
+      "order": 0,
+      "properties": {
+        "text": "Hidden"
+      }
+    }
+  },
+  "animations": {},
+  "scenes": {},
+  "assets": {}
+}

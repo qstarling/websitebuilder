@@ -1,6 +1,7 @@
 import { createEmptyDocument, getDocumentErrors, type Node, type SiteDocument, type Timeline } from '@portfolio-blog/document';
 import { renderPage } from '@portfolio-blog/renderer';
-import { describe, expect, it } from 'vitest';
+import { createRoot } from 'solid-js';
+import { describe, expect, it, vi } from 'vitest';
 import {
   componentUses,
   componentView,
@@ -13,7 +14,10 @@ import {
   owningComponent,
   wouldContainItself,
 } from './components';
-import { childrenOf, depthBelow, duplicateNode, insertChild, insertionPoint, moveAmongSiblings } from './tree-editing';
+import { createEditorActions } from './editor-actions';
+import { createDocumentHistory } from './history';
+import { createSelection } from './selection';
+import { childrenOf, cloneSubtree, depthBelow, holdsLockedBlock, duplicateNode, insertChild, insertionPoint, moveAmongSiblings } from './tree-editing';
 
 function doc(nodes: Node[]): SiteDocument {
   const result = createEmptyDocument();
@@ -73,6 +77,17 @@ describe('tree editing', () => {
     expect(getDocumentErrors(copy.document)).toEqual([]);
   });
 
+  it('refuses to copy a subtree holding a locked block, whose content is bound to its id', () => {
+    const locked = doc([...Object.values(base.nodes), n('lock', 'locked', 'box', 1, { properties: { label: 'Locked' } })]);
+    expect(holdsLockedBlock(locked, 'box')).toBe(true);
+    expect(holdsLockedBlock(locked, 'lock')).toBe(true);
+    expect(holdsLockedBlock(locked, 'a')).toBe(false);
+    expect(duplicateNode(locked, 'box')).toBeNull();
+    expect(duplicateNode(locked, 'lock')).toBeNull();
+    expect(() => cloneSubtree(locked, 'box')).toThrow('locked block');
+    expect(duplicateNode(locked, 'a')).not.toBeNull();
+  });
+
   it('adds inside a container, after a leaf, or at the end of the page', () => {
     expect(insertionPoint(base, 'box', 'home')).toEqual({ parentId: 'box' });
     expect(insertionPoint(base, 'a', 'home')).toEqual({ parentId: 'home', index: 1 });
@@ -129,6 +144,12 @@ describe('components', () => {
     expect(d.nodes.card!.parentId).toBeNull();
   });
 
+  it('refuses to detach an instance of a component holding a locked block', () => {
+    const locked = doc([...Object.values(page.nodes), n('lock', 'locked', 'card', 1, { properties: { label: 'Locked' } })]);
+    const { document: made, instanceId } = makeComponent(locked, 'card', 'Card')!;
+    expect(detachInstance(made, instanceId)).toBeNull();
+  });
+
   it('shows a component on a page of its own for editing', () => {
     const { document: made } = makeComponent(page, 'card', 'Card')!;
     const view = componentView(made, 'card');
@@ -149,5 +170,32 @@ describe('components', () => {
     expect(componentUses(d, 'wrap', 'card')).toBe(true);
     expect(wouldContainItself(d, 'wrap', 'card-text')).toBe(true);
     expect(wouldContainItself(d, 'card', 'wrap')).toBe(false);
+  });
+});
+
+describe('copying a locked block', () => {
+  it('says why duplicating or detaching is refused, and leaves the document as it was', () => {
+    createRoot((dispose) => {
+      const page = doc([
+        n('card', 'container', 'home', 0),
+        n('lock', 'locked', 'card', 0, { properties: { label: 'Locked' } }),
+      ]);
+      const { document: initial, instanceId } = makeComponent(page, 'card', 'Card')!;
+      const history = createDocumentHistory({ initial, setStatus: vi.fn(), changed: vi.fn(), busy: () => false, shown: vi.fn() });
+      const selection = createSelection(history.document, vi.fn());
+      const setStatus = vi.fn();
+      const actions = createEditorActions({ document: history.document, selection, commit: history.commit, setStatus, removed: vi.fn() });
+      selection.setActivePageId('home');
+      selection.setSelectedNodeId(instanceId);
+      actions.detachSelected();
+      expect(setStatus).toHaveBeenLastCalledWith('Not detached: the component contains a locked block, which cannot be copied yet.');
+      expect(history.document()).toBe(initial);
+      selection.setSelectedNodeId('lock');
+      actions.duplicateSelected();
+      expect(setStatus).toHaveBeenLastCalledWith('Not duplicated: it contains a locked block, which cannot be copied yet.');
+      expect(history.document()).toBe(initial);
+      expect(history.history().past).toHaveLength(0);
+      dispose();
+    });
   });
 });
