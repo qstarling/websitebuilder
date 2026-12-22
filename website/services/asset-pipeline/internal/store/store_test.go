@@ -223,3 +223,33 @@ func TestWriteAtomicSyncsTheFolderAfterTheRename(t *testing.T) {
 		t.Fatalf("err %v, synced %v", err, synced)
 	}
 }
+
+// A record whose folder sync fails is in place all the same: Put notes its
+// files first, so the collector does not move one away from it.
+func TestPutNotesFilesWhenTheRecordSyncFails(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset, files := sample()
+	defer s.TrackWrites()()
+	defer func(old func(string) error) { syncDir = old }(syncDir)
+	syncDir = func(dir string) error {
+		if filepath.Base(dir) == "assets" {
+			return errors.New("sync failed")
+		}
+		return nil
+	}
+	if err := s.Put(asset, files); err == nil {
+		t.Fatal("the sync error was lost")
+	}
+	if _, err := s.Get(asset.ID); err != nil {
+		t.Fatalf("the record: %v", err)
+	}
+	s.Exclusive(func(written func(string) bool) error {
+		if !written(asset.File) {
+			t.Error("the record's file was not noted")
+		}
+		return nil
+	})
+}

@@ -329,7 +329,8 @@ type Store interface {
 	// Tx runs fn in a transaction, committed when fn returns nil.
 	Tx(ctx context.Context, fn func(q Queries) error) error
 	// RefTx is Tx for a write that may store a document naming assets (a
-	// push, a new project): it waits while HoldAssetRefs runs.
+	// push, a new project), or add a site or a member, whose assets the
+	// site's deploys then keep: it waits while HoldAssetRefs runs.
 	RefTx(ctx context.Context, fn func(q Queries) error) error
 	// HoldAssetRefs runs fn once every RefTx under way has ended, and lets
 	// none begin until it returns: what fn reads with q holds every document

@@ -55,11 +55,16 @@ func CheckFormat(root string) error {
 }
 
 // RaiseFormat records that the store at root is now of format n, unless it
-// is of n or newer already. The write is durable before it returns.
+// is of n or newer already. The write is durable before it returns: a marker
+// already there is synced again, as an earlier write's folder sync may have
+// failed.
 func RaiseFormat(root string, n int) error {
 	have, err := ReadFormat(root)
-	if err != nil || have >= n {
+	if err != nil {
 		return err
+	}
+	if have >= n {
+		return syncDir(root)
 	}
 	return WriteAtomic(filepath.Join(root, FormatFile), []byte(strconv.Itoa(n)+"\n"))
 }

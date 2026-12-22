@@ -36,8 +36,8 @@
  * The `/v1/admin/linked-files` routes need a gc token pb-api signs for itself (`sub` pb-api, no site, `act` `["gc"]`),
  * checked with `deployKeys`, and answer 404 without them; no deploy token and no shared secret reaches them. pb-api holds deploy finishes while its image garbage collection marks what is in use, so no deploy goes live
  * linking an image the mark left out: finishes wait for the release, which comes within seconds, or for the hold to run
- * out (`holdMs`, 5 minutes), and a finish that waits longer than `holdWaitMs` (2 minutes) is refused with a 503
- * `deploy-held`, to try again.
+ * out (`holdMs`, 5 minutes; kept on disk, so a restart does not end it sooner), and a finish that waits longer than
+ * `holdWaitMs` (2 minutes) is refused with a 503 `deploy-held`, to try again.
  *
  * Sites are served with the security headers in headers.ts: each page's Content-Security-Policy from its deploy's
  * `_headers` (or the host default), and HSTS when the sites URL is https.

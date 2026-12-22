@@ -90,13 +90,16 @@ pinned, and every grace period starts again. The quota still to give back for de
 While a real mark is under way (from pb-api's second look at recent revisions until pb-assets answers, a few seconds
 a day), pb-api holds back revision pushes and new projects, and pb-host holds back deploy finishes, so nothing starts
 using an asset the mark is about to quarantine or delete; they go on once pb-assets answers. pb-host lets its hold go
-after 5 minutes at most. Dry-run marks hold nothing back.
+after 5 minutes at most, and keeps it across a restart until then. Dry-run marks hold nothing back.
 
 A real mark's token expires at the holds' deadline (pb-api's OPERATIONS.md has how it is set), and pb-assets keeps
 to it: it refuses a mark at or past it with a 409 `too-late`, and stops one under way there (waiting for the store's
 lock behind a backup, say), before its next quarantine, day of the quarantine to delete, or write of `state.json`,
 answering `too-late` with how many it quarantined and deleted. It stops too when pb-api gives up on the request. A
-stopped mark leaves `state.json` as it was; the next mark makes its sightings again. The hosts' clocks must agree to
+mark stopped before it deletes anything leaves `state.json` as it was; the next mark makes its sightings again. One
+stopped part way through its deletions keeps what those steps wrote: `state.json` is written before each day of the
+quarantine is removed, and again as its quota is given back, so it may hold the assets whose quota is still to give
+back (`unfreed`). Those writes are not rolled back, and need not be: the next mark gives back what is left. The hosts' clocks must agree to
 within a few seconds (run NTP). Dry runs ignore the deadline.
 
 pb-api reaches pb-assets and pb-host over compose's internal network, in plain http (`-assets-gc-assets-url

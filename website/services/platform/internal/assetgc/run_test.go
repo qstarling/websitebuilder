@@ -39,7 +39,10 @@ type env struct {
 }
 
 func newEnv(t *testing.T) *env {
-	st := storetest.OpenSQLite(t)
+	return newEnvIn(t, storetest.OpenSQLite(t))
+}
+
+func newEnvIn(t *testing.T, st storetest.TestStore) *env {
 	user := storetest.User(t, st, "alice")
 	_, _, cfg := storetest.Project(t, st, user, "", store.Now().Add(-time.Hour))
 	public, key, _ := ed25519.GenerateKey(rand.Reader)
@@ -239,6 +242,40 @@ func TestLinkedFilesAreScopedBySite(t *testing.T) {
 	}
 }
 
+// A site name deleted and taken again keeps its deploys on pb-host: those of
+// a user made before this site count for everyone's, and give that user no
+// say over the site's other files.
+func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
+	e := newEnv(t)
+	site := store.Site{ID: store.NewID(store.PrefixSite), Name: "blog", CreatedBy: e.user.ID, CreatedAt: e.now.Add(-time.Hour)}
+	if err := errors.Join(e.st.CreateSite(ctx, site), e.st.PutSiteMember(ctx, site.ID, e.user.ID, store.RoleOwner)); err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"files": []string{"new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png"}, "hold": "hold-1",
+			"sites": map[string]any{"blog": map[string]any{
+				"files": []string{"new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png"}, "deployers": []string{"usr_bob", "usr_carol"}, "unscoped": []string{},
+				"byDeployer": map[string]any{
+					"usr_carol": map[string]any{"since": e.now.Add(-48 * time.Hour), "files": []string{"old-1w.cccccccccccc.png"}},
+					"usr_bob":   map[string]any{"since": e.now.Add(-time.Minute), "files": []string{"new-1w.bbbbbbbbbbbb.png"}},
+				}}},
+		})
+	}))
+	t.Cleanup(host.Close)
+	var marks []Mark
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL, HostURL: host.URL}
+	if _, err := r.Run(ctx, e.now, false); err != nil {
+		t.Fatal(err)
+	}
+	live := marks[0].Live
+	users := []string{e.user.ID, "usr_bob"}
+	slices.Sort(users)
+	if !slices.Equal(live.Files, []string{"old-1w.cccccccccccc.png"}) || len(live.Scoped) != 1 || !slices.Equal(live.Scoped[0].Users, users) {
+		t.Errorf("live %+v", live)
+	}
+}
+
 // pagesMissed is a store whose scan sees nothing, as if every push landed behind its cursor.
 type pagesMissed struct{ store.Store }
 
@@ -290,8 +327,12 @@ func TestPbHostMissingAborts(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if len(marks) != 0 || len(e.audit(t)) != 0 {
+	if len(marks) != 0 {
 		t.Errorf("a mark was sent without pb-host's files: %d", len(marks))
+	}
+	// Each was audited as started, and then as not sent.
+	if done := e.audit(t); len(e.started(t)) != 3 || len(done) != 3 || !strings.HasPrefix(done[0], "dry-run false: not sent, pb-host") {
+		t.Errorf("audit %q", done)
 	}
 }
 
@@ -370,6 +411,30 @@ func TestRealMarkIsAuditedBeforeItIsSent(t *testing.T) {
 	r.Store = auditFails{e.st}
 	if _, err := r.Run(ctx, e.now, false); err == nil || !strings.Contains(err.Error(), "audit failed") || len(marks) != 2 {
 		t.Errorf("%v, %d marks", err, len(marks))
+	}
+}
+
+// With one connection to PostgreSQL (-db-max-conns 1), which the hold on
+// pushes takes, the started event is committed before it: the mark is sent.
+func TestRealMarkWithOneConnection(t *testing.T) {
+	st := storetest.OpenPostgres(t)
+	e := newEnvIn(t, st)
+	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now)
+	st.DB().SetMaxOpenConns(1)
+	var marks []Mark
+	r := &Runner{Store: st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.Run(ctx, e.now, false)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil || len(marks) != 1 || len(e.started(t)) != 1 || len(e.audit(t)) != 1 {
+			t.Fatalf("%v, %d marks", err, len(marks))
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the mark waits for the connection the hold has")
 	}
 }
 

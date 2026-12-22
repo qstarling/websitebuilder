@@ -66,6 +66,8 @@ services:
   pb-api:
     <<: *image
     restart: unless-stopped
+    # A stop waits for an asset garbage collection mark under way: up to 5 minutes (pb-api OPERATIONS.md).
+    stop_grace_period: 6m
     command:
       - serve
       - -addr=:8791

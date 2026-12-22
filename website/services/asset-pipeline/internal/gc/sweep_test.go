@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -317,6 +318,13 @@ func TestBreakers(t *testing.T) {
 	}
 	if _, err := e.mark(Mark{}); !errors.Is(err, ErrEmpty) {
 		t.Fatalf("an empty live set: %v", err)
+	}
+	if _, err := e.mark(Mark{DryRun: true, Live: Live{Scoped: []Scoped{{Users: []string{"usr_alice"}}}}}); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("scoped declarations with no files: %v", err)
+	}
+	// A site's linked files alone are a live set.
+	if _, err := e.mark(Mark{DryRun: true, Live: Live{Scoped: []Scoped{{Users: []string{"usr_alice"}, Files: []string{"a-640w.aaaaaaaaaaaa.webp"}}}}}); err != nil {
+		t.Fatalf("scoped files alone: %v", err)
 	}
 	e.daily(0)
 	if _, err := e.mark(Mark{Instance: "inst_b", Live: Live{IDs: []string{"x"}}}); !errors.Is(err, ErrInstance) {
@@ -634,6 +642,33 @@ func TestScopedFilesKeepAnyOfTheirSitesUsersAssets(t *testing.T) {
 	}
 	if _, err := e.st.Get(old.ID); err != nil {
 		t.Fatalf("a deployer's asset: %v", err)
+	}
+}
+
+// The deadline may pass while quarantine waits for the asset's lock, or for
+// the uploads under way: it moves nothing then.
+func TestQuarantineStopsAfterEachWait(t *testing.T) {
+	e := newEnv(t, lenient())
+	a := e.put("a", true, "a-640w.aaaaaaaaaaaa.webp")
+	records, named, err := e.c.records()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("%+v %v", records, err)
+	}
+	day := filepath.Join(e.st.Root(), "gc", "quarantine", "2026-03-01")
+	for _, after := range []int{0, 1} {
+		calls := 0
+		stop := func() error {
+			if calls++; calls > after {
+				return ErrLate
+			}
+			return nil
+		}
+		if moved, err := e.c.quarantine(records[0], day, maps.Clone(named), stop); moved || !errors.Is(err, ErrLate) {
+			t.Fatalf("stopped after %d checks: %v %v", after, moved, err)
+		}
+		if _, err := e.st.Get(a.ID); err != nil {
+			t.Fatalf("moved past the deadline: %v", err)
+		}
 	}
 }
 

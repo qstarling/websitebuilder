@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,4 +50,29 @@ func mustRead(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// A marker whose folder sync failed is synced again before it counts.
+func TestRaiseFormatSyncsAnExistingMarkerAgain(t *testing.T) {
+	root := t.TempDir()
+	defer func(old func(string) error) { syncDir = old }(syncDir)
+	fail := true
+	syncs := 0
+	syncDir = func(string) error {
+		syncs++
+		if fail {
+			return errors.New("sync failed")
+		}
+		return nil
+	}
+	if err := RaiseFormat(root, FormatCollected); err == nil || mustRead(t, root) != "1\n" {
+		t.Fatalf("the first sync failed: %v", err)
+	}
+	if err := RaiseFormat(root, FormatCollected); err == nil {
+		t.Fatal("the marker counted without a sync")
+	}
+	fail = false
+	if err := RaiseFormat(root, FormatCollected); err != nil || syncs != 3 {
+		t.Fatalf("the retry: %v, %d syncs", err, syncs)
+	}
 }

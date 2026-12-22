@@ -21,10 +21,14 @@ import (
 // it waits, and leaves an asset uploaded again since the mark began (touched,
 // or its record's time moved), or changed, where it is. It moves files while no upload is storing any
 // (store.Exclusive), and keeps those a record stored since the mark began
-// names: the counts in named are from before.
-func (c *Collector) quarantine(r record, day string, named map[string]int) (bool, error) {
+// names: the counts in named are from before. Either wait may outlast the
+// mark: it returns stop's error, moving nothing, after each.
+func (c *Collector) quarantine(r record, day string, named map[string]int, stop func() error) (bool, error) {
 	unlock := c.store.Lock(r.asset.ID)
 	defer unlock()
+	if err := stop(); err != nil {
+		return false, err
+	}
 	root := c.store.Root()
 	current, err := c.store.Get(r.asset.ID)
 	info, statErr := os.Stat(filepath.Join(root, "assets", r.asset.ID+".json"))
@@ -39,6 +43,9 @@ func (c *Collector) quarantine(r record, day string, named map[string]int) (bool
 	var moved []string
 	gone := false
 	err = c.store.Exclusive(func(written func(string) bool) error {
+		if err := stop(); err != nil {
+			return err
+		}
 		record := r.asset.ID + ".json"
 		if err := os.Rename(filepath.Join(root, "assets", record), filepath.Join(day, "assets", record)); err != nil {
 			return err

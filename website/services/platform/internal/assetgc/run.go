@@ -195,20 +195,31 @@ type linked struct {
 }
 
 // siteLinks are the files a site's kept deploys link, the users who made
-// them (their deploy tokens' sub), and those of its deploys with no such user
-// (the legacy token's, or made before pb-host recorded one).
+// those that link any (their deploy tokens' sub), and those of its deploys with no such user
+// (the legacy token's, or made before pb-host recorded one). ByDeployer has
+// each user's files and their earliest kept deploy linking any; a pb-host
+// before it sends none.
 type siteLinks struct {
-	Files     []string `json:"files"`
-	Deployers []string `json:"deployers"`
-	Unscoped  []string `json:"unscoped"`
+	Files      []string                 `json:"files"`
+	Deployers  []string                 `json:"deployers"`
+	Unscoped   []string                 `json:"unscoped"`
+	ByDeployer map[string]deployerLinks `json:"byDeployer"`
+}
+
+type deployerLinks struct {
+	Since time.Time `json:"since"`
+	Files []string  `json:"files"`
 }
 
 // scopeLinked adds pb-host's linked files to set, each site's for the assets
-// of its members and of the users who made its kept deploys alone, so an old
+// of its members and of the users who made its kept deploys linking any alone, so an old
 // deploy keeps its maker's assets after they leave. A deploy with no maker,
 // and a site pb-api does not know (deployed with pb-host's legacy token, or
 // deleted since), keep their files for everyone's: no deploy token of a user
-// made them, or none is on record.
+// made them, or none is on record. So do the deploys of a user who deployed
+// to the site's name before this site was made (pb-host keeps the deploys of
+// a name deleted and taken again): they were for another site, and keep that
+// user no say over this one's.
 func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) error {
 	for site, links := range l.Sites {
 		for _, f := range links.Unscoped {
@@ -228,7 +239,7 @@ func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) er
 		if err != nil {
 			return fmt.Errorf("site %s's members: %w", site, err)
 		}
-		scoped := Scoped{Files: slices.Sorted(slices.Values(links.Files)), Users: slices.Clone(links.Deployers)}
+		scoped := Scoped{Files: slices.Sorted(slices.Values(links.Files)), Users: deployersOf(s, links, set)}
 		for _, m := range members {
 			scoped.Users = append(scoped.Users, m.UserID)
 		}
@@ -239,6 +250,25 @@ func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) er
 		}
 	}
 	return nil
+}
+
+// deployersOf are the users who made a site's kept deploys since it was made;
+// the files of those who made one before are added to set for everyone's.
+func deployersOf(s store.Site, links siteLinks, set liveSet) []string {
+	if links.ByDeployer == nil {
+		return slices.Clone(links.Deployers)
+	}
+	var users []string
+	for user, d := range links.ByDeployer {
+		if !d.Since.Before(s.CreatedAt) {
+			users = append(users, user)
+			continue
+		}
+		for _, f := range d.Files {
+			set.files[f] = true
+		}
+	}
+	return users
 }
 
 // hostToken is a gc token for pb-host, issued at issued: pb-api's own, for no
@@ -307,10 +337,11 @@ func (r *Runner) releaseHost(token, id string) {
 // live set before it is sent.
 //
 // The audit log is append-only, so a real mark has two events of its own, with
-// the same jti: "started", written before the mark is sent (and the mark is
-// not sent when it cannot be), and its outcome. A started mark without an
-// outcome is one pb-api lost track of (it crashed, or the second write
-// failed): pb-assets' log of that jti says what it did.
+// the same jti: "started", committed before pushes are held (and the mark is
+// not sent when it cannot be), and its outcome, "not sent" when the last look
+// failed. A started mark without an outcome is one pb-api lost track of (it
+// crashed, or the second write failed): pb-assets' log of that jti says what
+// it did.
 //
 // A mark that is not a dry run takes its last look at the documents and
 // pb-host's deploys, and sends the mark, with pushes held back
@@ -362,12 +393,6 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 		if hold && !r.clock().Before(deadline) {
 			return errors.New("the holds ran out before the mark was sent")
 		}
-		if hold {
-			started := store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: "dry-run false: started, mark " + jti, CreatedAt: r.clock()}
-			if err := r.Store.CreateAuditEvent(context.WithoutCancel(ctx), started); err != nil {
-				return fmt.Errorf("audit the mark before sending it: %w", err)
-			}
-		}
 		sent = true
 		report, sendErr = r.send(ctx, Mark{Instance: instance, GeneratedAt: now, Live: live, DryRun: dryRun, Force: force}, jti, deadline)
 		if hold && errors.As(sendErr, new(noAnswer)) {
@@ -376,12 +401,22 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 		}
 		return nil
 	}
+	audit := func(target string) error {
+		return r.Store.CreateAuditEvent(context.WithoutCancel(ctx), store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: target + ", mark " + jti, CreatedAt: r.clock()})
+	}
 	if dryRun {
 		err = send(r.Store, false)
 	} else {
+		// Committed before the hold, which may have the pool's only connection.
+		if err := audit("dry-run false: started"); err != nil {
+			return Report{}, fmt.Errorf("audit the mark before sending it: %w", err)
+		}
 		err = r.Store.HoldAssetRefs(context.WithoutCancel(ctx), func(q store.Queries) error { return send(q, true) })
 	}
 	if !sent {
+		if !dryRun {
+			err = errors.Join(err, audit(fmt.Sprintf("dry-run false: not sent, %.200s", err)))
+		}
 		return Report{}, err
 	}
 	target := fmt.Sprintf("dry-run %v: %s", dryRun, report)
@@ -391,9 +426,7 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 		sendErr = fmt.Errorf("pb-assets (%s): %w", r.AssetsURL, sendErr)
 		target = fmt.Sprintf("dry-run %v: failed, %.200s", dryRun, sendErr)
 	}
-	target += ", mark " + jti
-	audit := r.Store.CreateAuditEvent(context.WithoutCancel(ctx), store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: target, CreatedAt: r.clock()})
-	return report, errors.Join(sendErr, err, audit)
+	return report, errors.Join(sendErr, err, audit(target))
 }
 
 // send posts m to pb-assets with a token issued now, with jti, that expires

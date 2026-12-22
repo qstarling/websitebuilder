@@ -51,6 +51,16 @@ type Scoped struct {
 	Files []string `json:"files"`
 }
 
+// empty is a live set that names nothing: scoped declarations count when
+// they name files.
+func (l Live) empty() bool {
+	n := len(l.IDs) + len(l.Hashes) + len(l.Files)
+	for _, s := range l.Scoped {
+		n += len(s.Files)
+	}
+	return n == 0
+}
+
 // Mark is what pb-api sends: POST /v1/admin/gc.
 type Mark struct {
 	// Instance is the sending pb-api's id; the store keeps the first it sees.
@@ -161,7 +171,7 @@ type record struct {
 // assets the live set names goes on: it only adds uses.
 func (c *Collector) Mark(ctx context.Context, m Mark, notAfter time.Time) (Report, error) {
 	report := Report{DryRun: m.DryRun, Quarantined: []string{}, Deleted: []string{}, Restored: []string{}}
-	if len(m.Live.IDs)+len(m.Live.Hashes)+len(m.Live.Files) == 0 {
+	if m.Live.empty() {
 		return report, ErrEmpty
 	}
 	stop := func() error {
@@ -278,7 +288,10 @@ func (c *Collector) Mark(ctx context.Context, m Mark, notAfter time.Time) (Repor
 		if err := stop(); err != nil {
 			return report, err
 		}
-		moved, err := c.quarantine(r, day, named)
+		moved, err := c.quarantine(r, day, named, stop)
+		if stopped := stop(); err != nil && stopped != nil && errors.Is(err, stopped) {
+			return report, err
+		}
 		if err != nil {
 			return report, errors.Join(err, c.commit(next))
 		}

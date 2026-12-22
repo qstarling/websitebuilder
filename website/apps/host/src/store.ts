@@ -4,6 +4,7 @@
  *     blobs/<first 2 hex>/<sha256>          every file of every deploy, once, named by its content hash
  *     sites/<site>/deploys/<deploy id>.json what one deploy is: its files (path -> hash and size) and its state
  *     sites/<site>/site.json                which deploy is live (production), and the history of that
+ *     gc-hold.json                          pb-api's hold on deploy finishes, while it lasts: its id and end
  *
  * A deploy is immutable once finished, so its preview URL always shows the same site. Production is a pointer to a
  * deploy, so promoting a preview and rolling back are the same small write. Every JSON file is written to a temporary
@@ -164,14 +165,18 @@ export interface LinkedFiles {
 }
 
 /**
- * The files a site's kept deploys link (`files`), the users who made them (`deployers`, deploy tokens' `sub`), and
- * those of the deploys that have no deployer (`unscoped`: made with the legacy token, on an open host, or before the
- * host recorded one), which count for everyone's assets.
+ * The files a site's kept deploys link (`files`), the users who made those that link any (`deployers`, deploy tokens'
+ * `sub`: a deploy that links nothing gives its maker no say), and those of the deploys that have no deployer
+ * (`unscoped`: made with the legacy token, on an open host, or before the host recorded one), which count for
+ * everyone's assets. `byDeployer` has each deployer's files and when they made
+ * their earliest kept deploy that links any (`since`): a site name deleted and taken again keeps its deploys, and
+ * pb-api counts those made before the site it knows for everyone's.
  */
 export interface SiteLinks {
   files: string[];
   deployers: string[];
   unscoped: string[];
+  byDeployer: Record<string, { since: string; files: string[] }>;
 }
 
 /**
@@ -204,11 +209,16 @@ export class HostStore {
     private readonly now: () => number,
   ) {}
 
-  /** Opens (creating if needed) the store at `root`. */
+  /** Opens (creating if needed) the store at `root`, with pb-api's hold on deploy finishes if one is still on. */
   static async open(root: string, limits: Partial<StoreLimits> = {}, now: () => number = Date.now): Promise<HostStore> {
     await mkdir(join(root, 'blobs'), { recursive: true });
     await mkdir(join(root, 'sites'), { recursive: true });
-    return new HostStore(await realpath(root), { ...DEFAULT_LIMITS, ...limits }, now);
+    const store = new HostStore(await realpath(root), { ...DEFAULT_LIMITS, ...limits }, now);
+    const saved = await readJson(store.holdPath());
+    const until = isRecord(saved) && typeof saved.until === 'string' ? Date.parse(saved.until) : NaN;
+    if (isRecord(saved) && typeof saved.hold === 'string' && until > now()) store.setHold(saved.hold, until);
+    else await rm(store.holdPath(), { force: true });
+    return store;
   }
 
   /** Opens an existing store without creating or changing anything, for `check` and `backup`. */
@@ -513,12 +523,23 @@ export class HostStore {
     return this.serial(async () => {
       const linked = await this.collectLinkedFiles();
       const hold = randomBytes(9).toString('base64url');
+      const until = this.now() + this.limits.holdMs;
+      // On disk first, so a restarted host holds on until it ends.
+      await writeJsonAtomic(this.holdPath(), { hold, until: new Date(until).toISOString() });
       this.endHold();
-      const timer = setTimeout(() => this.endHold(), this.limits.holdMs);
-      timer.unref();
-      this.hold = { id: hold, timer };
+      this.setHold(hold, until);
       return { ...linked, hold, holdMs: this.limits.holdMs };
     });
+  }
+
+  private holdPath(): string {
+    return join(this.root, 'gc-hold.json');
+  }
+
+  private setHold(id: string, until: number): void {
+    const timer = setTimeout(() => this.endHold(), Math.max(0, until - this.now()));
+    timer.unref();
+    this.hold = { id, timer };
   }
 
   /** Ends the hold `id`, if it is the one in place, and lets the finishes waiting for it go on. */
@@ -532,6 +553,11 @@ export class HostStore {
     if (this.hold === undefined) return;
     clearTimeout(this.hold.timer);
     this.hold = undefined;
+    // After the changes queued before, and unless a newer hold has taken its place. A file left behind is a hold
+    // honoured after a restart until it ends.
+    void this.serial(async () => {
+      if (this.hold === undefined) await rm(this.holdPath(), { force: true });
+    }).catch(() => undefined);
     const waiters = this.holdWaiters;
     this.holdWaiters = [];
     for (const waiter of waiters) waiter();
@@ -545,6 +571,7 @@ export class HostStore {
       const own = new Set<string>();
       const deployers = new Set<string>();
       const unscoped = new Set<string>();
+      const byDeployer = new Map<string, { since: string; files: Set<string> }>();
       for (const deploy of await this.listDeploys(site)) {
         let linked = deploy.linkedFiles;
         if (linked === undefined) {
@@ -552,14 +579,23 @@ export class HostStore {
           if (deploy.status === 'ready') this.deploys.set(`${site}/${deploy.id}`, { ...deploy, linkedFiles: linked });
         }
         if (linked.length === 0) continue;
-        if (deploy.deployer !== undefined) deployers.add(deploy.deployer);
+        if (deploy.deployer !== undefined) {
+          deployers.add(deploy.deployer);
+          const theirs = byDeployer.get(deploy.deployer) ?? { since: deploy.createdAt, files: new Set<string>() };
+          if (deploy.createdAt < theirs.since) theirs.since = deploy.createdAt;
+          for (const name of linked) theirs.files.add(name);
+          byDeployer.set(deploy.deployer, theirs);
+        }
         for (const name of linked) {
           own.add(name);
           if (deploy.deployer === undefined) unscoped.add(name);
         }
       }
       for (const name of own) names.add(name);
-      if (own.size > 0) sites[site] = { files: sorted(own), deployers: sorted(deployers), unscoped: sorted(unscoped) };
+      if (own.size === 0) continue;
+      const each = [...byDeployer].sort(([a], [b]) => a.localeCompare(b));
+      const byDeployerOut = Object.fromEntries(each.map(([sub, d]) => [sub, { since: d.since, files: sorted(d.files) }]));
+      sites[site] = { files: sorted(own), deployers: sorted(deployers), unscoped: sorted(unscoped), byDeployer: byDeployerOut };
     }
     return { files: [...names].sort(), sites };
   }

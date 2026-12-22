@@ -74,7 +74,11 @@ Once a day, for a few seconds, pb-api holds deploy finishes while it marks the i
 which pb-host gives itself after 5 minutes at the latest, and one that waits 2 minutes is refused with a 503
 `deploy-held`, for the editor or `pb deploy` to retry. The hold's answer says how long it lasts (`holdMs`): pb-api's
 mark must be over 30 seconds before then, and when pb-assets does not answer pb-api keeps the hold until that
-deadline: finishes are then held back, and refused for retry after 2 minutes, for up to 4.5 minutes.
+deadline: finishes are then held back, and refused for retry after 2 minutes, for up to 4.5 minutes. When pb-api's
+release does not reach pb-host (pb-api crashed, or the network failed), pb-host keeps the hold until its own 5
+minutes are up: deploys can stay blocked for up to 5 minutes. The hold is kept in `gc-hold.json` in the root, so a
+pb-host restarted (an upgrade, say) during a mark holds finishes back until it ends; pb-api's release reaches the
+restarted host. A backup does not copy it.
 
 ## Monitor
 

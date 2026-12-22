@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
 
 // TestPushKeepsTheSite: a push touches only updated_at, so a project its
@@ -114,6 +117,42 @@ func TestConcurrentOwnerDemotions(t *testing.T) {
 		}
 		if owners != 1 {
 			t.Errorf("%d owners after %d %s / %d %s", owners, results[0].status, results[0].body, results[1].status, results[1].body)
+		}
+	})
+}
+
+// TestMembersWaitForAMark: a new site, or a new member, changes whose assets
+// the site's deploys keep, so it waits while a garbage collection mark holds
+// asset references (store.HoldAssetRefs), as a push does.
+func TestMembersWaitForAMark(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		alice := h.signUp("alice")
+		h.signUp("bob")
+		alice.site("blog")
+		for name, write := range map[string]func() response{
+			"member": func() response {
+				return alice.do("PUT", api+"/sites/blog/members/bob", map[string]any{"role": "editor"})
+			},
+			"site": func() response { return alice.do("POST", api+"/sites", map[string]any{"name": "news"}) },
+		} {
+			held, release := make(chan struct{}), make(chan struct{})
+			go h.store.HoldAssetRefs(ctxT, func(store.Queries) error {
+				close(held)
+				<-release
+				return nil
+			})
+			<-held
+			done := make(chan response, 1)
+			go func() { done <- write() }()
+			select {
+			case r := <-done:
+				t.Fatalf("%s: written during the hold: %d", name, r.status)
+			case <-time.After(200 * time.Millisecond):
+			}
+			close(release)
+			if r := <-done; r.status != http.StatusOK && r.status != http.StatusCreated {
+				t.Errorf("%s: %d %s", name, r.status, r.body)
+			}
 		}
 	})
 }

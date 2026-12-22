@@ -281,7 +281,9 @@ deploy (its deploy token's user), and each site's count only for the assets the 
 who made its kept deploys, holds (`scoped` in the mark), so text one site publishes cannot keep another user's
 unused asset, or bring it back from the quarantine, and a deploy keeps its maker's assets after they leave the site.
 A deploy with no maker on record (made with pb-host's legacy token, or before pb-host recorded them) and a site
-pb-api does not know (deployed with the legacy token, or deleted since) count for everyone's. If pb-host is configured but does not answer, nothing is sent.
+pb-api does not know (deployed with the legacy token, or deleted since) count for everyone's. pb-host keeps the deploys
+of a site deleted here, so a name taken again has its old deploys: those of a user who deployed before the site's
+`created_at` count for everyone's too, and give that user no say over the new site's other files. If pb-host is configured but does not answer, nothing is sent.
 The mark carries this database's instance id (kept in the `settings` table); pb-assets takes marks from the first
 instance it sees only, so a staging pb-api cannot collect production's assets. Every restore (`pb-api
 restore`, or `pb-api check -after-restore` after PostgreSQL's) forgets the id, and a new database has none, so the
@@ -290,8 +292,9 @@ was taken, whose assets would otherwise be collected. Check that the database ho
 `pb-assets gc reset-instance` (its [OPERATIONS.md](../asset-pipeline/OPERATIONS.md#garbage-collection)). Each mark is
 an audit event `assets-gc` with its counts, why pb-assets refused it, or that it failed (a mark that fails part way may
 have changed some assets), ending `mark <jti>`: pb-assets logs the same jti with the mark. The audit log is
-append-only, so a real mark is also written before it is sent, as `dry-run false: started, mark <jti>`, and is not
-sent when that write fails. A `started` event with no other `assets-gc` event of its jti is a mark pb-api lost track
+append-only, so a real mark is also written before pushes are held for it (below), as `dry-run false: started,
+mark <jti>`, and is not sent when that write fails; one that is then not sent (pb-host did not answer, say) ends
+`dry-run false: not sent, <why>`. A `started` event with no other `assets-gc` event of its jti is a mark pb-api lost track
 of (it crashed or was stopped, or the second write failed): look the jti up in pb-assets' log, where `gc mark` (with
 its counts), `gc mark refused`, `gc mark stopped at its deadline` or `gc mark failed` says what it did, and no line
 means it never reached pb-assets; `pb-assets gc status` and its `gc/events.jsonl` show what changed:
@@ -326,13 +329,14 @@ compose, pb-api reaches both over the internal network in plain http. Plain http
 private address; give https addresses when they run on other machines.
 
 A mark that is not a dry run pauses, for a few seconds a day, the writes that could add a use the mark misses:
-revision pushes and restores and new projects wait for it (a PostgreSQL advisory lock, `asset-refs`, which they take
+revision pushes and restores, new projects, new sites, `pb-api site claim` and member changes (a new member's assets
+count for the site's deploys) wait for it (a PostgreSQL advisory lock, `asset-refs`, which they take
 shared and the mark exclusively; on SQLite a lock on the file `<db>-asset-refs.lock`, which `pb-api assets gc` in
 another process takes too), and so do deploy finishes on pb-host (`POST /v1/admin/linked-files/hold` and
 `/release`). The pause covers only the second look at recent revisions, pb-host's list and pb-assets' answer, not the
 full scan; the request is answered once it ends. pb-host ends its hold by itself after 5 minutes, so a pb-api that
-crashes cannot stop deploys, and refuses a finish that waited 2 minutes with a 503 `deploy-held`, for the editor to
-retry. Dry runs and `-out` pause nothing.
+crashes cannot stop deploys for longer, keeps it across its own restart until then, and refuses a finish that
+waited 2 minutes with a 503 `deploy-held`, for the editor to retry. Dry runs and `-out` pause nothing.
 
 The pause has a deadline, so that a mark pb-assets is slow to run (waiting behind a backup, say) cannot change assets
 once new uses are let through: 5 minutes from when pushes are held, or pb-host's hold (its answer says how long),
@@ -340,7 +344,9 @@ whichever ends first, less 30 seconds. It is the mark's token's expiry. pb-asset
 at or past it (409 `too-late`, audited as refused), and stops one under way there, before its next quarantine, day
 of the quarantine to delete, or state write, answering `too-late` with how many it did; the next mark goes on from
 there. When pb-assets gives no answer (the request timed out, the connection broke, or pb-api was stopped), pb-api
-keeps both holds until the deadline has passed, since the mark may still be under way. The 30 seconds are for the
+keeps both holds until the deadline has passed, since the mark may still be under way. A pb-api told to stop
+(SIGTERM) waits for that before it exits, so a stop during a real mark can take up to 5 minutes: give it that long
+before it is killed (compose's `stop_grace_period: 6m` for pb-api does; under systemd, `TimeoutStopSec=6min`). The 30 seconds are for the
 step pb-assets is in to end, and for the clocks of pb-api's and pb-assets' hosts, which must agree to within a few
 seconds: run NTP on both. A pb-api that crashes drops its hold on pushes at once, and pb-host's ends by itself, so a
 crash during a mark leaves a short gap before the deadline in which a new use can land unseen.

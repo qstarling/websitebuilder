@@ -260,8 +260,9 @@ func (s *Server) writeTx(r *http.Request, rq *request, fn func(q store.Queries) 
 	return s.checkedTx(r, rq, s.store.Tx, fn, sites...)
 }
 
-// refWriteTx is writeTx for a write that may store a document naming assets:
-// it waits while a garbage collection mark is being sent (store.RefTx).
+// refWriteTx is writeTx for a write that may store a document naming assets,
+// or add a site member: it waits while a garbage collection mark is being
+// sent (store.RefTx).
 func (s *Server) refWriteTx(r *http.Request, rq *request, fn func(q store.Queries) error) error {
 	return s.checkedTx(r, rq, s.store.RefTx, fn)
 }

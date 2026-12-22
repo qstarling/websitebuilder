@@ -213,13 +213,24 @@ func serve(ctx context.Context, args []string, stderr io.Writer, getenv func(str
 	logSigningKeys(log, cfg)
 	log.Info("pb-api listening", "version", buildinfo.Get().String(), "addr", cfg.Addr, "public", cfg.PublicURL.String(), "signup", cfg.Signup, "dev", cfg.Dev)
 	go sweep(ctx, st, &retention.Sweeper{Store: st, Policy: cfg.Retention}, srv, log)
+	// Waited for before the store closes: a real mark pb-assets did not answer
+	// holds pushes until its deadline, so stopping can take up to
+	// assetgc.MarkWindow (OPERATIONS.md, Asset garbage collection).
+	gcCtx, stopGC := context.WithCancel(ctx)
+	collected := make(chan struct{})
+	defer func() { stopGC(); <-collected }()
 	switch gc := cfg.AssetsGC; {
 	case gc.Mode == assetgc.ModeOff:
+		close(collected)
 	case gc.Missing != "":
 		log.Info("asset garbage collection is off: " + gc.Missing)
+		close(collected)
 	default:
-		go collectAssets(ctx, &assetgc.Runner{Store: st, Signer: tokens.NewSigner(cfg.SigningKey), AssetsURL: gc.AssetsURL,
-			HostURL: gc.HostURL, Log: log}, gc, log)
+		go func() {
+			defer close(collected)
+			collectAssets(gcCtx, &assetgc.Runner{Store: st, Signer: tokens.NewSigner(cfg.SigningKey), AssetsURL: gc.AssetsURL,
+				HostURL: gc.HostURL, Log: log}, gc, log)
+		}()
 	}
 	if sq, ok := st.(*sqlitestore.Store); ok {
 		go checkpoint(ctx, sq, 5*time.Second, log)
@@ -499,7 +510,9 @@ func site(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 		return 1
 	}
 	now := store.Now()
-	err = st.Tx(ctx, func(q store.Queries) error {
+	// RefTx: the claimed name scopes pb-host's deploys of it to its owner, so
+	// it waits while a garbage collection mark is being sent.
+	err = st.RefTx(ctx, func(q store.Queries) error {
 		u, err := q.GetUserByUsername(ctx, *owner)
 		if err != nil {
 			return err
