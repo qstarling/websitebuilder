@@ -7,7 +7,7 @@
  */
 
 import { slugify } from '@portfolio-blog/document';
-import { createLock, sealContent, unlock, type Attempt, type Game, type LockEnvelope, type LockHeader, type Mode } from '@portfolio-blog/puzzle-lock';
+import { ITERATIONS, MAX_PLIES, MAX_START, createLock, sealContent, unlock, type Attempt, type Game, type LockEnvelope, type LockHeader, type Mode } from '@portfolio-blog/puzzle-lock';
 import { markdownImageUrls } from '@portfolio-blog/renderer';
 
 /** A lock's secret: the game, the start position (canonical), the line, and the passphrase if there is one. */
@@ -28,10 +28,17 @@ export function lockSummary({ game, mode, plies, secret }: Pick<LockEnvelope, 'g
   return `${GAME_NAMES[game] ?? game}, ${mode === 'recall' ? 'recall' : 'hidden start'}: ${line}${secret === 'passphrase' ? ', with a passphrase' : ''}.`;
 }
 
-/** The content's Markdown, sealed under `solution` for the block `blockId`, with a fresh salt and IV. */
+/** `iterations` as a whole number within puzzle-lock's bounds, or its default when it is not a number. */
+export const clampIterations = (iterations: number): number =>
+  (Number.isFinite(iterations) ? Math.min(ITERATIONS.max, Math.max(ITERATIONS.min, Math.round(iterations))) : ITERATIONS.default);
+
+/**
+ * The content's Markdown, sealed under `solution` for the block `blockId`, with a fresh salt (`createLock`) and IV
+ * (`sealContent`) every time, and the iteration count within puzzle-lock's bounds.
+ */
 export async function sealLock(blockId: string, solution: Solution, markdown: string, iterations: number): Promise<LockEnvelope> {
   const { game, mode, start, moves, passphrase } = solution;
-  return sealContent(await createLock({ game, mode, blockId, start, moves, passphrase, iterations }), markdown);
+  return sealContent(await createLock({ game, mode, blockId, start, moves, passphrase, iterations: clampIterations(iterations) }), markdown);
 }
 
 /** Opens `lock` with an attempt, returning the Markdown and the solution it was locked with. */
@@ -98,19 +105,33 @@ export function backupFile(blockId: string, label: string, { game, mode, start, 
   return { name: `${slugify(label, 'locked-content')}.pblock.json`, text: `${text}\n` };
 }
 
+/** The largest solution backup read, in bytes: a backup of the longest line is a few KB. */
+export const MAX_BACKUP_BYTES = 16 * 1024;
+/** The longest move spelling read: checkers' longest jump is about 40 characters. */
+const MAX_MOVE = 64;
+const BACKUP_KEYS = new Set(['format', 'v', 'blockId', 'game', 'mode', 'start', 'moves']);
+
+/** The parsed backup when `text` is one in the format's shape and bounds, or null. The file is untrusted input. */
+function parseBackup(text: string): { blockId: unknown; game: unknown; mode: unknown; start: string; moves: string[] } | null {
+  if (text.length > MAX_BACKUP_BYTES) return null;
+  let backup: unknown;
+  try {
+    backup = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (typeof backup !== 'object' || backup === null || Array.isArray(backup) || !Object.keys(backup).every((key) => BACKUP_KEYS.has(key))) return null;
+  const { format, v, start, moves } = backup as Partial<Record<string, unknown>>;
+  const bounded = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;
+  if (format !== BACKUP_FORMAT || v !== 1 || !bounded(start, MAX_START) || !Array.isArray(moves) || moves.length > MAX_PLIES || !moves.every((move) => bounded(move, MAX_MOVE))) return null;
+  return backup as ReturnType<typeof parseBackup>;
+}
+
 /** The attempt (without the passphrase) a solution backup makes for `lock` on `blockId`; throws, saying why, if none. */
 export function readBackup(text: string, blockId: string, lock: LockHeader): Omit<Attempt, 'passphrase'> {
-  let backup: Partial<Record<string, unknown>> | null = null;
-  try {
-    backup = JSON.parse(text) as Partial<Record<string, unknown>> | null;
-  } catch {
-    // Refused below.
-  }
-  const moves = backup?.moves;
-  if (backup?.format !== BACKUP_FORMAT || backup.v !== 1 || typeof backup.start !== 'string' || !Array.isArray(moves) || !moves.every((move) => typeof move === 'string')) {
-    throw new Error('This file is not a solution backup.');
-  }
+  const backup = parseBackup(text);
+  if (!backup) throw new Error('This file is not a solution backup.');
   if (backup.blockId !== blockId) throw new Error('This backup is for another locked block.');
-  if (backup.game !== lock.game || backup.mode !== lock.mode || moves.length !== lock.plies) throw new Error('This backup is for an earlier lock of this block.');
-  return { blockId, moves, ...(lock.mode === 'hidden-start' ? { start: backup.start } : {}) };
+  if (backup.game !== lock.game || backup.mode !== lock.mode || backup.moves.length !== lock.plies) throw new Error('This backup is for an earlier lock of this block.');
+  return { blockId, moves: backup.moves, ...(lock.mode === 'hidden-start' ? { start: backup.start } : {}) };
 }

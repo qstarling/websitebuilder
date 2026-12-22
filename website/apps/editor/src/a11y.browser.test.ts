@@ -146,6 +146,9 @@ describe('accessibility (axe)', () => {
     await adding.getByRole('grid').getByRole('button', { name: /^e4,/ }).click();
     await adding.getByLabel('Locked content').fill('# Locked\n\nText.');
     await adding.getByRole('button', { name: 'Lock', exact: true }).click();
+    await adding.getByRole('heading', { name: 'Locked', exact: true }).waitFor();
+    await expectAccessible(page, 'dialog[open]');
+    await adding.getByRole('button', { name: 'Done' }).click();
     await adding.waitFor({ state: 'detached' });
     await page.getByRole('button', { name: 'Unlock to edit' }).click();
     await expectAccessible(page);

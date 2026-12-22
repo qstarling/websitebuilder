@@ -1,7 +1,7 @@
 import { createEmptyDocument, serializeDocument } from '@portfolio-blog/document';
 import { ITERATIONS, LockError, type LockEnvelope } from '@portfolio-blog/puzzle-lock';
 import { describe, expect, it } from 'vitest';
-import { backupFile, contentProblem, lockSummary, openLock, passphraseStrength, readBackup, sealLock, solutionProblem, teaserLeak, type Solution } from './lock-state';
+import { MAX_BACKUP_BYTES, backupFile, clampIterations, contentProblem, lockSummary, openLock, passphraseStrength, readBackup, sealLock, solutionProblem, teaserLeak, type Solution } from './lock-state';
 
 const RECALL: Solution = { game: 'tictactoe', mode: 'recall', start: '.........:x', moves: ['4', '0', '8'] };
 const HIDDEN: Solution = { game: 'chess', mode: 'hidden-start', start: 'k7/4P3/8/8/8/8/8/K7 w - - 0 1', moves: ['e7e8q'], passphrase: 'violet lantern' };
@@ -52,12 +52,33 @@ describe('solution backups', () => {
 
   it('refuse a file that is not one, or is for another block or an earlier lock', () => {
     const { text } = backupFile('locked-1', 'x', HIDDEN);
-    for (const bad of ['not json', 'null', '{}', JSON.stringify({ ...JSON.parse(text), moves: [1] })]) {
-      expect(() => readBackup(bad, 'locked-1', header)).toThrow('This file is not a solution backup.');
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    const bad = [
+      'not json', 'null', '{}', '[]', JSON.stringify({ ...parsed, moves: [1] }),
+      // Outside the format's bounds, or with fields it does not have.
+      JSON.stringify({ ...parsed, moves: Array(81).fill('e7e8q') }),
+      JSON.stringify({ ...parsed, moves: ['x'.repeat(65)] }),
+      JSON.stringify({ ...parsed, start: 'k'.repeat(121) }),
+      JSON.stringify({ ...parsed, passphrase: 'violet lantern' }),
+      `${text}${' '.repeat(MAX_BACKUP_BYTES)}`,
+    ];
+    for (const wrong of bad) {
+      expect(() => readBackup(wrong, 'locked-1', header)).toThrow('This file is not a solution backup.');
     }
     expect(() => readBackup(text, 'locked-2', header)).toThrow('This backup is for another locked block.');
     expect(() => readBackup(text, 'locked-1', { ...header, plies: 2 })).toThrow('This backup is for an earlier lock of this block.');
     expect(() => readBackup(text, 'locked-1', { ...header, game: 'checkers' })).toThrow('This backup is for an earlier lock of this block.');
+  });
+});
+
+describe('key rounds', () => {
+  it('are kept within puzzle-lock\'s bounds, whatever the dialog asks for', async () => {
+    expect(clampIterations(ITERATIONS.strong)).toBe(ITERATIONS.strong);
+    expect(clampIterations(1)).toBe(ITERATIONS.min);
+    expect(clampIterations(1e12)).toBe(ITERATIONS.max);
+    expect(clampIterations(Number.NaN)).toBe(ITERATIONS.default);
+    expect(clampIterations(150_000.4)).toBe(150_000);
+    expect((await sealLock('locked-1', RECALL, 'x', 10)).kdf.iter).toBe(ITERATIONS.min);
   });
 });
 

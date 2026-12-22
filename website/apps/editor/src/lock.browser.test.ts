@@ -72,6 +72,12 @@ const canvas = () => page.frameLocator('iframe[title="Page canvas"]');
 const saved = () => expect.poll(() => page.locator('.status').textContent()).toMatch(/all changes saved/i);
 const adding = () => page.getByRole('dialog', { name: 'Add locked content' });
 const editing = () => page.getByRole('dialog', { name: 'Edit locked content' });
+/** After Lock: the dialog says so, with focus on that unless it moved meanwhile, and Done closes it. */
+async function done(dialog: Locator, focused = true): Promise<void> {
+  if (focused) await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Locked');
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await dialog.waitFor({ state: 'detached' });
+}
 const square = (scope: Locator, name: string) => scope.getByRole('grid').getByRole('button', { name: new RegExp(`^${name},`) });
 
 /** Presses the cells of each move on the board in `scope`, choosing a queen for a promotion. */
@@ -129,7 +135,7 @@ async function addRecallLock(content: string): Promise<void> {
   await dialog.getByLabel('Locked content').fill(content);
   await expect.poll(() => dialog.locator('.lock-preview h1').textContent()).toBe('Pancakes');
   await dialog.getByRole('button', { name: 'Lock', exact: true }).click();
-  await adding().waitFor({ state: 'detached' });
+  await done(dialog);
 }
 
 describe('locked content in the editor', () => {
@@ -158,7 +164,7 @@ describe('locked content in the editor', () => {
     await expect.poll(() => editing().getByLabel('Locked content').inputValue()).toBe('# Pancakes\n\nSECRET-MARKER: two eggs.');
     await editing().getByLabel('Locked content').fill('# Pancakes\n\nSECRET-MARKER: three eggs.');
     await editing().getByRole('button', { name: 'Lock again' }).click();
-    await editing().waitFor({ state: 'detached' });
+    await done(editing());
     await saved();
     const second = (await savedLock())!;
     expect(second.lock.salt).not.toBe(first.lock.salt);
@@ -197,7 +203,14 @@ describe('locked content in the editor', () => {
     expect(JSON.parse(backup)).toMatchObject({ format: 'pb-lock-solution', game: 'chess', mode: 'hidden-start', start: 'k7/4P3/8/8/8/8/8/K7 w - - 0 1', moves: ['e7e8q'] });
     expect(backup).not.toContain('PASS-MARKER');
     await dialog.getByRole('button', { name: 'Lock', exact: true }).click();
-    await adding().waitFor({ state: 'detached' });
+    // Once locked, the dialog offers the backup again, the same file; the content and the passphrase are gone from it.
+    await dialog.getByRole('heading', { name: 'Locked', exact: true }).waitFor();
+    expect(await dialog.getByLabel('Locked content').count()).toBe(0);
+    const again = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download solution backup' }).click();
+    expect(await readFile(await (await again).path(), 'utf8')).toBe(backup);
+    await done(dialog, false);
+    expect(await page.evaluate(() => document.body.innerHTML)).not.toContain('SECRET-MARKER');
     await saved();
     const stored1 = await stored();
     for (const secret of ['SECRET-MARKER', 'PASS-MARKER', 'k7/4P3']) expect(stored1).not.toContain(secret);
@@ -238,5 +251,63 @@ describe('locked content in the editor', () => {
     await adding().getByLabel('Locked content').fill('![x](https://example.com/x.png)');
     await adding().getByRole('button', { name: 'Lock', exact: true }).click();
     await expect.poll(() => adding().locator('.lock-note').textContent()).toBe('Locked content is text only: remove the images from it.');
+  });
+
+  it('cancels a lock while its key is derived, and a dialog closed meanwhile adds nothing', async () => {
+    // Slow the key derivation down, so there is time to cancel it.
+    await page.evaluate(() => {
+      const derive = crypto.subtle.deriveBits.bind(crypto.subtle);
+      crypto.subtle.deriveBits = (...args) => new Promise((resolve) => setTimeout(resolve, 1500)).then(() => derive(...args));
+    });
+    await page.getByRole('button', { name: '+ locked content' }).click();
+    const dialog = adding();
+    await dialog.getByLabel(/^Label/).fill('Slow');
+    await dialog.getByRole('button', { name: 'Start playing' }).click();
+    await play(dialog, ['e2e4']);
+    await dialog.getByLabel('Locked content').fill('SECRET-MARKER');
+    await dialog.getByRole('button', { name: 'Lock', exact: true }).click();
+    // While it derives: a progress bar, the fields disabled, and Cancel with focus.
+    await dialog.getByRole('progressbar', { name: 'Deriving the key' }).waitFor();
+    expect(await dialog.getByLabel('Locked content').isDisabled()).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Cancel locking');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => dialog.locator('.lock-note').textContent()).toBe('Cancelled: nothing was locked.');
+    await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Lock');
+    expect(await dialog.getByLabel('Locked content').inputValue()).toBe('SECRET-MARKER');
+
+    // Escape while it derives closes the dialog, and the key that comes after adds nothing.
+    await dialog.getByRole('button', { name: 'Lock', exact: true }).click();
+    await dialog.getByRole('progressbar').waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    await page.waitForTimeout(2500);
+    expect(await canvas().locator('.pb-locked').count()).toBe(0);
+    expect(await page.evaluate(() => document.body.innerHTML)).not.toContain('SECRET-MARKER');
+  });
+
+  it('turns Duplicate and Detach off for a locked block, saying why', async () => {
+    await addRecallLock('# Pancakes\n\nSECRET-MARKER');
+    const duplicate = page.getByRole('button', { name: 'Duplicate', exact: true });
+    expect(await duplicate.isDisabled()).toBe(true);
+    const reason = await duplicate.getAttribute('aria-describedby');
+    expect(await page.locator(`[id="${reason}"]`).textContent()).toBe('Duplicate is off: this contains a locked block, which cannot be copied yet.');
+
+    // Made a component (which keeps the block's id), its instance cannot be detached, which would copy the block.
+    await page.getByRole('button', { name: 'Make component' }).click();
+    const detach = page.getByRole('button', { name: 'Detach', exact: true });
+    await detach.waitFor();
+    expect(await detach.isDisabled()).toBe(true);
+    const why = await detach.getAttribute('aria-describedby');
+    expect(await page.locator(`[id="${why}"]`).textContent()).toBe('Detach is off: the component contains a locked block, which cannot be copied yet.');
+  });
+
+  it('refuses a backup file too large to be one, without reading it', async () => {
+    await addRecallLock('# Pancakes\n\nSECRET-MARKER');
+    await page.getByRole('button', { name: 'Unlock to edit' }).click();
+    const fromBackup = editing().getByRole('group', { name: 'Or use a solution backup' });
+    await editing().locator('.pb-lock-board').waitFor();
+    await fromBackup.getByLabel('Solution backup file').setInputFiles({ name: 'big.json', mimeType: 'application/json', buffer: Buffer.alloc(64 * 1024, 32) });
+    await expect.poll(() => editing().locator('.pb-lock-status').textContent()).toBe('This file is not a solution backup: it is too large.');
+    expect(await fromBackup.getByRole('button', { name: 'Unlock with the backup' }).isDisabled()).toBe(true);
   });
 });

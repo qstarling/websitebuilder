@@ -26,8 +26,8 @@ const MAX_PLAINTEXT = 256 * 1024;
 const MAX_CT = Math.ceil(((MAX_PLAINTEXT + 16) * 4) / 3);
 const MIN_BUCKET = 1024;
 /** The schema's bounds on the other fields: a page or editor may be handed an envelope no schema has checked. */
-const MAX_PLIES = 80;
-const MAX_START = 120;
+export const MAX_PLIES = 80;
+export const MAX_START = 120;
 const SALT = /^[A-Za-z0-9_-]{22}$/;
 const IV = /^[A-Za-z0-9_-]{16}$/;
 

@@ -1,15 +1,15 @@
 /**
  * A lock's puzzle: its line played on the board (line.ts), set up first in hidden-start mode, and the passphrase if
  * it has one, then Unlock, which hands the attempt to `open`. A published page opens the content and shows it
- * (ui.ts); the editor's lock panel opens it to edit (`@portfolio-blog/puzzle-runtime/board`). Nothing says whether a
+ * (ui.ts); the editor's lock dialog opens it to edit (`@portfolio-blog/puzzle-runtime/puzzle`). Nothing says whether a
  * move is "right"; only decryption does, and a failure never says which part was wrong.
  */
-import type { Attempt, GameRules, LockHeader } from '@portfolio-blog/puzzle-lock';
+import { LockError, type Attempt, type GameRules, type LockHeader } from '@portfolio-blog/puzzle-lock';
 import { el } from './dom.js';
 import { countMoves, LinePlayer } from './line.js';
 
 export { addStyles } from './board.js';
-export { LinePlayer, MAX_PLIES, type LineOptions, type LineText } from './line.js';
+export { LinePlayer, type LineOptions, type LineText } from './line.js';
 
 export interface PuzzleOptions {
   /** The lock's header, checked (`checkHeader`). */
@@ -96,7 +96,8 @@ export class Puzzle {
     const code = (error as { code?: unknown } | null)?.code;
     if (code === 'passphrase') return 'Enter the passphrase.';
     if (code !== 'wrong-solution') {
-      console.warn('[pb-lock] This lock could not be opened.', error);
+      // A LockError's message can quote the attempt (a move, a position): only its code is logged.
+      console.warn('[pb-lock] This lock could not be opened.', error instanceof LockError ? error.code : error);
       return 'This content cannot be unlocked on this page.';
     }
     const parts = [lock.mode === 'hidden-start' ? 'the position' : '', 'the moves', lock.secret === 'passphrase' ? 'the passphrase' : ''].filter(Boolean);

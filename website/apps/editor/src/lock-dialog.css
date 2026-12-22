@@ -18,3 +18,5 @@
 .lock-progress { width: 100%; }
 .lock-note:empty { display: none; }
 .lock-note { margin: 0; font-weight: 600; }
+/* The form's fields, disabled together while the key is derived. */
+.lock-dialog .lock-fields { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }

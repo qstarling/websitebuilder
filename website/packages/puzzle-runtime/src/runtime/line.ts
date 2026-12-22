@@ -5,13 +5,10 @@
  * or, while the editor records one, any length up to `MAX_PLIES`. Every move comes from the rules' own list, so it is
  * in the canonical spelling the key is derived from.
  */
-import type { Game, GameRules } from '@portfolio-blog/puzzle-lock';
+import { MAX_PLIES, type Game, type GameRules } from '@portfolio-blog/puzzle-lock';
 import { createBoard, type Board } from './board.js';
 import { button, el, radios, textForm } from './dom.js';
 import { promotion, VIEWS, type GameView } from './games.js';
-
-/** The most moves a lock's line has. */
-export const MAX_PLIES = 80;
 
 const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export const countMoves = (n: number) => `${n} ${n === 1 ? 'move' : 'moves'}`;
