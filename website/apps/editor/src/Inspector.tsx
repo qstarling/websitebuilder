@@ -31,6 +31,9 @@ const animationPanel = onDemand(() => import('./AnimationPanel').then((module) =
 /** The 3D scene panel, with the 3D view: three.js loads only when a 3D element is selected. */
 const scenePanel = onDemand(() => import('./ScenePanel').then((module) => module.default), 'The 3D scene tools');
 
+/** A locked block's section, with its dialog: the puzzle code loads only when a locked block is selected. */
+const lockSection = onDemand(() => import('./LockDialog').then((module) => module.LockSection), 'The locked content tools');
+
 /** What the 3D scene panel needs from the editor besides the rest of the inspector's API. */
 export interface SceneHost {
   /** Applies an edit; returns why it was refused, or an empty list. */
@@ -227,6 +230,9 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
           <p class="layout-note">Shows the site's navigation links.</p>
           <button class="button small" onClick={api.openSite}>Edit links</button>
         </div>
+      </Show>
+      <Show when={node().type === 'locked'}>
+        <OnDemandPanel component={lockSection} props={{ host: api, get node() { return node(); } }} what="locked content tools" />
       </Show>
       <Show when={node().type === 'interactive'}>
         <div class="property-section">

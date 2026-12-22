@@ -7,6 +7,7 @@
     "types": []
   },
   "include": ["src/**/*"],
-  // The runtime is bundled by scripts/build.mjs; only the files module is compiled here.
-  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/test", "src/runtime"]
+  // The page's runtime is bundled by scripts/build.mjs; the files module and the puzzle the editor shares
+  // (`./puzzle`, src/runtime/puzzle.ts and what it imports) are compiled here.
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/test", "src/runtime/boot.ts", "src/runtime/ui.ts"]
 }

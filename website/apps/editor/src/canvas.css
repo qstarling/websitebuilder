@@ -43,3 +43,6 @@ html { touch-action: none; }
 [data-handle="nw"], [data-handle="se"] { cursor: nwse-resize; }
 .vector-marquee { fill: rgba(47,125,246,.08); stroke: #2f7df6; stroke-width: 1px; pointer-events: none; }
 .vector-guide { stroke: #ff3b8d; stroke-width: 1px; pointer-events: none; }
+/* A locked block: its public text, marked as locked in place of the visitors' note. */
+.pb-lock-note { display: none; }
+.pb-locked::before { content: "Locked: select to unlock and edit"; font: 600 11px system-ui, sans-serif; color: #6b4e00; }

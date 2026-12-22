@@ -60,6 +60,8 @@ const sitePanel = onDemand(() => import('./SitePanel').then((module) => module.S
 const timelineDock = onDemand(() => import('./TimelineDock').then((module) => module.TimelineDock), 'The motion timeline');
 /** A local project's earlier versions, fetched the first time they are opened. */
 const localHistory = onDemand(() => import('./LocalHistoryDialog').then((module) => module.default), 'The earlier versions');
+/** The dialog that adds a locked block, fetched with the puzzle code the first time it opens. */
+const lockDialog = onDemand(() => import('./LockDialog').then((module) => module.default), 'The locked content tools');
 
 export default function App() {
   const { storage, persistent } = openStorage();
@@ -73,6 +75,8 @@ export default function App() {
   const fields = createFieldErrors();
   /** Whether a 3D element's view (a dialog of the scene panel's own) is open. */
   const [sceneDialogOpen, setSceneDialogOpen] = createSignal(false);
+  /** The id of the locked block being added, while its dialog is open. */
+  const [addingLock, setAddingLock] = createSignal<string | null>(null);
   const notices = createNotices();
   /** The account side (platform.tsx), once loaded: only when the page names an account server. */
   const [platform, setPlatform] = createSignal<Platform | null>(null);
@@ -474,6 +478,8 @@ export default function App() {
             <For each={ADDABLE}>
               {(item) => <button onClick={() => actions.addNode(item.type, item.properties)}>+ {item.label}</button>}
             </For>
+            {/* A locked block is added with its lock, which its dialog makes first. */}
+            <button onClick={() => setAddingLock(actions.newLockedId())}>+ locked content</button>
           </div>
           {viewportControls()}
         </div>
@@ -542,6 +548,15 @@ export default function App() {
       </aside>
 
       <ImportDialog state={importing} document={document} />
+      <Show when={addingLock()} keyed>
+        {(newId) => (
+          <OnDemandPanel
+            component={lockDialog}
+            props={{ document, commit, target: { newId, add: (properties: Record<string, unknown>) => actions.addLocked(newId, properties) }, onClose: () => setAddingLock(null) }}
+            what="locked content tools"
+          />
+        )}
+      </Show>
       <ProjectsDialog menu={menu} project={project} persistent={persistent} extras={platform()} />
       <Show when={publishing()}>{(loaded) => createComponent(loaded().Dialog, { publish: loaded().state, document })}</Show>
       <NoticeArea notices={notices} />

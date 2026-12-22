@@ -35,6 +35,7 @@ export function typeIcon(node: Node): string {
     case 'vector': return '✎';
     case 'model3d': return '◈';
     case 'nav': return '☰';
+    case 'locked': return '⚿';
     case 'interactive': return node.properties?.kind === 'disclosure' ? '▸' : '↗';
     default: return '□';
   }
@@ -73,6 +74,7 @@ export function kindLabel(node: Node): string {
   if (node.type === 'component') return 'Component instance';
   if (node.type === 'model3d') return '3D model';
   if (node.type === 'nav') return 'Navigation';
+  if (node.type === 'locked') return 'Locked content';
   if (node.type === 'interactive') return node.properties?.kind === 'disclosure' ? 'Disclosure' : 'Link block';
   return node.type;
 }

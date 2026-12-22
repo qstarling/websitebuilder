@@ -14,6 +14,7 @@
     "@portfolio-blog/document": "workspace:*",
     "@portfolio-blog/layout": "workspace:*",
     "@portfolio-blog/publisher": "workspace:*",
+    "@portfolio-blog/puzzle-lock": "workspace:*",
     "@portfolio-blog/puzzle-runtime": "workspace:*",
     "@portfolio-blog/renderer": "workspace:*",
     "@portfolio-blog/scene-runtime": "workspace:*",
@@ -22,10 +23,8 @@
     "solid-js": "^1.9.4"
   },
   "devDependencies": {
-    "@bcoe/v8-coverage": "1.0.2",
     "@portfolio-blog/host": "workspace:*",
     "@types/node": "^22.20.5",
-    "ast-v8-to-istanbul": "1.0.8",
     "axe-core": "4.14.0",
     "playwright": "1.63.0",
     "typescript": "^5.7.2",

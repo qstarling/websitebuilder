@@ -1,0 +1,20 @@
+/* The locked content dialog (LockDialog.tsx), loaded with it. The board and its controls bring their own CSS
+   (puzzle-runtime's, at zero specificity); this lays the dialog out around them. */
+.lock-dialog { width: min(760px, calc(100vw - 32px)); }
+.lock-dialog .lock-form, .lock-dialog section { display: grid; gap: 8px; }
+.lock-dialog .lock-form { gap: 16px; }
+.lock-dialog label { display: grid; gap: 4px; }
+.lock-dialog label.checkbox { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+.lock-dialog label small, .lock-dialog h3 small { font-weight: 400; text-transform: none; letter-spacing: 0; color: #5f5f58; }
+.lock-dialog input:not([type="radio"], [type="checkbox"]), .lock-dialog select, .lock-dialog textarea { padding: 6px 8px; border: 1px solid #b9b9b0; border-radius: 6px; background: white; }
+.lock-dialog .pb-lock-ui label { display: inline-flex; gap: 4px; }
+.lock-dialog fieldset { margin: 0; padding: 8px 10px; border: 1px solid #d6d6ce; border-radius: 7px; }
+.lock-warning { margin: 0; padding: 10px 12px; border-left: 4px solid #b45309; border-radius: 4px; background: #fff7e6; color: #3d2a00; }
+.lock-strength { margin: 0; }
+.lock-strength[data-strength="weak"] { color: #9a2c00; }
+.lock-strength[data-strength="strong"] { color: #1d5c2e; }
+.lock-preview { min-height: 2.5em; padding: 8px 12px; border: 1px dashed #b9b9b0; border-radius: 6px; background: #fbfbf8; overflow-wrap: anywhere; }
+.lock-dialog h4 { margin: 0; font-size: 12px; }
+.lock-progress { width: 100%; }
+.lock-note:empty { display: none; }
+.lock-note { margin: 0; font-weight: 600; }

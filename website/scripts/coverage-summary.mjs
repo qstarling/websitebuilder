@@ -30,7 +30,7 @@ rows.push(['**all**', ...METRICS.map((metric) => pct(summary.total[metric]))]);
 const floors = JSON.parse(readFileSync(new URL('coverage-floors.json', import.meta.url), 'utf8'));
 
 // A browser test that could not run here (the editor's account test, without Go to build pb-api) leaves a
-// `<suite>.skipped` file in coverage/browser naming its package and why (apps/editor/test/browser-coverage.ts).
+// `<suite>.skipped` file in coverage/browser naming its package and why (scripts/browser-coverage.mjs).
 // Its package's floors count what that test runs, so they are not enforced, and a notice says so, unless
 // PB_REQUIRE_GO=1 (as in CI), where the test fails instead of skipping.
 const browserDir = new URL('../coverage/browser/', import.meta.url);

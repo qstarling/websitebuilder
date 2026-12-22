@@ -5,18 +5,23 @@
  * and a wrong passphrase; axe before and after unlocking; no JavaScript; and plain HTTP. Needs Chromium
  * (`pnpm exec playwright install chromium`); without it every test fails, saying how to install it, unless
  * SKIP_BROWSER=1 is set. PB_BROWSER=firefox or PB_BROWSER=webkit runs the same tests on that engine, as CI's browser
- * matrix does.
+ * matrix does. Under `pnpm run coverage` the pages load the runtime unminified, with source maps, and what they run
+ * counts towards the package's coverage (scripts/browser-coverage.mjs).
  */
 import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
+import { basename, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createEmptyDocument, type SiteDocument } from '@portfolio-blog/document';
 import { createLock, ITERATIONS, sealContent, type Game, type LockEnvelope, type Mode } from '@portfolio-blog/puzzle-lock';
 import { publishSite, type PublishResult } from '@portfolio-blog/publisher';
 import type { AxeResults } from 'axe-core';
 import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { browserCoverage } from '../../../scripts/browser-coverage.mjs';
+import { runtimeFiles } from '../scripts/build.mjs';
 import { puzzleRuntimeFiles } from './files.js';
 import { VIEWS } from './runtime/games.js';
 
@@ -27,6 +32,13 @@ const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const skipBrowser = process.env.SKIP_BROWSER === '1';
 const ENGINES = { chromium, firefox, webkit };
 const engine = (process.env.PB_BROWSER ?? 'chromium') as keyof typeof ENGINES;
+
+const packageRoot = fileURLToPath(new URL('..', import.meta.url));
+/** The runtime's files as the pages load them; their source maps' sources are relative to the package's root. */
+const coverage = browserCoverage({
+  package: 'packages/puzzle-runtime',
+  file: ({ pathname }) => (pathname.startsWith('/assets/puzzle-') ? join(packageRoot, basename(pathname)) : null),
+});
 
 interface Case {
   game: Game;
@@ -79,7 +91,8 @@ async function siteDocument(): Promise<SiteDocument> {
 }
 
 beforeAll(async () => {
-  published = publishSite(await siteDocument(), { puzzleRuntime: puzzleRuntimeFiles() });
+  const runtime = coverage.enabled ? (await runtimeFiles({ sourcemap: true })).map((file) => ({ ...file, contentType: 'text/javascript; charset=utf-8' })) : puzzleRuntimeFiles();
+  published = publishSite(await siteDocument(), { puzzleRuntime: runtime });
   if (!published.ok) throw new Error(published.errors.map((error) => error.message).join('\n'));
   for (const file of published.files) site.set(`/${file.path.replace(/\/?index\.html$/, '')}`, { body: file.content as string, type: file.contentType });
   try {
@@ -100,6 +113,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await coverage.writeCoverage('puzzle-runtime.browser');
   await browser?.close();
   await new Promise((resolve) => (server ? server.close(resolve) : resolve(undefined)));
 });
@@ -116,6 +130,8 @@ beforeEach((context) => {
 
 /** Each open page's uncaught errors and console errors, a CSP violation among them. */
 const problems = new WeakMap<Page, string[]>();
+/** The pages whose coverage is recorded: those that run script. */
+const recorded = new WeakSet<Page>();
 
 async function open(name: string, options: BrowserContextOptions = {}, base = origin): Promise<Page> {
   const page = await (await browser!.newContext(options)).newPage();
@@ -123,6 +139,10 @@ async function open(name: string, options: BrowserContextOptions = {}, base = or
   problems.set(page, seen);
   page.on('pageerror', (error) => seen.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') seen.push(message.text()); });
+  if (options.javaScriptEnabled !== false) {
+    await coverage.startCoverage(page);
+    recorded.add(page);
+  }
   await page.goto(`${base}/${name}`);
   return page;
 }
@@ -130,6 +150,7 @@ async function open(name: string, options: BrowserContextOptions = {}, base = or
 /** Closes the page, which must have logged no error and broken no policy. */
 async function close(page: Page): Promise<void> {
   expect(problems.get(page)).toEqual([]);
+  if (recorded.has(page)) await coverage.takeCoverage(page);
   await page.context().close();
 }
 

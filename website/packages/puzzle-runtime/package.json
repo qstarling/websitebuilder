@@ -4,13 +4,17 @@
   "private": true,
   "type": "module",
   "sideEffects": false,
-  "description": "What a published page needs to open puzzle-locked content: the boot script that loads near a locked block, the board for each game, and the unlocking that renders the decrypted Markdown.",
+  "description": "What a published page needs to open puzzle-locked content: the boot script that loads near a locked block, the board for each game, and the unlocking that renders the decrypted Markdown. The editor's lock panel shares the board and the puzzle (`./puzzle`).",
   "main": "./dist/files.js",
   "types": "./dist/files.d.ts",
   "exports": {
     "./files": {
       "types": "./dist/files.d.ts",
       "default": "./dist/files.js"
+    },
+    "./puzzle": {
+      "types": "./dist/runtime/puzzle.d.ts",
+      "default": "./dist/runtime/puzzle.js"
     }
   },
   "scripts": {

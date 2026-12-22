@@ -94,9 +94,10 @@ jobs:
         run: pnpm run build
 
       # The test gate and the coverage in one run, not two: vitest.coverage.config.ts runs every package's tests,
-      # each with its own config, the same tests as `pnpm run test`, and fails on a failing test. It also counts what the editor's browser tests run in Chromium (its components run
-      # nowhere else), and fails if a package falls below its floor in scripts/coverage-floors.json. The
-      # per-package table goes in the job summary, pass or fail.
+      # each with its own config, the same tests as `pnpm run test`, and fails on a failing test. It also counts
+      # what the editor's and the puzzle runtime's browser tests run in Chromium (the components and the page's
+      # runtime run nowhere else), and fails if a package falls below its floor in scripts/coverage-floors.json.
+      # The per-package table goes in the job summary, pass or fail.
       - name: Test and coverage
         run: pnpm run coverage
         env:
@@ -177,6 +178,9 @@ jobs:
 
       - name: Published locked content
         run: pnpm --filter @portfolio-blog/puzzle-runtime exec vitest run src/runtime.browser.test.ts
+
+      - name: Locking content in the editor
+        run: pnpm --filter @portfolio-blog/editor exec vitest run src/lock.browser.test.ts
 
   # The workflows themselves: actionlint checks their syntax, expressions and action inputs, and runs shellcheck
   # (installed on the runner) on every run: script.

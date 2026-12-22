@@ -14,8 +14,10 @@
     "generate:check": "pnpm --filter @portfolio-blog/schema-ts generate:check"
   },
   "devDependencies": {
+    "@bcoe/v8-coverage": "1.0.2",
     "@eslint/js": "^9.39.5",
     "@vitest/coverage-v8": "4.1.12",
+    "ast-v8-to-istanbul": "1.0.8",
     "eslint": "^9.39.5",
     "globals": "^17.14.0",
     "istanbul-lib-coverage": "3.2.2",

@@ -8,12 +8,18 @@ importers:
 
   .:
     devDependencies:
+      '@bcoe/v8-coverage':
+        specifier: 1.0.2
+        version: 1.0.2
       '@eslint/js':
         specifier: ^9.39.5
         version: 9.39.5
       '@vitest/coverage-v8':
         specifier: 4.1.12
         version: 4.1.12(vitest@4.1.12)
+      ast-v8-to-istanbul:
+        specifier: 1.0.8
+        version: 1.0.8
       eslint:
         specifier: ^9.39.5
         version: 9.39.5
@@ -87,6 +93,9 @@ importers:
       '@portfolio-blog/publisher':
         specifier: workspace:*
         version: link:../../packages/publisher
+      '@portfolio-blog/puzzle-lock':
+        specifier: workspace:*
+        version: link:../../packages/puzzle-lock
       '@portfolio-blog/puzzle-runtime':
         specifier: workspace:*
         version: link:../../packages/puzzle-runtime
@@ -106,18 +115,12 @@ importers:
         specifier: ^1.9.4
         version: 1.9.20
     devDependencies:
-      '@bcoe/v8-coverage':
-        specifier: 1.0.2
-        version: 1.0.2
       '@portfolio-blog/host':
         specifier: workspace:*
         version: link:../host
       '@types/node':
         specifier: ^22.20.5
         version: 22.20.7
-      ast-v8-to-istanbul:
-        specifier: 1.0.8
-        version: 1.0.8
       axe-core:
         specifier: 4.14.0
         version: 4.14.0
