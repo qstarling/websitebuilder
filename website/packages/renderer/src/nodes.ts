@@ -7,8 +7,9 @@ import { isRecord, own } from '@portfolio-blog/document/helpers';
 import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { pictureHtml, pictureSources, type PictureSources } from './assets.js';
 import { formatNumber, isSafeCssValue } from './css.js';
-import { escapeHtml, sanitizeUrl, tag, withBasePath } from './escape.js';
+import { escapeHtml, multiline, sanitizeUrl, tag, withBasePath } from './escape.js';
 import type { ResolvedRect } from './layout.js';
+import { renderLocked } from './locked.js';
 import { renderScene } from './scene.js';
 import { navItems, navLinks, type Current } from './site-nav.js';
 import type { RenderWarning } from './types.js';
@@ -33,6 +34,8 @@ export interface NodeContext {
   sceneWasm?: string;
   /** Set when the page has a scene the viewer can enhance, so the boot script and scene CSS are added. */
   scenes?: { found: boolean };
+  /** Set when the page has a locked block with a lock, so the puzzle runtime's boot script and the lock CSS are added. */
+  locks?: { found: boolean };
   /** What is being rendered, so a `nav` node can mark the link to it with `aria-current`. */
   current?: Current;
   /** Set when a `nav` node renders, so the navigation's CSS is added. */
@@ -68,11 +71,6 @@ function str(value: unknown): string | undefined {
 
 function finite(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
-
-/** Text with newlines kept as line breaks. */
-function multiline(text: string): string {
-  return escapeHtml(text).replace(/\r?\n/g, '<br>');
 }
 
 /** An image node's picture: its responsive sources when it shows a processed asset, or a single URL. */
@@ -370,8 +368,7 @@ export function renderElement(node: Node, inner: string, ctx: NodeContext, rects
       return renderNav(node, common, ctx);
 
     case 'locked':
-      // Only the public name: the encrypted content stays out of the page until a runtime can open it.
-      return tag('div', { ...common, role: 'group', 'aria-label': str(props.label), 'data-nosnippet': '' });
+      return renderLocked(node, ctx, common);
 
     default:
       ctx.warn({ code: 'unknown-node-type', message: `Unknown node type "${String(node.type)}"; rendered as a plain container.`, nodeId: node.id });

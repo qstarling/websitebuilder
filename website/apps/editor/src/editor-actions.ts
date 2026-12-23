@@ -8,6 +8,7 @@ import type { Accessor } from 'solid-js';
 import {
   addContentItem,
   addNodeToParent,
+  createNode,
   createUniqueId,
   getContentItem,
   removeContentItem,
@@ -119,6 +120,21 @@ export function createEditorActions(deps: EditorActionDeps) {
       const at = insertAt();
       const { document: added, node } = addNodeToParent(document(), at.parentId, type, structuredClone(properties));
       if (commit(insertChild(added, at.parentId, node, at.index))) select(node.id);
+    },
+
+    /** The id a new locked block gets: its lock is bound to it, so it is chosen before the lock is made. */
+    newLockedId: () => createUniqueId('locked', (candidate) => idInUse(document(), candidate)),
+
+    /** Adds a locked block with `id` where a new element goes; false if the id was taken meanwhile or it is refused. */
+    addLocked(id: string, properties: Record<string, unknown>): boolean {
+      if (idInUse(document(), id)) {
+        deps.setStatus('Not added: another element has taken its id meanwhile. Add the locked content again.');
+        return false;
+      }
+      const at = insertAt();
+      if (!commit(insertChild(document(), at.parentId, createNode(id, 'locked', at.parentId, 0, properties), at.index))) return false;
+      select(id);
+      return true;
     },
 
     deleteSelectedNode() {

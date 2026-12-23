@@ -94,9 +94,10 @@ jobs:
         run: pnpm run build
 
       # The test gate and the coverage in one run, not two: vitest.coverage.config.ts runs every package's tests,
-      # each with its own config, the same tests as `pnpm run test`, and fails on a failing test. It also counts what the editor's browser tests run in Chromium (its components run
-      # nowhere else), and fails if a package falls below its floor in scripts/coverage-floors.json. The
-      # per-package table goes in the job summary, pass or fail.
+      # each with its own config, the same tests as `pnpm run test`, and fails on a failing test. It also counts
+      # what the editor's and the puzzle runtime's browser tests run in Chromium (the components and the page's
+      # runtime run nowhere else), and fails if a package falls below its floor in scripts/coverage-floors.json.
+      # The per-package table goes in the job summary, pass or fail.
       - name: Test and coverage
         run: pnpm run coverage
         env:
@@ -107,10 +108,10 @@ jobs:
         run: test ! -f coverage/coverage-summary.json || node scripts/coverage-summary.mjs >> "$GITHUB_STEP_SUMMARY"
 
   # What visitors' browsers run, on the engines besides Chromium (which the verify job covers): published 3D
-  # scenes, published animations, the published site header, footer and navigation, and the editor's earlier
-  # versions and Recently deleted, which rely on IndexedDB. A headless engine without
-  # WebGL2 on the runner skips the live-scene tests, with a notice in the log, and still runs the fallbacks (no
-  # WebGL2, a strict CSP, no JavaScript); see packages/scene-runtime/src/viewer.browser.test.ts.
+  # scenes, published animations, the published site header, footer and navigation, the editor's earlier
+  # versions and Recently deleted, which rely on IndexedDB, and the WebCrypto and boards that open locked content. A
+  # headless engine without WebGL2 on the runner skips the live-scene tests, with a notice in the log, and still
+  # runs the fallbacks (no WebGL2, a strict CSP, no JavaScript); see packages/scene-runtime/src/viewer.browser.test.ts.
   browser-matrix:
     name: browsers (${{ matrix.browser }})
     runs-on: ubuntu-latest
@@ -152,7 +153,7 @@ jobs:
           key: browser-matrix
 
       - name: Build what the tests import
-        run: pnpm exec turbo run build --filter=@portfolio-blog/scene-runtime --filter=@portfolio-blog/renderer --filter=@portfolio-blog/document --filter=@portfolio-blog/publisher
+        run: pnpm exec turbo run build --filter=@portfolio-blog/scene-runtime --filter=@portfolio-blog/renderer --filter=@portfolio-blog/document --filter=@portfolio-blog/publisher --filter=@portfolio-blog/puzzle-runtime
 
       - name: ${{ matrix.browser }}
         uses: ./.github/actions/playwright-browser
@@ -171,6 +172,15 @@ jobs:
 
       - name: Earlier versions and Recently deleted
         run: pnpm --filter @portfolio-blog/editor exec vitest run src/local-safety.browser.test.ts
+
+      - name: Locked content's crypto
+        run: pnpm --filter @portfolio-blog/puzzle-lock exec vitest run src/lock.browser.test.ts
+
+      - name: Published locked content
+        run: pnpm --filter @portfolio-blog/puzzle-runtime exec vitest run src/runtime.browser.test.ts
+
+      - name: Locking content in the editor
+        run: pnpm --filter @portfolio-blog/editor exec vitest run src/lock.browser.test.ts
 
   # The workflows themselves: actionlint checks their syntax, expressions and action inputs, and runs shellcheck
   # (installed on the runner) on every run: script.

@@ -7,7 +7,7 @@ import type { Node, SiteDocument } from '@portfolio-blog/schema-ts';
 import { isRecord } from '@portfolio-blog/document/helpers';
 import { buildTokenIndex, type TokenIndex } from './css.js';
 import { MotionSheet } from './motion.js';
-import { MAX_RENDERED_NODES, indexChildren, renderRun, walkPage, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
+import { MAX_RENDERED_NODES, indexChildren, moduleScripts, renderRun, walkPage, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
 import { documentMeta } from './head.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
 
@@ -63,7 +63,7 @@ export function renderPage(doc: SiteDocument, pageId: string, options: RenderOpt
  * metadata), and the viewport meta that makes breakpoints meaningful on phones.
  */
 export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: HtmlDocumentOptions = {}): RenderResult {
-  const { lang = 'en', feed, motionScript, sceneBootScript, ...renderOptions } = options;
+  const { lang = 'en', feed, motionScript, ...renderOptions } = options;
   const result = renderPage(doc, pageId, renderOptions);
   if (result.html === '') return result;
 
@@ -74,7 +74,7 @@ export function renderHtmlDocument(doc: SiteDocument, pageId: string, options: H
     ...documentMeta(doc, subject, options),
     feed,
     script: result.motionScript ? motionScript : undefined,
-    moduleScript: result.scenes ? sceneBootScript : undefined,
+    moduleScripts: moduleScripts(result, options),
   });
 }
 

@@ -8,7 +8,7 @@ import { createSignal, type Accessor } from 'solid-js';
 import { getContentItem, slugify, type SiteDocument } from '@portfolio-blog/document';
 import { isSiteName, type DeployInfo, type Fetcher, type PublishIssue, type PublishResult } from '@portfolio-blog/publisher';
 import { hasBundlableAssets } from './assets.js';
-import { sceneRuntimeOptions } from './scene-runtime.js';
+import { runtimeOptions } from './runtime-files.js';
 import {
   deployDocument,
   promoteDeploy,
@@ -191,9 +191,9 @@ export function createPublishState(deps: PublishDeps) {
     const doc = deps.document();
     const address = siteUrl().trim();
     const bundleAssets = bundleImages() && hasBundlableAssets(doc);
-    let loaded: [Awaited<ReturnType<typeof loadPublisher>>, Awaited<ReturnType<typeof sceneRuntimeOptions>>];
+    let loaded: [Awaited<ReturnType<typeof loadPublisher>>, Awaited<ReturnType<typeof runtimeOptions>>];
     try {
-      loaded = await Promise.all([loadPublisher(), sceneRuntimeOptions(doc)]);
+      loaded = await Promise.all([loadPublisher(), runtimeOptions(doc)]);
     } catch {
       if (run === publishRun) deps.setStatus('Publish failed: the publishing tools could not be loaded. Check your connection and try again.');
       return;

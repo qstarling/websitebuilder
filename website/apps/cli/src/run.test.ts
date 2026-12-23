@@ -74,6 +74,25 @@ describe('pb publish', () => {
     expect((await files(plainOut)).some((p) => p.startsWith('assets/'))).toBe(false);
   });
 
+  it('writes the puzzle runtime for a site with locked content, and the envelope without its plaintext', async () => {
+    const out = join(dir, 'locked');
+    const c = capture();
+    const input = new URL('../../../testdata/documents/valid/locked-v13.json', import.meta.url).pathname;
+    expect(await run(['publish', input, '--out', out], c.io)).toBe(0);
+    const written = await files(out);
+    expect(written.filter((p) => p.startsWith('assets/')).map((p) => p.replace(/\.[0-9a-f]{12}\./, '.<hash>.')).sort()).toEqual([
+      'assets/puzzle-boot.<hash>.js',
+      'assets/puzzle-checkers.<hash>.js',
+      'assets/puzzle-chess.<hash>.js',
+      'assets/puzzle-tictactoe.<hash>.js',
+      'assets/puzzle-ui.<hash>.js',
+    ]);
+    const home = await readFile(join(out, 'index.html'), 'utf8');
+    expect(home).toMatch(/<script type="module" src="\/assets\/puzzle-boot\.[0-9a-f]{12}\.js"><\/script>/);
+    expect(home).toContain('class="pb-lock-data"');
+    expect(c.err()).toBe('');
+  });
+
   it('adds sitemap and robots with --site-url, and passes --lang', async () => {
     const doc = await writeDoc({ home: '/' });
     const out = join(dir, 'site');

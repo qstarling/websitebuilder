@@ -14,6 +14,7 @@
 export { ASSETS_DIR, MOTION_SCRIPT_PATH, publishSite } from './publish.js';
 export { assetMatches, fetchAsset, loadAssets } from './assets.js';
 export { needsSceneRuntime } from './scenes.js';
+export { needsPuzzleRuntime } from './locks.js';
 export type { AssetFailure, Fetcher, LoadedAssets } from './assets.js';
 export { createZip } from './zip.js';
 export type { ZipOptions } from './zip.js';

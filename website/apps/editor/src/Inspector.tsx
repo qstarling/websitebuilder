@@ -5,7 +5,7 @@
  * selection (duplicate, delete, detach...) are the editor's, passed in as `api`.
  */
 
-import { For, Show, type Accessor } from 'solid-js';
+import { For, Show, createUniqueId, type Accessor } from 'solid-js';
 import type { Node, Page, SiteDocument, ValidationIssue } from '@portfolio-blog/document';
 import type { Frame } from '@portfolio-blog/layout';
 import { AssetPanel } from './AssetPanel';
@@ -23,13 +23,16 @@ import { LEAF_TYPES, clearRects, flowAt, rectAt, setFlowEnabled, type FlowRule }
 import { StylePanel } from './StylePanel';
 import { VectorPanel } from './VectorPanel';
 import type { VectorEditor } from './vector-state';
-import { siblingIndex } from './tree-editing';
+import { LOCKED_COPY, holdsLockedBlock, siblingIndex } from './tree-editing';
 
 /** The Animation section, fetched the first time an element is selected. */
 const animationPanel = onDemand(() => import('./AnimationPanel').then((module) => module.AnimationPanel), 'The animation tools');
 
 /** The 3D scene panel, with the 3D view: three.js loads only when a 3D element is selected. */
 const scenePanel = onDemand(() => import('./ScenePanel').then((module) => module.default), 'The 3D scene tools');
+
+/** A locked block's section, with its dialog: the puzzle code loads only when a locked block is selected. */
+const lockSection = onDemand(() => import('./LockDialog').then((module) => module.LockSection), 'The locked content tools');
 
 /** What the 3D scene panel needs from the editor besides the rest of the inspector's API. */
 export interface SceneHost {
@@ -190,6 +193,10 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
   const { FieldError } = api.fields;
   const node = () => props.node;
   const isEditedComponent = () => node().id === api.editingComponent();
+  // A locked block's copy could never be opened (its key is bound to its id), so what would copy one is off, saying why.
+  const noCopy = createUniqueId();
+  const holdsLock = (id: string) => holdsLockedBlock(api.document(), id);
+  const copiesLocked = () => holdsLock(node().id);
   return (
     <>
       <div class="selected-summary">
@@ -203,10 +210,11 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
         <div class="property-section element-actions">
           <button class="button small ghost" aria-label="Move up" title="Move up" disabled={siblingIndex(api.document(), node().id).index <= 0} onClick={() => api.moveSelected(-1)}>↑</button>
           <button class="button small ghost" aria-label="Move down" title="Move down" disabled={siblingIndex(api.document(), node().id).index >= siblingIndex(api.document(), node().id).count - 1} onClick={() => api.moveSelected(1)}>↓</button>
-          <button class="button small ghost" title="Duplicate (Ctrl+D)" onClick={api.duplicateSelected}>Duplicate</button>
+          <button class="button small ghost" title="Duplicate (Ctrl+D)" disabled={copiesLocked()} aria-describedby={copiesLocked() ? noCopy : undefined} onClick={api.duplicateSelected}>Duplicate</button>
           <Show when={node().type !== 'component'}>
             <button class="button small ghost" title="Reuse this element: it becomes a component, and this one an instance of it" onClick={api.makeSelectedComponent}>Make component</button>
           </Show>
+          <Show when={copiesLocked()}><p id={noCopy} class="layout-note">Duplicate is off: this contains {LOCKED_COPY}</p></Show>
         </div>
       </Show>
       <Show when={instanceTarget(node())}>
@@ -216,7 +224,8 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
             <Show when={isComponent(api.document().nodes[target()])} fallback={<p class="layout-note">The component it shows was deleted, so it is empty.</p>}>
               <p class="layout-note">Shows <strong>{componentName(api.document().nodes[target()])}</strong>. Edit the component to change every instance, or detach this one to edit it on its own.</p>
               <button class="button small" onClick={() => api.editComponent(target())}>Edit component</button>{' '}
-              <button class="button small ghost" onClick={api.detachSelected}>Detach</button>
+              <button class="button small ghost" disabled={holdsLock(target())} aria-describedby={holdsLock(target()) ? `${noCopy}-detach` : undefined} onClick={api.detachSelected}>Detach</button>
+              <Show when={holdsLock(target())}><p id={`${noCopy}-detach`} class="layout-note">Detach is off: the component contains {LOCKED_COPY}</p></Show>
             </Show>
           </div>
         )}
@@ -227,6 +236,9 @@ export function ElementProperties(props: { api: InspectorApi; node: Node }) {
           <p class="layout-note">Shows the site's navigation links.</p>
           <button class="button small" onClick={api.openSite}>Edit links</button>
         </div>
+      </Show>
+      <Show when={node().type === 'locked'}>
+        <OnDemandPanel component={lockSection} props={{ host: api, get node() { return node(); } }} what="locked content tools" />
       </Show>
       <Show when={node().type === 'interactive'}>
         <div class="property-section">

@@ -26,6 +26,7 @@ import {
 } from '@portfolio-blog/renderer';
 import { FEED_PATH, rssFeed, type FeedEntry } from './feed.js';
 import { findPathConflicts, routeToPath } from './routes.js';
+import { readPuzzleRuntime, type PuzzleRuntime } from './locks.js';
 import { modelFile, readSceneRuntime, sceneAssetIds, type SceneRuntime } from './scenes.js';
 import type { PublishIssue, PublishOptions, PublishResult, PublishedAsset, PublishedFile, PublishedPage } from './types.js';
 
@@ -463,12 +464,18 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     if (typeof read === 'string') errors.push({ code: 'missing-scene-runtime', message: read });
     else sceneRuntime = read;
   }
+  let puzzleRuntime: PuzzleRuntime | undefined;
+  if (options.puzzleRuntime !== undefined) {
+    const read = readPuzzleRuntime(options.puzzleRuntime);
+    if (typeof read === 'string') errors.push({ code: 'missing-puzzle-runtime', message: read });
+    else puzzleRuntime = read;
+  }
   // A page whose folder is named like an asset file would turn that file into a folder. The scripts' paths are
-  // reserved whether or not a page needs them, so whether a route is allowed never depends on the animations or scenes.
+  // reserved whether or not a page needs them, so whether a route is allowed never depends on what the pages show.
   const assetPaths = new Set([
     ...assets.map((asset) => asset.path.toLowerCase()),
     MOTION_SCRIPT_PATH.toLowerCase(),
-    ...(sceneRuntime?.files ?? []).map((file) => file.path.toLowerCase()),
+    ...[...(sceneRuntime?.files ?? []), ...(puzzleRuntime?.files ?? [])].map((file) => file.path.toLowerCase()),
   ]);
   for (const [index, page] of pages.entries()) {
     const path = page.path.toLowerCase();
@@ -529,6 +536,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     ...(sceneRuntime === undefined
       ? {}
       : { sceneBootScript: `${basePath ?? ''}/${sceneRuntime.boot}`, sceneWasm: `${basePath ?? ''}/${sceneRuntime.wasm}` }),
+    ...(puzzleRuntime === undefined ? {} : { lockBootScript: `${basePath ?? ''}/${puzzleRuntime.boot}` }),
   };
   // With the site's address, each page's head names its canonical address: its `<loc>` in the sitemap. The 404 page
   // is for unknown addresses, so it has none.
@@ -536,6 +544,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     siteBase === null || page.path === '404.html' ? renderOptions : { ...renderOptions, siteUrl: siteBase, canonical: `${siteBase}${page.route}` };
   let needsMotionScript = false;
   const scenePages: string[] = [];
+  const lockPages: string[] = [];
   const siteWarnings = warningReporter(warnings);
   for (const page of pages) {
     let rendered: RenderResult;
@@ -557,6 +566,7 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
     for (const warning of rendered.warnings) siteWarnings.report(warning, about);
     if (rendered.motionScript) needsMotionScript = true;
     if (rendered.scenes) scenePages.push(page.route);
+    if (rendered.locks) lockPages.push(page.route);
     files.push({ path: page.path, content: rendered.html, contentType: HTML });
   }
 
@@ -580,6 +590,19 @@ export function publishSite(doc: SiteDocument, options: PublishOptions = {}): Pu
       code: 'needs-wasm-csp',
       message: "Pages with 3D scenes need script-src 'self' 'wasm-unsafe-eval' if the host sends a Content Security Policy, and img-src and connect-src to allow blob: for models with embedded textures. Under a stricter policy they show their poster and hotspot list.",
     });
+  }
+
+  // And the puzzle runtime, only for sites with a locked block, which would otherwise publish with no way to open it.
+  // It needs no CSP beyond script-src 'self': no inline script, no eval, no Wasm.
+  if (lockPages.length > 0) {
+    if (puzzleRuntime === undefined) {
+      errors.push({
+        code: 'missing-puzzle-runtime',
+        message: `Pages with locked content (${lockPages.join(', ')}) need the puzzle runtime, which was not given (PublishOptions.puzzleRuntime, from @portfolio-blog/puzzle-runtime/files).`,
+      });
+      return { ok: false, files: [], pages, assets: [], errors, warnings };
+    }
+    files.push(...puzzleRuntime.files);
   }
 
   if (!pages.some((page) => page.path === 'index.html')) {

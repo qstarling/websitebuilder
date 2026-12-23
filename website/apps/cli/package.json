@@ -15,6 +15,7 @@
   "dependencies": {
     "@portfolio-blog/document": "workspace:*",
     "@portfolio-blog/publisher": "workspace:*",
+    "@portfolio-blog/puzzle-runtime": "workspace:*",
     "@portfolio-blog/renderer": "workspace:*",
     "@portfolio-blog/scene-runtime": "workspace:*"
   },

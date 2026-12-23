@@ -1,0 +1,32 @@
+{
+  "name": "@portfolio-blog/puzzle-lock",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "description": "Puzzle-locked content: the rules of the games whose moves are the key (tic-tac-toe, English checkers, chess), and the key derivation and encryption the editor and a published page share.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "lint": "eslint src && tsc --noEmit"
+  },
+  "dependencies": {
+    "@portfolio-blog/schema-ts": "workspace:*",
+    "chess.js": "1.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "esbuild": "0.28.2",
+    "playwright": "1.63.0",
+    "typescript": "^5.6.2",
+    "vitest": "4.1.12"
+  }
+}

@@ -19,6 +19,19 @@ export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
 }
 
+/** Text with newlines kept as line breaks. */
+export function multiline(text: string): string {
+  return escapeHtml(text).replace(/\r?\n/g, '<br>');
+}
+
+/**
+ * `value` as JSON for a `<script type="application/json">`, which a browser never runs: `<` (so no `</script>`) and
+ * the line separators JSON allows but scripts once did not are escaped.
+ */
+export function scriptJson(value: unknown): string {
+  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+}
+
 const VOID_ELEMENTS = new Set(['img', 'source']);
 
 /** Builds an element. Attributes with an `undefined` value are left out. */

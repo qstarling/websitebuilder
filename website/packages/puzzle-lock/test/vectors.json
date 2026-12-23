@@ -1,0 +1,81 @@
+{
+  "comment": "pb-lock/v1 test vectors, computed by an independent implementation (Python hashlib and cryptography), not by this package.",
+  "vectors": [
+    {
+      "name": "tic-tac-toe, recall",
+      "game": "tictactoe",
+      "mode": "recall",
+      "start": ".........:x",
+      "blockId": "secret-note",
+      "moves": [
+        "4",
+        "0",
+        "8"
+      ],
+      "iterations": 1000,
+      "salt": "000102030405060708090a0b0c0d0e0f",
+      "iv": "a0a1a2a3a4a5a6a7a8a9aaab",
+      "markdown": "# Unlocked\n\nThe café is open.",
+      "expected": {
+        "kdfInput": "000a70622d6c6f636b2f76310009746963746163746f650006726563616c6c000b2e2e2e2e2e2e2e2e2e3a78000b7365637265742d6e6f7465000133000134000130000138",
+        "seed": "c2449cbbfa64e5746014df89b040aac66e381304a352369bef5036eb13ca971c",
+        "contentKey": "733d4eb4adedc79a41fb2675c3920f1be35f1a47e31724ecd06340d68a74b59f",
+        "additionalData": "5b312c22746963746163746f65222c22726563616c6c222c222e2e2e2e2e2e2e2e2e3a78222c226e6f6e65222c2250424b4446322d534841323536222c313030302c2241414543417751464267634943516f4c4441304f4477222c335d000b7365637265742d6e6f74650007636f6e74656e74",
+        "plaintextLength": 1024,
+        "iv": "oKGio6Slpqeoqaqr",
+        "ct": "X_oYh6gNDsmm2rUWPqGVXibqy_xy-mijDmjmu4ryV6hW9RxIQ3885BkZ3yNBZW2trvgGWMztkob6dlsz8eq7RyUi7yESHuyIrPB6LkuuQ5vSDunJ2oV08tX-Tajl0jQT4utM1F-Mnsx8vUHrh52v1lVzsaHHoX3Sw4HrQmpjErIp-J7GcLjQZjVR1dBjysJCwSk3Pa7ZR0Eye5Cgu4iQZu4GonSP9nqinwihLevl8j4Ap6yk1HhMXeFDqxthvKm2GNiy4O3CoKKawi2B_iRzUomsz2ZK9LoK0V_TOV5DixhkZLIU4rHicXlfSrKAvuEZDsmpn2SWVUai_9YFfeb03o4uSFHjCqSdAO0a_6VXfWBFr1UhqwUfM77-_OAPqEYo8mDo08sUefBe1-rshPuDZ_9zcHK4kKcSATQOqcbya2soCQD0Yg9KcdUOdyJuR_Te-mQ4jM0qPODUlEqBkBENTD_twAw_qfggtb3UGnD_ljBft_g3-THXn3eIyIZoVmr29Hxb07MvmhuA4YH5rQ9lmunY-2DfTl9xgDSa4mMeM_MNUktgaStHobMP9-WuXKpefqqpf7H6vWYpD0dYMLKfWt7sl2dBGpGB9HM_YnJ8Nn5kMBe8EVRdjza_YQeYkQt7zEdfTqRFKAPiaxExSckJMUqmiUdZ1pYyCq5KLlLDEuxzGi7rEYIqQvDLS5Vwx3fwQ6TifqglkDPRkNrvNkU6OquEdSGu1JGp_MLrGQIgVlnKnBgKOUoABM3rIqqTDglxOiYyRznUOkYBaxwggVt-Hvgo0Q6u0JdwaMJsIFGdxD4Y4dav-4tQREUrYyWfLa103jCCdp3AH3R5llNDTrc7jQUPHK3G3JMeLgRyih4SPMsaDxyJhhOPkcBX5JNCjVXjcfH6K5M7IDyx_cIAFf9AmpnBS7C2nbVvdjDe7Mu-Rlpp4WYtc3mYDLul1mIJfqdeVJfUhr8macpkPpUVZi_VvuCuqm9Vzivcf2yY75nNnsQq43dou1XYREtyVmS3lYwpWV68JXNZtvs2pgZ7vW6DMF9w2XOb9XFwOgldBqX1Muy8bMqfam8UB_OrNWLbwoed6LI7nJRckeGTm45Jx-gV3MApQBBSHWwCdAwT6IKrJGyFYP5EOLxYGoFWh_sty4LTFDGXNULlwouM-MbOV8TPtTVS7ZLDY0Sjg9qXGaviBsE-Rt4o8SEIlbHf0y9t5pKIdVEVSTihzjaQiKHBBJEh1fzQFz0kVHxUILTWteVgVR-Zft5jONgvYm2W7C1HnO8OjMSeiWc1-jZB7pEnZZKpb9OpORBNy9tK7ru2AvukhFE5X4Ir44EnaLrLV5UItC0UY4lVZ9UsALYmHWNiGlRgm72Vf4B67IbCb558GAEe838"
+      }
+    },
+    {
+      "name": "checkers, hidden start, passphrase",
+      "game": "checkers",
+      "mode": "hidden-start",
+      "start": "B:W6,7,14,15,28:BK18",
+      "blockId": "n-7",
+      "moves": [
+        "18x11x2x9x18",
+        "28-24",
+        "18-23"
+      ],
+      "passphrase": "correct horse ﬁsh",
+      "iterations": 1000,
+      "salt": "f0e1d2c3b4a5968778695a4b3c2d1e0f",
+      "iv": "000000000000000000000001",
+      "markdown": "Four in one jump.",
+      "expected": {
+        "kdfInput": "000a70622d6c6f636b2f76310008636865636b657273000c68696464656e2d73746172740014423a57362c372c31342c31352c32383a424b313800036e2d37000133000c313878313178327839783138000532382d3234000531382d32330004706173730012636f727265637420686f7273652066697368",
+        "seed": "4ed2aad20b248812613ee596f6c5d4f37d8e34a7dab52ab80430469e25328e27",
+        "contentKey": "274714de52493dd6ac43b880efd0b7d2071ccc8b20af51f4dfaedd5e1250352f",
+        "additionalData": "5b312c22636865636b657273222c2268696464656e2d7374617274222c6e756c6c2c2270617373706872617365222c2250424b4446322d534841323536222c313030302c22384f48537737536c6c6f64346156704c504330654477222c335d00036e2d370007636f6e74656e74",
+        "plaintextLength": 1024,
+        "iv": "AAAAAAAAAAAAAAAB",
+        "ct": "a4MrtuChO1SpCPkN3vAHhPHRgr-8h0yH6GahbtAt2uNI7btfDSD11NRpq83TwS7MeiEVKDKc9ve4jGGx578Ired_JtGP2Z6FIOPnEiT7t9XkEpg8GufFOwEAQKWGBeVsmg65xSAhDGRUUC7qqOQoadDC8jXb1WJDMicvB9RKCZ1ojHG4Wx4VXsoend6Yw2dFUV1bnVUIdd0kRKqJZFO39jsu_kGEwTtn1lhY6pPqQYGciOv_asCpSfJ1h7zqyMjcd09-ECT2Yn_pTX1AOXPC-iQb1ioYxx-hvK46ioXyaPg6-wWzrF2n90Uct2gvehzN4Fc-xXiPNO8Ye77UHUjk5xNWshTVdWmDjNeTjYD1wLLyvDUauyVHxFCse_IRAWZIOyrTWw7FOkFmzd2iswZokqWE5YHi6rEcPH08PIkGt1u4x2p1vMlICJj7gzm2Q2f5koFidwPlox1vLDX8peuCbgwYi2BPttVZk_DDPy6TfV-oWu7SNqj6doxo9mv5iiz1lvAoVAhq7WrbXbewNcZQacl7b1Mxy2sVsJJCvPRqC9CpOonUDU7J9JgQ_OVTuwESEIdTCbEdeVPf3Y3A-iFGbs2P1r8-1AOPTECmrWjn21BqTCVyStEUOZOZhVlv_6X3PjsanSjBChkuP1fNcKh8tsRSlvJzQ-abzNNftAHzv-ACgqaZYuVwrThXgIq20GuX1m1Ep4-BwZvel0ycjeepbFxndszgPd59hWiX-YsbTT2bYh-mf0xsNpm2FFGVaHNoWmxSvSlQSS1Z90EGykPg0py4-rY1EFgiRvWMYsyGiW9VVR39IhTL0Qpm1rrC7W5D6eWQIx57Gnkt9i6827PuWq8dqhdrosVc2XW5ACqCm_JEIFihATu2Zp0VSlFDkVe8Rac90g_0hpUHi7XByb-i2b3KGnvvVybwnx5lnqunEUzh83dFuIWQOEJnryjXwJcSkwP6eI4j0Qf57ohIYTF9kUtxAB-JzrTjtP7UacjvPtd-U8okOYm8sHeiqyTfbonQDMtQsIMzTKRZyidsaMuWiXIlgNdWcgO3wvqBkcEKsWIf5pfOVG_NHDFDH01R-zncTp9wJ2sG_HYgucVha5CaazZ_2PzBHYMn7hXhai815YF57Uvzfzdi-2AthSvawF2JDlTnAeqI--y8F6bYEIu722mkeZp8WxTv0icBS7I3s8vr-nhb_5S9e9IlkZ8U9meJLwjoEf1Zc0-DDjsiMu9mZOGEqwc-iHe4pvBFYP3VaRdLKayt2PfUTjZVfT0WG1k4ITIM8xVh5ToSUCnfYYGv7J66Nns2W3V8ylyN8nbrpekXolCMzdfvJ4ibLLr-5kk2tDMGZa9ma1suYs6xfAN7vA2kWcxAeacLigo1ZgVkEks"
+      }
+    },
+    {
+      "name": "chess, recall, default iterations",
+      "game": "chess",
+      "mode": "recall",
+      "start": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "blockId": "opera",
+      "moves": [
+        "e2e4",
+        "e7e5",
+        "g1f3"
+      ],
+      "iterations": 300000,
+      "salt": "5555555555555555aaaaaaaaaaaaaaaa",
+      "iv": "0102030405060708090a0b0c",
+      "markdown": "1. e4 e5 2. Nf3",
+      "expected": {
+        "kdfInput": "000a70622d6c6f636b2f7631000563686573730006726563616c6c0038726e62716b626e722f70707070707070702f382f382f382f382f50505050505050502f524e42514b424e522077204b516b71202d2030203100056f70657261000133000465326534000465376535000467316633",
+        "seed": "9b310dfdacde89526983358b4c3eb7c7b1d2e4a49e011799cd96fefdf9cf9d54",
+        "contentKey": "bf93431806e3c31f4eec507f0ef85b592233aa7d3645f6f677001e496e27318a",
+        "additionalData": "5b312c226368657373222c22726563616c6c222c22726e62716b626e722f70707070707070702f382f382f382f382f50505050505050502f524e42514b424e522077204b516b71202d20302031222c226e6f6e65222c2250424b4446322d534841323536222c3330303030302c2256565656565656565656577171717171717171717167222c335d00056f706572610007636f6e74656e74",
+        "plaintextLength": 1024,
+        "iv": "AQIDBAUGBwgJCgsM",
+        "ct": "v3PpEpWOxf_NpbZ2w0S55Mg4LmzSMNpTzdAz0mqBaAkasBDyegigUmIeCEVoHc9gXxwFIfheoEe-PKWthpqEYOBRDdLCMW7zT5g8UI6WVWiAlIpbE6ArYIPLBkMu8G1wTh_KNs2QVENf1eul9ZLbixXKtaFafoJFEx0Pl4P_-8IAMFNaUMyTpnE1gOI75lHoZ6IVNqwZS45_Wk0NB2YNSIkeGO4CHZRnY8NS47BCjuSwI3Gm_slNFV4PjvSGSm4rIobY0Kh_aSYB7xTJb36Tem7qiKvxXGrZKHAksUPR1ANamSfjBjLUIBAXhx7U6yEa_NnmbmQcq3z6pD4oCAfDKGD6Jo-9ImljvWQu-gL-dtMOd5FmV1BYs5C85QD5unRl4HcLkSGtFbX74XD_YCgVN9N9YPikVG7EMENmE1dXK_rEZVED8jZoBWlLXYl9hdUof_2qe1BbgtgSx8dXAM5oM8SqsLpxd2P2nexPvjrxki3cEERQ9TqmlVVU4V1sCKN43yr9dPTXBSvIVQCkErKQeh2CfXZL8u_GpUQ4DdG7c41_SmaGessK7NtdB_RTKO4DM4AcbmKCBmNjb_g8FhCDk_zw0wJz5dopaGzTn3jjviguIAAGdnIfTaoEGNM3N-C241TgrApzl3rpmCw2uiLww6JtbJx3qiPXu-FM60r-EprmBsoUL20X4rqwhA8Bqc3_MZbAnz0-lcrFtJbBheupe-h8wERQ78uYm655Y7u61qUR2mgUzG47a3al37PZNoEok2-Gq3sBoc-775Aj3ffqC_lBVrs0z5DC9lLy6MK2hb62SFzZb8WXdfDzTBbXYosYbsY_RwNp8HGeuijSGXaPm71tkIcYzuPgOv1c4Z2JF9-m37I1kE9J9xE2Ey6u1fS33IyyUF45lz6uzeUBDIoAeztMlHqR9eTcJHjr5-3WI6QxThrPgQVRI3yS5WQmAMmSOWeH1CGMftWJ7OkhwQPE5DtnNjyUyxJa7G-KHMwZXHBJrp5nmx6kJFmI91FUXqmwn8DdODnFBKmctdkqvP_KsOgZU93hWaYFN7qnuHx6AgPLSvYSBFEeWrfwbV_XkjWI60hvl5bz-0xgNTGJtS1LXOsYdcsefXdFOzsWdkxnIA2v-D61d-9ZV7e-fQiEzmlOfimpmtFexFdpH_DW-1m947C0dK53cDg9m7xHAmbMKI0YtG0sfN07cB5BRxaT9dTgM9p_Yi74dGKlYDKJFqGu61zx8OUZkq06bxF0Sa7_LfAqonWsYXw_TL_LkL6zE9gmCroAtAVBa29QLrrmlKDgkdytj1wIYO-bCf22axqZ0KuDVXTYBkvx3dajsmdQWpivEigPgPuf42i8MBfue6oYxE0JjJAWIcPWSBzFk5SOirA"
+      }
+    }
+  ]
+}

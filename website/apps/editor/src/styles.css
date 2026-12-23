@@ -349,6 +349,7 @@ button { cursor: pointer; }
 
 .element-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 16px; }
 .element-actions .button.small { margin: 0; }
+.element-actions .layout-note { flex-basis: 100%; margin: 0; }
 .button.danger:disabled { opacity: .5; }
 .danger-note { margin: -8px 16px 12px; }
 .layer-item { padding-right: 6px; }

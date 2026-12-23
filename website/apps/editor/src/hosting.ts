@@ -21,7 +21,7 @@ import {
 } from '@portfolio-blog/publisher';
 import type { AccountHosting, DeployAccess } from './account-hosting';
 import { hasBundlableAssets } from './assets.js';
-import { sceneRuntimeOptions } from './scene-runtime.js';
+import { runtimeOptions } from './runtime-files.js';
 import type { StorageLike } from './projects';
 import { SITE_NAME_KEY_PREFIX } from './publish-keys';
 
@@ -144,7 +144,7 @@ export async function deployDocument(doc: SiteDocument, request: DeployRequest):
     const bundleAssets = request.bundleImages && hasBundlableAssets(doc);
     // The publishing engine is a chunk of its own (see publish-state.ts); a failed load is reported like any failure.
     const { fetchAsset, loadAssets, publishSite } = await import('@portfolio-blog/publisher');
-    const result = publishSite(doc, { siteUrl, ...(bundleAssets ? { bundleAssets } : {}), ...(await sceneRuntimeOptions(doc)) });
+    const result = publishSite(doc, { siteUrl, ...(bundleAssets ? { bundleAssets } : {}), ...(await runtimeOptions(doc)) });
     if (!result.ok) return { ok: false, message: `The site cannot be published: ${result.errors.map((error) => error.message).join(' ')}` };
     if (result.assets.length > 0) request.onStatus?.('Fetching images…');
     const images = await loadAssets(result.assets, (asset) => fetchAsset(asset, request.assetFetcher));

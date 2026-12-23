@@ -8,18 +8,17 @@ import type { ContentKind } from '@portfolio-blog/document/helpers';
 import type { SiteDocument } from '@portfolio-blog/schema-ts';
 import { collectTags, items, renderContentItem, renderContentListing, renderTagIndex, renderTagPage, tagPageTitle } from './content.js';
 import { documentMeta, type HeadSubject } from './head.js';
-import { parseNow, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
+import { moduleScripts, parseNow, wrapHtmlDocument, type HtmlDocumentOptions } from './render.js';
 import { getListing } from './routes.js';
 import type { RenderResult } from './types.js';
 
 /**
- * A content page as a complete HTML document, with the scene runtime's boot script when its header or footer shows a
- * 3D scene. `subject` is only read when the page rendered.
+ * A content page as a complete HTML document, with the scene or puzzle runtime's boot script when its header or footer
+ * shows a 3D scene or a locked block. `subject` is only read when the page rendered.
  */
 function contentDocument(doc: SiteDocument, result: RenderResult, options: HtmlDocumentOptions, subject: () => HeadSubject): RenderResult {
   if (result.html === '') return result;
-  const moduleScript = result.scenes ? options.sceneBootScript : undefined;
-  return wrapHtmlDocument(result, { lang: options.lang ?? 'en', feed: options.feed, moduleScript, ...documentMeta(doc, subject(), options) });
+  return wrapHtmlDocument(result, { lang: options.lang ?? 'en', feed: options.feed, moduleScripts: moduleScripts(result, options), ...documentMeta(doc, subject(), options) });
 }
 
 /** `renderContentItem` as a complete HTML document; the excerpt becomes the meta description. */

@@ -282,6 +282,16 @@ describe('a component as the header or footer', () => {
     expect(item.html).toContain('.pb-scene-stage');
     expect(renderHtmlDocument(doc, 'home', { sceneBootScript: '/b.js' }).html).toContain('<script type="module" src="/b.js"></script>');
   });
+
+  it('boots a locked block in the header on content pages too', () => {
+    const lock = { v: 1, game: 'tictactoe', mode: 'recall', start: '.........:x', secret: 'none', kdf: { alg: 'PBKDF2-SHA256', iter: 100000 }, salt: 'A'.repeat(22), plies: 1, content: { iv: 'B'.repeat(16), ct: 'CT' } };
+    const doc = siteDoc({ header: { component: 'logo' } }, [logo(), node('l', 'locked', 'logo', { properties: { label: 'Members', lock } })]);
+    const item = renderContentItemDocument(doc, 'posts', 'hello', { lockBootScript: '/assets/puzzle-boot.0123456789ab.js', sceneBootScript: '/s.js' });
+    expect(item.locks).toBe(true);
+    expect(item.html).toContain('<script type="module" src="/assets/puzzle-boot.0123456789ab.js"></script>');
+    expect(item.html).not.toContain('/s.js');
+    expect(item.html).toContain('.pb-lock-label');
+  });
 });
 
 describe('the nav node', () => {

@@ -134,6 +134,34 @@ describe('accessibility (axe)', () => {
     await expectAccessible(page);
   });
 
+  it('the locked content dialog: setting up, playing the line, the locked block selected, and unlocking it to edit', async () => {
+    await page.getByRole('button', { name: '+ locked content' }).click();
+    const adding = page.getByRole('dialog', { name: 'Add locked content' });
+    await adding.getByRole('button', { name: 'Start playing' }).waitFor();
+    await expectAccessible(page, 'dialog[open]');
+    await adding.getByLabel(/^Label/).fill('Locked');
+    // Closing with that typed asks first.
+    await page.keyboard.press('Escape');
+    await adding.getByRole('alert').waitFor();
+    await expectAccessible(page, 'dialog[open]');
+    await adding.getByRole('button', { name: 'Keep editing' }).click();
+    await adding.getByRole('button', { name: 'Start playing' }).click();
+    await adding.getByRole('grid').getByRole('button', { name: /^e2,/ }).click();
+    await expectAccessible(page, 'dialog[open]');
+    await adding.getByRole('grid').getByRole('button', { name: /^e4,/ }).click();
+    await adding.getByLabel('Locked content').fill('# Locked\n\nText.');
+    await adding.getByRole('button', { name: 'Lock', exact: true }).click();
+    await adding.getByRole('heading', { name: 'Locked', exact: true }).waitFor();
+    await expectAccessible(page, 'dialog[open]');
+    await adding.getByRole('button', { name: 'Done' }).click();
+    await adding.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: 'Unlock to edit' }).click();
+    await expectAccessible(page);
+    const editing = page.getByRole('dialog', { name: 'Edit locked content' });
+    await editing.locator('.pb-lock-board').waitFor();
+    await expectAccessible(page, 'dialog[open]');
+  });
+
   it('the Inspector with a page selected', async () => {
     await page.locator('.page-item', { hasText: 'Home' }).first().click();
     await page.getByRole('button', { name: 'Delete page' }).waitFor();

@@ -12,8 +12,7 @@ import { COLUMN_IMAGE_SIZES, assetPicture, pictureHtml, type PictureSources } fr
 import { escapeHtml, sanitizeUrl, tag } from './escape.js';
 import { renderMarkdown } from './markdown.js';
 import { buildBreakpoints } from './layout.js';
-import { aroundMain, baseCss, checkOptions, indexChildren, siteChrome } from './render.js';
-import { sceneCss } from './scene.js';
+import { aroundMain, baseCss, checkOptions, indexChildren, runtimeParts, siteChrome } from './render.js';
 import type { Current } from './site-nav.js';
 import { cleanRoute, getListing, siteLink } from './routes.js';
 import type { RenderOptions, RenderResult, RenderWarning } from './types.js';
@@ -259,9 +258,9 @@ function finish(doc: SiteDocument, options: RenderOptions, build: Builder): Rend
     current: page.current,
     chrome: options.chrome ?? 'on',
   });
-  const scenes = chrome.scenes ? sceneCss(`:where(${setup.root})`) : '';
-  const css = [baseCss(setup.root, tokens, setup.mode), chrome.css, scenes, contentCss(setup.root)].filter(Boolean).join('\n');
-  return { html: aroundMain(chrome, page.html), css, warnings, ...(chrome.scenes ? { scenes: true as const } : {}) };
+  const runtime = runtimeParts(setup.root, chrome);
+  const css = [baseCss(setup.root, tokens, setup.mode), chrome.css, runtime.css, contentCss(setup.root)].filter(Boolean).join('\n');
+  return { html: aroundMain(chrome, page.html), css, warnings, ...runtime.flags };
 }
 
 /**

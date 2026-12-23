@@ -167,7 +167,7 @@ describe('editor build', () => {
     await page.context().close();
   });
 
-  it('keeps what the editor loads at start under 440 KB, with three.js, the scene panel, publishing, the motion code, the Timeline dock, the Site tab, the domains and members dialogs, the local safety net, the earlier versions and Recently deleted in chunks of their own', async (context) => {
+  it('keeps what the editor loads at start under 445 KB, with three.js, the puzzle runtime, the scene panel, publishing, the motion code, the Timeline dock, the Site tab, the domains and members dialogs, the local safety net, the earlier versions, Recently deleted and the locked content dialog in chunks of their own', async (context) => {
     if (!browser) return context.skip();
     const html = await readFile(join(outDir, 'index.html'), 'utf8');
     const entry = /<script type="module" crossorigin src="\/assets\/(index-[^"]+\.js)"/.exec(html)?.[1];
@@ -178,7 +178,8 @@ describe('editor build', () => {
     let size = 0;
     for (const chunk of startup) size += (await stat(join(outDir, 'assets', chunk))).size;
     console.info(`[editor.build.browser.test] startup chunks: ${size} B`);
-    expect(size).toBeLessThan(440_000);
+    // 440 KB until the canvas learned to render locked blocks (about 1.5 KB); the puzzle runtime itself is not in it.
+    expect(size).toBeLessThan(445_000);
     const chunks = await readdir(join(outDir, 'assets'));
     expect(chunks.some((name) => /^scene-3d-.*\.js$/.test(name))).toBe(true);
     expect(chunks.some((name) => /^ScenePanel-.*\.js$/.test(name))).toBe(true);
@@ -197,12 +198,12 @@ describe('editor build', () => {
       expect(chunk, dialog).toBeDefined();
       expect(startup.has(chunk!), dialog).toBe(false);
     }
-    for (const lazy of ['local-safety', 'LocalHistoryDialog', 'RecentlyDeleted']) {
+    for (const lazy of ['local-safety', 'LocalHistoryDialog', 'RecentlyDeleted', 'LockDialog']) {
       const chunk = chunks.find((name) => name.startsWith(`${lazy}-`) && name.endsWith('.js'));
       expect(chunk, lazy).toBeDefined();
       expect(startup.has(chunk!), lazy).toBe(false);
     }
-    // Not loaded at start: three.js, the publishing engine (publishSite's errors name this code), the publish
+    // Not loaded at start: three.js, the puzzle runtime's files (chess.js's licence is in them), the publishing engine (publishSite's errors name this code), the publish
     // dialog (its deploy buttons), the account side, and the motion code (the canvas renders still, with
     // renderPageStill: the Animation panel's chunk brings the rest).
     const motion = ['prefers-reduced-motion: no-preference', 'pb-in-view-ready'];
@@ -218,7 +219,9 @@ describe('editor build', () => {
       const domains = ['Create site', 'Check now', 'Waiting for the TXT record', 'make someone else owner first', 'Add member'];
       // The device's IndexedDB, earlier versions and Recently deleted load after start, or when shown.
       const safety = ['portfolio-builder-local', 'Earlier versions are not', 'could not be moved to Recently deleted', 'removed for good on'];
-      for (const absent of ['WebGLRenderer', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site, ...images, ...domains, ...safety]) {
+      // The lock dialog, its board and the key derivation load when a locked block is added or selected.
+      const locks = ['pb-lock-solution', 'Moves alone are a gate', 'Start playing', 'deriveBits'];
+      for (const absent of ['WebGLRenderer', 'Jeff Hlywa', 'missing-scene-runtime', 'Deploy preview', 'Make it live', 'X-PB-CSRF', ...motion, ...timeline, ...site, ...images, ...domains, ...safety, ...locks]) {
         expect(code).not.toContain(absent);
       }
     }
