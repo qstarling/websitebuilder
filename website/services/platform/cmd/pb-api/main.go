@@ -517,11 +517,11 @@ func site(ctx context.Context, args []string, stdout, stderr io.Writer, getenv f
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	now := store.Now()
 	// RefTx: the claimed name scopes pb-host's deploys of it to its owner, so
 	// it waits while a garbage collection mark is being sent, and is refused
 	// while one pb-api lost track of may still be under way.
 	err = st.RefTx(ctx, func(q store.Queries) error {
+		now := store.Now()
 		if _, until, err := assetgc.LostMarks(ctx, q, now); err != nil {
 			return err
 		} else if !until.IsZero() {

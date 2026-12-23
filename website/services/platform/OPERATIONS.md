@@ -283,8 +283,9 @@ unused asset, or bring it back from the quarantine, and a deploy keeps its maker
 A deploy with no maker on record (made with pb-host's legacy token, or before pb-host recorded them) and a site
 pb-api does not know (deployed with the legacy token, or deleted since) count for everyone's. pb-host keeps the deploys
 of a site deleted here, so a name taken again has its old deploys: pb-host lists each kept deploy's time, and the files
-of those made before the site's `created_at` count for everyone's too, and give their makers no say over the new site's
-other files unless they have deployed to it since. Deploys listed in a shape pb-api does not know (a pb-host of another
+of those made before the site's `created_at`, or made with a deploy token issued before it (a former deployer's token
+for the name may still be valid; pb-host records each deploy's token `iat`), count for everyone's too, and give their
+makers no say over the new site's other files unless they have deployed to it since with a token issued since. Deploys listed in a shape pb-api does not know (a pb-host of another
 release) count all the site's files for everyone's. If pb-host is configured but does not answer, nothing is sent.
 The mark carries this database's instance id (kept in the `settings` table); pb-assets takes marks from the first
 instance it sees only, so a staging pb-api cannot collect production's assets. Every restore (`pb-api
@@ -340,7 +341,8 @@ full scan; the request is answered once it ends. pb-host ends its hold by itself
 crashes cannot stop deploys for longer, keeps it across its own restart until then, and refuses a finish that
 waited 2 minutes with a 503 `deploy-held`, for the editor to retry. A finish that waited behind a real mark can go
 live linking an asset that no kept revision uses, already due for deletion, which the mark deleted: that link is
-broken until the site is published again from the editor, which uploads the asset again. Dry runs and `-out` pause nothing.
+broken. Publishing again does not bring the asset back, as it does not upload assets to pb-assets: restore it from a
+pb-assets backup, or upload it again in the editor and replace it in the page, then publish. Dry runs and `-out` pause nothing.
 
 The pause has a deadline, so that a mark pb-assets is slow to run (waiting behind a backup, say) cannot change assets
 once new uses are let through: 5 minutes from its `started` event, written once pushes are held, or pb-host's hold (its answer says how long),
@@ -356,9 +358,12 @@ seconds: run NTP on both. A pb-api that crashes drops its hold on pushes at once
 mark writes both its events while it holds pushes, so a `started` event of the last 5 minutes with no other is a
 mark lost that way: each of the writes above looks for one once it has its shared hold, and, until 5 minutes after
 that event, past the mark's deadline, every node refuses them with a 503 `asset-gc-recovering` whose `Retry-After`
-is the seconds left (the editor tries again by itself; the `pb` CLI and `pb-api site claim` print the refusal, to
-run again then). A pb-api started again audits such a mark `dry-run false: abandoned, mark <jti>` once that time has
-passed; pb-host keeps its own hold across its restart. A mark whose outcome could not be written (the database
+is the seconds left (the editor's project sync tries again by itself, on its own backoff rather than `Retry-After`;
+other refused writes, such as a new site, need the user to do them again then, and the `pb` CLI and `pb-api site
+claim` print the refusal, to run again then). A real mark is refused too, once it has its exclusive hold and before
+it asks pb-host for a hold, which would replace the lost mark's: `pb-api assets gc` fails, saying when to run it
+again, and the scheduled mark logs that and runs at its next time. A pb-api started again audits such a mark
+`dry-run false: abandoned, mark <jti>` once that time has passed; pb-host keeps its own hold across its restart. A mark whose outcome could not be written (the database
 failed) has the writes refused the same way, until its deadline; and the refusal goes by the `started` event's time,
 so the nodes' clocks must agree too.
 

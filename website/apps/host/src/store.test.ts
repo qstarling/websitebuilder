@@ -106,6 +106,19 @@ describe('HostStore', () => {
     });
   });
 
+  it('finds the links in every text file it serves: glTF, SVG, web manifests and JSON too, but not in images', async () => {
+    const link = (n: string) => `https://assets.example/files/${n}-320w.0123456789ab.webp`;
+    const record = await deploy('blog', {
+      'index.html': 'home',
+      'models/chair.gltf': `{"images":[{"uri":"${link('chair')}"}]}`,
+      'icon.svg': `<svg><image href="${link('icon')}"/></svg>`,
+      'site.webmanifest': `{"icons":[{"src":"${link('app')}"}]}`,
+      'data.json': `{"cover":"${link('cover')}"}`,
+      'photo.png': link('binary'),
+    });
+    expect(record.linkedFiles).toEqual(['app', 'chair', 'cover', 'icon'].map((n) => `${n}-320w.0123456789ab.webp`));
+  });
+
   it('records who made each deploy, and lists by site the deployers of those that link files, with when', async () => {
     const first = await deploy('blog', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp">' }, false, 'usr_alice');
     // No deployer (the legacy token, or made before the host recorded one): its files count for everyone.
@@ -182,6 +195,18 @@ describe('HostStore', () => {
       expect((await store.getSite('blog')).production).toBe(id);
       expect((await store.linkedFiles()).files).toEqual(['held-320w.0123456789ab.webp']);
       expect(store.releaseHold(hold)).toBe(false);
+    });
+
+    it('is replaced by a newer hold, which the older hold\'s release leaves in place', async () => {
+      const { hold: older } = await store.holdLinkedFiles();
+      const { hold: newer } = await store.holdLinkedFiles();
+      expect(newer).not.toBe(older);
+      const id = await upload(store, { 'index.html': img });
+      const finish = store.finishDeploy('blog', id);
+      expect(store.releaseHold(older)).toBe(false);
+      expect(await settled(finish, 100)).toBe(false);
+      expect(store.releaseHold(newer)).toBe(true);
+      expect((await finish).status).toBe('ready');
     });
 
     it('runs out by itself, so a pb-api that never releases it cannot stop deploys', async () => {

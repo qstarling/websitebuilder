@@ -206,11 +206,13 @@ type siteLinks struct {
 	ByDeployer map[string]json.RawMessage `json:"byDeployer"`
 }
 
-// deployLinks is a kept deploy: when it was made, and the files it links that
+// deployLinks is a kept deploy: when it was made, when its deploy token was
+// issued (nil when pb-host did not record it), and the files it links that
 // none of its deployer's before it does (nil when the shape is unknown).
 type deployLinks struct {
-	At    time.Time `json:"at"`
-	Files *[]string `json:"files"`
+	At       time.Time  `json:"at"`
+	IssuedAt *time.Time `json:"issuedAt"`
+	Files    *[]string  `json:"files"`
 }
 
 // scopeLinked adds pb-host's linked files to set, each site's for the assets
@@ -254,9 +256,11 @@ func scopeLinked(ctx context.Context, q store.Queries, set liveSet, l linked) er
 	return nil
 }
 
-// deployersOf are the users who made a site's kept deploys since it was made;
-// the files of the deploys made before are added to set for everyone's. A
-// user's deploys in a shape this does not know add all the site's files.
+// deployersOf are the users who made a site's kept deploys since it was made,
+// with a deploy token issued since: a former deployer's token for the name
+// may outlive the site it was issued for. The files of the other deploys are
+// added to set for everyone's. A user's deploys in a shape this does not know
+// add all the site's files.
 func deployersOf(s store.Site, links siteLinks, set liveSet) []string {
 	if links.ByDeployer == nil {
 		return slices.Clone(links.Deployers)
@@ -273,7 +277,7 @@ func deployersOf(s store.Site, links siteLinks, set liveSet) []string {
 		}
 		since := false
 		for _, d := range deploys {
-			if !d.At.Before(s.CreatedAt) {
+			if !d.At.Before(s.CreatedAt) && (d.IssuedAt == nil || !d.IssuedAt.Before(s.CreatedAt)) {
 				since = true
 				continue
 			}
@@ -358,7 +362,8 @@ func (r *Runner) releaseHost(token, id string) {
 // not sent when it cannot be), and its outcome, "not sent" when the last look
 // failed. A started mark without an outcome is one pb-api lost track of (it
 // crashed, or the second write failed): pb-assets' log of that jti says what
-// it did, and pushes are refused until its deadline (LostMarks).
+// it did, and pushes, and other real marks, are refused until its deadline
+// (LostMarks).
 //
 // A mark that is not a dry run takes its last look at the documents and
 // pb-host's deploys, and sends the mark, with pushes held back
@@ -448,6 +453,16 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 		// With q, the hold's own connection, which may be the pool's only one:
 		// a push, which waits for the hold, sees both events or neither.
 		err = r.Store.HoldAssetRefs(context.WithoutCancel(ctx), func(q store.Queries) error {
+			// A mark pb-api lost track of may still be under way, with pb-host
+			// holding deploys for it: this one does not start, nor ask pb-host
+			// for a hold that would replace that one's.
+			if _, until, err := LostMarks(ctx, q, r.clock()); err != nil {
+				audited = true
+				return err
+			} else if !until.IsZero() {
+				audited = true
+				return fmt.Errorf("an asset garbage collection mark pb-api lost track of may still be under way; try again after %s", until.Format(time.RFC3339))
+			}
 			started = r.clock()
 			if err := audit(q, auditStarted); err != nil {
 				audited = true

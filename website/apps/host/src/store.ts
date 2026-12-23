@@ -64,6 +64,8 @@ export interface DeployRecord {
   linkedFiles?: string[];
   /** Who made it: its deploy token's `sub`. None for the legacy token, an open host, or a deploy made before this was recorded. */
   deployer?: string;
+  /** When the deployer's deploy token was issued (its `iat`): pb-api gives no say over a site to a token older than it. */
+  deployerTokenIssuedAt?: string;
 }
 
 export interface SiteRecord {
@@ -169,14 +171,16 @@ export interface LinkedFiles {
  * `sub`: a deploy that links nothing gives its maker no say), and those of the deploys that have no deployer
  * (`unscoped`: made with the legacy token, on an open host, or before the host recorded one), which count for
  * everyone's assets. `byDeployer` has each deployer's kept deploys that link any, oldest first, each with when it was
- * made (`at`) and the files it links that none of theirs before it does: a site name deleted and taken again keeps its
- * deploys, and pb-api counts the files of those made before the site it knows for everyone's.
+ * made (`at`), when its deploy token was issued (`issuedAt`, when recorded) and the files it links that none of theirs
+ * before it does: a site name deleted and taken again keeps its deploys, and a former deployer's token for the name
+ * may still be valid, so pb-api counts the files of those made, or whose token was issued, before the site it knows
+ * for everyone's.
  */
 export interface SiteLinks {
   files: string[];
   deployers: string[];
   unscoped: string[];
-  byDeployer: Record<string, { at: string; files: string[] }[]>;
+  byDeployer: Record<string, { at: string; issuedAt?: string; files: string[] }[]>;
 }
 
 /**
@@ -186,7 +190,7 @@ export interface SiteLinks {
 export const LINKED_FILE = /[a-z0-9][a-z0-9-]{0,47}(?:-[0-9]{1,5}w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)|\.[0-9a-f]{12}\.glb)/g;
 
 /** Text files: those whose links are searched. */
-const isText = (path: string) => /^(?:text\/|application\/(?:json|xml|manifest)|image\/svg)/.test(contentTypeFor(path));
+const isText = (path: string) => /^(?:text\/|application\/(?:json|xml|manifest)|image\/svg|model\/gltf\+json)/.test(contentTypeFor(path));
 
 /** A file to deploy, as the client lists it. */
 export interface DeployFileInput {
@@ -322,9 +326,16 @@ export class HostStore {
   /**
    * Starts a deploy of `files` and returns it with the hashes the host does not have yet, which the client uploads
    * with `putBlob` before calling `finishDeploy`. The list is checked as a whole first: a bad path, a duplicate, a
-   * malformed hash or a limit exceeded refuses the deploy. `deployer` is the user making it, from a verified deploy token.
+   * malformed hash or a limit exceeded refuses the deploy. `deployer` is the user making it, from a verified deploy token,
+   * and `tokenIssuedAt` when that token was issued (its `iat`, in seconds).
    */
-  async createDeploy(site: string, input: unknown, production: boolean, deployer?: string): Promise<{ deploy: DeployRecord; missing: string[] }> {
+  async createDeploy(
+    site: string,
+    input: unknown,
+    production: boolean,
+    deployer?: string,
+    tokenIssuedAt?: number,
+  ): Promise<{ deploy: DeployRecord; missing: string[] }> {
     this.siteDir(site);
     const files = this.checkFiles(input);
     return this.serial(async () => {
@@ -340,6 +351,9 @@ export class HostStore {
         bytes,
         files,
         ...(deployer !== undefined ? { deployer } : {}),
+        ...(deployer !== undefined && tokenIssuedAt !== undefined
+          ? { deployerTokenIssuedAt: new Date(tokenIssuedAt * 1000).toISOString() }
+          : {}),
       };
       await mkdir(join(this.siteDir(site), 'deploys'), { recursive: true });
       await writeJsonAtomic(this.deployPath(site, record.id), record);
@@ -571,7 +585,7 @@ export class HostStore {
       const own = new Set<string>();
       const deployers = new Set<string>();
       const unscoped = new Set<string>();
-      const byDeployer = new Map<string, { at: string; files: string[] }[]>();
+      const byDeployer = new Map<string, { at: string; issuedAt?: string; files: string[] }[]>();
       for (const deploy of await this.listDeploys(site)) {
         let linked = deploy.linkedFiles;
         if (linked === undefined) {
@@ -582,7 +596,8 @@ export class HostStore {
         if (deploy.deployer !== undefined) {
           deployers.add(deploy.deployer);
           const theirs = byDeployer.get(deploy.deployer) ?? [];
-          theirs.push({ at: deploy.createdAt, files: linked });
+          const issuedAt = deploy.deployerTokenIssuedAt;
+          theirs.push({ at: deploy.createdAt, ...(issuedAt !== undefined ? { issuedAt } : {}), files: linked });
           byDeployer.set(deploy.deployer, theirs);
         }
         for (const name of linked) {
@@ -597,10 +612,10 @@ export class HostStore {
         each.map(([sub, deploys]) => {
           const seen = new Set<string>();
           deploys.sort((a, b) => a.at.localeCompare(b.at));
-          const eras = deploys.map(({ at, files }) => {
+          const eras = deploys.map(({ at, issuedAt, files }) => {
             const fresh = sorted(new Set(files.filter((name) => !seen.has(name))));
             for (const name of fresh) seen.add(name);
-            return { at, files: fresh };
+            return { at, ...(issuedAt !== undefined ? { issuedAt } : {}), files: fresh };
           });
           return [sub, eras];
         }),

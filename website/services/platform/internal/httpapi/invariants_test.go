@@ -163,11 +163,13 @@ func TestMembersWaitForAMark(t *testing.T) {
 
 // TestLostMarkRefusesReferenceWrites: while a garbage collection mark pb-api
 // lost track of (started, with no outcome) may still be under way, on any
-// node, a push or a new site is refused with a 503 until its deadline.
+// node, a push, a new site or a site deletion is refused with a 503 until its
+// deadline.
 func TestLostMarkRefusesReferenceWrites(t *testing.T) {
 	each(t, func(t *testing.T, h *harness) {
 		alice := h.signUp("alice")
 		id, first := alice.createProject("A", corpusDocument(t, "valid/empty.json"))
+		alice.site("old")
 		if err := h.store.CreateAuditEvent(ctxT, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: assetgc.AuditKind,
 			Target: "dry-run false: started, mark lost", CreatedAt: h.clock.now()}); err != nil {
 			t.Fatal(err)
@@ -178,6 +180,11 @@ func TestLostMarkRefusesReferenceWrites(t *testing.T) {
 			t.Errorf("Retry-After %q", after)
 		}
 		expect(t, alice.do("POST", api+"/sites", map[string]any{"name": "news"}), http.StatusServiceUnavailable, "asset-gc-recovering")
+		deleted := alice.do("DELETE", api+"/sites/old", nil)
+		expect(t, deleted, http.StatusServiceUnavailable, "asset-gc-recovering")
+		if deleted.header.Get("Retry-After") == "" {
+			t.Error("a refused site deletion has no Retry-After")
+		}
 		h.clock.advance(assetgc.MarkWindow)
 		expect(t, alice.push(id, "main", first, corpusDocument(t, "valid/empty.json")), http.StatusCreated, "")
 	})

@@ -103,7 +103,7 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request, rq *request)
 	// sent (store.RefTx).
 	err := s.refWriteTx(r, rq, func(q store.Queries) error { return q.DeleteSite(ctx, rq.res.Site.ID) })
 	if err != nil {
-		s.fail(w, r, err)
+		s.failTx(w, r, err)
 		return
 	}
 	s.audit(ctx, rq, "site-delete", rq.actor.User.ID, rq.res.Site.ID)

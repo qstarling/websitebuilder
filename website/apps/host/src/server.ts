@@ -473,7 +473,8 @@ export function createHost(config: HostConfig): Host {
         const files = (body as { files?: unknown } | null)?.files;
         const production = (body as { production?: unknown } | null)?.production === true;
         if (production) authorise(auth, site, 'promote');
-        const { deploy, missing } = await store.createDeploy(site, files, production, auth.via === 'deploy-token' ? auth.claims.sub : undefined);
+        const token = auth.via === 'deploy-token' ? auth.claims : undefined;
+        const { deploy, missing } = await store.createDeploy(site, files, production, token?.sub, token?.iat);
         log({ msg: 'deploy started', site, deploy: deploy.id, files: deploy.fileCount, missing: missing.length, production, ...who(auth) });
         sendJson(res, 201, { deploy: describeDeploy(deploy, (await store.getSite(site)).production), missing });
         return;

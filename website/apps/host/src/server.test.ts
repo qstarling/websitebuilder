@@ -77,6 +77,14 @@ describe('serving sites', () => {
     expect((await get('/')).headers['cache-control']).toBe('public, max-age=0, must-revalidate');
   });
 
+  it('serves a file whose extension names an Object property as application/octet-stream', async () => {
+    await t.deploy('blog', { ...site, 'file.constructor': 'c', 'file.__proto__': 'p', 'file.toString': 's' }, true);
+    for (const [path, text] of [['/file.constructor', 'c'], ['/file.__proto__', 'p'], ['/file.toString', 's']]) {
+      const res = await t.request('GET', path, { host: 'blog.localhost' });
+      expect([res.status, res.text, res.headers['content-type']]).toEqual([200, text, 'application/octet-stream']);
+    }
+  });
+
   it('never leaves the deploy\'s own files', async () => {
     await t.deploy('blog', site, true);
     for (const path of ['/../../etc/passwd', '/%2e%2e/%2e%2e/etc/passwd', '/..%2f..%2fstore.json', '/about/%2e%2e/index.html', '/%00', '/%E0%A4%A']) {
@@ -212,9 +220,11 @@ describe('the linked files', () => {
       await shared.deploy('blog', { 'index.html': '<img srcset="https://assets.example/files/hero-640w.0123456789ab.avif 640w">', 'about/index.html': 'none' }, true);
       await shared.deploy('blog', { 'index.html': '<a href="/files/cube.ba9876543210.glb">', 'feed.xml': 'hero-640w.0123456789ab.avif' });
       await deployTo(shared.store, 'other', { 'app.js': 'load("logo-320w.aaaaaaaaaaaa.png")', 'x.png': 'pic-320w.bbbbbbbbbbbb.png' }, { finish: false });
-      // A deploy token's user is recorded as the deploy's deployer.
-      const byAlice = await shared.deploy('blog', { 'index.html': '<img src="/files/alice-320w.cccccccccccc.webp">' }, false, signer.token({ site: 'blog' }));
-      expect((await shared.store.getDeploy('blog', byAlice.id))?.deployer).toBe('usr_alice');
+      // A deploy token's user is recorded as the deploy's deployer, with when the token was issued.
+      const issuedAt = '2026-01-02T03:04:05.000Z';
+      const iat = Date.parse(issuedAt) / 1000;
+      const byAlice = await shared.deploy('blog', { 'index.html': '<img src="/files/alice-320w.cccccccccccc.webp">' }, false, signer.token({ site: 'blog', iat, nbf: iat }));
+      expect(await shared.store.getDeploy('blog', byAlice.id)).toMatchObject({ deployer: 'usr_alice', deployerTokenIssuedAt: issuedAt });
       const files = (host = 'localhost:8790', token = gc) =>
         shared.request('GET', '/v1/admin/linked-files', { host, headers: { authorization: `Bearer ${token}` } });
       // In all, and by site: pb-api counts each site's for its members' and deployers' assets alone, and those of
@@ -226,7 +236,7 @@ describe('the linked files', () => {
             files: ['alice-320w.cccccccccccc.webp', 'cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'],
             deployers: ['usr_alice'],
             unscoped: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'],
-            byDeployer: { usr_alice: [{ at: byAlice.createdAt, files: ['alice-320w.cccccccccccc.webp'] }] },
+            byDeployer: { usr_alice: [{ at: byAlice.createdAt, issuedAt, files: ['alice-320w.cccccccccccc.webp'] }] },
           },
           other: { files: ['logo-320w.aaaaaaaaaaaa.png'], deployers: [], unscoped: ['logo-320w.aaaaaaaaaaaa.png'], byDeployer: {} },
         },

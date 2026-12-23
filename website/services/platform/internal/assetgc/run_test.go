@@ -244,8 +244,9 @@ func TestLinkedFilesAreScopedBySite(t *testing.T) {
 }
 
 // A site name deleted and taken again keeps its deploys on pb-host: those
-// made before this site count for everyone's, and give their makers no say
-// over the site's other files unless they have deployed to it since. Deploys
+// made before this site, or with a deploy token issued before it, count for
+// everyone's, and give their makers no say over the site's other files unless
+// they have deployed to it since with a token issued since. Deploys
 // in a shape pb-api does not know count all the site's files for everyone's.
 func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
 	e := newEnv(t)
@@ -265,13 +266,15 @@ func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
 			"files": []string{"carol-1w.dddddddddddd.png", "new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png", "older-1w.eeeeeeeeeeee.png", "wiki-1w.ffffffffffff.png"}, "hold": "hold-1",
 			"sites": map[string]any{
 				"blog": map[string]any{
-					"files":     []string{"carol-1w.dddddddddddd.png", "new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png", "older-1w.eeeeeeeeeeee.png"},
-					"deployers": []string{"usr_bob", "usr_carol", "usr_dave"}, "unscoped": []string{},
+					"files":     []string{"carol-1w.dddddddddddd.png", "erin-1w.aaaaaaaaaaae.png", "new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png", "older-1w.eeeeeeeeeeee.png"},
+					"deployers": []string{"usr_bob", "usr_carol", "usr_dave", "usr_erin"}, "unscoped": []string{},
 					"byDeployer": map[string]any{
 						"usr_carol": []map[string]any{
 							{"at": e.now.Add(-48 * time.Hour), "files": []string{"old-1w.cccccccccccc.png"}},
-							{"at": e.now.Add(-time.Minute), "files": []string{"carol-1w.dddddddddddd.png"}},
+							{"at": e.now.Add(-time.Minute), "issuedAt": e.now.Add(-2 * time.Minute), "files": []string{"carol-1w.dddddddddddd.png"}},
 						},
+						// Made since, with a token issued for the site before it, still valid: no say.
+						"usr_erin": []map[string]any{{"at": e.now.Add(-time.Minute), "issuedAt": e.now.Add(-2 * time.Hour), "files": []string{"erin-1w.aaaaaaaaaaae.png"}}},
 						"usr_bob":  []map[string]any{{"at": e.now.Add(-time.Minute), "files": []string{"new-1w.bbbbbbbbbbbb.png"}}},
 						"usr_dave": []map[string]any{{"at": e.now.Add(-72 * time.Hour), "files": []string{"older-1w.eeeeeeeeeeee.png"}}},
 					}},
@@ -307,7 +310,7 @@ func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
 	live := marks[0].Live
 	users := []string{e.user.ID, "usr_bob", "usr_carol"}
 	slices.Sort(users)
-	if !slices.Equal(live.Files, []string{"docs-1w.aaaaaaaaaaab.png", "news-1w.aaaaaaaaaaac.png", "old-1w.cccccccccccc.png",
+	if !slices.Equal(live.Files, []string{"docs-1w.aaaaaaaaaaab.png", "erin-1w.aaaaaaaaaaae.png", "news-1w.aaaaaaaaaaac.png", "old-1w.cccccccccccc.png",
 		"older-1w.eeeeeeeeeeee.png", "wiki-1w.ffffffffffff.png"}) ||
 		len(live.Scoped) != 3 || !slices.Equal(live.Scoped[0].Users, users) || !slices.Equal(live.Scoped[1].Users, []string{"usr_bob"}) ||
 		!slices.Equal(live.Scoped[1].Files, []string{"shop-1w.aaaaaaaaaaad.png"}) || !slices.Equal(live.Scoped[2].Users, []string{e.user.ID}) {
@@ -539,6 +542,31 @@ func TestLostMarkIsAbandonedAtItsDeadline(t *testing.T) {
 	}
 	if lost, until, err := LostMarks(ctx, e.st, time.Now()); err != nil || lost != nil || !until.IsZero() {
 		t.Errorf("after its deadline: lost %q until %v: %v", lost, until, err)
+	}
+}
+
+// A real mark does not start while one pb-api lost track of may still be
+// under way: it neither asks pb-host for a hold, which would replace the lost
+// mark's, nor sends anything, and says when to try again. A dry run still runs.
+func TestNoRealMarkWhileOneIsLost(t *testing.T) {
+	e := newEnv(t)
+	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now.Add(-time.Hour))
+	at := store.Now().Add(-time.Minute)
+	if err := e.st.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: auditStarted + ", mark lost", CreatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	var marks []Mark
+	host, calls := fakeHostCalls(t, e, "deployed-64w.eeeeeeeeeeee.jpg")
+	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL, HostURL: host.URL}
+	_, err := r.Run(ctx, e.now, false)
+	if err == nil || !strings.Contains(err.Error(), "lost track") || !strings.Contains(err.Error(), at.Add(MarkWindow).Format(time.RFC3339)) {
+		t.Errorf("%v", err)
+	}
+	if len(marks) != 0 || len(calls.list()) != 0 || len(e.started(t)) != 1 {
+		t.Errorf("%d marks, pb-host's calls %v, started %q", len(marks), calls.list(), e.started(t))
+	}
+	if _, err := r.Run(ctx, e.now, true); err != nil || len(marks) != 1 {
+		t.Errorf("a dry run: %v, %d marks", err, len(marks))
 	}
 }
 
