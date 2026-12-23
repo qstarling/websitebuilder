@@ -176,7 +176,8 @@ function createBoardLoader<T>() {
 
 /**
  * Where a board goes: a note while it loads, an alert with Retry if it did not load, then the board. After Retry,
- * focus stays with it: on Retry again if it fails again, else on the board.
+ * focus stays with it: on Retry again if it fails again, else on the board. Some browsers (Chromium) keep a failed
+ * module load for the life of the page, so there only a reload brings the board; the alert says so.
  */
 function BoardSlot<T extends { element: HTMLElement }>(props: { board: Loaded<T>; retry(): void; children(board: T): JSX.Element }) {
   let retried = false;
@@ -184,7 +185,7 @@ function BoardSlot<T extends { element: HTMLElement }>(props: { board: Loaded<T>
     <Switch>
       <Match when={props.board === 'failed'}>
         <div class="lock-alert" role="alert">
-          <p>The board could not load. Check the connection, then retry.</p>
+          <p>The board could not load. Check the connection, then retry. If it still does not load, reload the page.</p>
           <button type="button" class="button small" ref={(button) => { if (retried) focusSoon(button); }} onClick={() => { retried = true; props.retry(); }}>Retry</button>
         </div>
       </Match>

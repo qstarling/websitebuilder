@@ -339,42 +339,44 @@ describe('locked content in the editor', () => {
     }
   });
 
-  it('says when the board does not load, with Retry, which loads it', async () => {
+  it('says when the board does not load, with Retry, and loads it after a reload', async () => {
     const rules = (game: string) => `**/puzzle-lock/dist/rules/${game}.js*`;
+    const unavailable = 'The board could not load. Check the connection, then retry. If it still does not load, reload the page.';
     await page.route(rules('chess'), (route) => route.abort());
     await page.getByRole('button', { name: '+ locked content' }).click();
     const failed = adding().getByRole('alert');
-    await expect.poll(() => failed.locator('p').textContent()).toBe('The board could not load. Check the connection, then retry.');
+    await expect.poll(() => failed.locator('p').textContent()).toBe(unavailable);
+    // Failing again, focus stays on Retry. The clicked button keeps focus until the retry replaces it, so wait for that.
     const first = await failed.getByRole('button', { name: 'Retry' }).elementHandle();
     await first!.click();
-    // Failing again, focus stays on Retry; loaded, it moves to the board. The clicked button keeps focus until the
-    // retry replaces it, so wait for that first: a click before the retry has failed would share its import.
     await expect.poll(() => first!.evaluate((button) => button.isConnected)).toBe(false);
     await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Retry');
+    // Chromium keeps a failed module load for the life of the page (WebKit and Firefox retry it), so a reload is what
+    // reliably brings the board back, as the alert says.
     await page.unroute(rules('chess'));
-    await failed.getByRole('button', { name: 'Retry' }).click();
+    await adding().getByRole('button', { name: 'Close' }).click();
+    await page.reload();
+    await page.getByRole('button', { name: '+ locked content' }).click();
     await adding().getByRole('button', { name: 'Start playing' }).waitFor();
     expect(await failed.count()).toBe(0);
-    await expect.poll(() => page.evaluate(() => document.activeElement?.closest('[role="grid"]') !== null)).toBe(true);
     await adding().getByRole('button', { name: 'Close' }).click();
 
-    // Unlocking to edit after a reload, whose page has not loaded the game's rules yet.
+    // Unlocking to edit after a reload, whose page has not loaded the game's rules yet: the backup is off until the
+    // board loads. Selected from the layers list, as the other reload tests do.
     await addRecallLock('# Pancakes\n\nSECRET-MARKER');
     await saved();
+    const unlock = async () => {
+      await page.locator('.layer-item', { hasText: 'Secret recipe' }).click();
+      await page.getByRole('button', { name: 'Unlock to edit' }).click();
+    };
     await page.reload();
     await page.route(rules('tictactoe'), (route) => route.abort());
-    // The canvas can be redrawn while the reloaded project opens (slowest in WebKit), dropping a click on its first
-    // frame, so select the block until the Inspector shows it.
-    const unlock = page.getByRole('button', { name: 'Unlock to edit' });
-    await expect.poll(async () => {
-      await canvas().locator('.pb-locked').click();
-      return unlock.isVisible();
-    }).toBe(true);
-    await unlock.click();
-    await editing().getByRole('alert').getByRole('button', { name: 'Retry' }).waitFor();
+    await unlock();
+    await expect.poll(() => editing().getByRole('alert').locator('p').textContent()).toBe(unavailable);
     expect(await editing().getByLabel('Solution backup file').isDisabled()).toBe(true);
     await page.unroute(rules('tictactoe'));
-    await editing().getByRole('alert').getByRole('button', { name: 'Retry' }).click();
+    await page.reload();
+    await unlock();
     await play(editing(), ['4', '0', '8']);
   });
 
