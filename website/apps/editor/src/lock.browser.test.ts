@@ -345,8 +345,11 @@ describe('locked content in the editor', () => {
     await page.getByRole('button', { name: '+ locked content' }).click();
     const failed = adding().getByRole('alert');
     await expect.poll(() => failed.locator('p').textContent()).toBe('The board could not load. Check the connection, then retry.');
-    await failed.getByRole('button', { name: 'Retry' }).click();
-    // Failing again, focus stays on Retry; loaded, it moves to the board.
+    const first = await failed.getByRole('button', { name: 'Retry' }).elementHandle();
+    await first!.click();
+    // Failing again, focus stays on Retry; loaded, it moves to the board. The clicked button keeps focus until the
+    // retry replaces it, so wait for that first: a click before the retry has failed would share its import.
+    await expect.poll(() => first!.evaluate((button) => button.isConnected)).toBe(false);
     await expect.poll(() => page.evaluate(() => document.activeElement?.textContent)).toBe('Retry');
     await page.unroute(rules('chess'));
     await failed.getByRole('button', { name: 'Retry' }).click();
@@ -357,10 +360,17 @@ describe('locked content in the editor', () => {
 
     // Unlocking to edit after a reload, whose page has not loaded the game's rules yet.
     await addRecallLock('# Pancakes\n\nSECRET-MARKER');
+    await saved();
     await page.reload();
     await page.route(rules('tictactoe'), (route) => route.abort());
-    await canvas().locator('.pb-locked').click();
-    await page.getByRole('button', { name: 'Unlock to edit' }).click();
+    // The canvas can be redrawn while the reloaded project opens (slowest in WebKit), dropping a click on its first
+    // frame, so select the block until the Inspector shows it.
+    const unlock = page.getByRole('button', { name: 'Unlock to edit' });
+    await expect.poll(async () => {
+      await canvas().locator('.pb-locked').click();
+      return unlock.isVisible();
+    }).toBe(true);
+    await unlock.click();
     await editing().getByRole('alert').getByRole('button', { name: 'Retry' }).waitFor();
     expect(await editing().getByLabel('Solution backup file').isDisabled()).toBe(true);
     await page.unroute(rules('tictactoe'));

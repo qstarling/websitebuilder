@@ -37,7 +37,7 @@ describe('locked blocks', () => {
     );
     expect(lockData(result.html)).toEqual({ version: 1, blockId: 'secret', basePath: '/blog', lock });
     // Only a JSON script: nothing on the page runs or loads without the runtime's own boot script.
-    expect(result.html.match(/<script[^>]*>/g)).toEqual(['<script type="application/json" class="pb-lock-data">']);
+    expect(result.html.match(/<script\b[^>]*>/gi)).toEqual(['<script type="application/json" class="pb-lock-data">']);
     expect(result.css).toContain('.pb-lock-label');
   });
 

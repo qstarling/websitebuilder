@@ -40,7 +40,7 @@ describe('publishing locked content', () => {
     expect(text(result, 'about/index.html')).not.toContain('<script');
     // No Wasm, no eval and no inline script: a script-src 'self' policy is enough, so there is nothing to warn about.
     expect(result.warnings).toEqual([]);
-    for (const script of home.match(/<script[^>]*>/g)!) expect(script).toMatch(/^<script (?:type="application\/json" class="pb-lock-data"|type="module" src="\/site\/assets\/[^"]+")>$/);
+    for (const script of home.match(/<script\b[^>]*>/gi)!) expect(script).toMatch(/^<script (?:type="application\/json" class="pb-lock-data"|type="module" src="\/site\/assets\/[^"]+")>$/);
   });
 
   it('writes no runtime for a site without locks, even when it is given', () => {
