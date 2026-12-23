@@ -1,8 +1,11 @@
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parseDomainMap, type DomainMap } from './domain-map.js';
+import { DEFAULT_CSP } from './headers.js';
 import { HostStore } from './store.js';
-import { createHost, hostName } from './server.js';
-import { TOKEN, sha256, startTestHost, tempDir, type TestHost } from './test/helpers.js';
+import { createHost, hostName, type HostConfig } from './server.js';
+import { TOKEN, deployTo, serveOnce, sha256, startTestHost, tempDir, testSigner, type TestHost } from './test/helpers.js';
 
 let t: TestHost;
 beforeEach(async () => {
@@ -74,6 +77,14 @@ describe('serving sites', () => {
     expect((await get('/')).headers['cache-control']).toBe('public, max-age=0, must-revalidate');
   });
 
+  it('serves a file whose extension names an Object property as application/octet-stream', async () => {
+    await t.deploy('blog', { ...site, 'file.constructor': 'c', 'file.__proto__': 'p', 'file.toString': 's' }, true);
+    for (const [path, text] of [['/file.constructor', 'c'], ['/file.__proto__', 'p'], ['/file.toString', 's']]) {
+      const res = await t.request('GET', path, { host: 'blog.localhost' });
+      expect([res.status, res.text, res.headers['content-type']]).toEqual([200, text, 'application/octet-stream']);
+    }
+  });
+
   it('never leaves the deploy\'s own files', async () => {
     await t.deploy('blog', site, true);
     for (const path of ['/../../etc/passwd', '/%2e%2e/%2e%2e/etc/passwd', '/..%2f..%2fstore.json', '/about/%2e%2e/index.html', '/%00', '/%E0%A4%A']) {
@@ -113,6 +124,157 @@ describe('serving sites', () => {
     const started = await t.api('POST', '/v1/sites/blog/deploys', { files: [{ path: 'index.html', sha256: sha256('new'), size: 3 }] });
     const id = started.json().deploy.id;
     expect((await t.request('GET', '/', { host: `${id}--blog.localhost` })).status).toBe(404);
+  });
+});
+
+describe('security headers', () => {
+  const policy = (name: string) => `default-src 'none'; script-src 'self'${name === '3d' ? " 'wasm-unsafe-eval'" : ''}; upgrade-insecure-requests`;
+  const pages = {
+    ...site,
+    'scene/index.html': '<h1>3D</h1>',
+    'scene/worker.js': 'onmessage = () => {};',
+    _headers: [
+      '# from the publisher',
+      '/',
+      `  Content-Security-Policy: ${policy('text')}`,
+      '  Set-Cookie: session=1; Domain=localhost',
+      '/scene/',
+      `  content-security-policy: ${policy('3d')}`,
+      '/404.html',
+      `  Content-Security-Policy: ${policy('text')}`,
+      '/*',
+      '  Access-Control-Allow-Origin: *',
+      '/gone/',
+      `  Content-Security-Policy: ${policy('text')}`,
+      '/scene/worker.js',
+      `  Content-Security-Policy: ${policy('text')}`,
+      '',
+    ].join('\n'),
+  };
+
+  it('sends each page its policy from _headers, drops every other header, and never serves the file', async () => {
+    const deploy = await t.deploy('blog', pages, true);
+    expect(deploy.warnings).toEqual([
+      '_headers line 4: the header "Set-Cookie" is not sent; the host takes only Content-Security-Policy from _headers.',
+      '_headers line 9: only exact paths are used, not "/*".',
+      '_headers line 11: no file of the deploy is served at /gone/.',
+    ]);
+    const csp = async (path: string, host = 'blog.localhost') => (await t.request('GET', path, { host })).headers['content-security-policy'];
+    // Over plain http, without the upgrade to https.
+    expect(await csp('/')).toBe("default-src 'none'; script-src 'self'");
+    expect(await csp('/scene')).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'");
+    expect(await csp('/scene/', `${deploy.id}--blog.localhost`)).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'");
+    expect(await csp('/nope')).toBe("default-src 'none'; script-src 'self'");
+    // Pages _headers does not name, and other files, get the host's default.
+    expect(await csp('/about/')).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(await csp('/feed.xml')).toContain("default-src 'none'");
+    // A policy for a file that is not a page is not sent: the worker keeps the host's.
+    expect(await csp('/scene/worker.js')).toContain("script-src 'self' 'wasm-unsafe-eval'; style-src");
+    const home = await t.request('GET', '/', { host: 'blog.localhost' });
+    expect(home.headers['set-cookie']).toBeUndefined();
+    expect(home.headers['access-control-allow-origin']).toBeUndefined();
+    expect(home.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(home.headers['cross-origin-opener-policy']).toBe('same-origin');
+    expect(home.headers['permissions-policy']).toContain('camera=()');
+    expect(home.headers['strict-transport-security']).toBeUndefined();
+    const hidden = await t.request('GET', '/_headers', { host: 'blog.localhost' });
+    expect(hidden.status).toBe(404);
+    expect(hidden.text).toBe('<h1>lost</h1>');
+  });
+
+  it('falls back to the default for a deploy finished before the host read _headers', async () => {
+    const deploy = await t.deploy('blog', pages, true);
+    const path = join(t.root, 'sites', 'blog', 'deploys', `${deploy.id}.json`);
+    const { headers: _headers, warnings: _warnings, linkedFiles: _linked, ...old } = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify(old));
+    const fresh = await HostStore.open(t.root);
+    const host = createHost({ store: fresh, sitesUrl: 'http://localhost:8790', allowedOrigins: [], token: TOKEN });
+    const res = await serveOnce(host, '/', 'blog.localhost');
+    expect(res.headers['content-security-policy']).toContain("'wasm-unsafe-eval'");
+  });
+
+  it('sends HSTS only for https sites, and the policies as written; --csp default and off', async () => {
+    const root = await tempDir();
+    try {
+      const store = await HostStore.open(root);
+      await deployTo(store, 'blog', pages, { production: true });
+      const csp = (config: Partial<HostConfig>) => serveOnce(createHost({ store, sitesUrl: 'https://sites.example', allowedOrigins: [], token: TOKEN, ...config }), '/', 'blog.sites.example');
+      const https = await csp({});
+      expect(https.headers['strict-transport-security']).toBe('max-age=31536000');
+      expect(https.headers['content-security-policy']).toBe(policy('text'));
+      expect((await csp({ hstsMaxAge: 0 })).headers['strict-transport-security']).toBeUndefined();
+      expect((await csp({ csp: 'default' })).headers['content-security-policy']).toBe(DEFAULT_CSP);
+      expect((await csp({ csp: 'off' })).headers['content-security-policy']).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the linked files', () => {
+  it('lists the asset files every kept deploy links, for pb-api with its gc token, and only at the host\'s own names', async () => {
+    const signer = testSigner();
+    const gc = signer.token({ sub: 'pb-api', act: ['gc'] });
+    const shared = await startTestHost({ deployKeys: signer.keys });
+    try {
+      await shared.deploy('blog', { 'index.html': '<img srcset="https://assets.example/files/hero-640w.0123456789ab.avif 640w">', 'about/index.html': 'none' }, true);
+      await shared.deploy('blog', { 'index.html': '<a href="/files/cube.ba9876543210.glb">', 'feed.xml': 'hero-640w.0123456789ab.avif' });
+      await deployTo(shared.store, 'other', { 'app.js': 'load("logo-320w.aaaaaaaaaaaa.png")', 'x.png': 'pic-320w.bbbbbbbbbbbb.png' }, { finish: false });
+      // A deploy token's user is recorded as the deploy's deployer, with when the token was issued.
+      const issuedAt = '2026-01-02T03:04:05.000Z';
+      const iat = Date.parse(issuedAt) / 1000;
+      const byAlice = await shared.deploy('blog', { 'index.html': '<img src="/files/alice-320w.cccccccccccc.webp">' }, false, signer.token({ site: 'blog', iat, nbf: iat }));
+      expect(await shared.store.getDeploy('blog', byAlice.id)).toMatchObject({ deployer: 'usr_alice', deployerTokenIssuedAt: issuedAt });
+      const files = (host = 'localhost:8790', token = gc) =>
+        shared.request('GET', '/v1/admin/linked-files', { host, headers: { authorization: `Bearer ${token}` } });
+      // In all, and by site: pb-api counts each site's for its members' and deployers' assets alone, and those of
+      // deploys without a deployer (here the legacy token's) for everyone's.
+      expect((await files()).json()).toEqual({
+        files: ['alice-320w.cccccccccccc.webp', 'cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif', 'logo-320w.aaaaaaaaaaaa.png'],
+        sites: {
+          blog: {
+            files: ['alice-320w.cccccccccccc.webp', 'cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'],
+            deployers: ['usr_alice'],
+            unscoped: ['cube.ba9876543210.glb', 'hero-640w.0123456789ab.avif'],
+            byDeployer: { usr_alice: [{ at: byAlice.createdAt, issuedAt, files: ['alice-320w.cccccccccccc.webp'] }] },
+          },
+          other: { files: ['logo-320w.aaaaaaaaaaaa.png'], deployers: [], unscoped: ['logo-320w.aaaaaaaaaaaa.png'], byDeployer: {} },
+        },
+      });
+      expect((await files('pb-host:8790')).status).toBe(200);
+      expect((await files('localhost:8790', TOKEN)).status).toBe(401);
+      // Only pb-api's own gc token: not a deploy token, not one for a site or with another action, not a user's.
+      for (const claims of [{}, { site: 'blog', act: ['read', 'deploy'] }, { sub: 'pb-api', site: 'blog', act: ['gc'] },
+        { sub: 'pb-api', act: ['gc', 'deploy'] }, { act: ['gc'] }]) {
+        expect((await files('localhost:8790', signer.token(claims))).status).toBe(403);
+      }
+      expect((await files('localhost:8790', signer.token({ sub: 'pb-api', act: ['gc'], aud: 'pb-assets' }))).status).toBe(401);
+      expect((await files('blog.localhost')).status).toBe(404);
+      // The hold and its release: the same token, and only at the host's own names.
+      const post = (route: string, host = 'localhost:8790', token = gc) =>
+        shared.request('POST', route, { host, headers: { authorization: `Bearer ${token}` } });
+      // Sites are read-only.
+      expect((await post('/v1/admin/linked-files/hold', 'blog.localhost')).status).toBe(405);
+      expect((await post('/v1/admin/linked-files/hold', 'localhost:8790', TOKEN)).status).toBe(401);
+      expect((await post('/v1/admin/linked-files/release?hold=x', 'localhost:8790', TOKEN)).status).toBe(401);
+      expect((await post('/v1/admin/linked-files/hold', 'localhost:8790', signer.token({}))).status).toBe(403);
+      const held = await post('/v1/admin/linked-files/hold', 'pb-host:8790');
+      expect(held.status).toBe(200);
+      const { files: heldFiles, sites: heldSites, hold } = held.json() as { files: string[]; sites: object; hold: string };
+      expect({ files: heldFiles, sites: heldSites }).toEqual((await files()).json());
+      expect(hold).toMatch(/^[\w-]{8,}$/);
+      const finish = deployTo(shared.store, 'other', { 'index.html': 'later' });
+      const waited = await Promise.race([finish.then(() => 'finished'), new Promise((resolve) => setTimeout(() => resolve('waiting'), 150))]);
+      expect(waited).toBe('waiting');
+      expect((await post('/v1/admin/linked-files/release?hold=other')).json()).toEqual({});
+      expect((await post(`/v1/admin/linked-files/release?hold=${hold}`, 'pb-host:8790')).json()).toEqual({});
+      await finish;
+    } finally {
+      await shared.close();
+    }
+    // Without deploy keys there is no such route.
+    expect((await t.request('GET', '/v1/admin/linked-files', { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
+    expect((await t.request('POST', '/v1/admin/linked-files/hold', { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(404);
   });
 });
 

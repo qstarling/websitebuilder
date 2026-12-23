@@ -1,6 +1,6 @@
 /**
  * Published pages with 3D scenes in a real browser: the site is published with the real runtime, served over HTTP
- * under a Content Security Policy, and driven with Playwright's Chromium, which draws WebGL2 in software
+ * under a Content Security Policy (and once by pb-host, with the policies the publisher writes), and driven with Playwright's Chromium, which draws WebGL2 in software
  * (SwiftShader). Needs Chromium (`pnpm exec playwright install chromium`); without it every test fails, saying how
  * to install it, unless SKIP_BROWSER=1 is set.
  *
@@ -10,10 +10,15 @@
  * notice, and the fallbacks (no WebGL2, the strict CSP, no JavaScript) still run. On Chromium, which brings
  * SwiftShader, a missing WebGL2 fails instead.
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createEmptyDocument, type Scene3D, type SiteDocument } from '@portfolio-blog/document';
+import { HostStore, createHost, type Host } from '@portfolio-blog/host';
 import { publishSite } from '@portfolio-blog/publisher';
 import { chromium, firefox, webkit, type Browser, type BrowserContextOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -154,6 +159,12 @@ interface Opened {
   warnings: string[];
 }
 
+/**
+ * The notice a browser raises when a ResizeObserver callback resizes what it observes: the spec
+ * delivers the rest next frame, so it is not a failure (WebKit reports it as an uncaught error).
+ */
+const RESIZE_LOOP = /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)\.?$/;
+
 /** Opens the home page in a fresh context, collecting uncaught errors and console warnings. */
 async function open(options: BrowserContextOptions = {}, query = ''): Promise<Opened> {
   const context = await browser!.newContext({ viewport: { width: 800, height: 600 }, ...options });
@@ -162,6 +173,7 @@ async function open(options: BrowserContextOptions = {}, query = ''): Promise<Op
   const uncaught: string[] = [];
   const warnings: string[] = [];
   page.on('pageerror', (error) => {
+    if (RESIZE_LOOP.test(error.message)) return;
     errors.push(error.message);
     uncaught.push(error.message);
   });
@@ -470,7 +482,9 @@ describe('published 3D scenes', () => {
     });
     const page = await context.newPage();
     const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('pageerror', (error) => {
+      if (!RESIZE_LOOP.test(error.message)) errors.push(error.message);
+    });
     await page.goto(`${origin}/`);
     await figure(page).scrollIntoViewIfNeeded();
     await expect.poll(() => status(page)).toBe('poster');
@@ -536,6 +550,63 @@ describe('published 3D scenes', () => {
     expect(await figure(page).locator('[data-pb-hotspot-id="about"] a').isVisible()).toBe(true);
     expect(await figure(page).getAttribute('aria-busy')).toBeNull();
     await page.context().close();
+  });
+});
+
+describe('a 3D page served by pb-host', () => {
+  /** The pb-host serving the published site `cubes`, with the policies the publisher wrote in `_headers`. */
+  async function hostSite(doc: SiteDocument): Promise<{ url: string; close: () => Promise<void> }> {
+    const result = publishSite(doc, { sceneRuntime: sceneRuntimeFiles() });
+    if (!result.ok) throw new Error(result.errors.map((error) => error.message).join('\n'));
+    const root = await mkdtemp(join(tmpdir(), 'pb-host-'));
+    const store = await HostStore.open(root);
+    const files = new Map<string, string | Uint8Array>([...result.files.map((file) => [file.path, file.content] as const), ['models/cube.glb', cubeGlb()]]);
+    const hash = (content: string | Uint8Array) => createHash('sha256').update(content).digest('hex');
+    const list = [...files].map(([path, content]) => ({ path, sha256: hash(content), size: Buffer.byteLength(content) }));
+    const { deploy, missing } = await store.createDeploy('cubes', list, true);
+    for (const content of files.values()) {
+      if (missing.includes(hash(content))) await store.putBlob('cubes', deploy.id, hash(content), (async function* () { yield Buffer.from(content); })());
+    }
+    await store.finishDeploy('cubes', deploy.id);
+    let handle: Host['handle'] = () => undefined;
+    const hostServer = createServer((req, res) => handle(req, res));
+    await new Promise<void>((resolve) => hostServer.listen(0, '127.0.0.1', resolve));
+    const { port } = hostServer.address() as AddressInfo;
+    handle = createHost({ store, sitesUrl: `http://localhost:${port}`, allowedOrigins: [] }).handle;
+    return {
+      url: `http://cubes.localhost:${port}`,
+      close: async () => {
+        hostServer.closeAllConnections();
+        await new Promise((resolve) => hostServer.close(resolve));
+        await rm(root, { recursive: true, force: true });
+      },
+    };
+  }
+
+  const compileWasm = (page: Page) =>
+    page.evaluate(() => WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(() => 'compiled', (error: unknown) => String(error)));
+
+  itLive('draws the scene under its page\'s policy, while a text page of the site may not compile Wasm', async () => {
+    const site = await hostSite(siteDoc([scene('a')]));
+    const context = await browser!.newContext({ viewport: { width: 800, height: 600 } });
+    try {
+      const page = await context.newPage();
+      const violations: string[] = [];
+      page.on('console', (message) => {
+        if (message.text().includes('Content Security Policy')) violations.push(message.text());
+      });
+      const home = await page.goto(`${site.url}/`);
+      expect(home?.headers()['content-security-policy']).toContain("script-src 'self' 'wasm-unsafe-eval'");
+      await ready(page);
+      expect(await compileWasm(page)).toBe('compiled');
+      expect(violations).toEqual([]);
+      const about = await page.goto(`${site.url}/about/`);
+      expect(about?.headers()['content-security-policy']).toContain("script-src 'self';");
+      expect(await compileWasm(page)).toMatch(/CompileError|EvalError/);
+    } finally {
+      await context.close();
+      await site.close();
+    }
   });
 });
 

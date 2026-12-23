@@ -71,14 +71,24 @@ func checkLedger(report *store.Report, path string) {
 	if whole < len(data) {
 		report.Warnings = append(report.Warnings, "ledger.jsonl: the last line is incomplete; pb-assets serve cuts it off")
 	}
-	orphans := 0
+	// Replayed in order, as the server does: a freed line takes its upload out.
+	held := map[[2]string]bool{}
 	for _, e := range entries {
-		if !report.Hashes[e.SHA256] {
-			orphans++
+		if key := [2]string{e.Sub, e.SHA256}; held[key] == e.Freed {
+			held[key] = !e.Freed
+		}
+	}
+	orphans, uploads := 0, 0
+	for key, ok := range held {
+		if ok {
+			uploads++
+			if !report.Hashes[key[1]] {
+				orphans++
+			}
 		}
 	}
 	if orphans > 0 {
-		report.Notes = append(report.Notes, fmt.Sprintf("%d of the ledger's %d uploads have no asset record", orphans, len(entries)))
+		report.Notes = append(report.Notes, fmt.Sprintf("%d of the ledger's %d uploads have no asset record", orphans, uploads))
 	}
 }
 

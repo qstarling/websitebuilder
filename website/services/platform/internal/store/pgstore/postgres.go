@@ -5,6 +5,7 @@ package pgstore
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,6 +86,39 @@ func (s *Store) DB() *sql.DB { return s.db }
 
 func (s *Store) Tx(ctx context.Context, fn func(store.Queries) error) error {
 	return store.RunTx(ctx, s.db, func(tx *sql.Tx) error { return fn(queries{db.New(tx)}) })
+}
+
+func (s *Store) RefTx(ctx context.Context, fn func(store.Queries) error) error {
+	return store.RunTx(ctx, s.db, func(tx *sql.Tx) error {
+		q := queries{db.New(tx)}
+		if err := q.q.LockSchemaKeyShared(ctx, store.LockAssetRefs); err != nil {
+			return mapErr(err)
+		}
+		return fn(q)
+	})
+}
+
+// HoldAssetRefs holds the lock alone on a connection of its own, across
+// transactions, so that what fn writes with q is committed at once, while it
+// holds.
+func (s *Store) HoldAssetRefs(ctx context.Context, fn func(store.Queries) error) (err error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	q := queries{db.New(conn)}
+	if err := q.q.LockSchemaKeySession(ctx, store.LockAssetRefs); err != nil {
+		return mapErr(err)
+	}
+	defer func() {
+		if uerr := q.q.UnlockSchemaKeySession(context.WithoutCancel(ctx), store.LockAssetRefs); uerr != nil {
+			// A connection that may still hold the lock does not go back to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, uerr)
+		}
+	}()
+	return fn(q)
 }
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }

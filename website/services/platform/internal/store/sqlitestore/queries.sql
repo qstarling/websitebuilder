@@ -269,6 +269,9 @@ DELETE FROM configurations WHERE id = ?;
 -- name: CreateAuditEvent :exec
 INSERT INTO audit_events (id, user_id, kind, target, ip_prefix, request_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?);
 
+-- name: ListAuditEventsOfKindSince :many
+SELECT * FROM audit_events WHERE kind = sqlc.arg(kind) AND created_at >= sqlc.arg(since) ORDER BY created_at, id;
+
 -- name: CreateAPIToken :exec
 INSERT INTO api_tokens (id, user_id, name, secret_hash, scopes, all_sites, created_at, expires_at, last_used_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
@@ -412,6 +415,12 @@ WHERE project_id > sqlc.arg(after_project_id)
 ORDER BY project_id, sha256
 LIMIT sqlc.arg(row_limit);
 
+-- name: ListLiveBlobsOfRevisionsSince :many
+SELECT DISTINCT b.* FROM revisions r
+JOIN document_blobs b ON b.project_id = r.project_id AND b.sha256 = r.blob_sha256
+WHERE r.created_at >= sqlc.arg(since) AND b.pruned_at IS NULL
+ORDER BY b.project_id, b.sha256;
+
 -- name: ListConfigurationHeads :many
 SELECT c.id, c.project_id, c.name, c.revision_id, CAST(COALESCE(r.project_id, '') AS TEXT) AS revision_project_id
 FROM configurations c LEFT JOIN revisions r ON r.id = c.revision_id
@@ -461,3 +470,12 @@ WHERE project_id IN (SELECT p.id FROM projects p WHERE p.id = sqlc.arg(project_i
 
 -- name: PurgeProject :execrows
 DELETE FROM projects WHERE id = sqlc.arg(project_id) AND deleted_at < sqlc.arg(deleted_before);
+
+-- name: InsertSettingIfAbsent :exec
+INSERT INTO settings (key, value) VALUES (sqlc.arg(key), sqlc.arg(value)) ON CONFLICT (key) DO NOTHING;
+
+-- name: GetSetting :one
+SELECT value FROM settings WHERE key = sqlc.arg(key);
+
+-- name: DeleteSetting :exec
+DELETE FROM settings WHERE key = sqlc.arg(key);

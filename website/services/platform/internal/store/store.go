@@ -41,6 +41,12 @@ const (
 // Lock keys for Queries.LockKey.
 const LockSignup = "signup"
 
+// LockAssetRefs is held shared by each write that may store a document naming
+// assets (Store.RefTx), and alone by a garbage collection mark from its last
+// look at the documents until pb-assets answers (Store.HoldAssetRefs): no
+// document pb-assets could act on unseen is committed meanwhile.
+const LockAssetRefs = "asset-refs"
+
 // LockUser and LockSite are the lock keys of one user's or site's invariants.
 func LockUser(id string) string { return "user:" + id }
 func LockSite(id string) string { return "site:" + id }
@@ -322,6 +328,16 @@ type Store interface {
 	Queries
 	// Tx runs fn in a transaction, committed when fn returns nil.
 	Tx(ctx context.Context, fn func(q Queries) error) error
+	// RefTx is Tx for a write that may store a document naming assets (a
+	// push, a new project), or add a site or a member, whose assets the
+	// site's deploys then keep: it waits while HoldAssetRefs runs.
+	RefTx(ctx context.Context, fn func(q Queries) error) error
+	// HoldAssetRefs runs fn once every RefTx under way has ended, and lets
+	// none begin until it returns: what fn reads with q holds every document
+	// committed before it ends, and what fn writes with q is committed at
+	// once, while it holds. Across processes and, on PostgreSQL (an advisory
+	// lock its connection holds), across nodes.
+	HoldAssetRefs(ctx context.Context, fn func(q Queries) error) error
 	Ping(ctx context.Context) error
 	// OpenConnections is the pool's open connections, for a metric.
 	OpenConnections() int
@@ -477,6 +493,9 @@ type Queries interface {
 	DeleteConfiguration(ctx context.Context, id string) error
 
 	CreateAuditEvent(ctx context.Context, e AuditEvent) error
+	// ListAuditEventsOfKindSince lists the events of kind created at or after
+	// since, oldest first.
+	ListAuditEventsOfKindSince(ctx context.Context, kind string, since time.Time) ([]AuditEvent, error)
 
 	// CreateAPIToken stores a token and its sites (t.Sites' IDs).
 	CreateAPIToken(ctx context.Context, t APIToken) error
@@ -537,4 +556,14 @@ type Queries interface {
 	// deletedBefore: its configurations, revisions, blobs and itself.
 	// ErrNotFound for any other project. Run it in a transaction.
 	PurgeProject(ctx context.Context, id string, deletedBefore time.Time) error
+
+	// Asset garbage collection.
+	// ListLiveBlobsOfRevisionsSince lists the unpruned documents of the
+	// revisions created at or after since.
+	ListLiveBlobsOfRevisionsSince(ctx context.Context, since time.Time) ([]Blob, error)
+	// Setting is the value stored under key, storing value first when there
+	// is none: the first caller's value wins.
+	Setting(ctx context.Context, key, value string) (string, error)
+	// DeleteSetting forgets the value stored under key, if any.
+	DeleteSetting(ctx context.Context, key string) error
 }

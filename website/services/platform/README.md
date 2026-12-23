@@ -29,6 +29,7 @@ go run ./cmd/pb-api restore -from backups/2026-12-01.db -force # with pb-api sto
 go run ./cmd/pb-api check                                      # check the database (SQLite or PostgreSQL)
 go run ./cmd/pb-api check -after-restore                       # after pg_restore: end restored credentials, review, check
 go run ./cmd/pb-api retention run -dry-run                     # what retention would prune and purge now
+go run ./cmd/pb-api assets gc -out live.json                   # the assets every kept document uses, as pb-assets is sent them
 go run ./cmd/pb-load -url https://staging.example.com -users 20 # an editor-like load test, see OPERATIONS.md#capacity
 go run ./cmd/pb-api version -json                              # the build's version, commit, date and Go version
 go run ./cmd/pb-api health -addr 127.0.0.1:8791                # exit 0 if the pb-api there answers /healthz
@@ -54,6 +55,8 @@ Settings that are not secret are flags (`pb-api serve -h` lists them all):
 | `-max-document-mb`, `-quota-mb`, `-max-projects` | 2, 500, 100 | The largest document, an account's storage, and the projects an account may own. |
 | `-limit` | | A rate limit, `<bucket>=<N>/<s\|m\|h>`, such as `project-push=720/h` (repeatable). The buckets and their defaults are under [Security](#security) and in [OPERATIONS.md](OPERATIONS.md#configure); an unknown or repeated bucket is refused. |
 | `-retention`, `-retain-all`, `-retain-daily`, `-purge-deleted-after` | `on`, `14d`, `180d`, `30d` | Prune old autosaves' documents and purge deleted projects; see [OPERATIONS.md](OPERATIONS.md#retention). Durations take a `d` suffix; `0` keeps forever. |
+| `-assets-gc`, `-assets-gc-every` | `dry-run`, `24h` | Send pb-assets the assets still in use, so it collects the rest: `off`, `dry-run` (pb-assets only reports) or `on`. See [OPERATIONS.md](OPERATIONS.md#asset-garbage-collection). |
+| `-assets-gc-assets-url`, `-assets-gc-host-url` | `-assets-url`, `-host-url` | pb-assets' and pb-host's addresses as pb-api reaches them, such as `http://pb-assets:8787` on an internal network. |
 | `-db-max-conns` | 20 | The most connections to PostgreSQL, per node. |
 | `-trusted-proxy` | | CIDRs of reverse proxies whose `X-Forwarded-For` is believed. |
 | `-editor-dir`, `-assets-url`, `-host-url` | | Serve the built editor at `/`, its page with `<meta name="pb-api" content="/api/v1">` (replacing any a build wrote), which turns on the editor's accounts and sync. Its Content-Security-Policy lets it reach pb-assets and pb-host at those origins (any localhost port too with `-dev`). `-host-url` and `-assets-url` are also returned with deploy and upload tokens: without them (or a signing key) those endpoints answer `503 not-configured`. They must be https, but for localhost with `-dev`. |
@@ -70,7 +73,7 @@ Secrets come only from the environment, so they never show in a process listing:
 | `PB_API_DATABASE_URL` | `sqlite:./pb-api.db` (default), or `postgres://user:password@host/db`. |
 | `PB_API_SECRET` or `PB_API_SECRET_FILE` | 32 random bytes as hex or base64: the key of the CSRF tokens. |
 | `PB_API_METRICS_TOKEN` | The bearer token `GET /metrics` needs. Unset, `/metrics` answers 404. |
-| `PB_API_HOST_TOKEN` | The bearer token pb-host reads the custom-domain map with (`GET /api/v1/host/domains`). Unset, the map answers 404. |
+| `PB_API_HOST_TOKEN` | The bearer token pb-host reads the custom-domain map with (`GET /api/v1/host/domains`; pb-host's `PB_HOST_DOMAINS_TOKEN`). Unset, the map answers 404. |
 | `PB_API_SIGNING_KEY_FILE` | The Ed25519 key (PKCS #8 PEM) that signs deploy and upload tokens, from `pb-api keys generate`, which writes it with mode 0600 and prints the public key list for pb-host and pb-assets. Unset, no such tokens are issued. |
 
 ## The API
@@ -189,7 +192,8 @@ The server stores the exact bytes it was sent, and serves them back.
   `pbdt1.` and the encoded payload; the algorithm is fixed by the prefix. The payload is `{kid, iss: "pb-api", aud:
   "pb-host"|"pb-assets", sub, site?, act, iat, nbf, exp, jti, rev?, qb?}`, valid 15 minutes. `act` is `read`,
   `read, deploy` or `read, deploy, promote` for a site (production needs the site's owner role and, from an API
-  token, the `promote` scope), or `upload` with `qb`, the user's quota. `internal/tokens` signs and verifies them;
+  token, the `promote` scope), `upload` with `qb`, the user's quota, or `gc` for pb-api itself (`sub: "pb-api"`,
+  valid 5 minutes), which sends pb-assets its garbage collection marks. `internal/tokens` signs and verifies them;
   `testdata/vectors.json` (`go test ./internal/tokens -update` writes it) is run by this verifier, pb-host's and
   pb-assets', so they agree. A token may hold only base64url characters and its two dots, and its payload must be
   exactly what the signer writes (Go's `json.Marshal` of the claims, in their order, printable ASCII without `\`,

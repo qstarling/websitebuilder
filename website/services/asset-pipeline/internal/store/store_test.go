@@ -205,3 +205,79 @@ func TestGetFillsMissingHashes(t *testing.T) {
 		t.Errorf("stored hash replaced with %q", got.Variants[1].SHA256)
 	}
 }
+
+// WriteAtomic syncs the folder once the new content is in place, so a later
+// step (the collector removing a quarantine folder) cannot outlast it.
+func TestWriteAtomicSyncsTheFolderAfterTheRename(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "state.json")
+	var synced []string
+	defer func(old func(string) error) { syncDir = old }(syncDir)
+	syncDir = func(dir string) error {
+		if data, err := os.ReadFile(target); err != nil || string(data) != "new" {
+			t.Errorf("synced before the rename: %q %v", data, err)
+		}
+		synced = append(synced, dir)
+		return errors.New("sync failed")
+	}
+	if err := WriteAtomic(target, []byte("new")); err == nil || len(synced) != 1 || synced[0] != filepath.Dir(target) {
+		t.Fatalf("err %v, synced %v", err, synced)
+	}
+}
+
+// A record whose folder sync fails is in place all the same: Put notes its
+// files first, so the collector does not move one away from it.
+func TestPutNotesFilesWhenTheRecordSyncFails(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset, files := sample()
+	defer s.TrackWrites()()
+	defer func(old func(string) error) { syncDir = old }(syncDir)
+	syncDir = func(dir string) error {
+		if filepath.Base(dir) == "assets" {
+			return errors.New("sync failed")
+		}
+		return nil
+	}
+	if err := s.Put(asset, files); err == nil {
+		t.Fatal("the sync error was lost")
+	}
+	if _, err := s.Get(asset.ID); err != nil {
+		t.Fatalf("the record: %v", err)
+	}
+	s.Exclusive(func(written func(string) bool) error {
+		if !written(asset.File) {
+			t.Error("the record's file was not noted")
+		}
+		return nil
+	})
+}
+
+// A Put whose record is being written when the collector starts tracking is
+// noted all the same: the collector's list of records may not have it.
+func TestPutNotesFilesWhenTrackingStartsDuringIt(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset, files := sample()
+	var stop func()
+	defer func(old func(string) error) { syncDir = old }(syncDir)
+	syncDir = func(dir string) error {
+		if filepath.Base(dir) == "assets" && stop == nil {
+			stop = s.TrackWrites()
+		}
+		return nil
+	}
+	if err := s.Put(asset, files); err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	s.Exclusive(func(written func(string) bool) error {
+		if !written(asset.File) {
+			t.Error("the record's file was not noted")
+		}
+		return nil
+	})
+}

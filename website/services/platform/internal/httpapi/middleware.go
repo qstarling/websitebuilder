@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/assetgc"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/authz"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/observe"
@@ -257,11 +258,39 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, rq *request, 
 // write relies on, since access can change in between. sites are other sites
 // the write locks, which CheckTx locks in a fixed order with the project's own.
 func (s *Server) writeTx(r *http.Request, rq *request, fn func(q store.Queries) error, sites ...string) error {
+	return s.checkedTx(r, rq, s.store.Tx, fn, sites...)
+}
+
+// refWriteTx is writeTx for a write that may store a document naming assets,
+// or add a site member: it waits while a garbage collection mark is being
+// sent (refTx).
+func (s *Server) refWriteTx(r *http.Request, rq *request, fn func(q store.Queries) error) error {
+	return s.checkedTx(r, rq, s.refTx, fn)
+}
+
+// refTx is store.RefTx, refused with a 503 while a garbage collection mark
+// pb-api lost track of may still be under way (assetgc.LostMarks): a client
+// tries again after it.
+func (s *Server) refTx(ctx context.Context, fn func(q store.Queries) error) error {
+	return s.store.RefTx(ctx, func(q store.Queries) error {
+		now := s.now()
+		if _, until, err := assetgc.LostMarks(ctx, q, now); err != nil {
+			return err
+		} else if !until.IsZero() {
+			return &httpError{status: http.StatusServiceUnavailable, code: "asset-gc-recovering",
+				message: "The server is recovering from an interrupted asset clean-up; try again shortly.", retryAfter: int(math.Ceil(until.Sub(now).Seconds()))}
+		}
+		return fn(q)
+	})
+}
+
+func (s *Server) checkedTx(r *http.Request, rq *request, tx func(context.Context, func(store.Queries) error) error,
+	fn func(q store.Queries) error, sites ...string) error {
 	if s.beforeWriteTx != nil {
 		s.beforeWriteTx(r)
 	}
 	ctx := r.Context()
-	return s.store.Tx(ctx, func(q store.Queries) error {
+	return tx(ctx, func(q store.Queries) error {
 		res, err := authz.CheckTx(ctx, q, rq.policy, rq.actor, rq.resourceID, rq.now, sites...)
 		if err != nil {
 			return err

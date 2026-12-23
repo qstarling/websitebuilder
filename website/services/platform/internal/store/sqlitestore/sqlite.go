@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"time"
 
 	"github.com/pressly/goose/v3"
@@ -58,6 +59,8 @@ func (queries) LockKey(context.Context, string) error { return nil }
 type Store struct {
 	queries
 	db *sql.DB
+	// refsLock is the file RefTx and HoldAssetRefs lock (lockFile).
+	refsLock string
 }
 
 var _ store.Store = (*Store)(nil)
@@ -75,6 +78,7 @@ func Open(path string) (*Store, error) {
 	q.Add("_pragma", "synchronous(NORMAL)")
 	q.Add("_pragma", fmt.Sprintf("journal_size_limit(%d)", journalSizeLimit))
 	q.Set("_txlock", "immediate")
+	path = canonical(path)
 	conn, err := sql.Open("sqlite", "file:"+path+"?"+q.Encode())
 	if err != nil {
 		return nil, err
@@ -83,7 +87,20 @@ func Open(path string) (*Store, error) {
 		conn.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	return &Store{queries: queries{db.New(conn)}, db: conn}, nil
+	// Again, now the file is there: a dangling link resolves only now.
+	return &Store{queries: queries{db.New(conn)}, db: conn, refsLock: canonical(path) + "-asset-refs.lock"}, nil
+}
+
+// canonical is path with its symbolic links resolved, or its folder's before
+// the file is made, so every name of one database locks one refsLock.
+func canonical(path string) string {
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		return p
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		return filepath.Join(dir, filepath.Base(path))
+	}
+	return path
 }
 
 const (
@@ -155,6 +172,28 @@ func (s *Store) DB() *sql.DB { return s.db }
 
 func (s *Store) Tx(ctx context.Context, fn func(store.Queries) error) error {
 	return store.RunTx(ctx, s.db, func(tx *sql.Tx) error { return fn(queries{db.New(tx)}) })
+}
+
+// RefTx holds the database's asset references lock file shared, so that
+// `pb-api assets gc` in another process waits for it too.
+func (s *Store) RefTx(ctx context.Context, fn func(store.Queries) error) error {
+	unlock, err := lockFile(s.refsLock, false)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.Tx(ctx, fn)
+}
+
+// HoldAssetRefs holds the lock file alone. Writers are serialized already, so
+// fn reads outside a transaction, and other writes go on.
+func (s *Store) HoldAssetRefs(ctx context.Context, fn func(store.Queries) error) error {
+	unlock, err := lockFile(s.refsLock, true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn(s.queries)
 }
 
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }

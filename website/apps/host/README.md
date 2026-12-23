@@ -161,20 +161,38 @@ address, and one for `*.<sites domain>` with a wildcard certificate (DNS challen
 Nothing here is specific to a provider. Deploying to a static hosting service instead stays possible with
 `pb publish --out <dir>` and that service's own tools.
 
-### A Content Security Policy
+### Security headers
 
-`pb-host` sends no `Content-Security-Policy`; if the proxy in front adds one, it must allow what published pages
-use. Pages keep their CSS inline, in a `<style>` element, and load scripts only from their own origin, never inline:
+Every page of a site is sent with `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
+`X-Frame-Options: SAMEORIGIN`, `Cross-Origin-Opener-Policy: same-origin`,
+`Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()` and a `Content-Security-Policy`.
 
-- `script-src 'self'` is enough for every page without a 3D scene, the motion script (in-view animations and click
-  toggles) included.
-- Pages with a 3D scene also need **`script-src 'self' 'wasm-unsafe-eval'`**: the viewer runs the camera maths as
-  WebAssembly, and three.js's meshopt decoder is WebAssembly too. Under plain `'self'` the scenes show their poster
-  and the list of hotspots (with one console warning), as they do without JavaScript. Publishing says so with a
-  `needs-wasm-csp` warning.
-- Models with embedded textures load them through `blob:` URLs, so `img-src` and `connect-src`, if you set them,
-  need `blob:`. No workers are started, so `worker-src` needs nothing.
-- `style-src`, if you set it, needs `'unsafe-inline'` for the inline CSS.
+The policy comes from the deploy itself. The publisher writes a `_headers` file (the syntax Netlify and Cloudflare
+Pages read, so `pb publish --out` to them gets the same policies) with one block per page, at the exact path it is
+served at (`/`, `/about/`, `/404.html`). Text pages get `script-src 'self'`; pages with a 3D scene also get
+`'wasm-unsafe-eval'` (the viewer and three.js's meshopt decoder are WebAssembly), `blob:` in `img-src` and
+`connect-src` (embedded textures), and in `connect-src` the asset servers their models are linked from.
+
+When a deploy is finished the host reads `_headers`, keeps **only `Content-Security-Policy`**, and stores each page's
+policy in the deploy record. Any other header (`Set-Cookie`, CORS headers, ...) is dropped with a warning, which the
+finish answer lists (`deploy.warnings`) and the log records: a cookie set for the parent sites domain would reach every
+other user's site. Wildcard and placeholder rules are dropped too. `_headers` itself is never served.
+
+Pages without a policy of their own (deploys made before this, a deploy without `_headers`), and every file that is not
+an HTML page, whatever `_headers` says for it, get the host's default, which lets a 3D scene run and fetch models from any https server:
+
+    default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: blob:;
+    font-src 'self' https:; media-src 'self' https:; connect-src 'self' https: blob:; manifest-src 'self'; base-uri 'self';
+    form-action 'self'; frame-ancestors 'self'; object-src 'none'; upgrade-insecure-requests
+
+`--csp default` sends the default for every page, and `--csp off` sends none (with a proxy that sets its own). When
+`--sites-url` is http (development, or the compose trial), `upgrade-insecure-requests` is left out, or the page's
+requests would go to an https address nothing answers, and every `https:` source also allows `http:`, so images and
+models linked from an http asset server load.
+
+When `--sites-url` is https, every answer also carries `Strict-Transport-Security: max-age=31536000`, without
+`includeSubDomains` or `preload`: a custom apex domain would otherwise force https on its owner's other subdomains.
+`--hsts-max-age <seconds>` changes it; `0` sends none.
 
 The host serves `.wasm` as `application/wasm`, so the viewer compiles the module while it downloads, and `.glb` as
 `model/gltf-binary`.
@@ -216,6 +234,7 @@ reach the API.
 | `GET /healthz` | `ok` |
 | `GET /metrics` | Prometheus metrics (below) |
 | `GET /tls/ask?domain=<host>` | `ok`, or `404` for a name the host does not serve at a fixed address ([above](#certificates-on-demand-tlsask)); needs no token |
+| `GET /v1/admin/linked-files` with pb-api's gc token | `{ files, sites }`: the asset pipeline's file names that any kept deploy's pages, feeds and scripts mention, in all and by site (each `{ files, deployers, unscoped, byDeployer }`), for pb-api's asset garbage collector: each site's keep only the assets of its members and of the users who made its kept deploys (their deploy tokens' `sub`, recorded since this release), and those of a deploy with no such user (the legacy token, or made before) keep everyone's; `byDeployer` has each user's kept deploys that link any, oldest first, as `[{ at, issuedAt, files }]` (when it was made, when its deploy token was issued, recorded since this release, and the files it links that none of their earlier ones does), and pb-api counts the files of those made to the name, or made with a token issued, before the site it knows was made (a name deleted and taken again keeps its deploys here, and a former deployer's token for the name may still be valid) for everyone's, and gives their makers a say over the site only for a deploy made since with a token issued since (a pb-api before this shape refuses the answer, so upgrade the two together); `404` without `--deploy-keys`. The token is pb-api's own (`sub` pb-api, no site, `act` `["gc"]`, signed per run): no deploy token reaches it. Also at the host's internal names, never at a site's address |
 
 A deploy lists its files by content hash first, and only the files the host does not have are uploaded, so an
 unchanged image is never sent twice. Each upload must have exactly the size and SHA-256 the deploy listed, and only

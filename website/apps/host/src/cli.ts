@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isUrlSource, watchDomains } from './domain-map.js';
 import { watchKeyFile } from './key-file.js';
+import { CSP_MODES, type CspMode } from './headers.js';
 import { createHost, hostName, isLoopback, type Host, type LogEntry } from './server.js';
 import { backupStore } from './backup.js';
 import { checkStore } from './check.js';
@@ -42,6 +43,9 @@ Options:
                                read every 30 seconds with the token in $PB_HOST_DOMAINS_TOKEN (https, unless
                                on this computer or an internal name), or a file of the same JSON
                                (default: $PB_HOST_DOMAINS)
+      --csp <mode>             Pages' Content-Security-Policy: manifest (each deploy's _headers, else the
+                               host's default), default (the host's for every page) or off (default: manifest)
+      --hsts-max-age <s>       HSTS max-age, sent when --sites-url is https; 0 sends none (default: 31536000)
       --keep-deploys <n>       Finished deploys kept per site besides production (default: 20)
       --max-file-mb <n>        Largest file in a deploy (default: 100)
       --max-deploy-mb <n>      Largest deploy, all files together (default: 1024)
@@ -56,7 +60,8 @@ Other commands:
 
 With --deploy-keys, deploys need a deploy token from pb-api for their site. The legacy single token, which
 may deploy to every site, is read from $PB_HOST_TOKEN; $PB_HOST_METRICS_TOKEN, when set, also reads /metrics.
-Without a token or keys, the host only listens on a loopback address.
+Without a token or keys, the host only listens on a loopback address. With --deploy-keys, pb-api's own gc tokens
+also read GET /v1/admin/linked-files, the asset files deploys link, for its asset garbage collector.
 `;
 
 export interface ServeOptions {
@@ -75,6 +80,8 @@ export interface ServeOptions {
   /** The token pb-api's domain map needs, for a URL. */
   domainsToken?: string;
   metricsToken?: string;
+  csp?: CspMode;
+  hstsMaxAge?: number;
   limits: Partial<StoreLimits>;
 }
 
@@ -116,6 +123,8 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
         'allow-no-token': { type: 'boolean' },
         'deploy-keys': { type: 'string' },
         domains: { type: 'string' },
+        csp: { type: 'string' },
+        'hsts-max-age': { type: 'string' },
         help: { type: 'boolean', short: 'h' },
       },
     });
@@ -140,6 +149,10 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
     const metricsToken = env.PB_HOST_METRICS_TOKEN?.trim() || undefined;
     const domains = values.domains ?? (env.PB_HOST_DOMAINS?.trim() || undefined);
     const domainsToken = domains !== undefined && isUrlSource(domains) ? domainsUrlToken(domains, env.PB_HOST_DOMAINS_TOKEN?.trim() || undefined) : undefined;
+    const csp = values.csp;
+    if (csp !== undefined && !(CSP_MODES as readonly string[]).includes(csp)) throw new Error(`--csp must be ${CSP_MODES.join(', ')}, not ${JSON.stringify(csp)}.`);
+    const hsts = values['hsts-max-age'];
+    if (hsts !== undefined && !/^\d{1,10}$/.test(hsts)) throw new Error('--hsts-max-age needs a whole number of seconds (0 sends no HSTS).');
     if (token === undefined && deployKeys === undefined && !values['allow-no-token']) {
       if (!isLoopback(host)) throw new Error(`Listening on ${host} lets other computers deploy. Pass --deploy-keys (pb-api's keys) or set $PB_HOST_TOKEN, or pass --allow-no-token if something in front of the host checks who deploys.`);
       if (allowedOrigins.includes('*')) throw new Error('--allow-origin * lets every website deploy from your browser. Pass --deploy-keys or set $PB_HOST_TOKEN, or pass --allow-no-token.');
@@ -169,6 +182,8 @@ export function parseServeArgs(argv: readonly string[], env: Record<string, stri
         ...(domains !== undefined ? { domains } : {}),
         ...(domainsToken !== undefined ? { domainsToken } : {}),
         ...(metricsToken !== undefined ? { metricsToken } : {}),
+        ...(csp !== undefined ? { csp: csp as CspMode } : {}),
+        ...(hsts !== undefined ? { hstsMaxAge: Number(hsts) } : {}),
         limits,
       },
     };
@@ -199,6 +214,8 @@ export async function startHost(options: ServeOptions, io: Io): Promise<{ server
     ...(deployKeys !== undefined ? { deployKeys } : {}),
     ...(domains !== undefined ? { domains } : {}),
     ...(options.metricsToken !== undefined ? { metricsToken: options.metricsToken } : {}),
+    ...(options.csp !== undefined ? { csp: options.csp } : {}),
+    ...(options.hstsMaxAge !== undefined ? { hstsMaxAge: options.hstsMaxAge } : {}),
     store,
     sitesUrl: options.sitesUrl,
     ...(options.apiUrl !== undefined ? { apiUrl: options.apiUrl } : {}),

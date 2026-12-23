@@ -204,6 +204,8 @@ func (a afterRestore) report(w io.Writer, review ops.Review) {
 		fmt.Fprintln(w, "ended every session, WebAuthn ceremony, CLI login, recovery code and unused invite; "+
 			"API tokens are kept (-revoke-api-tokens deletes them)")
 	}
+	fmt.Fprintln(w, "gave asset garbage collection a new instance id: pb-assets refuses its marks (foreign-instance) until you check "+
+		"that this database holds every project, then run pb-assets gc reset-instance")
 	review.Write(w, *a.verbose)
 }
 

@@ -15,7 +15,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/gc"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/pipeline"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/server"
 	"github.com/qstarling/websitebuilder/website/services/asset-pipeline/internal/store"
@@ -170,6 +172,12 @@ func TestCheckCommand(t *testing.T) {
 	if after, _ := os.ReadFile(ledger); string(after) != torn {
 		t.Errorf("check changed the ledger to %q", after)
 	}
+	// A freed line takes its upload out, replayed in order.
+	freed := line(pipeline.SourceHash(data)) + line(strings.Repeat("b", 64)) + strings.Replace(line(strings.Repeat("b", 64)), "}", `,"freed":true}`, 1)
+	_ = os.WriteFile(ledger, []byte(freed), 0o600)
+	if code, stdout, _ := runIn(t, "check", "-store", root); code != 0 || strings.Contains(stdout, "no asset record") {
+		t.Errorf("freed: %d %s", code, stdout)
+	}
 	_ = os.WriteFile(ledger, []byte("nonsense\n"+line(pipeline.SourceHash(data))), 0o600)
 	if code, stdout, _ := runIn(t, "check", "-store", root); code != 1 || !strings.Contains(stdout, "problem: ledger.jsonl: line 1") {
 		t.Errorf("bad ledger: %d %s", code, stdout)
@@ -196,6 +204,142 @@ func TestVersionAndHealth(t *testing.T) {
 	srv.Close()
 	if code, _, stderr := runIn(t, "health", "-addr", addr); code != 1 || stderr == "" {
 		t.Errorf("health of nothing: %d %s", code, stderr)
+	}
+}
+
+func TestGCCommandsAndBackup(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "store")
+	st, _ := store.Open(root)
+	asset := ingest(t, st, 4)
+	if code, stdout, _ := runIn(t, "gc", "status", "-store", root); code != 0 || stdout != "no mark yet\n0 candidates\n" {
+		t.Fatalf("status: %d %q", code, stdout)
+	}
+	// Quarantine it as the collector does.
+	day := filepath.Join(root, "gc", "quarantine", "2026-03-01")
+	for _, sub := range []string{"assets", "files"} {
+		_ = os.MkdirAll(filepath.Join(day, sub), 0o755)
+	}
+	_ = os.Rename(filepath.Join(root, "assets", asset.ID+".json"), filepath.Join(day, "assets", asset.ID+".json"))
+	_ = os.Rename(filepath.Join(root, "files", asset.File), filepath.Join(day, "files", asset.File))
+	_ = os.WriteFile(filepath.Join(root, "gc", "state.json"), []byte(`{"instance":"inst_a","lastMarkAt":"2026-03-01T12:00:00Z","candidates":{"img-0000000000000001":"2026-02-01T12:00:00Z"}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "gc", "events.jsonl"), []byte("{\"event\":\"quarantine\"}\n{\"ev"), 0o644)
+	_ = store.RaiseFormat(root, store.FormatCollected)
+
+	out := filepath.Join(dir, "b")
+	if code, _, stderr := runIn(t, "backup", "-store", root, "-out", out); code != 0 {
+		t.Fatalf("backup: %s", stderr)
+	}
+	if events, _ := os.ReadFile(filepath.Join(out, "gc", "events.jsonl")); string(events) != "{\"event\":\"quarantine\"}\n" {
+		t.Errorf("events %q", events)
+	}
+	if n, err := store.ReadFormat(out); n != store.FormatCollected || err != nil {
+		t.Errorf("the backup's format: %d %v", n, err)
+	}
+	code, stdout, _ := runIn(t, "gc", "status", "-store", out)
+	if code != 0 || !strings.Contains(stdout, "pb-api instance inst_a") || !strings.Contains(stdout, "1 candidates") || !strings.Contains(stdout, "quarantined 2026-03-01: "+asset.ID) {
+		t.Fatalf("status of the backup: %d %s", code, stdout)
+	}
+	if code, stdout, stderr := runIn(t, "gc", "restore", "-store", out, asset.ID); code != 0 || stdout != "restored "+asset.ID+"\n" {
+		t.Fatalf("restore: %d %s %s", code, stdout, stderr)
+	}
+	if code, stdout, _ := runIn(t, "check", "-store", out, "-verify"); code != 0 || !strings.Contains(stdout, "checked 1 assets") {
+		t.Errorf("check after restoring: %d %s", code, stdout)
+	}
+	if code, _, stderr := runIn(t, "gc", "restore", "-store", out, asset.ID); code != 1 || !strings.Contains(stderr, "not in quarantine") {
+		t.Errorf("restoring twice: %d %s", code, stderr)
+	}
+	if code, _, stderr := runIn(t, "gc", "reset-instance", "-store", out); code != 0 {
+		t.Errorf("reset-instance: %d %s", code, stderr)
+	}
+	if code, stdout, _ := runIn(t, "gc", "status", "-store", out); code != 0 || stdout != "no mark yet\n0 candidates\n" {
+		t.Errorf("status after reset-instance: %d %q", code, stdout)
+	}
+	// A store a newer release wrote: every command refuses it.
+	_ = os.WriteFile(filepath.Join(out, store.FormatFile), []byte("99\n"), 0o644)
+	for _, args := range [][]string{{"gc", "status", "-store", out}, {"gc", "restore", "-store", out, asset.ID},
+		{"backup", "-store", out, "-out", filepath.Join(dir, "c")}, {"serve", "-store", out, "-addr", "127.0.0.1:0"}} {
+		if code, _, stderr := runIn(t, args...); code != 1 || !strings.Contains(stderr, "format 99") {
+			t.Errorf("%v: %d %s", args, code, stderr)
+		}
+	}
+	if code, stdout, _ := runIn(t, "check", "-store", out); code != 1 || !strings.Contains(stdout, "format 99") {
+		t.Errorf("check: %d %s", code, stdout)
+	}
+}
+
+// A quarantined record whose file stayed in the store, because another record
+// named it then: the backup has the file, so the asset can be put back, even
+// to a destination whose name is not a valid pattern.
+func TestBackupHasTheStoreFilesOfQuarantinedRecords(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "store")
+	st, _ := store.Open(root)
+	asset := ingest(t, st, 3)
+	day := filepath.Join(root, "gc", "quarantine", "2026-03-01", "assets")
+	if err := errors.Join(os.MkdirAll(day, 0o755), os.Rename(filepath.Join(root, "assets", asset.ID+".json"), filepath.Join(day, asset.ID+".json"))); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "b[")
+	if code, stdout, stderr := runIn(t, "backup", "-store", root, "-out", out); code != 0 || !strings.Contains(stdout, "0 assets and 1 files") {
+		t.Fatalf("backup: %d %s %s", code, stdout, stderr)
+	}
+	if code, _, stderr := runIn(t, "gc", "restore", "-store", out, asset.ID); code != 0 {
+		t.Fatalf("restore: %s", stderr)
+	}
+}
+
+// A mark that puts an asset back from the quarantine while a backup runs: the
+// backup waits for it, and has the asset in the store or the quarantine.
+func TestBackupWaitsForAMark(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "store")
+	st, _ := store.Open(root)
+	ingest(t, st, 1)
+	asset := ingest(t, st, 2)
+	day := filepath.Join(root, "gc", "quarantine", "2026-03-01")
+	for _, sub := range []string{"assets", "files"} {
+		_ = os.MkdirAll(filepath.Join(day, sub), 0o755)
+	}
+	moves := [][2]string{
+		{filepath.Join(root, "assets", asset.ID+".json"), filepath.Join(day, "assets", asset.ID+".json")},
+		{filepath.Join(root, "files", asset.File), filepath.Join(day, "files", asset.File)},
+	}
+	for _, m := range moves {
+		if err := os.Rename(m[0], m[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock, err := gc.LockStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "b")
+	done := make(chan int)
+	go func() {
+		code, _, _ := runIn(t, "backup", "-store", root, "-out", out)
+		done <- code
+	}()
+	select {
+	case <-done:
+		t.Fatal("the backup copied the quarantine during a mark")
+	case <-time.After(100 * time.Millisecond):
+	}
+	// The mark puts it back, after the backup listed the store's records.
+	for _, m := range moves {
+		if err := os.Rename(m[1], m[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock()
+	if code := <-done; code != 0 {
+		t.Fatalf("backup: %d", code)
+	}
+	if _, err := os.Stat(filepath.Join(out, "assets", asset.ID+".json")); err != nil {
+		t.Fatalf("the backup lacks the asset: %v", err)
+	}
+	if code, stdout, _ := runIn(t, "check", "-store", out, "-verify"); code != 0 || !strings.Contains(stdout, "checked 2 assets") {
+		t.Errorf("check: %d %s", code, stdout)
 	}
 }
 

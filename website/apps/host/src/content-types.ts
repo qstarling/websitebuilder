@@ -39,7 +39,9 @@ export function contentTypeFor(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1);
   const dot = name.lastIndexOf('.');
   if (dot <= 0) return 'application/octet-stream';
-  return TYPES[name.slice(dot + 1).toLowerCase()] ?? 'application/octet-stream';
+  const ext = name.slice(dot + 1).toLowerCase();
+  // Own properties only: `file.constructor` or `file.__proto__` is no type.
+  return (Object.hasOwn(TYPES, ext) ? TYPES[ext] : undefined) ?? 'application/octet-stream';
 }
 
 /** Files named by their content (the asset pipeline's `<name>-<width>w.<12 hex>.<ext>`) never change, so may be cached forever. */

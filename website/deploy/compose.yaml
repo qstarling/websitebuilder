@@ -66,6 +66,8 @@ services:
   pb-api:
     <<: *image
     restart: unless-stopped
+    # A stop waits for an asset garbage collection mark under way: up to 5 minutes (pb-api OPERATIONS.md).
+    stop_grace_period: 6m
     command:
       - serve
       - -addr=:8791
@@ -75,6 +77,10 @@ services:
       - -sites-url=${PB_SCHEME:-https}://${SITES_DOMAIN}
       - -assets-url=${PB_SCHEME:-https}://${ASSETS_DOMAIN}
       - -host-url=${PB_SCHEME:-https}://${DEPLOY_DOMAIN}
+      # Asset garbage collection reaches the others over the internal network.
+      - -assets-gc=${PB_ASSETS_GC:-dry-run}
+      - -assets-gc-assets-url=http://pb-assets:8787
+      - -assets-gc-host-url=http://pb-host:8790
       - -trusted-proxy=172.31.89.2/32
       - -signup=${PB_SIGNUP:-invite}
     environment:
@@ -104,6 +110,8 @@ services:
       - -public-url=${PB_SCHEME:-https}://${ASSETS_DOMAIN}
       - -allow-origin=${PB_SCHEME:-https}://${BUILDER_DOMAIN}
       - -deploy-keys=/keys/deploy-keys.json
+      # pb-api's garbage collection marks come over the internal network.
+      - -allow-host=pb-assets
       - -log-format=json
     environment:
       PB_ASSETS_METRICS_TOKEN: ${PB_METRICS_TOKEN:-}

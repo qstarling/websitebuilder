@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/assetgc"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/auth"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
@@ -28,7 +29,10 @@ type Review []UserReview
 // AfterRestore ends what a restored backup brought back that may have been
 // used or revoked since it was taken: every session, WebAuthn ceremony, CLI
 // login, recovery code and unused invite, and every API token when
-// revokeAPITokens is set. It records the restore in the audit log, and
+// revokeAPITokens is set. It forgets the asset garbage collection's instance
+// id too, so pb-assets refuses this database's marks (foreign-instance) until
+// an operator has checked it holds every project: a backup lacks the projects
+// made since, whose assets would otherwise be collected. It records the restore in the audit log, and
 // returns the users to review: disabling a user or removing a passkey since
 // the backup cannot be told apart from never having done it.
 func AfterRestore(ctx context.Context, st store.Store, revokeAPITokens bool) (Review, error) {
@@ -40,8 +44,9 @@ func AfterRestore(ctx context.Context, st store.Store, revokeAPITokens bool) (Re
 		}
 		deletes := []func(context.Context) error{
 			q.DeleteAllSessions, q.DeleteAllCeremonies, q.DeleteAllCLILogins, q.DeleteAllRecoveryCodes, q.DeleteUnusedInvites,
+			func(ctx context.Context) error { return q.DeleteSetting(ctx, assetgc.InstanceKey) },
 		}
-		target := "sessions, ceremonies, cli-logins, recovery-codes, invites"
+		target := "sessions, ceremonies, cli-logins, recovery-codes, invites, " + assetgc.InstanceKey
 		if revokeAPITokens {
 			deletes = append(deletes, q.DeleteAllAPITokens)
 			target += ", api-tokens"

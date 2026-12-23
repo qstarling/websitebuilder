@@ -17,6 +17,13 @@ in the metrics.
 
 One `pb-host` process owns a store. Run it as its own user, owning `--root`, behind a proxy that terminates TLS.
 
+Sites are sent with security headers, each page's Content-Security-Policy from its deploy's `_headers`
+([README](README.md#security-headers)). If the proxy in front sets a policy of its own, start pb-host with
+`--csp off` so the browser does not enforce both. pb-api's asset garbage collector reads the files deploys link with
+a gc token it signs for itself, which pb-host checks with `--deploy-keys`: without the keys the route is off, and the
+collector stops if pb-host is configured there but cannot be read. `$PB_HOST_DOMAINS_TOKEN` reads the domain map
+only.
+
 ## Back up
 
 ```sh
@@ -58,7 +65,20 @@ Run it after a restore, after an upgrade, and now and then with `--verify` to ca
 
 Back up, read the release notes, then replace the package or image and restart. Deploys in progress fail and are
 retried by the editor or `pb deploy`. When a release changes the deploy tokens or the key list, upgrade pb-host before
-pb-api: verifiers accept the old and the new form.
+pb-api: verifiers accept the old and the new form. pb-api's image garbage collection needs a pb-host that takes its
+hold on deploy finishes (`POST /v1/admin/linked-files/hold`), with its gc token, checked with `--deploy-keys`;
+upgrade pb-host first. Until pb-host has it, pb-api's real marks fail and send nothing.
+
+Once a day, for a few seconds, pb-api holds deploy finishes while it marks the images in use (pb-api's
+[OPERATIONS.md](../../services/platform/OPERATIONS.md#asset-garbage-collection)): a finish waits for the release,
+which pb-host gives itself after 5 minutes at the latest, and one that waits 2 minutes is refused with a 503
+`deploy-held`, for the editor or `pb deploy` to retry. The hold's answer says how long it lasts (`holdMs`): pb-api's
+mark must be over 30 seconds before then, and when pb-assets does not answer pb-api keeps the hold until that
+deadline: finishes are then held back, and refused for retry after 2 minutes, for up to 4.5 minutes. When pb-api's
+release does not reach pb-host (pb-api crashed, or the network failed), pb-host keeps the hold until its own 5
+minutes are up: deploys can stay blocked for up to 5 minutes. The hold is kept in `gc-hold.json` in the root, so a
+pb-host restarted (an upgrade, say) during a mark holds finishes back until it ends; pb-api's release reaches the
+restarted host. A backup does not copy it.
 
 ## Monitor
 

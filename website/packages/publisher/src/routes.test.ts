@@ -57,6 +57,8 @@ describe('routeToPath', () => {
     ['generated file', '/sitemap.xml'],
     ['generated file, mixed case', '/Robots.txt/anything'],
     ['generated feed', '/feed.xml'],
+    ['generated headers', '/_headers'],
+    ['generated headers, mixed case, as a folder', '/_Headers/x'],
   ])('rejects %s: %j', (_label, route) => {
     expect(routeToPath(route).ok).toBe(false);
   });

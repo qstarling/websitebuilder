@@ -1,4 +1,4 @@
-import { readdir, rm, utimes } from 'node:fs/promises';
+import { readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HostError, HostStore } from './store.js';
@@ -19,8 +19,8 @@ async function* chunks(...parts: string[]) {
 }
 const entry = (path: string, content: string) => ({ path, sha256: sha256(content), size: Buffer.byteLength(content) });
 
-async function deploy(site: string, files: Record<string, string>, production = false) {
-  const { deploy: record, missing } = await store.createDeploy(site, Object.entries(files).map(([p, c]) => entry(p, c)), production);
+async function deploy(site: string, files: Record<string, string>, production = false, deployer?: string) {
+  const { deploy: record, missing } = await store.createDeploy(site, Object.entries(files).map(([p, c]) => entry(p, c)), production, deployer);
   for (const hash of missing) await store.putBlob(site, record.id, hash, chunks(Object.values(files).find((c) => sha256(c) === hash)!));
   clock += 1000;
   return store.finishDeploy(site, record.id);
@@ -83,6 +83,184 @@ describe('HostStore', () => {
     await store.putBlob('blog', record.id, sha256('home'), chunks('home'));
     expect((await store.finishDeploy('blog', record.id)).status).toBe('ready');
     expect(await refusal(store.putBlob('blog', record.id, sha256('home'), chunks('home')))).toBe('deploy-finished');
+  });
+
+  it('records the pages\' policies from _headers and the files the deploy links, when it is finished', async () => {
+    const big = `/\n  Content-Security-Policy: ${'x'.repeat(9000)}\n`;
+    const record = await deploy('blog', {
+      'index.html': '<img src="https://assets.example/files/a-320w.0123456789ab.webp">',
+      'about/index.html': 'about',
+      _headers: `/about\n  Content-Security-Policy: script-src 'self'\n/about/index.html\n  Content-Security-Policy: a\n${big}`,
+    });
+    expect(record.headers).toEqual({ 'about/index.html': { csp: "script-src 'self'" } });
+    expect(record.warnings).toEqual([
+      '_headers line 4: about/index.html has a Content-Security-Policy already; the first is kept.',
+      '_headers line 6: the Content-Security-Policy is empty, too long or not plain text, so the host\'s default is sent.',
+    ]);
+    expect(record.linkedFiles).toEqual(['a-320w.0123456789ab.webp']);
+    const reopened = await HostStore.open(root);
+    expect(await reopened.getDeploy('blog', record.id)).toEqual(record);
+    expect(await reopened.linkedFiles()).toEqual({
+      files: ['a-320w.0123456789ab.webp'],
+      sites: { blog: { files: ['a-320w.0123456789ab.webp'], deployers: [], unscoped: ['a-320w.0123456789ab.webp'], byDeployer: {} } },
+    });
+  });
+
+  it('finds the links in every text file it serves: glTF, SVG, web manifests and JSON too, but not in images', async () => {
+    const link = (n: string) => `https://assets.example/files/${n}-320w.0123456789ab.webp`;
+    const record = await deploy('blog', {
+      'index.html': 'home',
+      'models/chair.gltf': `{"images":[{"uri":"${link('chair')}"}]}`,
+      'icon.svg': `<svg><image href="${link('icon')}"/></svg>`,
+      'site.webmanifest': `{"icons":[{"src":"${link('app')}"}]}`,
+      'data.json': `{"cover":"${link('cover')}"}`,
+      'photo.png': link('binary'),
+    });
+    expect(record.linkedFiles).toEqual(['app', 'chair', 'cover', 'icon'].map((n) => `${n}-320w.0123456789ab.webp`));
+  });
+
+  it('records who made each deploy, and lists by site the deployers of those that link files, with when', async () => {
+    const first = await deploy('blog', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp">' }, false, 'usr_alice');
+    // No deployer (the legacy token, or made before the host recorded one): its files count for everyone.
+    await deploy('blog', { 'index.html': '<img src="/files/c-320w.0123456789ab.webp">' });
+    await deploy('docs', { 'index.html': '<img src="/files/b-320w.0123456789ab.webp">' }, false, 'usr_bob');
+    await deploy('docs', { 'index.html': 'no links' }, false, 'usr_carol');
+    // Each kept deploy, oldest first, with when it was made and the files it adds to the deployer's earlier ones.
+    await deploy('wiki', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp">' }, false, 'usr_alice');
+    await deploy('wiki', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp"><img src="/files/d-320w.0123456789ab.webp">' }, false, 'usr_alice');
+    const reopened = await HostStore.open(root);
+    expect((await reopened.getDeploy('blog', first.id))?.deployer).toBe('usr_alice');
+    const a = 'a-320w.0123456789ab.webp';
+    expect((await reopened.linkedFiles()).sites).toEqual({
+      blog: {
+        files: [a, 'c-320w.0123456789ab.webp'],
+        deployers: ['usr_alice'],
+        unscoped: ['c-320w.0123456789ab.webp'],
+        byDeployer: { usr_alice: [{ at: '2026-01-01T00:00:00.000Z', files: [a] }] },
+      },
+      docs: { files: ['b-320w.0123456789ab.webp'], deployers: ['usr_bob'], unscoped: [], byDeployer: { usr_bob: [{ at: '2026-01-01T00:00:02.000Z', files: ['b-320w.0123456789ab.webp'] }] } },
+      wiki: {
+        files: [a, 'd-320w.0123456789ab.webp'],
+        deployers: ['usr_alice'],
+        unscoped: [],
+        byDeployer: {
+          usr_alice: [
+            { at: '2026-01-01T00:00:04.000Z', files: [a] },
+            { at: '2026-01-01T00:00:05.000Z', files: ['d-320w.0123456789ab.webp'] },
+          ],
+        },
+      },
+    });
+  });
+
+  it('fails the linked files of a finished deploy whose file is gone, rather than leave its links out', async () => {
+    const record = await deploy('blog', { 'index.html': '<img src="/files/a-320w.0123456789ab.webp">', 'about/index.html': 'about' });
+    // Finished before the host recorded the links, and a file lost since.
+    const path = join(root, 'sites', 'blog', 'deploys', `${record.id}.json`);
+    const { linkedFiles: _linked, ...old } = JSON.parse(await readFile(path, 'utf8')) as Record<string, unknown>;
+    await writeFile(path, JSON.stringify(old));
+    await rm(store.blobPath(sha256('<img src="/files/a-320w.0123456789ab.webp">')));
+    const reopened = await HostStore.open(root);
+    await expect(reopened.linkedFiles()).rejects.toThrow(/ENOENT/);
+    // An unfinished deploy's files not uploaded yet are only skipped.
+    const { deploy: pending } = await reopened.createDeploy('blog', [entry('index.html', '<img src="/files/b-320w.0123456789ab.webp">')], false);
+    expect(pending.status).toBe('pending');
+    await rm(path);
+    expect(await reopened.linkedFiles()).toEqual({ files: [], sites: {} });
+  });
+
+  describe('the hold on deploy finishes', () => {
+    const img = '<img src="/files/held-320w.0123456789ab.webp">';
+    async function upload(on: HostStore, files: Record<string, string>) {
+      const { deploy: record, missing } = await on.createDeploy('blog', Object.entries(files).map(([p, c]) => entry(p, c)), true);
+      for (const hash of missing) await on.putBlob('blog', record.id, hash, chunks(Object.values(files).find((c) => sha256(c) === hash)!));
+      return record.id;
+    }
+    const settled = async (promise: Promise<unknown>, ms: number) =>
+      Promise.race([promise.then(() => true, () => true), new Promise((resolve) => setTimeout(() => resolve(false), ms))]);
+
+    it('makes a finish wait for the release, and the next list has its links', async () => {
+      // Uploaded once the list was read, so the list leaves it out: it must not go live until the mark is in.
+      const { files, hold, holdMs } = await store.holdLinkedFiles();
+      expect(files).toEqual([]);
+      expect(holdMs).toBe(5 * 60 * 1000);
+      const id = await upload(store, { 'index.html': img });
+      const finish = store.finishDeploy('blog', id);
+      expect(await settled(finish, 200)).toBe(false);
+      // Another call's release, or one for an older hold, leaves this one in place.
+      expect(store.releaseHold('not-the-hold')).toBe(false);
+      expect(await settled(finish, 50)).toBe(false);
+      expect(store.releaseHold(hold)).toBe(true);
+      expect((await finish).status).toBe('ready');
+      expect((await store.getSite('blog')).production).toBe(id);
+      expect((await store.linkedFiles()).files).toEqual(['held-320w.0123456789ab.webp']);
+      expect(store.releaseHold(hold)).toBe(false);
+    });
+
+    it('is replaced by a newer hold, which the older hold\'s release leaves in place', async () => {
+      const { hold: older } = await store.holdLinkedFiles();
+      const { hold: newer } = await store.holdLinkedFiles();
+      expect(newer).not.toBe(older);
+      const id = await upload(store, { 'index.html': img });
+      const finish = store.finishDeploy('blog', id);
+      expect(store.releaseHold(older)).toBe(false);
+      expect(await settled(finish, 100)).toBe(false);
+      expect(store.releaseHold(newer)).toBe(true);
+      expect((await finish).status).toBe('ready');
+    });
+
+    it('runs out by itself, so a pb-api that never releases it cannot stop deploys', async () => {
+      const short = await HostStore.open(root, { holdMs: 150 });
+      const id = await upload(short, { 'index.html': img });
+      await short.holdLinkedFiles();
+      const started = Date.now();
+      expect((await short.finishDeploy('blog', id)).status).toBe('ready');
+      expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    });
+
+    it('refuses a finish that waits too long, for the client to try again', async () => {
+      const short = await HostStore.open(root, { holdMs: 60_000, holdWaitMs: 100 });
+      const id = await upload(short, { 'index.html': img });
+      const { hold } = await short.holdLinkedFiles();
+      expect(await refusal(short.finishDeploy('blog', id))).toBe('deploy-held');
+      expect((await short.getDeploy('blog', id))?.status).toBe('pending');
+      short.releaseHold(hold);
+      expect((await short.finishDeploy('blog', id)).status).toBe('ready');
+    });
+
+    it('outlasts a restart until it ends: finishes wait, or are refused, as before it', async () => {
+      const { hold } = await store.holdLinkedFiles();
+      const restarted = await HostStore.open(root, { holdWaitMs: 100 }, () => clock);
+      const id = await upload(restarted, { 'index.html': img });
+      expect(await refusal(restarted.finishDeploy('blog', id))).toBe('deploy-held');
+      const again = await HostStore.open(root, {}, () => clock);
+      const finish = again.finishDeploy('blog', id);
+      expect(await settled(finish, 200)).toBe(false);
+      // pb-api's release reaches the restarted host.
+      expect(again.releaseHold(hold)).toBe(true);
+      expect((await finish).status).toBe('ready');
+      expect(await readdir(root)).not.toContain('gc-hold.json');
+      expect(await settled((await HostStore.open(root, {}, () => clock)).finishDeploy('blog', id), 200)).toBe(true);
+    });
+
+    it('is not honoured after a restart once its time has run out', async () => {
+      await store.holdLinkedFiles();
+      clock += 5 * 60 * 1000;
+      const restarted = await HostStore.open(root, {}, () => clock);
+      expect(await readdir(root)).not.toContain('gc-hold.json');
+      const id = await upload(restarted, { 'index.html': img });
+      expect((await restarted.finishDeploy('blog', id)).status).toBe('ready');
+    });
+
+    it('does not hold back a plain list, or a deploy already finished', async () => {
+      const done = await deploy('blog', { 'index.html': 'v1' });
+      expect((await store.linkedFiles()).files).toEqual([]);
+      const id = await upload(store, { 'index.html': img });
+      expect((await store.finishDeploy('blog', id)).status).toBe('ready');
+      const { hold } = await store.holdLinkedFiles();
+      expect((await store.finishDeploy('blog', done.id)).status).toBe('ready');
+      store.releaseHold(hold);
+    });
   });
 
   it('goes live when deployed for production, and promotes and rolls back', async () => {

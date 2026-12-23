@@ -51,6 +51,11 @@ const (
 	ActDeploy  = "deploy"
 	ActPromote = "promote"
 	ActUpload  = "upload"
+	// ActGC is pb-api's own garbage collection: at pb-assets, sending a mark;
+	// at pb-host, reading and holding the linked files. Only a token whose sub
+	// is the Issuer, for no site, with no other action carries it (Sign
+	// refuses any other), so no user's deploy or upload token can.
+	ActGC = "gc"
 )
 
 // Lifetime is how long a token lasts after it is issued.
@@ -147,6 +152,9 @@ func (s *Signer) Sign(c Claims) (string, error) {
 	c.Kid = s.kid
 	if err := c.complete(); err != nil {
 		return "", err
+	}
+	if (c.Allows(ActGC) || c.Sub == Issuer) && (c.Sub != Issuer || c.Site != "" || len(c.Act) != 1 || c.Act[0] != ActGC) {
+		return "", errors.New("tokens: the gc action is pb-api's alone, for no site, and with no other")
 	}
 	payload, err := c.canonical()
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -254,5 +255,93 @@ func TestParseLedger(t *testing.T) {
 	entries, _, _ := ParseLedger([]byte(a))
 	if entries[0] != (LedgerEntry{Sub: "u1", SHA256: hashOf("a"), Bytes: 10}) {
 		t.Errorf("entry %+v", entries[0])
+	}
+}
+
+func TestLedgerFreedLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	l := openTestLedger(t, path)
+	storeFile(t, l, "usr_alice", "a", 10)
+	storeFile(t, l, "usr_bob", "a", 10)
+	storeFile(t, l, "usr_alice", "b", 5)
+	record, err := l.Reserve("usr_bob", hashOf("c"), 1, 1<<40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, pending := l.Owners()
+	if len(owned) != 2 || !owned[hashOf("a")] || !pending[hashOf("c")] {
+		t.Fatalf("owners %v, pending %v", owned, pending)
+	}
+	if holders := l.Holders(hashOf("a")); !slices.Equal(slices.Sorted(slices.Values(holders)), []string{"usr_alice", "usr_bob"}) || l.Holders(hashOf("c")) != nil {
+		t.Fatalf("holders %v", holders)
+	}
+	record(false)
+	if freed, err := l.Free(hashOf("a"), func() bool { return false }); err != nil || !freed {
+		t.Fatal(freed, err)
+	}
+	if holders := l.Holders(hashOf("a")); holders != nil {
+		t.Fatalf("holders after freeing %v", holders)
+	}
+	if l.Used("usr_alice") != 5 || l.Used("usr_bob") != 0 {
+		t.Fatalf("after freeing: %d %d", l.Used("usr_alice"), l.Used("usr_bob"))
+	}
+	// Uploaded again, it costs again; replayed in order, the counts are the same.
+	storeFile(t, l, "usr_bob", "a", 10)
+	l.file.Close()
+	l = openTestLedger(t, path)
+	if l.Used("usr_alice") != 5 || l.Used("usr_bob") != 10 {
+		t.Fatalf("replayed: %d %d", l.Used("usr_alice"), l.Used("usr_bob"))
+	}
+	if lines := strings.Count(string(readFile(t, path)), `"freed":true`); lines != 2 {
+		t.Fatalf("%d freed lines", lines)
+	}
+	// A freed line for a file not held, or one repeated, changes nothing.
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	fmt.Fprintf(f, "{\"sub\":\"usr_alice\",\"sha256\":%q,\"bytes\":10,\"freed\":true}\n", hashOf("z"))
+	f.Close()
+	l.file.Close()
+	if l = openTestLedger(t, path); l.Used("usr_alice") != 5 {
+		t.Fatalf("an unheld freed line counted: %d", l.Used("usr_alice"))
+	}
+}
+
+func TestLedgerFreeLeavesUploadsAndStoredAssets(t *testing.T) {
+	l := openTestLedger(t, filepath.Join(t.TempDir(), "ledger.jsonl"))
+	storeFile(t, l, "usr_alice", "a", 10)
+	gone := func() bool { return false }
+	// Alice uploads it again: her charge is held, so it is not freed under the upload.
+	record, err := l.Reserve("usr_alice", hashOf("a"), 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, pending := l.Owners(); !pending[hashOf("a")] {
+		t.Fatal("the upload is not pending")
+	}
+	if freed, err := l.Free(hashOf("a"), gone); freed || err != nil {
+		t.Fatalf("freed during an upload: %v", err)
+	}
+	if err := record(true); err != nil || l.Used("usr_alice") != 10 {
+		t.Fatalf("stored: %d %v", l.Used("usr_alice"), err)
+	}
+	// Bob uploads it: the same.
+	record, err = l.Reserve("usr_bob", hashOf("a"), 10, 1<<40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed, _ := l.Free(hashOf("a"), gone); freed {
+		t.Fatal("freed during another user's upload")
+	}
+	record(false)
+	// The asset is in the store: its charge stays.
+	if freed, _ := l.Free(hashOf("a"), func() bool { return true }); freed || l.Used("usr_alice") != 10 {
+		t.Fatal("freed a stored asset's charge")
+	}
+	if freed, _ := l.Free(hashOf("a"), gone); !freed || l.Used("usr_alice") != 0 {
+		t.Fatal("not freed")
+	}
+	// Uploaded once more, it costs again.
+	storeFile(t, l, "usr_alice", "a", 10)
+	if l.Used("usr_alice") != 10 {
+		t.Fatalf("used %d", l.Used("usr_alice"))
 	}
 }

@@ -133,7 +133,7 @@ pg_dump -Fc --no-owner -f /var/backups/pb-api/$(date +%F).dump "$PB_API_DATABASE
   nothing but a retried request.
 - The signing key (`PB_API_SIGNING_KEY_FILE`). If it is lost, do not look for a copy: rotate to a new key as after a
   compromise (see Rotate). Deploys pause until pb-host and pb-assets have the new public key.
-- `PB_API_METRICS_TOKEN` and `PB_API_HOST_TOKEN`, which can simply be replaced.
+- `PB_API_METRICS_TOKEN` and `PB_API_HOST_TOKEN` (the domain map's), which can simply be replaced.
 
 pb-api's backups do not include pb-host's sites or pb-assets' files: back them up with their own `backup` commands
 ([pb-host](../../apps/host/OPERATIONS.md), [pb-assets](../asset-pipeline/OPERATIONS.md)).
@@ -149,6 +149,8 @@ So every restore, in one transaction:
 - ends every session, WebAuthn ceremony and CLI login (everyone signs in again);
 - deletes every recovery code, since a code used after the backup comes back unused and nothing tells which;
 - deletes every unused invite, for the same reason (make new ones with `pb-api invite create`);
+- forgets the asset garbage collection's instance id, so pb-assets refuses this database's marks
+  (`foreign-instance`) until you have checked it holds every project (below);
 - records the restore in the audit log, naming all of that.
 
 What it cannot put right by itself, it lists for you to review. A user disabled since the backup is active again,
@@ -268,6 +270,113 @@ database: only a backup taken before the prune still has it.
 Pruning does not shrink a SQLite file: the pages it frees are reused by later writes. `pb-api backup` (`VACUUM INTO`)
 writes a compacted copy, which `pb-api restore` can put in its place.
 
+## Asset garbage collection
+
+pb-assets keeps every uploaded image and model until pb-api tells it which are still in use. Once a day
+(`-assets-gc-every 24h`, the first a few minutes after start) pb-api sends it a mark: every asset id, upload hash
+and file name in any unpruned document of any project not yet purged, trashed ones included, a second look at the
+revisions pushed while it read, and every file pb-host's deploys link (`GET /v1/admin/linked-files` on
+`-assets-gc-host-url`, with a gc token for pb-host, below). pb-host lists those by site, with who made each kept
+deploy (its deploy token's user), and each site's count only for the assets the quota of its members, or of the users
+who made its kept deploys, holds (`scoped` in the mark), so text one site publishes cannot keep another user's
+unused asset, or bring it back from the quarantine, and a deploy keeps its maker's assets after they leave the site.
+A deploy with no maker on record (made with pb-host's legacy token, or before pb-host recorded them) and a site
+pb-api does not know (deployed with the legacy token, or deleted since) count for everyone's. pb-host keeps the deploys
+of a site deleted here, so a name taken again has its old deploys: pb-host lists each kept deploy's time, and the files
+of those made before the site's `created_at`, or made with a deploy token issued before it (a former deployer's token
+for the name may still be valid; pb-host records each deploy's token `iat`), count for everyone's too, and give their
+makers no say over the new site's other files unless they have deployed to it since with a token issued since. Deploys listed in a shape pb-api does not know (a pb-host of another
+release) count all the site's files for everyone's. If pb-host is configured but does not answer, nothing is sent.
+The mark carries this database's instance id (kept in the `settings` table); pb-assets takes marks from the first
+instance it sees only, so a staging pb-api cannot collect production's assets. Every restore (`pb-api
+restore`, or `pb-api check -after-restore` after PostgreSQL's) forgets the id, and a new database has none, so the
+next mark carries a new one, which pb-assets refuses (`foreign-instance`): a backup lacks the projects made since it
+was taken, whose assets would otherwise be collected. Check that the database holds every project, then run
+`pb-assets gc reset-instance` (its [OPERATIONS.md](../asset-pipeline/OPERATIONS.md#garbage-collection)). Each mark is
+an audit event `assets-gc` with its counts, why pb-assets refused it, or that it failed (a mark that fails part way may
+have changed some assets), ending `mark <jti>`: pb-assets logs the same jti with the mark. The audit log is
+append-only, so a real mark is also written once pushes are held for it (below), as `dry-run false: started,
+mark <jti>`, and is not sent when that write fails, and its outcome is written before they are let through; one that is then not sent (pb-host did not answer, say) ends
+`dry-run false: not sent, <why>`. A `started` event with no other `assets-gc` event of its jti, or with only `dry-run
+false: abandoned` (below), is a mark pb-api lost track of (it crashed or was stopped, or the second write failed): look the jti up in pb-assets' log, where `gc mark` (with
+its counts), `gc mark refused`, `gc mark stopped at its deadline` or `gc mark failed` says what it did, and no line
+means it never reached pb-assets; `pb-assets gc status` and its `gc/events.jsonl` show what changed:
+
+```sql
+SELECT s.created_at, s.target FROM audit_events s
+WHERE s.kind = 'assets-gc' AND s.target LIKE '%: started, mark %'
+  AND NOT EXISTS (SELECT 1 FROM audit_events o WHERE o.kind = 'assets-gc' AND o.id <> s.id
+                  AND o.target LIKE '%, mark ' || substr(s.target, 30) AND o.target NOT LIKE '%: abandoned, mark %');
+```
+
+pb-assets quarantines an uploaded asset no mark has named for 30 days, and deletes it 7 days later (its
+[OPERATIONS.md](../asset-pipeline/OPERATIONS.md#garbage-collection) says how to look and restore). `-assets-gc` is
+`dry-run` by default: pb-assets logs what it would do, and changes nothing. Watch a few of its reports
+(`gc mark` in its log), then set `-assets-gc on`. `-assets-gc on` needs `-assets-url` (or `-assets-gc-assets-url`), a
+signing key, and pb-host run with `--deploy-keys` when `-host-url` is set; in `dry-run`, a missing one turns it off with a log
+line.
+
+```sh
+pb-api assets gc -out live.json                               # write the live set, send nothing
+pb-api assets gc -dry-run -assets-url http://pb-assets:8787   # what pb-assets would quarantine and delete
+pb-api assets gc -force -assets-url http://pb-assets:8787 -host-url http://pb-host:8790
+                                                              # once, past pb-assets' 10% limit, after checking
+```
+
+A mark that is not a dry run needs `-host-url`, or `-host-url none` when there is no pb-host: without pb-host's
+linked files, the assets only published sites use would be collected. Each run signs two gc tokens with the signing
+key (`sub` pb-api, no site, the `gc` action alone; pb-api never signs that action into a user's deploy or upload
+token): one for pb-assets, which expires in 5 minutes (a real mark's sooner, at its deadline, below), and one for
+pb-host's linked files, hold and release, which expires in 6. `PB_API_HOST_TOKEN` is the domain map's alone. In
+compose, pb-api reaches both over the internal network in plain http. Plain http is accepted only for a name without a dot (a compose service) or a loopback or
+private address; give https addresses when they run on other machines.
+
+A mark that is not a dry run pauses, for a few seconds a day, the writes that could add a use the mark misses:
+revision pushes and restores, new projects, new and deleted sites, `pb-api site claim` and member changes (a new member's assets
+count for the site's deploys) wait for it (a PostgreSQL advisory lock, `asset-refs`, which they take
+shared and the mark exclusively; on SQLite a lock on the file `<db>-asset-refs.lock`, which `pb-api assets gc` in
+another process takes too), and so do deploy finishes on pb-host (`POST /v1/admin/linked-files/hold` and
+`/release`). The pause covers only the second look at recent revisions, pb-host's list and pb-assets' answer, not the
+full scan; the request is answered once it ends. pb-host ends its hold by itself after 5 minutes, so a pb-api that
+crashes cannot stop deploys for longer, keeps it across its own restart until then, and refuses a finish that
+waited 2 minutes with a 503 `deploy-held`, for the editor to retry. A finish that waited behind a real mark can go
+live linking an asset that no kept revision uses, already due for deletion, which the mark deleted: that link is
+broken. Publishing again does not bring the asset back, as it does not upload assets to pb-assets: restore it from a
+pb-assets backup, or upload it again in the editor and replace it in the page, then publish. Dry runs and `-out` pause nothing.
+
+The pause has a deadline, so that a mark pb-assets is slow to run (waiting behind a backup, say) cannot change assets
+once new uses are let through: 5 minutes from its `started` event, written once pushes are held, or pb-host's hold (its answer says how long),
+whichever ends first, less 30 seconds. It is the mark's token's expiry. pb-assets refuses a real mark that reaches it
+at or past it (409 `too-late`, audited as refused), and stops one under way there, before its next quarantine, day
+of the quarantine to delete, or state write, answering `too-late` with how many it did; the next mark goes on from
+there. When pb-assets gives no answer (the request timed out, the connection broke, or pb-api was stopped), pb-api
+keeps both holds until the deadline has passed, since the mark may still be under way. A pb-api told to stop
+(SIGTERM) waits for that before it exits, so a stop during a real mark can take up to 5 minutes: give it that long
+before it is killed (compose's `stop_grace_period: 6m` for pb-api does; under systemd, `TimeoutStopSec=6min`). The 30 seconds are for the
+step pb-assets is in to end, and for the clocks of pb-api's and pb-assets' hosts, which must agree to within a few
+seconds: run NTP on both. A pb-api that crashes drops its hold on pushes at once, and pb-host's ends by itself. A
+mark writes both its events while it holds pushes, so a `started` event of the last 5 minutes with no other is a
+mark lost that way: each of the writes above looks for one once it has its shared hold, and, until 5 minutes after
+that event, past the mark's deadline, every node refuses them with a 503 `asset-gc-recovering` whose `Retry-After`
+is the seconds left (the editor's project sync tries again by itself, on its own backoff rather than `Retry-After`;
+other refused writes, such as a new site, need the user to do them again then, and the `pb` CLI and `pb-api site
+claim` print the refusal, to run again then). A real mark is refused too, once it has its exclusive hold and before
+it asks pb-host for a hold, which would replace the lost mark's: `pb-api assets gc` fails, saying when to run it
+again, and the scheduled mark logs that and runs at its next time. A pb-api started again audits such a mark
+`dry-run false: abandoned, mark <jti>` once that time has passed; pb-host keeps its own hold across its restart. A mark whose outcome could not be written (the database
+failed) has the writes refused the same way, until its deadline; and the refusal goes by the `started` event's time,
+so the nodes' clocks must agree too.
+
+Known gaps: a site published with linked assets and hosted elsewhere than pb-host is protected only while a kept
+revision uses its assets (the publish dialog says so). A site's deploys keep the assets of its members and of the
+users who made its kept deploys: an asset a deploy uses whose uploader is neither (another member deployed it, and
+the uploader has left the site, or owns a project in it without being a member), and whose documents are pruned or
+purged, is collected. Deploys made before pb-host recorded their maker count for everyone's assets, as before
+scoping, until they are pruned (production never is); redeploy a site to scope it. Documents are not scoped: any
+kept document, of any user, keeps an asset it names. A pruned revision's document is gone, so assets only it used
+are collected; pushing it again later from an editor's local history brings back a document whose images may be
+gone, unless `pb-assets gc restore` brings them back first.
+
 ## Custom domains
 
 Owners add domains to their sites in the editor and prove them with a TXT record (see the README's [Custom
@@ -297,7 +406,8 @@ for the load balancer. Each service's metrics include a `*_build_info` gauge who
 Audit events are rows of `audit_events`, each with its `kind`, the user who acted and a `target`. Those a request
 makes are also log lines with `"msg":"audit"`. The others are rows only: a scheduled purge's `project-purge` (the sweep
 logs `"msg":"retention"`, with the purged project IDs in `projectsPurged`), a `domain-lapse` (logged as
-`custom domain lapsed`), and those of the `pb-api` admin commands. A site membership change (`site-member-put`,
+`custom domain lapsed`), `assets-gc` (logged as `asset garbage collection`), and those of the `pb-api` admin
+commands. A site membership change (`site-member-put`,
 `site-member-delete`, and `site-member-leave` when a member leaves) targets `<site ID>:<user ID>`, the member it
 changed.
 
@@ -305,7 +415,7 @@ changed.
 | --- | --- |
 | pb-api | `pb_api_http_requests_total{route,status}`, `pb_api_http_request_duration_seconds{route}`, `pb_api_rate_limited_total{bucket}`, `pb_api_auth_events_total{kind,result}`, `pb_api_revisions_created_total`, `pb_api_document_validation_seconds`, `pb_api_signed_tokens_issued_total{audience}`, `pb_api_signing_key_info{kid}`, `pb_api_db_open_connections`, `pb_api_revisions_pruned_total`, `pb_api_projects_purged_total`, `pb_api_domain_checks_total{result}`, `pb_api_domains_lapsed_total` |
 | pb-host | `pb_host_http_requests_total{route,status}`, `pb_host_http_request_duration_seconds{route}`, `pb_host_auth_failures_total{reason}`, `pb_host_deploy_keys`, `pb_host_deploy_keys_reload_failures_total` |
-| pb-assets | `pb_assets_http_requests_total{route,status}`, `pb_assets_http_request_duration_seconds{route}`, `pb_assets_uploads_waiting`, `pb_assets_uploads_active`, `pb_assets_memory_budget_bytes`, `pb_assets_memory_budget_used_bytes`, `pb_assets_memory_budget_waiting`, `pb_assets_memory_budget_wait_seconds`, `pb_assets_deploy_keys`, `pb_assets_deploy_keys_reload_failures_total` |
+| pb-assets | `pb_assets_http_requests_total{route,status}`, `pb_assets_http_request_duration_seconds{route}`, `pb_assets_uploads_waiting`, `pb_assets_uploads_active`, `pb_assets_memory_budget_bytes`, `pb_assets_memory_budget_used_bytes`, `pb_assets_memory_budget_waiting`, `pb_assets_memory_budget_wait_seconds`, `pb_assets_deploy_keys`, `pb_assets_deploy_keys_reload_failures_total`, `pb_assets_gc_candidates`, `pb_assets_gc_quarantined_total`, `pb_assets_gc_deleted_total` |
 
 Alerts worth having:
 
@@ -351,6 +461,11 @@ Alerts worth having:
    no locked block, so rolling back the binaries is not enough. The only ways back are rolling forward, which
    keeps those revisions, or restoring the backup from step 1, which loses everything saved since.
 5. `pb-api check` afterwards, and watch the 5xx rate (and the 422 rate after a document-version bump).
+
+Asset garbage collection (this release) needs pb-host's linked-files routes, which take pb-api's gc token for pb-host
+and so need pb-host's `--deploy-keys`, and pb-assets' marks: upgrade pb-host and pb-assets first, then pb-api.
+Until then a mark is not sent (`pb-host's linked files` or `pb-assets` in the error and the audit log), and the next
+run, once all are upgraded, sends it. Collection never goes ahead without pb-host's list.
 
 ## Capacity
 

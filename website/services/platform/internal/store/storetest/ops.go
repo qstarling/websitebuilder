@@ -126,14 +126,15 @@ func testRestoredCredentials(t *testing.T, s TestStore) {
 	}
 }
 
-// Push appends doc to cfg as pb-api does: it stores the document unless the
-// project has it, charging its size, and advances cfg's head (cfg is updated).
+// Push appends doc to cfg as pb-api does, in a RefTx: it stores the document
+// unless the project has it, charging its size, and advances cfg's head (cfg
+// is updated).
 func Push(s store.Store, cfg *store.Configuration, authorID string, doc []byte, kind string, at time.Time) (store.Revision, error) {
 	rev := store.Revision{
 		ID: store.NewID(store.PrefixRevision), ProjectID: cfg.ProjectID, ParentID: cfg.RevisionID, ConfigurationID: cfg.ID,
 		BlobSHA256: Sum(doc), Size: int64(len(doc)), SchemaVersion: 9, AuthorID: authorID, Kind: kind, CreatedAt: at,
 	}
-	err := s.Tx(ctx, func(q store.Queries) error {
+	err := s.RefTx(ctx, func(q store.Queries) error {
 		stored, err := q.PutBlob(ctx, store.Blob{ProjectID: cfg.ProjectID, SHA256: rev.BlobSHA256, Bytes: doc, Size: rev.Size})
 		if err != nil {
 			return err
@@ -208,5 +209,42 @@ func testRetentionQueries(t *testing.T, s TestStore) {
 	must(t, s.Tx(ctx, func(q store.Queries) error { return q.PurgeProject(ctx, p2.ID, at(6)) }))
 	if ids, _ := s.ListProjectsPage(ctx, "", 5); len(ids) != 1 || ids[0] != p1.ID {
 		t.Errorf("after purging: %v", ids)
+	}
+}
+
+func testAssetGCQueries(t *testing.T, s TestStore) {
+	alice := User(t, s, "alice")
+	_, _, cfg := Project(t, s, alice, "", base)
+	old, err := Push(s, &cfg, alice.ID, []byte(`{"schemaVersion":9,"n":1}`), store.KindAutosave, at(1))
+	must(t, err)
+	recent, err := Push(s, &cfg, alice.ID, []byte(`{"schemaVersion":9,"n":2}`), store.KindAutosave, at(10))
+	must(t, err)
+	_, err = Push(s, &cfg, alice.ID, []byte(`{"schemaVersion":9,"n":2}`), store.KindCheckpoint, at(11))
+	must(t, err)
+	pruned, err := Push(s, &cfg, alice.ID, []byte(`{"schemaVersion":9,"n":3}`), store.KindAutosave, at(12))
+	must(t, err)
+	_, err = s.PruneBlob(ctx, cfg.ProjectID, pruned.BlobSHA256, at(13))
+	must(t, err)
+	// Since minute 10: the second document once, though two revisions name it; not the pruned one, nor older ones.
+	blobs, err := s.ListLiveBlobsOfRevisionsSince(ctx, at(10))
+	must(t, err)
+	if len(blobs) != 1 || !bytes.Equal(blobs[0].SHA256, recent.BlobSHA256) || string(blobs[0].Bytes) != `{"schemaVersion":9,"n":2}` {
+		t.Fatalf("since minute 10: %+v", blobs)
+	}
+	if blobs, _ := s.ListLiveBlobsOfRevisionsSince(ctx, at(1)); len(blobs) != 2 || bytes.Equal(blobs[0].SHA256, old.BlobSHA256) == bytes.Equal(blobs[1].SHA256, old.BlobSHA256) {
+		t.Errorf("since minute 1: %d", len(blobs))
+	}
+
+	first, err := s.Setting(ctx, "instance", "inst_a")
+	must(t, err)
+	second, err := s.Setting(ctx, "instance", "inst_b")
+	must(t, err)
+	if first != "inst_a" || second != "inst_a" {
+		t.Errorf("settings %q %q", first, second)
+	}
+	must(t, s.DeleteSetting(ctx, "instance"))
+	must(t, s.DeleteSetting(ctx, "instance"))
+	if third, err := s.Setting(ctx, "instance", "inst_c"); err != nil || third != "inst_c" {
+		t.Errorf("after deleting: %q %v", third, err)
 	}
 }

@@ -57,7 +57,9 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request, rq *request)
 	}
 	ctx := r.Context()
 	site := store.Site{ID: store.NewID(store.PrefixSite), Name: body.Name, CreatedBy: rq.actor.User.ID, CreatedAt: rq.now}
-	err := s.store.Tx(ctx, func(q store.Queries) error {
+	// refTx: a new site's name scopes pb-host's deploys of it to its members,
+	// so it waits while a garbage collection mark is being sent.
+	err := s.refTx(ctx, func(q store.Queries) error {
 		if err := quota.NewSite(ctx, q, s.cfg.Limits, rq.actor.User.ID); err != nil {
 			return err
 		}
@@ -96,9 +98,12 @@ func (s *Server) getSite(w http.ResponseWriter, r *http.Request, rq *request) {
 
 func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request, rq *request) {
 	ctx := r.Context()
-	err := s.writeTx(r, rq, func(q store.Queries) error { return q.DeleteSite(ctx, rq.res.Site.ID) })
+	// refWriteTx: a deleted site's deploys keep their assets for everyone, not
+	// only its members, so it waits while a garbage collection mark is being
+	// sent (store.RefTx).
+	err := s.refWriteTx(r, rq, func(q store.Queries) error { return q.DeleteSite(ctx, rq.res.Site.ID) })
 	if err != nil {
-		s.fail(w, r, err)
+		s.failTx(w, r, err)
 		return
 	}
 	s.audit(ctx, rq, "site-delete", rq.actor.User.ID, rq.res.Site.ID)
@@ -124,9 +129,11 @@ func (s *Server) putMember(w http.ResponseWriter, r *http.Request, rq *request) 
 	ctx := r.Context()
 	site := rq.res.Site
 	var u store.User
-	// writeTx holds the site's lock, so two owners demoting or removing each
-	// other at once cannot both count two owners and leave none.
-	err := s.writeTx(r, rq, func(q store.Queries) (err error) {
+	// refWriteTx holds the site's lock, so two owners demoting or removing each
+	// other at once cannot both count two owners and leave none. A new member
+	// keeps the assets the site's deploys link, so it waits while a garbage
+	// collection mark is being sent (store.RefTx).
+	err := s.refWriteTx(r, rq, func(q store.Queries) (err error) {
 		u, err = q.GetUserByUsername(ctx, r.PathValue("username"))
 		if errors.Is(err, store.ErrNotFound) {
 			return answer(http.StatusNotFound, "unknown-user", "There is no user with that name.")
@@ -182,9 +189,11 @@ func (s *Server) deleteMember(w http.ResponseWriter, r *http.Request, rq *reques
 	ctx := r.Context()
 	site := rq.res.Site
 	var u store.User
-	// writeTx holds the site's lock, so two owners demoting or removing each
-	// other at once cannot both count two owners and leave none.
-	err := s.writeTx(r, rq, func(q store.Queries) (err error) {
+	// refWriteTx holds the site's lock, so two owners demoting or removing each
+	// other at once cannot both count two owners and leave none. A new member
+	// keeps the assets the site's deploys link, so it waits while a garbage
+	// collection mark is being sent (store.RefTx).
+	err := s.refWriteTx(r, rq, func(q store.Queries) (err error) {
 		if u, err = q.GetUserByUsername(ctx, r.PathValue("username")); err != nil {
 			return err
 		}

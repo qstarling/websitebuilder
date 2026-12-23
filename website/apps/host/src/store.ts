@@ -4,6 +4,7 @@
  *     blobs/<first 2 hex>/<sha256>          every file of every deploy, once, named by its content hash
  *     sites/<site>/deploys/<deploy id>.json what one deploy is: its files (path -> hash and size) and its state
  *     sites/<site>/site.json                which deploy is live (production), and the history of that
+ *     gc-hold.json                          pb-api's hold on deploy finishes, while it lasts: its id and end
  *
  * A deploy is immutable once finished, so its preview URL always shows the same site. Production is a pointer to a
  * deploy, so promoting a preview and rolling back are the same small write. Every JSON file is written to a temporary
@@ -19,6 +20,8 @@ import { createReadStream } from 'node:fs';
 import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
+import { contentTypeFor } from './content-types.js';
+import { MAX_HEADERS_BYTES, readHeadersFile, type PageHeaders } from './headers.js';
 import { isDeployId, isSha256, isSiteName, sitePathProblem } from './names.js';
 
 /** A failure to report to the client, with the HTTP status and error code it is sent with. */
@@ -53,6 +56,16 @@ export interface DeployRecord {
   fileCount: number;
   bytes: number;
   files: Record<string, DeployFile>;
+  /** Pages' own headers from the deploy's `_headers` file, by file path; set when the deploy is finished. */
+  headers?: Record<string, PageHeaders>;
+  /** What the host ignored in `_headers`. */
+  warnings?: string[];
+  /** The asset pipeline's file names the deploy's text files mention (see linkedFiles); set when it is finished. */
+  linkedFiles?: string[];
+  /** Who made it: its deploy token's `sub`. None for the legacy token, an open host, or a deploy made before this was recorded. */
+  deployer?: string;
+  /** When the deployer's deploy token was issued (its `iat`): pb-api gives no say over a site to a token older than it. */
+  deployerTokenIssuedAt?: string;
 }
 
 export interface SiteRecord {
@@ -74,6 +87,10 @@ export interface StoreLimits {
   keepDeploys: number;
   /** How long an unfinished deploy is kept, and how old an unreferenced file must be before it is deleted. */
   pendingTtlMs: number;
+  /** The longest pb-api's hold on finishing deploys lasts, unless it releases it sooner (holdLinkedFiles). */
+  holdMs: number;
+  /** How long a deploy finish waits for a hold to end before it is refused, to try again. */
+  holdWaitMs: number;
 }
 
 export const DEFAULT_LIMITS: StoreLimits = {
@@ -82,6 +99,8 @@ export const DEFAULT_LIMITS: StoreLimits = {
   maxDeployBytes: 1 << 30,
   keepDeploys: 20,
   pendingTtlMs: 60 * 60 * 1000,
+  holdMs: 5 * 60 * 1000,
+  holdWaitMs: 2 * 60 * 1000,
 };
 
 const HISTORY_LENGTH = 50;
@@ -120,6 +139,59 @@ async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   }
 }
 
+/**
+ * The file of a deploy a URL path names, given as its decoded segments: the file itself, or the folder's
+ * `index.html`. With a trailing slash only the folder's `index.html`.
+ */
+export function resolveFile(files: Record<string, DeployFile>, segments: string[], trailingSlash: boolean): string | undefined {
+  const has = (path: string) => Object.hasOwn(files, path);
+  const joined = segments.join('/');
+  if (segments.length === 0) return has('index.html') ? 'index.html' : undefined;
+  if (!trailingSlash && has(joined)) return joined;
+  return has(`${joined}/index.html`) ? `${joined}/index.html` : undefined;
+}
+
+/** The segments of a URL path, decoded, or undefined when one does not decode. */
+export function pathSegments(path: string): string[] | undefined {
+  try {
+    return path.split('/').filter((segment) => segment !== '').map((segment) => decodeURIComponent(segment));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The files kept deploys link: all of them, and each site's. */
+export interface LinkedFiles {
+  files: string[];
+  sites: Record<string, SiteLinks>;
+}
+
+/**
+ * The files a site's kept deploys link (`files`), the users who made those that link any (`deployers`, deploy tokens'
+ * `sub`: a deploy that links nothing gives its maker no say), and those of the deploys that have no deployer
+ * (`unscoped`: made with the legacy token, on an open host, or before the host recorded one), which count for
+ * everyone's assets. `byDeployer` has each deployer's kept deploys that link any, oldest first, each with when it was
+ * made (`at`), when its deploy token was issued (`issuedAt`, when recorded) and the files it links that none of theirs
+ * before it does: a site name deleted and taken again keeps its deploys, and a former deployer's token for the name
+ * may still be valid, so pb-api counts the files of those made, or whose token was issued, before the site it knows
+ * for everyone's.
+ */
+export interface SiteLinks {
+  files: string[];
+  deployers: string[];
+  unscoped: string[];
+  byDeployer: Record<string, { at: string; issuedAt?: string; files: string[] }[]>;
+}
+
+/**
+ * The asset pipeline's file names, as pb-assets' FilePattern and ModelFilePattern (internal/pipeline/pipeline.go)
+ * match them, anywhere in a text: what a page links from an asset server, which its garbage collector must keep.
+ */
+export const LINKED_FILE = /[a-z0-9][a-z0-9-]{0,47}(?:-[0-9]{1,5}w\.[0-9a-f]{12}\.(?:avif|webp|jpg|png)|\.[0-9a-f]{12}\.glb)/g;
+
+/** Text files: those whose links are searched. */
+const isText = (path: string) => /^(?:text\/|application\/(?:json|xml|manifest)|image\/svg|model\/gltf\+json)/.test(contentTypeFor(path));
+
 /** A file to deploy, as the client lists it. */
 export interface DeployFileInput {
   path: string;
@@ -129,6 +201,9 @@ export interface DeployFileInput {
 
 export class HostStore {
   private queue: Promise<unknown> = Promise.resolve();
+  /** pb-api's hold on finishing deploys (holdLinkedFiles), and the finishes waiting for it to end. */
+  private hold: { id: string; timer: NodeJS.Timeout } | undefined;
+  private holdWaiters: (() => void)[] = [];
   private readonly deploys = new Map<string, DeployRecord>();
   private readonly sites = new Map<string, SiteRecord>();
 
@@ -138,11 +213,16 @@ export class HostStore {
     private readonly now: () => number,
   ) {}
 
-  /** Opens (creating if needed) the store at `root`. */
+  /** Opens (creating if needed) the store at `root`, with pb-api's hold on deploy finishes if one is still on. */
   static async open(root: string, limits: Partial<StoreLimits> = {}, now: () => number = Date.now): Promise<HostStore> {
     await mkdir(join(root, 'blobs'), { recursive: true });
     await mkdir(join(root, 'sites'), { recursive: true });
-    return new HostStore(await realpath(root), { ...DEFAULT_LIMITS, ...limits }, now);
+    const store = new HostStore(await realpath(root), { ...DEFAULT_LIMITS, ...limits }, now);
+    const saved = await readJson(store.holdPath());
+    const until = isRecord(saved) && typeof saved.until === 'string' ? Date.parse(saved.until) : NaN;
+    if (isRecord(saved) && typeof saved.hold === 'string' && until > now()) store.setHold(saved.hold, until);
+    else await rm(store.holdPath(), { force: true });
+    return store;
   }
 
   /** Opens an existing store without creating or changing anything, for `check` and `backup`. */
@@ -246,9 +326,16 @@ export class HostStore {
   /**
    * Starts a deploy of `files` and returns it with the hashes the host does not have yet, which the client uploads
    * with `putBlob` before calling `finishDeploy`. The list is checked as a whole first: a bad path, a duplicate, a
-   * malformed hash or a limit exceeded refuses the deploy.
+   * malformed hash or a limit exceeded refuses the deploy. `deployer` is the user making it, from a verified deploy token,
+   * and `tokenIssuedAt` when that token was issued (its `iat`, in seconds).
    */
-  async createDeploy(site: string, input: unknown, production: boolean): Promise<{ deploy: DeployRecord; missing: string[] }> {
+  async createDeploy(
+    site: string,
+    input: unknown,
+    production: boolean,
+    deployer?: string,
+    tokenIssuedAt?: number,
+  ): Promise<{ deploy: DeployRecord; missing: string[] }> {
     this.siteDir(site);
     const files = this.checkFiles(input);
     return this.serial(async () => {
@@ -263,6 +350,10 @@ export class HostStore {
         fileCount: Object.keys(files).length,
         bytes,
         files,
+        ...(deployer !== undefined ? { deployer } : {}),
+        ...(deployer !== undefined && tokenIssuedAt !== undefined
+          ? { deployerTokenIssuedAt: new Date(tokenIssuedAt * 1000).toISOString() }
+          : {}),
       };
       await mkdir(join(this.siteDir(site), 'deploys'), { recursive: true });
       await writeJsonAtomic(this.deployPath(site, record.id), record);
@@ -345,10 +436,21 @@ export class HostStore {
    * was started for production, it also goes live. Then old deploys and unused files are cleaned up.
    */
   async finishDeploy(site: string, id: string): Promise<DeployRecord> {
-    const record = await this.serial(async () => {
+    const deadline = Date.now() + this.limits.holdWaitMs;
+    let record: DeployRecord | undefined;
+    while ((record = await this.finishUnlessHeld(site, id)) === undefined) await this.holdEnded(deadline);
+    // Cleaning up is housekeeping: the deploy is finished either way, and the next prune tries again.
+    await this.prune().catch(() => undefined);
+    return record;
+  }
+
+  /** finishDeploy's work, or undefined while pb-api holds deploys back. */
+  private finishUnlessHeld(site: string, id: string): Promise<DeployRecord | undefined> {
+    return this.serial(async () => {
       const deploy = await this.getDeploy(site, id);
       if (!deploy) throw new HostError(404, 'not-found', 'There is no such deploy.');
       if (deploy.status === 'ready') return deploy;
+      if (this.hold !== undefined) return undefined;
       const missing: string[] = [];
       for (const hash of new Set(Object.values(deploy.files).map((file) => file.sha256))) {
         if (!(await this.hasBlob(hash))) missing.push(hash);
@@ -356,15 +458,171 @@ export class HostStore {
       if (missing.length > 0) {
         throw new HostError(409, 'missing-files', `${missing.length} file(s) have not been uploaded yet.`, { missing: missing.sort() });
       }
-      const ready: DeployRecord = { ...deploy, status: 'ready', finishedAt: new Date(this.now()).toISOString() };
+      const ready: DeployRecord = { ...deploy, ...(await this.inspect(deploy)), status: 'ready', finishedAt: new Date(this.now()).toISOString() };
       await writeJsonAtomic(this.deployPath(site, id), ready);
       this.deploys.set(`${site}/${id}`, ready);
       if (ready.production) await this.writeProduction(site, id);
       return ready;
     });
-    // Cleaning up is housekeeping: the deploy is finished either way, and the next prune tries again.
-    await this.prune().catch(() => undefined);
-    return record;
+  }
+
+  /** Resolves when the hold ends; refuses, for the client to try again, at the deadline. */
+  private holdEnded(deadline: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (this.hold === undefined) return resolve();
+      const timer = setTimeout(() => {
+        this.holdWaiters = this.holdWaiters.filter((waiter) => waiter !== done);
+        reject(new HostError(503, 'deploy-held', 'Deploys are held for a moment while unused images are collected; finish the deploy again shortly.'));
+      }, Math.max(0, deadline - Date.now()));
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      this.holdWaiters.push(done);
+    });
+  }
+
+  /** A deploy's `_headers`, read into its pages' headers, and the files it links. */
+  private async inspect(deploy: DeployRecord): Promise<Pick<DeployRecord, 'headers' | 'warnings' | 'linkedFiles'>> {
+    const result: Pick<DeployRecord, 'headers' | 'warnings' | 'linkedFiles'> = { linkedFiles: await this.scanLinks(deploy) };
+    const file = deploy.files['_headers'];
+    if (file === undefined) return result;
+    if (file.size > MAX_HEADERS_BYTES) return { ...result, warnings: [`_headers is over ${MAX_HEADERS_BYTES} bytes, so it is not read.`] };
+    const text = await readFile(this.blobPath(file.sha256), 'utf8');
+    const { headers, warnings } = readHeadersFile(text, (path) => {
+      const segments = pathSegments(path);
+      return segments === undefined ? undefined : resolveFile(deploy.files, segments, path.endsWith('/') && segments.length > 0);
+    });
+    return { ...result, headers, ...(warnings.length > 0 ? { warnings } : {}) };
+  }
+
+  /**
+   * The asset pipeline's file names the deploy's text files mention, sorted. An unfinished deploy's files not uploaded
+   * yet are skipped; any other failure to read one, a finished deploy's missing file included, fails, so pb-api never
+   * sends a partial list.
+   */
+  private async scanLinks(deploy: DeployRecord): Promise<string[]> {
+    const names = new Set<string>();
+    for (const [path, file] of Object.entries(deploy.files)) {
+      if (!isText(path)) continue;
+      let text: string;
+      try {
+        text = await readFile(this.blobPath(file.sha256), 'utf8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT' && deploy.status !== 'ready') continue;
+        throw error;
+      }
+      for (const match of text.matchAll(LINKED_FILE)) names.add(match[0]);
+    }
+    return [...names].sort();
+  }
+
+  /**
+   * Every asset pipeline file a kept deploy of any site links (production, previews and unfinished ones), in all
+   * (`files`) and by site (`sites`): what pb-api adds to the asset garbage collector's live set, each site's for the
+   * assets of its members and its deployers alone, those of deploys without a deployer for everyone's. A deploy
+   * finished before the host recorded them is read once and remembered; an unfinished one is read each time.
+   */
+  linkedFiles(): Promise<LinkedFiles> {
+    return this.serial(() => this.collectLinkedFiles());
+  }
+
+  /**
+   * linkedFiles, and a hold on finishing deploys from the moment it is read, so no deploy goes live linking a file
+   * the list leaves out while pb-api's garbage collection mark is under way. The hold lasts until releaseHold with its
+   * id, or `holdMs`, so a pb-api that never releases it cannot stop deploys for long. A new hold replaces one in place.
+   * The answer has `holdMs` too: pb-api's mark must be over before then.
+   */
+  holdLinkedFiles(): Promise<LinkedFiles & { hold: string; holdMs: number }> {
+    return this.serial(async () => {
+      const linked = await this.collectLinkedFiles();
+      const hold = randomBytes(9).toString('base64url');
+      const until = this.now() + this.limits.holdMs;
+      // On disk first, so a restarted host holds on until it ends.
+      await writeJsonAtomic(this.holdPath(), { hold, until: new Date(until).toISOString() });
+      this.endHold();
+      this.setHold(hold, until);
+      return { ...linked, hold, holdMs: this.limits.holdMs };
+    });
+  }
+
+  private holdPath(): string {
+    return join(this.root, 'gc-hold.json');
+  }
+
+  private setHold(id: string, until: number): void {
+    const timer = setTimeout(() => this.endHold(), Math.max(0, until - this.now()));
+    timer.unref();
+    this.hold = { id, timer };
+  }
+
+  /** Ends the hold `id`, if it is the one in place, and lets the finishes waiting for it go on. */
+  releaseHold(id: string): boolean {
+    if (this.hold?.id !== id) return false;
+    this.endHold();
+    return true;
+  }
+
+  private endHold(): void {
+    if (this.hold === undefined) return;
+    clearTimeout(this.hold.timer);
+    this.hold = undefined;
+    // After the changes queued before, and unless a newer hold has taken its place. A file left behind is a hold
+    // honoured after a restart until it ends.
+    void this.serial(async () => {
+      if (this.hold === undefined) await rm(this.holdPath(), { force: true });
+    }).catch(() => undefined);
+    const waiters = this.holdWaiters;
+    this.holdWaiters = [];
+    for (const waiter of waiters) waiter();
+  }
+
+  private async collectLinkedFiles(): Promise<LinkedFiles> {
+    const names = new Set<string>();
+    const sites: Record<string, SiteLinks> = {};
+    const sorted = (set: Set<string>) => [...set].sort();
+    for (const site of await this.listSites()) {
+      const own = new Set<string>();
+      const deployers = new Set<string>();
+      const unscoped = new Set<string>();
+      const byDeployer = new Map<string, { at: string; issuedAt?: string; files: string[] }[]>();
+      for (const deploy of await this.listDeploys(site)) {
+        let linked = deploy.linkedFiles;
+        if (linked === undefined) {
+          linked = await this.scanLinks(deploy);
+          if (deploy.status === 'ready') this.deploys.set(`${site}/${deploy.id}`, { ...deploy, linkedFiles: linked });
+        }
+        if (linked.length === 0) continue;
+        if (deploy.deployer !== undefined) {
+          deployers.add(deploy.deployer);
+          const theirs = byDeployer.get(deploy.deployer) ?? [];
+          const issuedAt = deploy.deployerTokenIssuedAt;
+          theirs.push({ at: deploy.createdAt, ...(issuedAt !== undefined ? { issuedAt } : {}), files: linked });
+          byDeployer.set(deploy.deployer, theirs);
+        }
+        for (const name of linked) {
+          own.add(name);
+          if (deploy.deployer === undefined) unscoped.add(name);
+        }
+      }
+      for (const name of own) names.add(name);
+      if (own.size === 0) continue;
+      const each = [...byDeployer].sort(([a], [b]) => a.localeCompare(b));
+      const byDeployerOut = Object.fromEntries(
+        each.map(([sub, deploys]) => {
+          const seen = new Set<string>();
+          deploys.sort((a, b) => a.at.localeCompare(b.at));
+          const eras = deploys.map(({ at, issuedAt, files }) => {
+            const fresh = sorted(new Set(files.filter((name) => !seen.has(name))));
+            for (const name of fresh) seen.add(name);
+            return { at, ...(issuedAt !== undefined ? { issuedAt } : {}), files: fresh };
+          });
+          return [sub, eras];
+        }),
+      );
+      sites[site] = { files: sorted(own), deployers: sorted(deployers), unscoped: sorted(unscoped), byDeployer: byDeployerOut };
+    }
+    return { files: [...names].sort(), sites };
   }
 
   /** Makes a finished deploy live: promoting a preview, or rolling back to an earlier deploy. */

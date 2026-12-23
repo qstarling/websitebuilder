@@ -12,6 +12,7 @@ go run ./cmd/pb-assets add photo.jpg logo.png chair.glb # process files into the
 go run ./cmd/pb-assets check -verify                   # check the store, changing nothing
 mkdir -p backups                                       # once: backup makes -out, not its parent
 go run ./cmd/pb-assets backup -out backups/$(date +%F) # copy it, safe while the server runs
+go run ./cmd/pb-assets gc status                       # the garbage collector's candidates and quarantine
 go run ./cmd/pb-assets version                         # the build's version, commit, date and Go version
 go run ./cmd/pb-assets health                          # exit 0 if the server on 127.0.0.1:8787 answers /healthz
 ```
@@ -164,6 +165,7 @@ library that imports renamed WASI functions (`path_open32`, `fd_seek32`) only it
 | `GET /files/{name}` | The file, with `Cache-Control: public, max-age=31536000, immutable` and an `ETag`. A `.glb` also has `Access-Control-Allow-Origin: *`, since 3D viewers fetch it from whatever site it is published on. |
 | `GET /healthz` | `ok` |
 | `GET /metrics` | Prometheus metrics (below), with the token when one is set |
+| `POST /v1/admin/gc` | pb-api's mark, with a gc token and deploy keys ([Garbage collection](#garbage-collection)): the report |
 
 Errors are JSON, `{"error": {"code": "...", "message": "..."}}`, with codes `unsupported-format` (415), `too-large`
 (413), `too-many-pixels` and `corrupt` (422), `corrupt-model`, `model-too-complex` and `unsupported-extension` (422,
@@ -187,7 +189,8 @@ query strings.
 (`pb_assets_uploads_waiting`, `pb_assets_uploads_active`), the memory budget's size, use and queue
 (`pb_assets_memory_budget_bytes`, `..._used_bytes`, `..._waiting`) and how long uploads waited for it
 (`pb_assets_memory_budget_wait_seconds`, by image or model), and with deploy keys, the keys in use
-(`pb_assets_deploy_keys`) and the key file's failed reloads (`pb_assets_deploy_keys_reload_failures_total`). It needs the token when one is set, as a scraper's
+(`pb_assets_deploy_keys`), the key file's failed reloads (`pb_assets_deploy_keys_reload_failures_total`) and the garbage
+collector's candidates and work (`pb_assets_gc_candidates`, `pb_assets_gc_quarantined_total`, `pb_assets_gc_deleted_total`). It needs the token when one is set, as a scraper's
 bearer token. The exposition is written by hand (`internal/observe`): a few counters, gauges and histograms do not
 warrant the Prometheus client library and its dozen modules.
 
@@ -224,8 +227,10 @@ then counts against its user (`sub`) and their quota (`qb`):
   bytes cannot both get them. A second upload of a file that is still being processed joins the first one's
   reservation: whichever stores the file records it, and the bytes stay reserved until both have ended.
 - The ledger is one JSON line per file, `{"sub":"usr_…","sha256":"<64 hex>","bytes":N}`, appended in one write and
-  synced as each upload is stored, so an upload costs the same however long the ledger is. Lines are never removed
-  (pb-assets deletes no assets), so it never needs compacting; at about 100 bytes a line, a million uploads take about
+  synced as each upload is stored, so an upload costs the same however long the ledger is. When the garbage collector
+  (below) deletes an asset, a line with `"freed":true` gives its bytes back; lines are read in order, so a file
+  freed and uploaded again counts once. An older pb-assets reads a freed line as a repeat and ignores it, so a
+  downgrade only overcharges. Lines are never removed, so it never needs compacting; at about 100 bytes a line, a million uploads take about
   100 MB, read once at start. A last line cut short by a crash is cut off at start, with a warning; a bad line anywhere
   else stops the server from starting, naming the line. M3's `ledger.json` is converted the first time, and kept as
   `ledger.json.migrated`. Only one pb-assets process may use a store folder: the ledger takes no lock.
@@ -237,6 +242,42 @@ then counts against its user (`sub`) and their quota (`qb`):
 - Refusals are `401 token-expired`, `401 token-invalid` or `403 not-allowed`. A token signed with a key the file no
   longer lists (after a rotation) is answered `401 token-expired`, so the client asks pb-api for a new one. Log lines of an upload carry its `sub`
   and `jti`, never the token. This verifier is pb-api's, in `internal/uploadtoken`, and runs pb-api's shared vectors.
+
+### Garbage collection
+
+With deploy keys, pb-api marks the assets still in use (`POST /v1/admin/gc`, with a pbdt1 token for `aud`
+`pb-assets`, `act` `gc` and `sub` `pb-api`, gzipped JSON): every asset id, upload hash and file name any kept
+version of any project uses, and every file pb-host's deploys link. pb-assets then collects only **owned** assets,
+those some user's quota holds in the ledger; ones made with `add` or the legacy token are never collected.
+
+- An owned asset that is not in the mark, and was uploaded or restored more than `-gc-grace` (30d) ago, becomes a
+  candidate. One still a candidate `-gc-grace` later is quarantined: its record, and the files no other record
+  names, move to `gc/quarantine/<date>/`, and it is no longer served. Uploading it again sets its record's time to
+  now, before the upload is answered, so its grace period starts again even across a restart; an upload in
+  progress, or one that begins during the mark, keeps it where it is too. When marks are more than `-gc-max-gap` (72h) apart, every candidate starts again, so missed
+  runs never shorten the grace period.
+- A quarantined asset is deleted `-gc-quarantine` (7d) after its day, and its quota freed. The quota is noted as
+  owed (`unfreed` in `gc/state.json`, kept, even by `gc reset-instance`, until it is given back), then the day's
+  folder is removed and synced, and only then is the quota given back: a purge stopped part way leaves no copy to
+  restore whose charge was released, and the next mark gives back what it did not. Freeing waits under the
+  ledger's lock for any upload of the same file: while one is under way, or the asset is quarantined again on a later
+  day, the charge stays, and a later mark frees it unless that upload stored the asset again.
+  `pb-assets gc restore <id>` puts it back meanwhile, and so does a mark that names it; `pb-assets gc status` lists
+  the state.
+- An asset is in the mark when its id, its upload hash or one of its files is. Files are matched by their content
+  hash and extension, ignoring the slug, so a name pb-api's text scan ran on from the text before it still counts.
+  The files pb-host's deploys link come `scoped`, by site with the site's members and the users who made its kept deploys: they keep an asset only when one
+  of those users holds it in the ledger, so one site's published text cannot keep another user's asset or bring it
+  back from the quarantine.
+  A file a record stored during the mark names is never moved: uploads wait while the collector moves files.
+- A mark is refused (`409`) when its live set is empty (`empty-live-set`), when it comes from another pb-api than the
+  first one the store saw (`foreign-instance`: the id is kept in `gc/state.json`; `pb-assets gc reset-instance` takes a new one), or when it would quarantine more
+  than `-gc-max-fraction` (10%) of owned assets, rounded down (`too-many`), unless pb-api forces it: a store with
+  fewer than 10 owned assets quarantines only with a forced mark. A dry-run mark changes nothing
+  and reports what it would do.
+- Files no record names (an earlier version of an asset) are never deleted. `gc/events.jsonl` logs each quarantine,
+  delete, restore and reset. A mark holds `<store>/.gc-lock`, which `gc restore`, `gc reset-instance` and `backup` wait for,
+  so they are safe while the server runs.
 
 `$PB_ASSETS_TOKEN`, the legacy single token, still works beside the keys, with no quota; the server warns about it at
 start. With keys and no legacy token, `/metrics` needs `$PB_ASSETS_METRICS_TOKEN`.
@@ -291,6 +332,7 @@ checks a bundled copy against. Asset records stored before the field existed get
 | `internal/model/gltfpack` | gltfpack in its wazero sandbox, and the embedded `.wasm` |
 | `internal/store` | The content-addressed folder: atomic writes, immutable files, per-asset locking |
 | `internal/server` | The HTTP API, CORS, the tokens, the quota ledger and limits |
+| `internal/gc` | Garbage collection: candidates, quarantine, deletion and restore |
 | `internal/uploadtoken` | Checks pb-api's upload tokens |
 | `cmd/pb-assets` | The command line |
 

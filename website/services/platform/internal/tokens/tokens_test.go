@@ -131,6 +131,26 @@ func TestSignRefusesIncompleteClaims(t *testing.T) {
 	}
 }
 
+func TestSignKeepsGCToPBAPI(t *testing.T) {
+	s := NewSigner(vectorKey("main"))
+	ok := Claims{Iss: Issuer, Aud: AudienceHost, Sub: Issuer, Act: []string{ActGC}, Iat: 1, Nbf: 1, Exp: 2, Jti: "j"}
+	if _, err := s.Sign(ok); err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(*Claims){
+		"a user's":         func(c *Claims) { c.Sub = "usr_alicealicealicealicealice" },
+		"for a site":       func(c *Claims) { c.Site = "blog" },
+		"with deploy":      func(c *Claims) { c.Act = []string{ActRead, ActDeploy, ActGC} },
+		"pb-api deploying": func(c *Claims) { c.Act = []string{ActDeploy} },
+	} {
+		c := ok
+		edit(&c)
+		if _, err := s.Sign(c); err == nil {
+			t.Errorf("%s gc token was signed", name)
+		}
+	}
+}
+
 func TestParseKeysRefusesBadLists(t *testing.T) {
 	good := b64.EncodeToString(make([]byte, ed25519.PublicKeySize))
 	for _, list := range []string{

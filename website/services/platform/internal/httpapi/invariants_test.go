@@ -3,8 +3,13 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/assetgc"
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
 
 // TestPushKeepsTheSite: a push touches only updated_at, so a project its
@@ -115,5 +120,72 @@ func TestConcurrentOwnerDemotions(t *testing.T) {
 		if owners != 1 {
 			t.Errorf("%d owners after %d %s / %d %s", owners, results[0].status, results[0].body, results[1].status, results[1].body)
 		}
+	})
+}
+
+// TestMembersWaitForAMark: a new site, a new member, or a deleted site changes
+// whose assets the site's deploys keep, so it waits while a garbage collection mark holds
+// asset references (store.HoldAssetRefs), as a push does.
+func TestMembersWaitForAMark(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		alice := h.signUp("alice")
+		h.signUp("bob")
+		alice.site("blog")
+		alice.site("old")
+		for name, write := range map[string]func() response{
+			"member": func() response {
+				return alice.do("PUT", api+"/sites/blog/members/bob", map[string]any{"role": "editor"})
+			},
+			"site":   func() response { return alice.do("POST", api+"/sites", map[string]any{"name": "news"}) },
+			"delete": func() response { return alice.do("DELETE", api+"/sites/old", nil) },
+		} {
+			held, release := make(chan struct{}), make(chan struct{})
+			go h.store.HoldAssetRefs(ctxT, func(store.Queries) error {
+				close(held)
+				<-release
+				return nil
+			})
+			<-held
+			done := make(chan response, 1)
+			go func() { done <- write() }()
+			select {
+			case r := <-done:
+				t.Fatalf("%s: written during the hold: %d", name, r.status)
+			case <-time.After(200 * time.Millisecond):
+			}
+			close(release)
+			if r := <-done; r.status != http.StatusOK && r.status != http.StatusCreated && r.status != http.StatusNoContent {
+				t.Errorf("%s: %d %s", name, r.status, r.body)
+			}
+		}
+	})
+}
+
+// TestLostMarkRefusesReferenceWrites: while a garbage collection mark pb-api
+// lost track of (started, with no outcome) may still be under way, on any
+// node, a push, a new site or a site deletion is refused with a 503 until its
+// deadline.
+func TestLostMarkRefusesReferenceWrites(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		alice := h.signUp("alice")
+		id, first := alice.createProject("A", corpusDocument(t, "valid/empty.json"))
+		alice.site("old")
+		if err := h.store.CreateAuditEvent(ctxT, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: assetgc.AuditKind,
+			Target: "dry-run false: started, mark lost", CreatedAt: h.clock.now()}); err != nil {
+			t.Fatal(err)
+		}
+		r := alice.push(id, "main", first, corpusDocument(t, "valid/empty.json"))
+		expect(t, r, http.StatusServiceUnavailable, "asset-gc-recovering")
+		if after := r.header.Get("Retry-After"); after != strconv.Itoa(int((assetgc.MarkWindow - time.Second).Seconds())) {
+			t.Errorf("Retry-After %q", after)
+		}
+		expect(t, alice.do("POST", api+"/sites", map[string]any{"name": "news"}), http.StatusServiceUnavailable, "asset-gc-recovering")
+		deleted := alice.do("DELETE", api+"/sites/old", nil)
+		expect(t, deleted, http.StatusServiceUnavailable, "asset-gc-recovering")
+		if deleted.header.Get("Retry-After") == "" {
+			t.Error("a refused site deletion has no Retry-After")
+		}
+		h.clock.advance(assetgc.MarkWindow)
+		expect(t, alice.push(id, "main", first, corpusDocument(t, "valid/empty.json")), http.StatusCreated, "")
 	})
 }

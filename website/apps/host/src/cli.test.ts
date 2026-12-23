@@ -68,6 +68,9 @@ describe('pb-host serve options', () => {
     expect(message(['serve', '--keep-deploys=-1'])).toContain('whole number');
     expect(message(['serve', '--max-file-mb', '0'])).toContain('above 0');
     expect(message(['serve', '--keep-deploys', '0'])).toContain('above 0');
+    expect(message(['serve', '--csp', 'strict'])).toContain('--csp must be manifest, default, off');
+    expect(message(['serve', '--hsts-max-age=-1'])).toContain('--hsts-max-age needs');
+    expect(parse(['serve', '--csp', 'off', '--hsts-max-age', '0'])).toMatchObject({ ok: true, options: { csp: 'off', hstsMaxAge: 0 } });
     expect(message(['--help'])).toBe('');
   });
 
@@ -78,6 +81,9 @@ describe('pb-host serve options', () => {
     const file = parse(['serve', '--domains', '/etc/pb/domains.json'], { PB_HOST_DOMAINS_TOKEN: 't' });
     expect(file.ok && file.options.domains).toBe('/etc/pb/domains.json');
     expect(file.ok && file.options.domainsToken).toBeUndefined();
+    // The domain map's token reads nothing else: pb-api reads the linked files with its gc tokens.
+    const bare = parse(['serve'], { PB_HOST_DOMAINS_TOKEN: 't' });
+    expect(bare.ok && JSON.stringify(bare.options)).not.toContain('"t"');
     expect(message(['serve', '--domains', url])).toContain('$PB_HOST_DOMAINS_TOKEN');
     expect(message(['serve', '--domains-token', 'x'])).toContain("Unknown option '--domains-token'");
   });

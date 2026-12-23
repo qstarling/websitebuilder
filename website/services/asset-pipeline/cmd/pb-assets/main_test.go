@@ -116,6 +116,10 @@ func TestUsageErrors(t *testing.T) {
 		"backup without -out":    {"backup"},
 		"health with arguments":  {"health", "x"},
 		"version with arguments": {"version", "x"},
+		"gc without a command":   {"gc"},
+		"gc restore without id":  {"gc", "restore"},
+		"bad gc grace":           {"serve", "-gc-grace", "soon"},
+		"bad gc fraction":        {"serve", "-gc-max-fraction", "2"},
 	}
 	for name, args := range cases {
 		var stdout, stderr bytes.Buffer

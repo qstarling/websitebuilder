@@ -266,3 +266,42 @@ func TestRetentionFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestAssetsGCFlags(t *testing.T) {
+	c, err := parse(t, []string{"-dev"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AssetsGC.Mode != "dry-run" || c.AssetsGC.Every != 24*time.Hour || c.AssetsGC.Missing != "no -assets-url" {
+		t.Errorf("default %+v", c.AssetsGC)
+	}
+	key := filepath.Join(t.TempDir(), "signing.pem")
+	_, pem, _ := tokens.GenerateKey()
+	if err := os.WriteFile(key, pem, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vars := map[string]string{EnvSecret: testSecret, EnvSigningKeyFile: key}
+	args := []string{"-dev", "-assets-url", "http://localhost:8787", "-host-url", "http://localhost:8790", "-assets-gc", "on"}
+	c, err = parse(t, append(args, "-assets-gc-every", "6h", "-assets-gc-assets-url", "http://pb-assets:8787"), vars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := AssetsGC{Mode: "on", Every: 6 * time.Hour, AssetsURL: "http://pb-assets:8787", HostURL: "http://localhost:8790"}
+	if c.AssetsGC != want {
+		t.Errorf("got %+v, want %+v", c.AssetsGC, want)
+	}
+	for _, bad := range [][]string{
+		{"-assets-gc", "yes"}, {"-assets-gc-every", "1s"}, {"-assets-gc-host-url", "pb-host:8790"}, {"-assets-gc", "on"},
+		// Plain http carries the tokens in the clear: only on the deployment's own network.
+		{"-assets-gc-host-url", "http://host.example.com:8790"}, {"-assets-gc-assets-url", "http://203.0.113.5:8787"},
+	} {
+		if _, err := parse(t, append([]string{"-dev"}, bad...), nil); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+	for _, good := range []string{"http://pb-host:8790", "http://10.0.0.5:8790", "http://127.0.0.1:8790", "http://[::1]:8790", "https://host.example.com"} {
+		if err := CheckServiceURL("-assets-gc-host-url", good); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+}
