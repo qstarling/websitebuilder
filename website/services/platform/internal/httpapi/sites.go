@@ -57,9 +57,9 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request, rq *request)
 	}
 	ctx := r.Context()
 	site := store.Site{ID: store.NewID(store.PrefixSite), Name: body.Name, CreatedBy: rq.actor.User.ID, CreatedAt: rq.now}
-	// RefTx: a new site's name scopes pb-host's deploys of it to its members,
+	// refTx: a new site's name scopes pb-host's deploys of it to its members,
 	// so it waits while a garbage collection mark is being sent.
-	err := s.store.RefTx(ctx, func(q store.Queries) error {
+	err := s.refTx(ctx, func(q store.Queries) error {
 		if err := quota.NewSite(ctx, q, s.cfg.Limits, rq.actor.User.ID); err != nil {
 			return err
 		}

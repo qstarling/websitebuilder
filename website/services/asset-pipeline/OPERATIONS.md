@@ -97,8 +97,9 @@ to it: it refuses a mark at or past it with a 409 `too-late`, and stops one unde
 lock behind a backup, say), before its next quarantine, day of the quarantine to delete (and again before that day's
 copies go, once `state.json` is written for it), or write of `state.json`,
 answering `too-late` with how many it quarantined and deleted. It stops too when pb-api gives up on the request. A
-mark stopped before it deletes anything leaves `state.json` as it was; the next mark makes its sightings again. One
-stopped part way through its deletions keeps what those steps wrote: `state.json` is written before each day of the
+mark stopped before its first write of `state.json` leaves it as it was; the next mark makes its sightings again.
+One stopped after that, even with nothing deleted yet (the deadline passed while the write for its first day to
+delete waited on the disk), keeps what those steps wrote: `state.json` is written before each day of the
 quarantine is removed, and again as its quota is given back, so it may hold the assets whose quota is still to give
 back (`unfreed`). Those writes are not rolled back, and need not be: the next mark gives back what is left. The hosts' clocks must agree to
 within a few seconds (run NTP). Dry runs ignore the deadline.

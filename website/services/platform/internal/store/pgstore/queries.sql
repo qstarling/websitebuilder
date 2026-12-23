@@ -286,6 +286,14 @@ SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || sqlc.ar
 -- with one that locks it alone.
 SELECT pg_advisory_xact_lock_shared(hashtextextended(current_schema() || ':' || sqlc.arg(key)::text, 0));
 
+-- name: LockSchemaKeySession :exec
+-- LockSchemaKey held by the connection, across its transactions, until
+-- UnlockSchemaKeySession or the connection ends.
+SELECT pg_advisory_lock(hashtextextended(current_schema() || ':' || sqlc.arg(key)::text, 0));
+
+-- name: UnlockSchemaKeySession :exec
+SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':' || sqlc.arg(key)::text, 0));
+
 -- name: CreateAPIToken :exec
 INSERT INTO api_tokens (id, user_id, name, secret_hash, scopes, all_sites, created_at, expires_at, last_used_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);

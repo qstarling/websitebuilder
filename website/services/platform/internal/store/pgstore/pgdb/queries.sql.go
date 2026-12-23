@@ -2400,6 +2400,17 @@ func (q *Queries) LockSchemaKey(ctx context.Context, key string) error {
 	return err
 }
 
+const lockSchemaKeySession = `-- name: LockSchemaKeySession :exec
+SELECT pg_advisory_lock(hashtextextended(current_schema() || ':' || $1::text, 0))
+`
+
+// LockSchemaKey held by the connection, across its transactions, until
+// UnlockSchemaKeySession or the connection ends.
+func (q *Queries) LockSchemaKeySession(ctx context.Context, key string) error {
+	_, err := q.db.ExecContext(ctx, lockSchemaKeySession, key)
+	return err
+}
+
 const lockSchemaKeyShared = `-- name: LockSchemaKeyShared :exec
 SELECT pg_advisory_xact_lock_shared(hashtextextended(current_schema() || ':' || $1::text, 0))
 `
@@ -2827,6 +2838,15 @@ func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (int
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const unlockSchemaKeySession = `-- name: UnlockSchemaKeySession :exec
+SELECT pg_advisory_unlock(hashtextextended(current_schema() || ':' || $1::text, 0))
+`
+
+func (q *Queries) UnlockSchemaKeySession(ctx context.Context, key string) error {
+	_, err := q.db.ExecContext(ctx, unlockSchemaKeySession, key)
+	return err
 }
 
 const unpruneBlob = `-- name: UnpruneBlob :execrows

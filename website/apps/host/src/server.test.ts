@@ -124,6 +124,7 @@ describe('security headers', () => {
   const pages = {
     ...site,
     'scene/index.html': '<h1>3D</h1>',
+    'scene/worker.js': 'onmessage = () => {};',
     _headers: [
       '# from the publisher',
       '/',
@@ -136,6 +137,8 @@ describe('security headers', () => {
       '/*',
       '  Access-Control-Allow-Origin: *',
       '/gone/',
+      `  Content-Security-Policy: ${policy('text')}`,
+      '/scene/worker.js',
       `  Content-Security-Policy: ${policy('text')}`,
       '',
     ].join('\n'),
@@ -157,6 +160,8 @@ describe('security headers', () => {
     // Pages _headers does not name, and other files, get the host's default.
     expect(await csp('/about/')).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(await csp('/feed.xml')).toContain("default-src 'none'");
+    // A policy for a file that is not a page is not sent: the worker keeps the host's.
+    expect(await csp('/scene/worker.js')).toContain("script-src 'self' 'wasm-unsafe-eval'; style-src");
     const home = await t.request('GET', '/', { host: 'blog.localhost' });
     expect(home.headers['set-cookie']).toBeUndefined();
     expect(home.headers['access-control-allow-origin']).toBeUndefined();

@@ -334,8 +334,9 @@ type Store interface {
 	RefTx(ctx context.Context, fn func(q Queries) error) error
 	// HoldAssetRefs runs fn once every RefTx under way has ended, and lets
 	// none begin until it returns: what fn reads with q holds every document
-	// committed before it ends. Across processes and, on PostgreSQL (an
-	// advisory lock, with fn in a transaction), across nodes.
+	// committed before it ends, and what fn writes with q is committed at
+	// once, while it holds. Across processes and, on PostgreSQL (an advisory
+	// lock its connection holds), across nodes.
 	HoldAssetRefs(ctx context.Context, fn func(q Queries) error) error
 	Ping(ctx context.Context) error
 	// OpenConnections is the pool's open connections, for a metric.

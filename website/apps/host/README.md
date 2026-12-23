@@ -178,8 +178,8 @@ policy in the deploy record. Any other header (`Set-Cookie`, CORS headers, ...) 
 finish answer lists (`deploy.warnings`) and the log records: a cookie set for the parent sites domain would reach every
 other user's site. Wildcard and placeholder rules are dropped too. `_headers` itself is never served.
 
-Pages without a policy of their own (deploys made before this, a deploy without `_headers`, and every file that is not
-a page) get the host's default, which lets a 3D scene run and fetch models from any https server:
+Pages without a policy of their own (deploys made before this, a deploy without `_headers`), and every file that is not
+an HTML page, whatever `_headers` says for it, get the host's default, which lets a 3D scene run and fetch models from any https server:
 
     default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' https: blob:;
     font-src 'self' https:; media-src 'self' https:; connect-src 'self' https: blob:; manifest-src 'self'; base-uri 'self';

@@ -3,10 +3,12 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/qstarling/websitebuilder/website/services/platform/internal/assetgc"
 	"github.com/qstarling/websitebuilder/website/services/platform/internal/store"
 )
 
@@ -156,5 +158,27 @@ func TestMembersWaitForAMark(t *testing.T) {
 				t.Errorf("%s: %d %s", name, r.status, r.body)
 			}
 		}
+	})
+}
+
+// TestLostMarkRefusesReferenceWrites: while a garbage collection mark pb-api
+// lost track of (started, with no outcome) may still be under way, on any
+// node, a push or a new site is refused with a 503 until its deadline.
+func TestLostMarkRefusesReferenceWrites(t *testing.T) {
+	each(t, func(t *testing.T, h *harness) {
+		alice := h.signUp("alice")
+		id, first := alice.createProject("A", corpusDocument(t, "valid/empty.json"))
+		if err := h.store.CreateAuditEvent(ctxT, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: assetgc.AuditKind,
+			Target: "dry-run false: started, mark lost", CreatedAt: h.clock.now()}); err != nil {
+			t.Fatal(err)
+		}
+		r := alice.push(id, "main", first, corpusDocument(t, "valid/empty.json"))
+		expect(t, r, http.StatusServiceUnavailable, "asset-gc-recovering")
+		if after := r.header.Get("Retry-After"); after != strconv.Itoa(int((assetgc.MarkWindow - time.Second).Seconds())) {
+			t.Errorf("Retry-After %q", after)
+		}
+		expect(t, alice.do("POST", api+"/sites", map[string]any{"name": "news"}), http.StatusServiceUnavailable, "asset-gc-recovering")
+		h.clock.advance(assetgc.MarkWindow)
+		expect(t, alice.push(id, "main", first, corpusDocument(t, "valid/empty.json")), http.StatusCreated, "")
 	})
 }

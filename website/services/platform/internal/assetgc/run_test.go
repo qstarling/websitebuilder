@@ -255,6 +255,11 @@ func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
 		e.st.CreateSite(ctx, wiki), e.st.PutSiteMember(ctx, wiki.ID, e.user.ID, store.RoleOwner)); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"docs", "news", "shop"} {
+		if err := e.st.CreateSite(ctx, store.Site{ID: store.NewID(store.PrefixSite), Name: name, CreatedBy: e.user.ID, CreatedAt: e.now.Add(-time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"files": []string{"carol-1w.dddddddddddd.png", "new-1w.bbbbbbbbbbbb.png", "old-1w.cccccccccccc.png", "older-1w.eeeeeeeeeeee.png", "wiki-1w.ffffffffffff.png"}, "hold": "hold-1",
@@ -275,6 +280,21 @@ func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
 					"files": []string{"wiki-1w.ffffffffffff.png"}, "deployers": []string{"usr_bob"}, "unscoped": []string{},
 					"byDeployer": map[string]any{"usr_bob": map[string]any{"since": e.now.Add(-time.Minute), "files": []string{"wiki-1w.ffffffffffff.png"}}},
 				},
+				// A null deploy, or one without files, is a shape this does not know too; an empty list is not.
+				"docs": map[string]any{
+					"files": []string{"docs-1w.aaaaaaaaaaab.png"}, "deployers": []string{"usr_bob"}, "unscoped": []string{},
+					"byDeployer": map[string]any{"usr_bob": []any{nil}},
+				},
+				"news": map[string]any{
+					"files": []string{"news-1w.aaaaaaaaaaac.png"}, "deployers": []string{"usr_bob"}, "unscoped": []string{},
+					"byDeployer": map[string]any{"usr_bob": []map[string]any{{"at": e.now.Add(-time.Minute)}}},
+				},
+				"shop": map[string]any{
+					"files": []string{"shop-1w.aaaaaaaaaaad.png"}, "deployers": []string{"usr_bob"}, "unscoped": []string{},
+					"byDeployer": map[string]any{"usr_bob": []map[string]any{
+						{"at": e.now.Add(-time.Minute), "files": []string{"shop-1w.aaaaaaaaaaad.png"}}, {"at": e.now.Add(-time.Minute), "files": []string{}},
+					}},
+				},
 			},
 		})
 	}))
@@ -287,8 +307,10 @@ func TestDeploysBeforeTheSiteAreUnscoped(t *testing.T) {
 	live := marks[0].Live
 	users := []string{e.user.ID, "usr_bob", "usr_carol"}
 	slices.Sort(users)
-	if !slices.Equal(live.Files, []string{"old-1w.cccccccccccc.png", "older-1w.eeeeeeeeeeee.png", "wiki-1w.ffffffffffff.png"}) ||
-		len(live.Scoped) != 2 || !slices.Equal(live.Scoped[0].Users, users) || !slices.Equal(live.Scoped[1].Users, []string{e.user.ID}) {
+	if !slices.Equal(live.Files, []string{"docs-1w.aaaaaaaaaaab.png", "news-1w.aaaaaaaaaaac.png", "old-1w.cccccccccccc.png",
+		"older-1w.eeeeeeeeeeee.png", "wiki-1w.ffffffffffff.png"}) ||
+		len(live.Scoped) != 3 || !slices.Equal(live.Scoped[0].Users, users) || !slices.Equal(live.Scoped[1].Users, []string{"usr_bob"}) ||
+		!slices.Equal(live.Scoped[1].Files, []string{"shop-1w.aaaaaaaaaaad.png"}) || !slices.Equal(live.Scoped[2].Users, []string{e.user.ID}) {
 		t.Errorf("live %+v", live)
 	}
 }
@@ -392,28 +414,57 @@ func (s commitFails) HoldAssetRefs(ctx context.Context, fn func(store.Queries) e
 	return errors.Join(s.Store.HoldAssetRefs(ctx, fn), errCommit)
 }
 
-// auditFails is a store whose audit writes fail.
+// auditFails is a store whose audit writes fail, in its holds too.
 type auditFails struct{ store.Store }
 
 func (auditFails) CreateAuditEvent(context.Context, store.AuditEvent) error {
 	return errors.New("audit failed")
 }
 
+func (s auditFails) HoldAssetRefs(ctx context.Context, fn func(store.Queries) error) error {
+	return s.Store.HoldAssetRefs(ctx, func(q store.Queries) error { return fn(auditFailsQ{q}) })
+}
+
+type auditFailsQ struct{ store.Queries }
+
+func (auditFailsQ) CreateAuditEvent(context.Context, store.AuditEvent) error {
+	return errors.New("audit failed")
+}
+
 // A real mark is audited as started before it is sent, and the outcome after,
 // with the same mark id: one whose outcome is lost still shows. A dry run has
-// its outcome alone.
+// its outcome alone. A push that waits for the mark sees both events, so it
+// does not take the mark for lost.
 func TestRealMarkIsAuditedBeforeItIsSent(t *testing.T) {
-	e := newEnv(t)
+	for _, d := range storetest.Dialects {
+		t.Run(d.Name, func(t *testing.T) { testRealMarkIsAuditedBeforeItIsSent(t, d.Open(t)) })
+	}
+}
+
+func testRealMarkIsAuditedBeforeItIsSent(t *testing.T, st storetest.TestStore) {
+	e := newEnvIn(t, st)
 	e.push(t, doc("img-00000000000000a1", "a-640w.aaaaaaaaaaaa.webp"), e.now)
 	var marks []Mark
 	r := &Runner{Store: e.st, Signer: e.signer, AssetsURL: fakeAssets(t, e, http.StatusOK, &marks).URL}
+	lost := make(chan []string, 1)
 	e.onMark = func(Mark) {
 		if started, done := e.started(t), e.audit(t); len(started) != 1 || len(done) != 0 {
 			t.Errorf("as pb-assets takes the mark: started %q, outcomes %q", started, done)
 		}
+		go e.st.RefTx(ctx, func(q store.Queries) error {
+			ids, _, err := LostMarks(ctx, q, time.Now())
+			if err != nil {
+				t.Error(err)
+			}
+			lost <- ids
+			return nil
+		})
 	}
 	if _, err := r.Run(ctx, e.now, false); err != nil {
 		t.Fatal(err)
+	}
+	if ids := <-lost; len(ids) != 0 {
+		t.Errorf("a push waiting for the mark takes it for lost: %q", ids)
 	}
 	started, done := e.started(t), e.audit(t)
 	if len(started) != 1 || len(done) != 1 || !strings.HasPrefix(started[0], "dry-run false: started, mark ") ||
@@ -432,7 +483,7 @@ func TestRealMarkIsAuditedBeforeItIsSent(t *testing.T) {
 }
 
 // With one connection to PostgreSQL (-db-max-conns 1), which the hold on
-// pushes takes, the started event is committed before it: the mark is sent.
+// pushes takes, the mark's events are written on it: the mark is sent.
 func TestRealMarkWithOneConnection(t *testing.T) {
 	st := storetest.OpenPostgres(t)
 	e := newEnvIn(t, st)
@@ -456,31 +507,38 @@ func TestRealMarkWithOneConnection(t *testing.T) {
 }
 
 // A real mark with a started event and no outcome (pb-api crashed during it)
-// holds pushes when pb-api starts again, until MarkWindow after that event,
-// and is then audited abandoned; a mark with its outcome holds nothing.
-func TestLostMarkHoldsPushesAtStart(t *testing.T) {
+// is lost until MarkWindow after that event, and is then audited abandoned; a
+// mark with its outcome, or past its deadline, is not lost.
+func TestLostMarkIsAbandonedAtItsDeadline(t *testing.T) {
 	e := newEnv(t)
-	started := time.Now().Add(-MarkWindow + 300*time.Millisecond)
-	for _, target := range []string{auditStarted + ", mark lost", auditStarted + ", mark done", "dry-run false: owned 0, mark done"} {
-		if err := e.st.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: target, CreatedAt: started}); err != nil {
+	started := store.Now().Add(-MarkWindow + 300*time.Millisecond)
+	for _, ev := range []struct {
+		target string
+		at     time.Time
+	}{
+		{auditStarted + ", mark lost", started}, {auditStarted + ", mark done", started}, {"dry-run false: owned 0, mark done", started},
+		{auditStarted + ", mark old", started.Add(-time.Second)},
+	} {
+		if err := e.st.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: ev.target, CreatedAt: ev.at}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ended, err := HoldLostMarks(ctx, e.st, time.Now, slog.New(slog.DiscardHandler))
+	if lost, until, err := LostMarks(ctx, e.st, time.Now()); err != nil || !slices.Equal(lost, []string{"lost"}) || !until.Equal(started.Add(MarkWindow)) {
+		t.Fatalf("lost %q until %v: %v", lost, until, err)
+	}
+	ended, err := AbandonLostMarks(ctx, e.st, time.Now, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pushed := make(chan time.Time, 1)
-	go func() {
-		e.st.RefTx(ctx, func(store.Queries) error { return nil })
-		pushed <- time.Now()
-	}()
-	if at := <-pushed; at.Before(started.Add(MarkWindow)) {
-		t.Errorf("pushed %v before the lost mark's deadline", started.Add(MarkWindow).Sub(at))
-	}
 	<-ended
+	if time.Now().Before(started.Add(MarkWindow)) {
+		t.Error("audited abandoned before its deadline")
+	}
 	if done := e.audit(t); !slices.Contains(done, auditAbandoned+", mark lost") || slices.Contains(done, auditAbandoned+", mark done") {
 		t.Errorf("outcomes %q", done)
+	}
+	if lost, until, err := LostMarks(ctx, e.st, time.Now()); err != nil || lost != nil || !until.IsZero() {
+		t.Errorf("after its deadline: lost %q until %v: %v", lost, until, err)
 	}
 }
 

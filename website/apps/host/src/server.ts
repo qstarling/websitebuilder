@@ -578,9 +578,11 @@ export function createHost(config: HostConfig): Host {
   async function serveFile(req: IncomingMessage, res: ServerResponse, deploy: DeployRecord, path: string, status: number): Promise<void> {
     const file = deploy.files[path]!;
     const etag = `"${file.sha256}"`;
-    const own = cspMode === 'manifest' ? deploy.headers?.[path]?.csp : undefined;
+    const type = contentTypeFor(path);
+    // A deploy's own policy is for its pages: anything else keeps the host's.
+    const own = cspMode === 'manifest' && type.startsWith('text/html') ? deploy.headers?.[path]?.csp : undefined;
     if (own !== undefined) res.setHeader('Content-Security-Policy', policy(own));
-    res.setHeader('Content-Type', contentTypeFor(path));
+    res.setHeader('Content-Type', type);
     res.setHeader('ETag', etag);
     res.setHeader('Cache-Control', status === 200 && isFingerprinted(path) ? 'public, max-age=31536000, immutable' : 'public, max-age=0, must-revalidate');
     if (status === 200 && req.headers['if-none-match'] === etag) {

@@ -735,7 +735,8 @@ func testLockKey(t *testing.T, s TestStore) {
 }
 
 // testHoldAssetRefs checks HoldAssetRefs against RefTx: it waits for one under
-// way and then sees its document, and one that begins meanwhile waits for it.
+// way and then sees its document, and one that begins meanwhile waits for it;
+// what it writes is committed at once.
 func testHoldAssetRefs(t *testing.T, s TestStore) {
 	user := User(t, s, "alice")
 	_, _, cfg := Project(t, s, user, "", at(0))
@@ -789,6 +790,15 @@ func testHoldAssetRefs(t *testing.T, s TestStore) {
 		blobs, err := q.ListLiveBlobsOfRevisionsSince(ctx, since)
 		if err == nil && !slices.ContainsFunc(blobs, func(b store.Blob) bool { return string(b.Bytes) == `{"schemaVersion":9,"held":1}` }) {
 			t.Errorf("the hold does not see the push: %d documents", len(blobs))
+		}
+		return err
+	}))
+	// What it writes is committed at once, while it holds.
+	must(t, s.HoldAssetRefs(ctx, func(q store.Queries) error {
+		must(t, q.CreateAuditEvent(ctx, store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: "held", Target: "t", CreatedAt: at(2)}))
+		events, err := s.ListAuditEventsOfKindSince(ctx, "held", at(2))
+		if err == nil && len(events) != 1 {
+			t.Errorf("the hold's write is not committed: %d events", len(events))
 		}
 		return err
 	}))

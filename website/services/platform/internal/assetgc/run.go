@@ -207,10 +207,10 @@ type siteLinks struct {
 }
 
 // deployLinks is a kept deploy: when it was made, and the files it links that
-// none of its deployer's before it does.
+// none of its deployer's before it does (nil when the shape is unknown).
 type deployLinks struct {
 	At    time.Time `json:"at"`
-	Files []string  `json:"files"`
+	Files *[]string `json:"files"`
 }
 
 // scopeLinked adds pb-host's linked files to set, each site's for the assets
@@ -263,8 +263,9 @@ func deployersOf(s store.Site, links siteLinks, set liveSet) []string {
 	}
 	var users []string
 	for user, raw := range links.ByDeployer {
-		var deploys []deployLinks
-		if err := json.Unmarshal(raw, &deploys); err != nil || deploys == nil {
+		var deploys []*deployLinks
+		unknown := func(d *deployLinks) bool { return d == nil || d.Files == nil }
+		if err := json.Unmarshal(raw, &deploys); err != nil || deploys == nil || slices.ContainsFunc(deploys, unknown) {
 			for _, f := range links.Files {
 				set.files[f] = true
 			}
@@ -276,7 +277,7 @@ func deployersOf(s store.Site, links siteLinks, set liveSet) []string {
 				since = true
 				continue
 			}
-			for _, f := range d.Files {
+			for _, f := range *d.Files {
 				set.files[f] = true
 			}
 		}
@@ -353,11 +354,11 @@ func (r *Runner) releaseHost(token, id string) {
 // live set before it is sent.
 //
 // The audit log is append-only, so a real mark has two events of its own, with
-// the same jti: "started", committed before pushes are held (and the mark is
+// the same jti, both committed while pushes are held: "started" (the mark is
 // not sent when it cannot be), and its outcome, "not sent" when the last look
 // failed. A started mark without an outcome is one pb-api lost track of (it
 // crashed, or the second write failed): pb-assets' log of that jti says what
-// it did.
+// it did, and pushes are refused until its deadline (LostMarks).
 //
 // A mark that is not a dry run takes its last look at the documents and
 // pb-host's deploys, and sends the mark, with pushes held back
@@ -384,8 +385,8 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 	jti := tokens.NewJTI()
 	var sendErr error
 	sent := false
-	// started is no later than the started event: pb-api, started again after
-	// a crash, holds pushes until that event's time plus MarkWindow.
+	// started is no later than the started event: pushes are refused, after a
+	// crash, until that event's time plus MarkWindow.
 	var started time.Time
 	send := func(q store.Queries, hold bool) error {
 		var deadline time.Time
@@ -414,39 +415,56 @@ func (r *Runner) Mark(ctx context.Context, now time.Time, dryRun, force bool, go
 		}
 		sent = true
 		report, sendErr = r.send(ctx, Mark{Instance: instance, GeneratedAt: now, Live: live, DryRun: dryRun, Force: force}, jti, deadline)
+		if refusal := (*Refusal)(nil); sendErr != nil && !errors.As(sendErr, &refusal) {
+			sendErr = fmt.Errorf("pb-assets (%s): %w", r.AssetsURL, sendErr)
+		}
 		if hold && errors.As(sendErr, new(noAnswer)) {
 			// pb-assets may still be marking: it stops at the deadline.
 			time.Sleep(deadline.Sub(r.clock()))
 		}
 		return nil
 	}
-	audit := func(target string) error {
-		return r.Store.CreateAuditEvent(context.WithoutCancel(ctx), store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: target + ", mark " + jti, CreatedAt: r.clock()})
+	audit := func(q store.Queries, target string) error {
+		return q.CreateAuditEvent(context.WithoutCancel(ctx), store.AuditEvent{ID: store.NewID(store.PrefixAudit), Kind: AuditKind, Target: target + ", mark " + jti, CreatedAt: r.clock()})
 	}
+	outcome := func(err error) string {
+		switch refusal := (*Refusal)(nil); {
+		case !sent:
+			return fmt.Sprintf("dry-run false: not sent, %.200s", err)
+		case errors.As(sendErr, &refusal):
+			return fmt.Sprintf("dry-run %v: refused, %s", dryRun, refusal.Code)
+		case sendErr != nil:
+			return fmt.Sprintf("dry-run %v: failed, %.200s", dryRun, sendErr)
+		}
+		return fmt.Sprintf("dry-run %v: %s", dryRun, report)
+	}
+	// audited is the outcome audited, or not to be: a dry run not sent, or a
+	// mark whose started event failed, has none.
+	audited := false
 	if dryRun {
 		err = send(r.Store, false)
+		audited = !sent
 	} else {
-		// Committed before the hold, which may have the pool's only connection.
-		started = r.clock()
-		if err := audit(auditStarted); err != nil {
-			return Report{}, fmt.Errorf("audit the mark before sending it: %w", err)
-		}
-		err = r.Store.HoldAssetRefs(context.WithoutCancel(ctx), func(q store.Queries) error { return send(q, true) })
+		// With q, the hold's own connection, which may be the pool's only one:
+		// a push, which waits for the hold, sees both events or neither.
+		err = r.Store.HoldAssetRefs(context.WithoutCancel(ctx), func(q store.Queries) error {
+			started = r.clock()
+			if err := audit(q, auditStarted); err != nil {
+				audited = true
+				return fmt.Errorf("audit the mark before sending it: %w", err)
+			}
+			err := send(q, true)
+			audited = audit(q, outcome(err)) == nil
+			return err
+		})
+	}
+	if !audited {
+		err = errors.Join(err, audit(r.Store, outcome(err)))
 	}
 	if !sent {
-		if !dryRun {
-			err = errors.Join(err, audit(fmt.Sprintf("dry-run false: not sent, %.200s", err)))
-		}
 		return Report{}, err
 	}
-	target := fmt.Sprintf("dry-run %v: %s", dryRun, report)
-	if refusal := (*Refusal)(nil); errors.As(sendErr, &refusal) {
-		target = fmt.Sprintf("dry-run %v: refused, %s", dryRun, refusal.Code)
-	} else if sendErr != nil {
-		sendErr = fmt.Errorf("pb-assets (%s): %w", r.AssetsURL, sendErr)
-		target = fmt.Sprintf("dry-run %v: failed, %.200s", dryRun, sendErr)
-	}
-	return report, errors.Join(sendErr, err, audit(target))
+	return report, errors.Join(sendErr, err)
 }
 
 // send posts m to pb-assets with a token issued now, with jti, that expires
@@ -500,19 +518,16 @@ const (
 	auditAbandoned = "dry-run false: abandoned"
 )
 
-// HoldLostMarks holds asset references (store.HoldAssetRefs) while a real
-// mark that pb-api lost track of, one with a started event and no other
-// (pb-api crashed during it), may still be under way at pb-assets: until
-// MarkWindow after its started event, past its deadline. Then it audits each
-// such mark abandoned, so that it is not waited for again. It returns once
-// references are held, or at once when no mark is lost; ended is closed when
-// the hold has ended.
-func HoldLostMarks(ctx context.Context, st store.Store, now func() time.Time, log *slog.Logger) (ended <-chan struct{}, err error) {
-	done := make(chan struct{})
-	events, err := st.ListAuditEventsOfKindSince(ctx, AuditKind, now().Add(-MarkWindow))
+// LostMarks are the real marks pb-api lost track of, ones with a started
+// event and no other (pb-api crashed during them), that may still be under way
+// at pb-assets, and when the last of them ends: MarkWindow after its started
+// event, past its deadline. Each write that may name assets (store.RefTx) is
+// refused until then, on every node. A mark under way commits both its events
+// while it holds references, so a RefTx, which waits for it, never counts it.
+func LostMarks(ctx context.Context, q store.Queries, now time.Time) (lost []string, until time.Time, err error) {
+	events, err := q.ListAuditEventsOfKindSince(ctx, AuditKind, now.Add(-MarkWindow))
 	if err != nil {
-		close(done)
-		return done, fmt.Errorf("the asset garbage collection's audit events: %w", err)
+		return nil, until, fmt.Errorf("the asset garbage collection's audit events: %w", err)
 	}
 	jti := func(e store.AuditEvent) string {
 		_, id, _ := strings.Cut(e.Target, ", mark ")
@@ -522,30 +537,34 @@ func HoldLostMarks(ctx context.Context, st store.Store, now func() time.Time, lo
 	for _, e := range events {
 		count[jti(e)]++
 	}
-	var lost []string
-	var until time.Time
 	for _, e := range events {
-		if strings.HasPrefix(e.Target, auditStarted+",") && count[jti(e)] == 1 {
+		if strings.HasPrefix(e.Target, auditStarted+",") && count[jti(e)] == 1 && e.CreatedAt.Add(MarkWindow).After(now) {
 			lost = append(lost, jti(e))
 			until = e.CreatedAt.Add(MarkWindow)
 		}
 	}
-	if len(lost) == 0 {
+	return lost, until, nil
+}
+
+// AbandonLostMarks audits each of LostMarks abandoned once it has ended, so
+// that the audit log shows its end. ended is closed once they are audited,
+// or ctx is done.
+func AbandonLostMarks(ctx context.Context, st store.Store, now func() time.Time, log *slog.Logger) (ended <-chan struct{}, err error) {
+	done := make(chan struct{})
+	lost, until, err := LostMarks(ctx, st, now())
+	if err != nil || len(lost) == 0 {
 		close(done)
-		return done, nil
+		return done, err
 	}
-	held, failed := make(chan struct{}), make(chan error, 1)
+	log.Info("refusing pushes until the deadline of an asset garbage collection mark pb-api lost track of", "until", until, "marks", lost)
 	go func() {
 		defer close(done)
-		err := st.HoldAssetRefs(context.WithoutCancel(ctx), func(store.Queries) error {
-			close(held)
-			time.Sleep(until.Sub(now()))
-			return nil
-		})
-		if err != nil {
-			failed <- err
+		select {
+		case <-ctx.Done():
 			return
+		case <-time.After(until.Sub(now())):
 		}
+		var err error
 		for _, id := range lost {
 			err = errors.Join(err, st.CreateAuditEvent(context.WithoutCancel(ctx), store.AuditEvent{ID: store.NewID(store.PrefixAudit),
 				Kind: AuditKind, Target: auditAbandoned + ", mark " + id, CreatedAt: now()}))
@@ -554,13 +573,7 @@ func HoldLostMarks(ctx context.Context, st store.Store, now func() time.Time, lo
 			log.Warn("auditing lost asset garbage collection marks failed", "error", err.Error())
 		}
 	}()
-	log.Info("holding pushes until the deadline of an asset garbage collection mark pb-api lost track of", "until", until, "marks", lost)
-	select {
-	case <-held:
-		return done, nil
-	case err := <-failed:
-		return done, err
-	}
+	return done, nil
 }
 
 // noAnswer is a request sent that got no answer: the other side may still act on it.
